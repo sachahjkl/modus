@@ -1,0 +1,654 @@
+#module wasm
+
+// WebAssembly module assembly from lowered SSA IR (`src/md/infrastructure/one_ir.md`, Step 6).
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/parser"
+#import "../../backend"
+#import "../../checker"
+#import "../../ir"
+
+// Builds the WASM function signature for a Formula procedure type.
+// Rules:
+// - Hidden `sret` i32 parameter 0 if the IR procedure returns in memory (multi-return or non-register return).
+// - Scalar/register parameters map to `wasm_ir_valtype(ir_t)` except `b64`, which is `i32` on the WASM boundary
+//   (`src/md/infrastructure/one_ir.md`, Step 6; `tests/wasm_wide_booleans.fm`).
+// - Non-register parameters (`struct`, `array`, `slice`, `string`, `union`, `i128`, vectors) pass as `i32` pointer.
+wasm_proc_func_type :: proc(p: ^checker.Program, proc_tid: checker.Type_Id) -> Wasm_Func_Type {
+	ft: Wasm_Func_Type
+	if proc_tid == checker.TYPE_INVALID do return ft
+	pt := &p.types[checker.type_unwrap_distinct(p, proc_tid)]
+	if pt.kind != .Proc && pt.kind != .Closure do return ft
+
+	ret_tid := pt.return_type
+	has_ret := !pt.is_noreturn && ret_tid != checker.TYPE_INVALID && p.types[checker.type_unwrap_distinct(p, ret_tid)].kind != .Void
+	has_sret := pt.return_count > 1 || (has_ret && !ir.type_is_register_value(p, ret_tid))
+
+	total_params := pt.field_count + (u32(1) if has_sret else u32(0))
+	if total_params > 0 {
+		pb, _ := memory.arena_allocate_bytes(p.arena, int(total_params), 1)
+		ft.params = pb
+	}
+	if has_sret {
+		ft.params[ft.param_count] = WASM_VAL_I32
+		ft.param_count += 1
+	}
+	for k in u32(0) ..< pt.field_count {
+		param_tid := p.fields[pt.first_field + k].type_id
+		if param_tid == checker.TYPE_INVALID do continue
+		if wasm_type_is_b64(p, param_tid) {
+			ft.params[ft.param_count] = WASM_VAL_I32
+		} else if ir.type_is_register_value(p, param_tid) {
+			ir_t, ok := ir.ir_type_from_checker(p, param_tid)
+			ft.params[ft.param_count] = wasm_ir_valtype(ir_t) if ok else WASM_VAL_I32
+		} else {
+			ft.params[ft.param_count] = WASM_VAL_I32
+		}
+		ft.param_count += 1
+	}
+	if has_ret && !has_sret {
+		if wasm_type_is_b64(p, ret_tid) {
+			ft.results[0] = WASM_VAL_I32
+			ft.result_count = 1
+		} else {
+			ir_t, ok := ir.ir_type_from_checker(p, ret_tid)
+			if ok {
+				vt := wasm_ir_valtype(ir_t)
+				if vt != WASM_VAL_VOID {
+					ft.results[0] = vt
+					ft.result_count = 1
+				}
+			}
+		}
+	}
+	return ft
+}
+
+wasm_ensure_table_slot :: proc(m: ^Wasm_Module, sym_id: u32) -> u32 {
+	if sym_id == 0 || int(sym_id) >= len(m.sym_to_table_idx) do return 0
+	if m.sym_to_table_idx[sym_id] != 0 do return m.sym_to_table_idx[sym_id]
+	fidx := m.sym_to_func_idx[sym_id]
+	if fidx == WASM_NO_IDX do return 0
+	if int(m.table_count) >= len(m.table_entries) {
+		new_cap := 64 if len(m.table_entries) == 0 else len(m.table_entries) * 2
+		raw, _ := memory.arena_allocate_bytes(m.arena, new_cap * 4, 4)
+		next := ([^]u32)(raw_data(raw))[:new_cap]
+		for i in u32(0) ..< m.table_count do next[i] = m.table_entries[i]
+		m.table_entries = next
+	}
+	slot := m.table_count + 1
+	m.table_entries[m.table_count] = fidx
+	m.table_count += 1
+	m.sym_to_table_idx[sym_id] = slot
+	return slot
+}
+
+wasm_alloc_data :: proc(m: ^Wasm_Module, size: u32, align: u32) -> (addr: u32, data_off: u32) {
+	a := align if align >= 1 else u32(1)
+	cur_addr := m.data_base + m.data_buf.len
+	aligned_addr := u32(memory.align_forward(int(cur_addr), int(a)))
+	pad := aligned_addr - cur_addr
+	if pad > 0 {
+		wasm_buf_ensure(&m.data_buf, pad)
+		for i in u32(0) ..< pad do m.data_buf.data[m.data_buf.len + i] = 0
+		m.data_buf.len += pad
+	}
+	off := m.data_buf.len
+	if size > 0 {
+		wasm_buf_ensure(&m.data_buf, size)
+		for i in u32(0) ..< size do m.data_buf.data[off + i] = 0
+		m.data_buf.len += size
+	}
+	return m.data_base + off, off
+}
+
+wasm_ensure_context_globals :: proc(m: ^Wasm_Module) {
+	if m.context_addr != 0 do return
+	p := m.program
+	ctx_size := p.types[p.context_type].size if p.context_type != checker.TYPE_INVALID else u32(64)
+	if ctx_size < 16 do ctx_size = 64
+	def_addr, _ := wasm_alloc_data(m, ctx_size, 16)
+	ptr_addr, ptr_off := wasm_alloc_data(m, 4, 4)
+	wasm_data_put_u32(m.data_buf.data, ptr_off, def_addr)
+	m.default_ctx_addr = def_addr
+	m.context_addr = ptr_addr
+}
+
+wasm_intern_bytes :: proc(m: ^Wasm_Module, bytes: []u8, null_terminate: bool = true) -> u32 {
+	if len(bytes) == 0 && !null_terminate do return m.data_base
+	h := checker.hash_string_u64(transmute(string)bytes)
+	if null_terminate do h ~= 0x9E3779B97F4A7C15
+	bucket := u32(h) & (WASM_STR_BUCKETS - 1)
+	cur := m.str_buckets[bucket]
+	for cur != 0 {
+		e := m.str_entries[cur - 1]
+		if e.hash == h && int(e.len) == len(bytes) {
+			off := e.addr - m.data_base
+			match := true
+			for k in 0 ..< len(bytes) {
+				if m.data_buf.data[off + u32(k)] != bytes[k] { match = false; break }
+			}
+			if match && (!null_terminate || m.data_buf.data[off + u32(len(bytes))] == 0) {
+				return e.addr
+			}
+		}
+		cur = e.next
+	}
+	alloc_sz := u32(len(bytes)) + (u32(1) if null_terminate else u32(0))
+	addr, off := wasm_alloc_data(m, alloc_sz, 1)
+	if len(bytes) > 0 do _ = memory.bytes_copy(m.data_buf.data[off:off + u32(len(bytes))], bytes)
+	if null_terminate do m.data_buf.data[off + u32(len(bytes))] = 0
+	if int(m.str_entry_count) >= len(m.str_entries) {
+		new_cap := 128 if len(m.str_entries) == 0 else len(m.str_entries) * 2
+		raw, _ := memory.arena_allocate_bytes(m.arena, new_cap * size_of(Wasm_Str_Entry), align_of(Wasm_Str_Entry))
+		next := ([^]Wasm_Str_Entry)(raw_data(raw))[:new_cap]
+		for i in u32(0) ..< m.str_entry_count do next[i] = m.str_entries[i]
+		m.str_entries = next
+	}
+	idx := m.str_entry_count
+	m.str_entries[idx] = Wasm_Str_Entry{hash = h, addr = addr, len = u32(len(bytes)), next = m.str_buckets[bucket]}
+	m.str_entry_count += 1
+	m.str_buckets[bucket] = idx + 1
+	return addr
+}
+
+wasm_intern_string :: proc(m: ^Wasm_Module, s: string) -> u32 {
+	return wasm_intern_bytes(m, transmute([]u8)s, true)
+}
+
+wasm_data_put_u16 :: proc(buf: []u8, off: u32, v: u16) {
+	if int(off) + 2 > len(buf) do return
+	buf[off + 0] = u8(v)
+	buf[off + 1] = u8(v >> 8)
+}
+
+wasm_data_put_u32 :: proc(buf: []u8, off: u32, v: u32) {
+	if int(off) + 4 > len(buf) do return
+	buf[off + 0] = u8(v)
+	buf[off + 1] = u8(v >> 8)
+	buf[off + 2] = u8(v >> 16)
+	buf[off + 3] = u8(v >> 24)
+}
+
+wasm_data_put_u64 :: proc(buf: []u8, off: u32, v: u64) {
+	if int(off) + 8 > len(buf) do return
+	for k in u32(0) ..< 8 do buf[off + k] = u8(v >> (k * 8))
+}
+
+wasm_data_put_scalar :: proc(m: ^Wasm_Module, off: u32, tid: checker.Type_Id, raw_val: u64) {
+	p := m.program
+	t := &p.types[checker.type_unwrap_distinct(p, tid)]
+	v := raw_val
+	if t.is_big_endian {
+		if t.size == 2 do v = u64((u16(v) >> 8) | (u16(v) << 8))
+		else if t.size == 4 do v = u64(((u32(v) & 0xFF) << 24) | ((u32(v) & 0xFF00) << 8) | ((u32(v) & 0xFF0000) >> 8) | ((u32(v) >> 24) & 0xFF))
+		else if t.size == 8 {
+			out := u64(0)
+			for b in u32(0) ..< 8 do out |= ((v >> (b * 8)) & 0xFF) << ((7 - b) * 8)
+			v = out
+		}
+	}
+	switch t.size {
+	case 1:
+		if int(off) < len(m.data_buf.data) do m.data_buf.data[off] = u8(v)
+	case 2:
+		wasm_data_put_u16(m.data_buf.data, off, u16(v))
+	case 4:
+		wasm_data_put_u32(m.data_buf.data, off, u32(v))
+	case 8:
+		wasm_data_put_u64(m.data_buf.data, off, v)
+	}
+}
+
+// Iteratively emits `Program.constant_objects[obj_id]` and all transitively referenced objects into `m.data_buf`.
+wasm_ensure_constant_object :: proc(m: ^Wasm_Module, obj_id: u32) -> u32 {
+	p := m.program
+	if obj_id == 0 || obj_id >= p.constant_object_count do return 0
+	if len(m.constant_object_addrs) < int(p.constant_object_count) {
+		raw, ok := memory.arena_allocate_bytes(m.arena, int(p.constant_object_count) * size_of(u32), align_of(u32))
+		if !ok do return 0
+		grown := ([^]u32)(raw_data(raw))[:p.constant_object_count]
+		for i in 0 ..< len(m.constant_object_addrs) do grown[i] = m.constant_object_addrs[i]
+		m.constant_object_addrs = grown
+	}
+	if m.constant_object_addrs[obj_id] != 0 do return m.constant_object_addrs[obj_id]
+
+	queue_inline: [64]u32
+	queue := queue_inline[:]
+	q_head := 0
+	q_tail := 0
+
+	reserve_one :: proc(m: ^Wasm_Module, id: u32, queue: ^[]u32, q_tail: ^int) -> u32 {
+		if m.constant_object_addrs[id] != 0 do return m.constant_object_addrs[id]
+		obj := &m.program.constant_objects[id]
+		sz := u32(len(obj.bytes))
+		addr, off := wasm_alloc_data(m, max(sz, 1), max(obj.align, 1))
+		if sz > 0 && int(off + sz) <= len(m.data_buf.data) {
+			_ = memory.bytes_copy(m.data_buf.data[off : off + sz], obj.bytes)
+		}
+		m.constant_object_addrs[id] = addr
+		if obj.reloc_count > 0 {
+			if q_tail^ >= len(queue^) {
+				nc := len(queue^) * 2
+				raw, ok := memory.arena_allocate_bytes_uninitialized(m.arena, nc * size_of(u32), align_of(u32))
+				if !ok do return addr
+				grown := ([^]u32)(raw_data(raw))[:nc]
+				for qi in 0 ..< q_tail^ do grown[qi] = (queue^)[qi]
+				queue^ = grown
+			}
+			(queue^)[q_tail^] = id
+			q_tail^ += 1
+		}
+		return addr
+	}
+
+	root_addr := reserve_one(m, obj_id, &queue, &q_tail)
+	for q_head < q_tail {
+		cur_id := queue[q_head]
+		q_head += 1
+		cur_off := m.constant_object_addrs[cur_id] - m.data_base
+		obj := &p.constant_objects[cur_id]
+		for ri in u32(0) ..< obj.reloc_count {
+			rel := obj.relocs[ri]
+			switch rel.kind {
+			case .Object:
+				if rel.target > 0 && rel.target < p.constant_object_count {
+					t_addr := reserve_one(m, rel.target, &queue, &q_tail)
+					wasm_data_put_u32(m.data_buf.data, cur_off + rel.offset, t_addr + rel.addend)
+				}
+			case .Procedure:
+				if rel.target > 0 && rel.target < p.symbol_count {
+					psym := checker.resolve_symbol_alias(p, rel.target)
+					slot := wasm_ensure_table_slot(m, psym)
+					wasm_data_put_u32(m.data_buf.data, cur_off + rel.offset, slot)
+				}
+			case .Global:
+				if rel.target > 0 && int(rel.target) < len(m.sym_to_data_addr) && m.sym_to_data_addr[rel.target] != 0 {
+					wasm_data_put_u32(m.data_buf.data, cur_off + rel.offset, m.sym_to_data_addr[rel.target] + rel.addend)
+				}
+			}
+		}
+	}
+	return root_addr
+}
+
+// Writes a `Comptime_Value` into `m.data_buf` at `off`.
+wasm_write_comptime_value :: proc(m: ^Wasm_Module, off: u32, tid: checker.Type_Id, cv: checker.Comptime_Value) {
+	p := m.program
+	cur := checker.type_unwrap_distinct(p, tid)
+	t := &p.types[cur]
+	if cv.kind == .Object && cv.object_id > 0 && cv.object_id < p.constant_object_count {
+		obj := &p.constant_objects[cv.object_id]
+		src_end := min(cv.byte_offset + t.size, u32(len(obj.bytes)))
+		if src_end > cv.byte_offset {
+			n := src_end - cv.byte_offset
+			if int(off + n) <= len(m.data_buf.data) {
+				_ = memory.bytes_copy(m.data_buf.data[off : off + n], obj.bytes[cv.byte_offset:src_end])
+			}
+		}
+		for ri in u32(0) ..< obj.reloc_count {
+			rel := obj.relocs[ri]
+			if rel.offset < cv.byte_offset || rel.offset >= src_end do continue
+			place := off + (rel.offset - cv.byte_offset)
+			switch rel.kind {
+			case .Object:
+				if rel.target > 0 && rel.target < p.constant_object_count {
+					t_addr := wasm_ensure_constant_object(m, rel.target)
+					wasm_data_put_u32(m.data_buf.data, place, t_addr + rel.addend)
+				}
+			case .Procedure:
+				if rel.target > 0 && rel.target < p.symbol_count {
+					psym := checker.resolve_symbol_alias(p, rel.target)
+					slot := wasm_ensure_table_slot(m, psym)
+					wasm_data_put_u32(m.data_buf.data, place, slot)
+				}
+			case .Global:
+				if rel.target > 0 && int(rel.target) < len(m.sym_to_data_addr) && m.sym_to_data_addr[rel.target] != 0 {
+					wasm_data_put_u32(m.data_buf.data, place, m.sym_to_data_addr[rel.target] + rel.addend)
+				}
+			}
+		}
+		return
+	}
+	if cv.kind == .Int {
+		if t.kind == .Proc {
+			slot := wasm_ensure_table_slot(m, u32(cv.int_val))
+			wasm_data_put_u32(m.data_buf.data, off, slot)
+			return
+		}
+		if t.size == 16 {
+			wasm_data_put_u64(m.data_buf.data, off, u64(cv.int_val))
+			wasm_data_put_u64(m.data_buf.data, off + 8, cv.int_hi)
+			return
+		}
+		wasm_data_put_scalar(m, off, cur, u64(cv.int_val))
+		return
+	}
+	if cv.kind == .Float {
+		if t.size == 4 {
+			wasm_data_put_u32(m.data_buf.data, off, transmute(u32)f32(cv.float_val))
+		} else {
+			wasm_data_put_u64(m.data_buf.data, off, transmute(u64)cv.float_val)
+		}
+		return
+	}
+	if cv.kind == .String {
+		saddr := wasm_intern_string(m, cv.str_val)
+		if t.kind == .Cstring {
+			wasm_data_put_u32(m.data_buf.data, off, saddr)
+		} else if t.kind == .Array {
+			bytes := transmute([]u8)cv.str_val
+			n := min(int(t.size), len(bytes))
+			if n > 0 && int(off) + n <= len(m.data_buf.data) do _ = memory.bytes_copy(m.data_buf.data[off:off + u32(n)], bytes[:n])
+		} else {
+			wasm_data_put_u32(m.data_buf.data, off, saddr)
+			wasm_data_put_u64(m.data_buf.data, off + 8, u64(len(cv.str_val)))
+		}
+		return
+	}
+	if cv.kind == .Bytes {
+		bytes := transmute([]u8)cv.str_val
+		if t.kind == .Array {
+			n := min(int(t.size), len(bytes))
+			if n > 0 && int(off) + n <= len(m.data_buf.data) do _ = memory.bytes_copy(m.data_buf.data[off:off + u32(n)], bytes[:n])
+		} else if t.kind == .Slice || t.kind == .String {
+			baddr := wasm_intern_bytes(m, bytes, t.kind == .String)
+			wasm_data_put_u32(m.data_buf.data, off, baddr)
+			wasm_data_put_u64(m.data_buf.data, off + 8, u64(len(bytes)))
+		}
+		return
+	}
+}
+
+// Writes a static global or module constant initializer into `m.data_buf` at `off` via `constant_value_fold`.
+wasm_write_static_init :: proc(m: ^Wasm_Module, off: u32, tid: checker.Type_Id, fi: checker.File_Id, expr_node: u32) {
+	p := m.program
+	if expr_node == parser.NO_NODE || tid == checker.TYPE_INVALID do return
+	f := &p.files[fi]
+	n := &f.ast.nodes[expr_node]
+	if n.kind == .Expr_Undef || n.kind == .Expr_Nil do return
+	nsym := f.node_symbols[expr_node]
+	if checker.node_sym_is_comptime(nsym) {
+		cid := nsym - checker.COMPTIME_SYMBOL_BASE
+		if cid < p.comptime_value_count do wasm_write_comptime_value(m, off, tid, p.comptime_values[cid])
+		return
+	}
+	// Static address-of global: `p := &global_var`.
+	if n.kind == .Expr_Unary && f.ast.tokens[n.token].kind == .Ampersand && n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident {
+		isym := f.node_symbols[n.a]
+		if isym > 0 && isym < checker.COMPTIME_SYMBOL_BASE && int(isym) < len(m.sym_to_data_addr) {
+			wasm_data_put_u32(m.data_buf.data, off, m.sym_to_data_addr[isym])
+			return
+		}
+	}
+	ev := checker.Comptime_Eval{program = p}
+	val, ok := checker.constant_value_fold(&ev, fi, expr_node, tid)
+	if ok && !ev.had_error {
+		val = checker.comptime_coerce(&ev, val, tid, fi, n.token)
+		if !ev.had_error do wasm_write_comptime_value(m, off, tid, val)
+	}
+}
+
+// Returns the linear-memory address of global or constant symbol `sid`, emitting constants into `data_buf` on demand.
+wasm_ensure_symbol_addr :: proc(m: ^Wasm_Module, sid: u32) -> u32 {
+	if sid == 0 || int(sid) >= len(m.sym_to_data_addr) do return 0
+	if m.sym_to_data_addr[sid] != 0 do return m.sym_to_data_addr[sid]
+	p := m.program
+	s := &p.symbols[sid]
+	if s.kind != .Const || s.type_id == checker.TYPE_INVALID do return 0
+	t := &p.types[checker.type_unwrap_distinct(p, s.type_id)]
+	sz := t.size if t.size > 0 else u32(1)
+	al := t.align if t.align >= 1 else u32(1)
+	addr, off := wasm_alloc_data(m, sz, al)
+	m.sym_to_data_addr[sid] = addr
+	if s.const_comptime_id != 0 && s.const_comptime_id < p.comptime_value_count {
+		wasm_write_comptime_value(m, off, s.type_id, p.comptime_values[s.const_comptime_id])
+	} else if s.decl_node != parser.NO_NODE && u32(s.file_index) < p.file_count {
+		dn := p.files[s.file_index].ast.nodes[s.decl_node]
+		if dn.b != parser.NO_NODE do wasm_write_static_init(m, off, s.type_id, s.file_index, dn.b)
+	}
+	return addr
+}
+
+wasm_add_export :: proc(m: ^Wasm_Module, name: string, kind: u8, idx: u32) {
+	if int(m.export_count) >= len(m.exports) {
+		nc := 64 if len(m.exports) == 0 else len(m.exports) * 2
+		rn, _ := memory.arena_allocate_bytes(m.arena, nc * size_of(Wasm_Export), align_of(Wasm_Export))
+		nxt := ([^]Wasm_Export)(raw_data(rn))[:nc]
+		for k in u32(0) ..< m.export_count do nxt[k] = m.exports[k]
+		m.exports = nxt
+	}
+	m.exports[m.export_count] = Wasm_Export{name = name, kind = kind, idx = idx}
+	m.export_count += 1
+}
+
+wasm_type_cmp :: proc(p: ^checker.Program, ta_in: checker.Type_Id, tb_in: checker.Type_Id, depth: int = 0) -> int {
+	if ta_in == tb_in do return 0
+	if ta_in == checker.TYPE_INVALID do return -1
+	if tb_in == checker.TYPE_INVALID do return 1
+	ta := p.types[ta_in]
+	tb := p.types[tb_in]
+	if ta.kind != tb.kind do return -1 if ta.kind < tb.kind else 1
+	if ta.size != tb.size do return -1 if ta.size < tb.size else 1
+	if ta.name != tb.name do return -1 if strings.compare(ta.name, tb.name) < 0 else 1
+	if depth >= 4 do return 0
+	if ta.element_type != tb.element_type {
+		if c := wasm_type_cmp(p, ta.element_type, tb.element_type, depth + 1); c != 0 do return c
+	}
+	if ta.field_count != tb.field_count do return -1 if ta.field_count < tb.field_count else 1
+	if ta.return_type != tb.return_type do return wasm_type_cmp(p, ta.return_type, tb.return_type, depth + 1)
+	return 0
+}
+
+wasm_sym_less :: proc(p: ^checker.Program, a: u32, b: u32) -> bool {
+	sa := p.symbols[a]
+	sb := p.symbols[b]
+	if sa.module_index != sb.module_index do return sa.module_index < sb.module_index
+	if sa.file_index != sb.file_index do return sa.file_index < sb.file_index
+	if sa.name != sb.name do return strings.compare(sa.name, sb.name) < 0
+	if sa.kind != sb.kind do return sa.kind < sb.kind
+	if sa.decl_node != sb.decl_node do return sa.decl_node < sb.decl_node
+	if c := wasm_type_cmp(p, sa.type_id, sb.type_id); c != 0 do return c < 0
+	return a < b
+}
+
+wasm_sort_sids :: proc(p: ^checker.Program, sids: []u32) {
+	n := len(sids)
+	if n <= 1 do return
+	for i := n / 2 - 1; i >= 0; i -= 1 {
+		root := i
+		for {
+			child := root * 2 + 1
+			if child >= n do break
+			if child + 1 < n && wasm_sym_less(p, sids[child], sids[child + 1]) do child += 1
+			if wasm_sym_less(p, sids[root], sids[child]) {
+				sids[root], sids[child] = sids[child], sids[root]
+				root = child
+			} else do break
+		}
+	}
+	for end := n - 1; end > 0; end -= 1 {
+		sids[0], sids[end] = sids[end], sids[0]
+		root := 0
+		for {
+			child := root * 2 + 1
+			if child >= end do break
+			if child + 1 < end && wasm_sym_less(p, sids[child], sids[child + 1]) do child += 1
+			if wasm_sym_less(p, sids[root], sids[child]) {
+				sids[root], sids[child] = sids[child], sids[root]
+				root = child
+			} else do break
+		}
+	}
+}
+
+// Compiles `program` to WebAssembly bytes via the shared SSA IR (`src/md/infrastructure/one_ir.md`, Step 6).
+compile_bytes :: proc(arena: ^memory.Arena, program: ^checker.Program, release_mode: bool = false) -> (bytes: []u8, ok: bool) {
+	m := Wasm_Module{
+		arena        = arena,
+		program      = program,
+		release_mode = release_mode,
+		data_buf     = wasm_buf_init(arena, 65536),
+	}
+
+	sym_n := int(program.symbol_count) + 1
+	raw_sf, ok1 := memory.arena_allocate_bytes(arena, sym_n * 4, 4)
+	raw_st, ok2 := memory.arena_allocate_bytes(arena, sym_n * 4, 4)
+	raw_sd, ok3 := memory.arena_allocate_bytes(arena, sym_n * 4, 4)
+	raw_sb, ok4 := memory.arena_allocate_bytes(arena, WASM_STR_BUCKETS * 4, 4)
+	if !backend.codegen_allocated(program, ok1 && ok2 && ok3 && ok4, 3 * sym_n * 4 + WASM_STR_BUCKETS * 4, " bytes to the tables of the WASM module") do return nil, false
+
+	m.sym_to_func_idx = ([^]u32)(raw_data(raw_sf))[:sym_n]
+	m.sym_to_table_idx = ([^]u32)(raw_data(raw_st))[:sym_n]
+	m.sym_to_data_addr = ([^]u32)(raw_data(raw_sd))[:sym_n]
+	m.str_buckets = ([^]u32)(raw_data(raw_sb))[:WASM_STR_BUCKETS]
+	for i in 0 ..< sym_n do m.sym_to_func_idx[i] = WASM_NO_IDX
+
+	// Canonical deterministic symbol order.
+	sorted_count := int(program.symbol_count) - 1 if program.symbol_count > 1 else 0
+	raw_sorted, ok5 := memory.arena_allocate_bytes(arena, max(sorted_count, 1) * 4, 4)
+	if !backend.codegen_allocated(program, ok5, max(sorted_count, 1) * 4, " bytes to the order of the WASM functions") do return nil, false
+	sorted_sids := ([^]u32)(raw_data(raw_sorted))[:sorted_count]
+	for i in 0 ..< sorted_count do sorted_sids[i] = u32(i + 1)
+	wasm_sort_sids(program, sorted_sids)
+
+	// Step 1: Lower all checked procedures to SSA IR (and optimize in release mode) and discover referenced foreign calls.
+	raw_rf, _ := memory.arena_allocate_bytes(arena, sym_n, 1)
+	ref_foreign := ([^]bool)(raw_data(raw_rf))[:sym_n]
+
+	func_cap := 256
+	raw_fn, _ := memory.arena_allocate_bytes(arena, func_cap * size_of(Wasm_Func_Def), align_of(Wasm_Func_Def))
+	m.funcs = ([^]Wasm_Func_Def)(raw_data(raw_fn))[:func_cap]
+
+	saved_in_codegen := program.in_codegen
+	program.in_codegen = true
+	defer program.in_codegen = saved_in_codegen
+
+	for sid in sorted_sids {
+		s := &program.symbols[sid]
+		if s.kind != .Proc || s.is_foreign || s.is_polymorphic || s.is_expand || s.is_asm || s.alias_target != 0 || !s.checked || s.decl_node == parser.NO_NODE || u32(s.file_index) >= program.file_count do continue
+		if program.files[s.file_index].ast.nodes[s.decl_node].c == parser.NO_NODE do continue
+		fn, failure := ir.lower_procedure(arena, program, sid)
+		if failure.refused {
+			checker.codegen_error_message(program, checker.message_one("WASM lowering refused ", checker.subject_name(s.name), ""))
+			return nil, false
+		}
+		if release_mode do ir.optimize_release(&fn, program, true, nil)
+		// Discover foreign procedure calls directly from the lowered IR.
+		for vi in u32(0) ..< fn.value_count {
+			if fn.ops[vi] == .Call && (fn.flags[vi] & ir.FLAG_CALL_INDIRECT) == 0 {
+				csym := fn.operand_a[vi]
+				if csym > 0 && csym < program.symbol_count && program.symbols[csym].is_foreign {
+					ref_foreign[csym] = true
+				}
+			}
+		}
+		ft := wasm_proc_func_type(program, s.type_id)
+		tidx := wasm_intern_type(&m, ft)
+		if int(m.func_count) >= len(m.funcs) {
+			nc := len(m.funcs) * 2
+			rn, _ := memory.arena_allocate_bytes(arena, nc * size_of(Wasm_Func_Def), align_of(Wasm_Func_Def))
+			nxt := ([^]Wasm_Func_Def)(raw_data(rn))[:nc]
+			for k in u32(0) ..< m.func_count do nxt[k] = m.funcs[k]
+			m.funcs = nxt
+		}
+		m.funcs[m.func_count] = Wasm_Func_Def{sym_id = sid, type_idx = tidx, ir_func = fn, has_ir = true}
+		m.func_count += 1
+	}
+
+	// Step 2: Register imported (foreign) procedures first (Wasm indices 0 .. import_count - 1).
+	imp_cap := 64
+	raw_imp, _ := memory.arena_allocate_bytes(arena, imp_cap * size_of(Wasm_Import), align_of(Wasm_Import))
+	m.imports = ([^]Wasm_Import)(raw_data(raw_imp))[:imp_cap]
+
+	for sid in sorted_sids {
+		s := &program.symbols[sid]
+		if s.kind == .Proc && s.is_foreign && !s.is_polymorphic && ref_foreign[sid] {
+			ft := wasm_proc_func_type(program, s.type_id)
+			tidx := wasm_intern_type(&m, ft)
+			mod_name := s.foreign_module if len(s.foreign_module) > 0 else "env"
+			fld_name := s.link_name if len(s.link_name) > 0 else s.name
+			if int(m.import_count) >= len(m.imports) {
+				nc := len(m.imports) * 2
+				rn, _ := memory.arena_allocate_bytes(arena, nc * size_of(Wasm_Import), align_of(Wasm_Import))
+				nxt := ([^]Wasm_Import)(raw_data(rn))[:nc]
+				for k in u32(0) ..< m.import_count do nxt[k] = m.imports[k]
+				m.imports = nxt
+			}
+			fidx := m.import_count
+			m.imports[m.import_count] = Wasm_Import{module_name = mod_name, field_name = fld_name, type_idx = tidx, sym_id = sid}
+			m.sym_to_func_idx[sid] = fidx
+			m.import_count += 1
+		}
+	}
+
+	// Assign Wasm function indices for defined procedures (import_count .. import_count + func_count - 1).
+	for i in u32(0) ..< m.func_count {
+		m.sym_to_func_idx[m.funcs[i].sym_id] = m.import_count + i
+	}
+
+	// Step 3: Allocate BSS (zero-initialized globals) at WASM_STACK_TOP, then active data at data_base.
+	bss_cursor := WASM_STACK_TOP
+	for sid in sorted_sids {
+		s := &program.symbols[sid]
+		if s.kind != .Global || s.is_foreign || s.type_id == checker.TYPE_INVALID do continue
+		has_init := false
+		if s.decl_node != parser.NO_NODE && u32(s.file_index) < program.file_count {
+			dn := program.files[s.file_index].ast.nodes[s.decl_node]
+			init_node := dn.c if s.is_static_local else dn.b
+			if init_node != parser.NO_NODE && program.files[s.file_index].ast.nodes[init_node].kind != .Expr_Undef do has_init = true
+		}
+		if has_init do continue
+		t := &program.types[checker.type_unwrap_distinct(program, s.type_id)]
+		sz := t.size if t.size > 0 else u32(1)
+		al := t.align if t.align >= 1 else u32(1)
+		addr := u32(memory.align_forward(int(bss_cursor), int(al)))
+		m.sym_to_data_addr[sid] = addr
+		bss_cursor = addr + sz
+	}
+	m.bss_end = bss_cursor
+	m.data_base = u32(memory.align_forward(int(bss_cursor), 16))
+
+	init_offs_raw, _ := memory.arena_allocate_bytes(arena, sym_n * 4, 4)
+	init_offs := ([^]u32)(raw_data(init_offs_raw))[:sym_n]
+	for sid in sorted_sids {
+		s := &program.symbols[sid]
+		if s.kind != .Global || s.is_foreign || s.type_id == checker.TYPE_INVALID do continue
+		if m.sym_to_data_addr[sid] != 0 do continue
+		t := &program.types[checker.type_unwrap_distinct(program, s.type_id)]
+		sz := t.size if t.size > 0 else u32(1)
+		al := t.align if t.align >= 1 else u32(1)
+		addr, off := wasm_alloc_data(&m, sz, al)
+		m.sym_to_data_addr[sid] = addr
+		init_offs[sid] = off
+	}
+	for sid in sorted_sids {
+		s := &program.symbols[sid]
+		if s.kind != .Global || s.is_foreign || s.type_id == checker.TYPE_INVALID do continue
+		if s.decl_node == parser.NO_NODE || u32(s.file_index) >= program.file_count do continue
+		dn := program.files[s.file_index].ast.nodes[s.decl_node]
+		init_node := dn.c if s.is_static_local else dn.b
+		if init_node != parser.NO_NODE && program.files[s.file_index].ast.nodes[init_node].kind != .Expr_Undef {
+			wasm_write_static_init(&m, init_offs[sid], s.type_id, s.file_index, init_node)
+		}
+	}
+
+	// Step 4: Emit all defined function bodies from their IR.
+	for i in u32(0) ..< m.func_count {
+		wasm_emit_ir_function(&m, i)
+	}
+
+	// Step 5: Exports ("memory", "__stack_pointer", and all @(export) procedures).
+	wasm_add_export(&m, "memory", WASM_KIND_MEMORY, 0)
+	wasm_add_export(&m, "__stack_pointer", WASM_KIND_GLOBAL, WASM_GLOBAL_SP)
+	for i in u32(0) ..< m.func_count {
+		s := &program.symbols[m.funcs[i].sym_id]
+		if s.is_export {
+			ename := s.link_name if len(s.link_name) > 0 else s.name
+			wasm_add_export(&m, ename, WASM_KIND_FUNC, m.import_count + i)
+		}
+	}
+
+	return wasm_serialize_module(&m), true
+}

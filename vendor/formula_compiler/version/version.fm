@@ -1,0 +1,13 @@
+#module version
+
+// The release: the newest version of CHANGELOG.md, which `formula upgrade` compares with the published releases.
+FORMULA_VERSION :: "0.15.0"
+
+// The commit that the build comes from, which the build gives (`--define FORMULA_COMMIT=<hash>`: flake.nix and the
+// release workflow). The compiler never reads git: the commit is an input of its build, like its sources. A build that
+// names none says `unknown`, so no build passes for a release that it may not be.
+FORMULA_COMMIT :: #config(FORMULA_COMMIT, "unknown")
+
+// The version that the compiler shows: the release, then the commit as SemVer build metadata, which a comparison of
+// versions ignores. Two builds of one release from different commits then tell apart.
+FORMULA_BUILD_VERSION :: FORMULA_VERSION + "+" + FORMULA_COMMIT

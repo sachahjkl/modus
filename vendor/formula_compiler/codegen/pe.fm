@@ -1,0 +1,92 @@
+#module codegen
+
+// The Windows executable of `formula build --target windows` (`emit_windows_pe`): the image of the program, which
+// `pe.windows_file` of `std:binary/pe` writes. That writer writes each Windows executable, also those of build programs,
+// so both have the same imports, the same start and the same layout (src/md/features/windows_availability.md, step 5).
+
+#import "std:binary/pe"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/windows"
+#import "../backend"
+#import "../checker"
+
+// Refuses each reached foreign procedure of the executable of a program of Windows that the export list of its DLL
+// lacks, at its declaration (src/md/infrastructure/outputs.md, the section of Windows). Windows refuses at its start a
+// program that imports such a name, where Wine gives the name a stub. A DLL with no list (a library that the program
+// ships) is not checked.
+windows_exports_check :: proc(arena: ^memory.Arena, program: ^checker.Program, foreign_syms: []u32) -> bool {
+	minimum := checker.program_os_minimum(program)
+	allocator := memory.arena_allocator(arena)
+	refused := false
+	for sid in foreign_syms {
+		s := program.symbols[sid]
+		name := s.link_name if len(s.link_name) > 0 else s.name
+		if len(name) == 0 do continue
+		dll, dll_ok := pe.windows_import_dll(s.foreign_module, allocator)
+		if !backend.codegen_allocated(program, dll_ok, len(s.foreign_module), " bytes to the name of a DLL") do return false
+		if check, _ := windows.import_check(dll, name, minimum); check == .Missing {
+			windows_import_refused(program, sid, dll, name)
+			refused = true
+		}
+	}
+	return !refused
+}
+
+// The error of a foreign procedure that its DLL does not export, at its declaration; it names a listed DLL that exports
+// the procedure.
+@(private = "file")
+windows_import_refused :: proc(program: ^checker.Program, symbol: u32, dll: string, name: string) {
+	s := program.symbols[symbol]
+	token := u32(0)
+	if u32(s.file_index) < program.file_count && s.decl_node != 0 && int(s.decl_node) < len(program.files[s.file_index].ast.nodes) {
+		token = program.files[s.file_index].ast.nodes[s.decl_node].token
+	}
+	b := strings.builder_make(0, memory.arena_allocator(program.arena))
+	_, _ = strings.builder_write_string(&b, dll)
+	_, _ = strings.builder_write_string(&b, ".dll exports no procedure `")
+	_, _ = strings.builder_write_string(&b, name)
+	_, _ = strings.builder_write_string(&b, "`, so Windows would refuse to start the program")
+	for other in windows.EXPORT_LIST_DLLS {
+		if other == dll do continue
+		if exported, _, _ := windows.dll_exports(other, name); exported {
+			_, _ = strings.builder_write_string(&b, "; ")
+			_, _ = strings.builder_write_string(&b, other)
+			_, _ = strings.builder_write_string(&b, ".dll exports it: declare it in a block that names that library, `")
+			_, _ = strings.builder_write_string(&b, other)
+			_, _ = strings.builder_write_string(&b, " :: #foreign \"system:")
+			_, _ = strings.builder_write_string(&b, other)
+			_, _ = strings.builder_write_string(&b, ".lib\"` and `#foreign ")
+			_, _ = strings.builder_write_string(&b, other)
+			_, _ = strings.builder_write_string(&b, " { ... }`")
+			break
+		}
+	}
+	checker.program_error(program, s.file_index, token, strings.to_string(&b))
+}
+
+// Writes the Windows executable of the program to `output_path`: a console program whose entry stub calls
+// `start.startup`, then the entry procedure.
+emit_windows_pe :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release_mode: bool, no_simd: bool, identity: pe.Program_Identity = {}) -> bool {
+	if program.entry_symbol == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "root module has no `main` procedure")
+		return false
+	}
+	img := compile_image(arena, program, release_mode, no_simd, .Executable)
+	if !img.ok do return false
+	// The image of a workspace may become an object, which a linker links against any library: only the executable is
+	// checked. `pe.windows_file` refuses the same names, for a build program.
+	if !windows_exports_check(arena, program, img.foreign_syms) do return false
+	if img.startup_place < 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "`std:sys/windows/start` has no procedure `startup`, which the entry stub of a Windows executable calls")
+		return false
+	}
+	record, record_ok := image_record(arena, program, img)
+	if !record_ok do return false
+	bytes := pe.windows_file(record, int(program.symbols[program.entry_symbol].code_offset), nil, pe.SUBSYSTEM_WINDOWS_CUI, identity, memory.arena_allocator(arena))
+	if len(bytes) == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "`pe.windows_file` refused the image of the program")
+		return false
+	}
+	return output_file_write(arena, program, output_path, bytes, false)
+}

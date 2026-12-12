@@ -1,0 +1,7 @@
+#module wasm
+
+/*
+WebAssembly (`wasm64p32`) IR stackifier and binary emitter.
+
+Part of the `formula:` collection (changes between releases). Converts SSA IR CFGs into structured WebAssembly control flow and encodes valid `.wasm` modules directly from `Ir_Function`.
+*/

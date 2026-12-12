@@ -1,6 +1,6 @@
 #module commands
 
-#import "formula:checker"
+#import "formula_compiler:checker"
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:memory"
@@ -65,6 +65,21 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	names := collections.array_make(string, 0, alloc)
 	inputs := collections.array_make(Boot_Image_File, 0, alloc)
 	for input in boot_inputs do _ = collections.append(&inputs, input)
+	// Source paths are part of debug checks. Keep the store path out of both builds.
+	compiler_dir :: "vendor/formula_compiler"
+	driver :: compiler_dir + "/driver"
+	if !probe_paths(arena, &names, driver, "Modus") do return {}, false
+	compiler_path := join_path(arena, work_dir, "formula.module") or { return {}, false }
+	args := [?]string{"build", driver, "--target", "modus", "--threads", "1", "--cache", "never", "--collection", "std=vendor/std", "-o", compiler_path, "--release"}
+	command := args[:] if release else args[:len(args)-1]
+	result, ran := run_capture(arena, tc.formula_bin, command)
+	if !ran || result.exit_code != 0 {
+		err_str(transmute(string)result.stderr_bytes)
+		return {}, false
+	}
+	compiler := read_file_bytes(arena, compiler_path) or { return {}, false }
+	if collections.append(&inputs, Boot_Image_File{name = "formula.module", data = compiler}) != .None do return {}, false
+	formula_phase(arena, &since, "  Linux Formula compiler")
 	if !probe_paths(arena, &names, WORK_SRC_VIEW + "/modus_boot_build.fm", "Freestanding") ||
 	   !probe_paths(arena, &names, WORK_SRC_VIEW + "/boot", "Freestanding") do return {}, false
 	steps := strings.builder_make(0, alloc)
@@ -116,8 +131,11 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	sort_strings(paths)
 	cwd := os.working_directory(alloc) or { return {}, false }
 	b := strings.builder_make(0, alloc)
-	_ = sb_append_str(&b, "#module formula_probe\n#import \"formula:checker\"\n")
+	_ = sb_append_str(&b, "#module formula_probe\n#import \"formula_compiler:checker\"\n")
 	_ = sb_append_str(&b, "build_release :: true\n" if release else "build_release :: false\n")
+	_ = sb_append_str(&b, "compiler_root :: ")
+	_ = append_quoted_literal(&b, driver)
+	_ = sb_append_str(&b, "\n")
 	_ = sb_append_str(&b, "module_count :: ")
 	_, _ = strings.builder_write_i64(&b, i64(len(modules)))
 	_ = sb_append_str(&b, "\nboot_build :: ")
@@ -168,7 +186,7 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 	}
 	_ = collections.append(&inputs, Boot_Image_File{name = "sources.fm", data = transmute([]u8)strings.to_string(&b)})
 	formula_phase(arena, &since, "  collect inputs")
-	built := build_outside_module(arena, tc, "tools/modustool/machine/formula_probe", work_dir, ".", release, tc.formula_source, collections.to_slice(&inputs))
+	built := build_outside_module(arena, tc, "tools/modustool/machine/formula_probe", work_dir, ".", release, compiler_dir, collections.to_slice(&inputs))
 	formula_phase(arena, &since, "  build test process")
 	if !built.ok {
 		err_str(built.error_text)

@@ -1,0 +1,150 @@
+#module amd64
+
+// The helpers of the amd64 selection that write code into the output of `src/codegen`: the address of a symbol
+// with its patch, the address of a thread-local global and the probes of a large frame. The writers of objects call the
+// first too.
+
+encoder :: #import "std:arch/amd64"
+#import "../../backend"
+
+STACK_PROBE_UNROLL_LIMIT :: 32768
+WIN64_TEB_TLS_OFF        :: u32(0x58)
+
+// Loads the address of `target` into `dst_reg` relative to the instruction: each output places its parts at fixed
+// distances from one another.
+emit_addr_patchable :: proc(cg: ^backend.Codegen, dst_reg: u8, target_kind: backend.Patch_Target, target: u32) {
+	at := encoder.emit_lea_rip(&cg.code, dst_reg)
+	backend.add_patch(cg, .Relative_32, target_kind, at, target)
+}
+
+// Emits x86-64 ELF Local-Exec TLS address materialization into `dst_reg`:
+//   mov dst_reg, qword ptr fs:[0]
+//   lea dst_reg, [dst_reg + disp32]  ; patched with R_X86_64_TPOFF32 to sym_id
+emit_tls_tpoff32_addr :: proc(cg: ^backend.Codegen, dst_reg: u8, sym_id: u32) {
+	// mov dst_reg, qword ptr fs:[0]
+	encoder.emit_u8(&cg.code, encoder.PREFIX_FS)
+	encoder.emit_rex(&cg.code, true, dst_reg, 0, 0)
+	encoder.emit_u8(&cg.code, encoder.OPCODE_MOV_R_RM)
+	encoder.emit_u8(&cg.code, ((dst_reg & 7) << 3) | 4)
+	encoder.emit_u8(&cg.code, encoder.MODRM_ABSOLUTE_DISP32)
+	encoder.emit_u32(&cg.code, 0)
+	// lea dst_reg, [dst_reg + disp32]
+	encoder.emit_rex(&cg.code, true, dst_reg, 0, dst_reg)
+	encoder.emit_u8(&cg.code, encoder.OPCODE_LEA)
+	encoder.emit_u8(&cg.code, encoder.MODRM_DISP32 | ((dst_reg & 7) << 3) | (dst_reg & 7))
+	if (dst_reg & 7) == 4 {
+		encoder.emit_u8(&cg.code, encoder.SIB_RSP_BASE) // SIB required for rsp/r12 base
+	}
+	at := cg.code.length
+	encoder.emit_u32(&cg.code, 0)
+	backend.add_patch(cg, .Thread_Offset_32, .Thread_Local, at, sym_id)
+}
+
+// Emits Win64 PE/COFF static TLS address materialization into `dst_reg`
+// without clobbering any other general-purpose register:
+//   push scratch
+//   mov scratch32, dword ptr [rip + _tls_index]       ; IMAGE_REL_AMD64_REL32
+//   mov dst_reg, qword ptr gs:[0x58]
+//   mov dst_reg, qword ptr [dst_reg + scratch*8]
+//   lea dst_reg, [dst_reg + sym_secrel32]             ; IMAGE_REL_AMD64_SECREL
+//   pop scratch
+emit_win64_tls_addr :: proc(cg: ^backend.Codegen, dst_reg: u8, sym_id: u32) {
+	scratch_reg := encoder.RCX if dst_reg == encoder.RAX else encoder.RAX
+	encoder.emit_push(&cg.code, scratch_reg)
+	// mov scratch_reg32, dword ptr [rip + disp32] (zero-extends into 64-bit scratch_reg)
+	encoder.emit_u8(&cg.code, encoder.OPCODE_MOV_R_RM)
+	encoder.emit_u8(&cg.code, ((scratch_reg & 7) << 3) | 5)
+	at_index := cg.code.length
+	encoder.emit_u32(&cg.code, 0)
+	backend.add_patch(cg, .Thread_Index_Relative_32, .None, at_index, 0)
+	// mov dst_reg, qword ptr gs:[0x58]
+	encoder.emit_u8(&cg.code, encoder.PREFIX_GS)
+	encoder.emit_rex(&cg.code, true, dst_reg, 0, 0)
+	encoder.emit_u8(&cg.code, encoder.OPCODE_MOV_R_RM)
+	encoder.emit_u8(&cg.code, ((dst_reg & 7) << 3) | 4)
+	encoder.emit_u8(&cg.code, encoder.MODRM_ABSOLUTE_DISP32)
+	encoder.emit_u32(&cg.code, WIN64_TEB_TLS_OFF)
+	// mov dst_reg, qword ptr [dst_reg + scratch_reg*8]
+	encoder.emit_load_indexed(&cg.code, dst_reg, dst_reg, scratch_reg, 3, 0, 8, false)
+	// lea dst_reg, [dst_reg + disp32]
+	encoder.emit_rex(&cg.code, true, dst_reg, 0, dst_reg)
+	encoder.emit_u8(&cg.code, encoder.OPCODE_LEA)
+	encoder.emit_u8(&cg.code, encoder.MODRM_DISP32 | ((dst_reg & 7) << 3) | (dst_reg & 7))
+	if (dst_reg & 7) == 4 {
+		encoder.emit_u8(&cg.code, encoder.SIB_RSP_BASE) // SIB required for rsp/r12 base
+	}
+	at_secrel := cg.code.length
+	encoder.emit_u32(&cg.code, 0)
+	backend.add_patch(cg, .Thread_Offset_32, .Thread_Local, at_secrel, sym_id)
+	encoder.emit_pop(&cg.code, scratch_reg)
+}
+
+emit_global_addr :: proc(cg: ^backend.Codegen, dst_reg: u8, sym_id: u32) {
+	s := cg.program.symbols[sym_id]
+	if cg.thread_local_block && s.is_thread_local {
+		if cg.target == .Windows {
+			emit_win64_tls_addr(cg, dst_reg, sym_id)
+			return
+		}
+		emit_tls_tpoff32_addr(cg, dst_reg, sym_id)
+		return
+	}
+	emit_addr_patchable(cg, dst_reg, .Data, s.global_offset)
+}
+
+// Subtracts `bytes` from RSP, probing every 4 KiB guard page in descending order
+// on Windows and Modus when `bytes >= 4096` so the OS commits the stack without
+// throwing STATUS_ACCESS_VIOLATION. Preserves every general-purpose register.
+emit_sub_rsp_probed :: proc(cg: ^backend.Codegen, bytes: u32) {
+	if bytes == 0 do return
+	if (cg.target != .Windows && cg.target != .Modus) || bytes < backend.PAGE_SIZE {
+		encoder.emit_sub_immediate(&cg.code, encoder.RSP, i32(bytes))
+		return
+	}
+	if bytes <= STACK_PROBE_UNROLL_LIMIT {
+		remaining := bytes
+		for remaining >= backend.PAGE_SIZE {
+			encoder.emit_sub_immediate(&cg.code, encoder.RSP, backend.PAGE_SIZE)
+			// test byte ptr [rsp], 0
+			encoder.emit_u8(&cg.code, encoder.OPCODE_GROUP3_8)
+			encoder.emit_u8(&cg.code, encoder.MODRM_SIB_DISP0)
+			encoder.emit_u8(&cg.code, encoder.SIB_RSP_BASE)
+			encoder.emit_u8(&cg.code, 0x00)
+			remaining -= backend.PAGE_SIZE
+		}
+		if remaining > 0 {
+			encoder.emit_sub_immediate(&cg.code, encoder.RSP, i32(remaining))
+			// test byte ptr [rsp], 0
+			encoder.emit_u8(&cg.code, encoder.OPCODE_GROUP3_8)
+			encoder.emit_u8(&cg.code, encoder.MODRM_SIB_DISP0)
+			encoder.emit_u8(&cg.code, encoder.SIB_RSP_BASE)
+			encoder.emit_u8(&cg.code, 0x00)
+		}
+		return
+	}
+	// Save R11 at [old_rsp - 8], step RSP down by 4 KiB per iteration so RSP
+	// never skips an uncommitted guard page, then restore R11 from [old_rsp - 8].
+	tail_bytes := bytes - 8
+	encoder.emit_sub_immediate(&cg.code, encoder.RSP, 8)
+	encoder.emit_store(&cg.code, encoder.RSP, 0, encoder.R11, 8)
+	encoder.emit_mov_immediate(&cg.code, encoder.R11, u64(tail_bytes))
+	loop_start := cg.code.length
+	encoder.emit_sub_immediate(&cg.code, encoder.RSP, backend.PAGE_SIZE)
+	// test byte ptr [rsp], 0
+	encoder.emit_u8(&cg.code, encoder.OPCODE_GROUP3_8)
+	encoder.emit_u8(&cg.code, encoder.MODRM_SIB_DISP0)
+	encoder.emit_u8(&cg.code, encoder.SIB_RSP_BASE)
+	encoder.emit_u8(&cg.code, 0x00)
+	encoder.emit_sub_immediate(&cg.code, encoder.R11, backend.PAGE_SIZE)
+	encoder.emit_alu_immediate(&cg.code, encoder.ALU_EXTENSION_CMP, encoder.R11, backend.PAGE_SIZE) // cmp r11, 4096
+	jae_disp := i32(loop_start) - i32(cg.code.length + 2)
+	encoder.emit_u8(&cg.code, encoder.OPCODE_JCC_REL8 + encoder.CC_AE) // jae rel8
+	encoder.emit_u8(&cg.code, u8(i8(jae_disp)))
+	encoder.emit_alu(&cg.code, encoder.ALU_SUB, encoder.RSP, encoder.R11) // sub rsp, r11
+	// test byte ptr [rsp], 0
+	encoder.emit_u8(&cg.code, encoder.OPCODE_GROUP3_8)
+	encoder.emit_u8(&cg.code, encoder.MODRM_SIB_DISP0)
+	encoder.emit_u8(&cg.code, encoder.SIB_RSP_BASE)
+	encoder.emit_u8(&cg.code, 0x00)
+	encoder.emit_load(&cg.code, encoder.R11, encoder.RSP, i32(tail_bytes), 8, false)
+}

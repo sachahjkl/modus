@@ -1,0 +1,1618 @@
+#module ir
+
+// Core Braun SSA intermediate representation for the release backend.
+// Values are stored in structure-of-arrays tables backed by a caller arena.
+
+#import "std:memory"
+#import "../checker"
+
+Value_Id :: distinct u32
+NO_VALUE :: Value_Id(0xFFFF_FFFF)
+
+Block_Id :: distinct u32
+NO_BLOCK :: Block_Id(0xFFFF_FFFF)
+
+IR_NO_INDEX :: u32(0xFFFF_FFFF)
+
+// Shared IR table capacities, operand/successor bounds, integer limits, and address bounds.
+IR_LIST_INIT_CAP      :: u32(8)
+IR_VALUES_INIT_CAP    :: u32(64)
+IR_BLOCKS_INIT_CAP    :: u32(16)
+IR_MAX_OPERANDS       :: 260 // matches IR_MAX_SUCCESSORS for threaded-switch phis
+IR_MAX_SUCCESSORS     :: 260 // 256 jump-table targets + default + headroom
+IR_COMPACT_MIN_VALUES :: u32(128)
+IR_COMPACT_MIN_BLOCKS :: u32(16)
+IR_COMPACT_DENSE_NUM  :: u32(3)
+IR_COMPACT_DENSE_DEN  :: u32(4)
+
+I64_MIN_VAL :: i64(-9223372036854775808)
+I64_MAX_VAL :: i64(0x7FFF_FFFF_FFFF_FFFF)
+U64_MAX_VAL :: u64(0xFFFF_FFFF_FFFF_FFFF)
+I32_MAX_U64 :: u64(0x7FFF_FFFF)
+U32_MAX_U64 :: u64(0xFFFF_FFFF)
+
+IR_MAX_DISP         :: i64(0x4000_0000) // safe x86-64 disp32 bound (1 GiB)
+IR_MAX_INDEX_OFFSET :: i64(0x100_0000)  // max peeled constant index addend (16M)
+
+// Machine representation of an SSA value. Values narrower than 64 bits are kept
+// sign-extended (Signed_*) or zero-extended (Unsigned_*) in 64-bit registers.
+Ir_Type :: enum u8 {
+	Void        = 0,
+	Signed_8    = 1,
+	Unsigned_8  = 2,
+	Signed_16   = 3,
+	Unsigned_16 = 4,
+	Signed_32   = 5,
+	Unsigned_32 = 6,
+	Integer_64  = 7,
+	Float_32    = 8,
+	Float_64    = 9,
+	Vector_128  = 10,
+	Vector_256  = 11,
+	Vector_512  = 12,
+}
+
+ir_type_is_float :: proc(kind: Ir_Type) -> bool {
+	return kind == .Float_32 || kind == .Float_64
+}
+
+ir_type_is_signed_integer :: proc(kind: Ir_Type) -> bool {
+	return kind == .Signed_8 || kind == .Signed_16 || kind == .Signed_32
+}
+
+ir_type_is_vector :: proc(kind: Ir_Type) -> bool {
+	return kind == .Vector_128 || kind == .Vector_256 || kind == .Vector_512
+}
+
+ir_type_in_float_register :: proc(kind: Ir_Type) -> bool {
+	return kind == .Float_32 || kind == .Float_64 || kind == .Vector_128 || kind == .Vector_256 || kind == .Vector_512
+}
+
+ir_type_size :: proc(kind: Ir_Type) -> u32 {
+	switch kind {
+	case .Void:
+		return 0
+	case .Signed_8, .Unsigned_8:
+		return 1
+	case .Signed_16, .Unsigned_16:
+		return 2
+	case .Signed_32, .Unsigned_32, .Float_32:
+		return 4
+	case .Integer_64, .Float_64:
+		return 8
+	case .Vector_128:
+		return 16
+	case .Vector_256:
+		return 32
+	case .Vector_512:
+		return 64
+	}
+	return 8
+}
+
+ir_type_bits :: proc(kind: Ir_Type) -> u32 {
+	return ir_type_size(kind) * 8
+}
+
+Ir_Op :: enum u8 {
+	Nop              = 0,  // Replaced instruction; follow `replacements`
+	Constant         = 1,  // `constants[v]` holds integer or float bits
+	Parameter        = 2,  // `operand_a` = parameter index, `flags` = PARAMETER_IN_MEMORY
+	Phi              = 3,  // `operand_c` = extra list of predecessor values
+	Add              = 4,
+	Subtract         = 5,
+	Multiply         = 6,
+	Divide           = 7,  // `flags` bit 0 = signed
+	Remainder        = 8,  // `flags` bit 0 = signed
+	Bit_And          = 9,
+	Bit_Or           = 10,
+	Bit_Xor          = 11,
+	Shift_Left       = 12, // `operand_c` = bit width, `flags` bit 1 = shift proven in range
+	Shift_Right      = 13, // `operand_c` = bit width, `flags` bit 0 = arithmetic, bit 1 = in range
+	Negate           = 14,
+	Bit_Not          = 15,
+	Equal            = 16,
+	Not_Equal        = 17,
+	Less             = 18, // `flags` bit 0 = signed
+	Less_Equal       = 19, // `flags` bit 0 = signed
+	Greater          = 20, // `flags` bit 0 = signed
+	Greater_Equal    = 21, // `flags` bit 0 = signed
+	Convert          = 22, // `operand_a` -> `types[v]`, `flags` bit 0 = source is signed
+	Select           = 23, // `operand_a ? operand_b : operand_c`
+	Slot             = 24, // Stack slot address; `operand_a` = size, `operand_b` = alignment, `flags` = FLAG_SLOT_STATIC
+	Load             = 25, // `operand_a` = base, `operand_c` = index (or NO_VALUE), `constants` = disp, `flags` = volatile | (scale << 1)
+	Store            = 26, // `operand_a` = base, `operand_b` = value, `operand_c` = index (or NO_VALUE), `constants` = disp, `flags` = volatile | (scale << 1)
+	Call             = 27, // `operand_a` = callee symbol id, `operand_b` = return buffer address (or NO_VALUE), `operand_c` = arg extra list
+	Jump             = 28, // `operand_a` = target block
+	Branch           = 29, // `operand_a` = condition, `operand_b` = true block, `operand_c` = false block
+	Return           = 30, // `operand_a` = scalar return value (or NO_VALUE)
+	Trap             = 31, // ud2. A reported trap: `operand_a` = its message (a `Rodata_Address`), `operand_c` = token,
+	                       // `constants` = the place (`trap_place`); a bare one has `operand_a` = NO_VALUE
+	Copy             = 32, // `operand_a` = dst, `operand_b` = src, `operand_c` = byte count
+	Zero             = 33, // `operand_a` = dst, `operand_c` = byte count
+	Bounds           = 34, // `operand_a` = index, `operand_b` = length; trap unless unsigned index < length. `operand_c` =
+	                       // token, `constants` = the place (`trap_place`): inlining moves the op, not its place
+	Global_Address   = 35, // `operand_a` = symbol id (global or rodata array/string)
+	Rodata_Address   = 36, // `operand_a` = rodata offset (or string index in `strings`)
+	Procedure_Address = 37, // `operand_a` = procedure symbol id
+	Sqrt             = 38, // `operand_a` = float
+	Rotate           = 39, // `operand_a` rotated right by constant `operand_b`, `operand_c` = width (32 or 64)
+	Float_Min        = 40, // `operand_a < operand_b ? operand_a : operand_b`
+	Float_Max        = 41, // `operand_a > operand_b ? operand_a : operand_b`
+	Byte_Swap        = 42, // `operand_a`, `operand_c` = bit width (16, 32, 64)
+	Count_Leading_Zeros  = 43, // `operand_a`, `operand_c` = bit width
+	Count_Trailing_Zeros = 44, // `operand_a`, `operand_c` = bit width
+	Bitcast          = 45, // Reinterpret raw bits of `operand_a` as `types[v]`
+	Vector_Load      = 46, // 16-byte load into Vector_128 (`operand_a`=base, `operand_c`=index, `constants`=disp, `flags`=scale<<1)
+	Vector_Store     = 47, // 16-byte store from Vector_128 (`operand_a`=base, `operand_b`=val, `operand_c`=index, `constants`=disp, `flags`=scale<<1)
+	Vector_Value     = 48, // Lane-wise op (`operand_a`, `operand_b`, `operand_c`=lane Ir_Type, `flags`=Vector_Op)
+	Vector_Broadcast = 49, // Broadcast scalar `operand_a` of lane type `operand_c` to Vector_128
+	Vector_Pair      = 50, // Pack two Float_64 scalars (`operand_a` low, `operand_b` high) into Vector_128
+	Vector_Extract   = 51, // Extract lane `operand_c` (0 or 1) from Vector_128 `operand_a`
+	Slot_End         = 52, // Lifetime end marker for slot `operand_a`
+	Move_Memory      = 53, // Dynamic copy `operand_a`=dst, `operand_b`=src, `operand_c`=byte count value
+	Fill_Zero        = 54, // Dynamic zero `operand_a`=dst, `operand_b`=byte count value
+	Mul_High         = 55, // Unsigned 64x64->128 high 64 bits (`operand_a * operand_b >> 64`)
+	Add_Carry        = 56, // `operand_a + u64(u64(operand_b) < u64(operand_c))` (128-bit add carry)
+	Count_Ones       = 57, // Popcount of `operand_a`, `operand_c` = bit width (8..64)
+	Switch           = 58, // Dense jump table: `operand_a` = 0-based index, `operand_b` = default block, `operand_c` = Block_List of targets
+	Fma              = 59, // Fused multiply-add (`operand_a`, `operand_b`, `operand_c`; `flags` = FMA_ADD/FMA_SUB/FNMA_ADD; `constants` = lane Ir_Type for vectors)
+	And_Not          = 60, // `(~operand_a) & operand_b`, where the machine has one instruction for it (`Machine.operations`)
+	Intrinsic        = 61, // `operand_a` = Intrinsic_Kind, `operand_c` = arg extra list; `constants` = memory operand byte size
+	Context_Address  = 62, // The address of the implicit context; the procedure sets `uses_context` so the register of the context keeps it
+	Vector_Mask      = 63, // The top bit of each lane of vector `operand_a`, lane `i` in bit `i`; `operand_c` = lane Ir_Type
+	Context_Set      = 64, // The register of the context takes `operand_a`, the address of a context record (src/md/infrastructure/ir_context.md)
+	Context_Default_Address = 65, // The address of the default context record in data
+}
+
+IR_OP_COUNT :: int(Ir_Op.Context_Default_Address) + 1
+
+// The place of an `Ir_Op.Bounds` or of a reported `Ir_Op.Trap`: the file of its token and the procedure that the source names,
+// packed in `constants`.
+trap_place :: proc "contextless" (file_index: checker.File_Id, procedure_symbol: u32) -> i64 {
+	return i64(u64(file_index) << 32 | u64(procedure_symbol))
+}
+
+trap_place_file :: proc "contextless" (place: i64) -> checker.File_Id {
+	return checker.File_Id(u64(place) >> 32)
+}
+
+trap_place_procedure :: proc "contextless" (place: i64) -> u32 {
+	return u32(u64(place) & 0xFFFF_FFFF)
+}
+
+// A machine instruction with fixed registers. The register allocator treats it as a call, so each
+// argument and the result pass through the registers that the instruction names.
+Intrinsic_Kind :: enum u8 {
+	Syscall         = 0, // args: number, then up to 6 arguments; result: the value of the system call
+	Fence           = 1, // `constants`: the order of the processor; `mfence` for `.Seq_Cst` on amd64, else no instruction
+	Pause           = 2, // pause
+	Cycle_Counter   = 3, // rdtsc; result: the count of cycles, from its two halves
+	Atomic_Exchange = 4, // args: address, value; result: the old value
+	Atomic_Add      = 5, // args: address, value; result: the old value
+	Atomic_Subtract = 6,
+	Atomic_And      = 7,
+	Atomic_Or       = 8,
+	Atomic_Xor      = 9,
+	Atomic_Nand     = 10,
+	Atomic_Compare_Exchange = 11, // args: address, expected, desired; result: the old value
+	// The forms with several results write them at the address that their last argument gives, in the layout of the
+	// tuple that the builtin returns; they have no result value.
+	Cpuid           = 12, // args: leaf, subleaf, destination; writes its four results as four `u32`
+	Divide_Wide     = 13, // args: low, high, divisor, destination; `div` of the 128 bits high:low, writes the quotient, the remainder
+	Random          = 14, // args: destination; `rdrand`, writes the `u64`, then the carry as a `bool` at 8
+	Random_Seed     = 15, // args: destination; `rdseed`, the same layout
+	Read_Extended_Control = 16, // args: register, destination; `xgetbv`, writes the low and the high halves as two `u32`
+	Repeat_Move_Bytes = 17, // args: destination, source, count; `rep movsb`, upward one byte after the other
+	// The instructions of a kernel. `constants` holds the width of a port access, or the number of a register.
+	Port_In              = 18, // args: port; `in` of 1, 2 or 4 bytes; result: the value
+	Port_Out             = 19, // args: port, value; `out` of 1, 2 or 4 bytes
+	Read_Model_Specific  = 20, // args: register, destination; `rdmsr`, writes the low and the high halves as two `u32`
+	Write_Model_Specific = 21, // args: register, low, high; `wrmsr`
+	Set_Extended_Control = 22, // args: register, low, high; `xsetbv`
+	Read_Control         = 23, // result: control register `constants`
+	Write_Control        = 24, // args: value
+	Read_Debug           = 25, // result: debug register `constants`
+	Write_Debug          = 26, // args: value
+	Interrupts_Off       = 27, // `cli`
+	Interrupts_On        = 28, // `sti`
+	User_Access_On       = 29, // `stac`
+	User_Access_Off      = 30, // `clac`
+	Invalidate_Page      = 31, // args: address; `invlpg`
+	Flush_Cache_Line     = 32, // args: address; `clflush`
+	Load_Interrupt_Table = 33, // args: address of the descriptor; `lidt`
+	Load_Task_Register   = 34, // args: selector; `ltr`
+	Load_Through_Gs      = 35, // args: offset; result: the word at gs:offset
+	// Compile-time `base:compiler` host builtin, emitted only when `Program.lowering_for_run` is true.
+	// `constants` = builtin_id | (result_type << 32); `operand_c` = [file_index, token, dst_addr, arg0, ...].
+	Host_Builtin         = 36,
+	// WebAssembly memory and atomic-wait instructions.
+	Wasm_Memory_Size     = 37, // result: i32 pages
+	Wasm_Memory_Grow     = 38, // args: delta (i32); result: old pages (i32)
+	Wasm_Atomic_Notify   = 39, // args: addr, count (u32); result: woken (u32)
+	Wasm_Atomic_Wait     = 40, // args: addr, expected (u32), timeout (i64); result: status (i32)
+}
+
+FMA_ADD  :: u8(0) //  a * b + c
+FMA_SUB  :: u8(1) //  a * b - c
+FNMA_ADD :: u8(2) // -a * b + c (= c - a * b)
+
+Vector_Op :: enum u8 {
+	Add      = 0,
+	Subtract = 1,
+	Multiply = 2,
+	Divide   = 3,
+	Bit_And  = 4,
+	Bit_Or   = 5,
+	Bit_Xor  = 6,
+	Equal    = 7, // each lane all ones where the lanes are equal, else zero (integer lanes)
+	And_Not  = 8, // `~a & b`: the first operand is the inverted one
+}
+
+Ir_Field_Kind :: enum u8 {
+	None       = 0,
+	Value      = 1,
+	Block      = 2,
+	List       = 3,
+	Imm        = 4,
+	Block_List = 5,
+}
+
+IR_OP_HAS_EFFECT  :: u8(1 << 0)
+IR_OP_HAS_RESULT  :: u8(1 << 1)
+IR_OP_TERMINATOR  :: u8(1 << 2)
+IR_OP_CALL        :: u8(1 << 3)
+IR_OP_COMMUTATIVE :: u8(1 << 4)
+// An effect that is only a fault: the value can drop it (`FLAG_DIVISION_NO_FAULT`).
+IR_OP_FAULTS      :: u8(1 << 5)
+
+FLAG_SIGNED         :: u8(1 << 0)
+// An integer `Divide` or `Remainder` by a constant that is not 0, and not -1 when signed: it cannot fault, so it has
+// no effect. The lowering sets it (src/md/infrastructure/compiler_architecture.md). Measured on a release build of
+// `src/driver` (instructions, one thread): a test of the divisor in `ir_has_effect`, which the passes call for each
+// value, cost 0.35%, and 0.93% out of line (the call kept the values of the loop of `opt_dead_remove` out of the
+// registers that a call clobbers); the flag set by the folding cost 0.39% (`opt_fold_instructions` then inlined fewer
+// of its callees); this flag set by the lowering, with `IR_OP_FAULTS`, costs 0.046%.
+FLAG_DIVISION_NO_FAULT :: u8(1 << 1)
+FLAG_SHIFT_IN_RANGE :: u8(1 << 1)
+FLAG_DST_SIGNED     :: u8(1 << 1)
+FLAG_VOLATILE       :: u8(1 << 0)
+FLAG_PARAM_IN_MEMORY :: u8(1 << 0)
+FLAG_PARAM_SRET      :: u8(1 << 1)
+FLAG_PARAM_NO_ALIAS  :: u8(1 << 2)
+FLAG_CALL_INDIRECT   :: u8(1 << 0)
+FLAG_CALL_COLD       :: u8(1 << 1)
+FLAG_CALL_PURE       :: u8(1 << 2)
+FLAG_BOUNDS_SLICE    :: u8(1 << 0) // a bound of a slice: the message says "slice bound" and the limit is inclusive
+FLAG_TRAP_DEBUG      :: u8(1 << 0) // a check that only debug keeps: release removes it first (`opt_debug_checks_remove`)
+// On `Bounds` and `Trap`: no context is in force at the check, so it reports through the record of the defaults of the
+// program (src/md/features/context.md, "A check with no context"). The lowering sets it at the place of the check, and
+// the op keeps it where the inliner moves it.
+FLAG_CHECK_DEFAULT_CONTEXT :: u8(1 << 1)
+// On `Trap`: `assert` or `panic` already called `context.assertion_failed` before reaching this trap.
+FLAG_TRAP_HANDLER_CALLED   :: u8(1 << 2)
+FLAG_BRANCH_LIKELY    :: u8(1 << 0)
+FLAG_BRANCH_UNLIKELY  :: u8(1 << 1)
+FLAG_BRANCH_SIMD_LOOP :: u8(1 << 2)
+ADDRESS_SCALE_SHIFT   :: u8(1)
+ADDRESS_SCALE_MASK    :: u8(3)
+FLAG_LOAD_SOA_COL     :: u8(1 << 3)
+// A slot of the startup: its place is in static data, not in the frame, so a global can point into it for the whole
+// life of the process.
+FLAG_SLOT_STATIC      :: u8(1 << 0)
+// A slot that holds an argument of one call, which only that call reads: its stores can move to the call
+// (`opt_slot_stores_sink`).
+FLAG_SLOT_ARGUMENT    :: u8(1 << 1)
+
+Ir_Op_Info :: struct {
+	field_a: Ir_Field_Kind,
+	field_b: Ir_Field_Kind,
+	field_c: Ir_Field_Kind,
+	flags:   u8,
+}
+
+IR_OP_VAL_A    :: u32(1)
+IR_OP_VAL_B    :: u32(2)
+IR_OP_VAL_C    :: u32(4)
+IR_OP_VAL_LIST :: u32(8)
+
+// One entry for each `Ir_Op`, in enum order: `field_a | field_b << 4 | field_c << 8 | flags << 16 | val_mask << 24`.
+// A table read replaces a 63-case switch that cost 22% of a release build of the compiler: every pass asks it for each value.
+IR_OP_INFOS :: [?]u32{
+	0x00000000, // Nop: Ir_Op_Info{.None,  .None,  .None,  0}
+	0x00000000, // Constant: Ir_Op_Info{.None,  .None,  .None,  0}
+	0x00030004, // Parameter: Ir_Op_Info{.Imm,   .None,  .None,  IR_OP_HAS_EFFECT | IR_OP_HAS_RESULT}
+	0x08020300, // Phi: Ir_Op_Info{.None,  .None,  .List,  IR_OP_HAS_RESULT}
+	0x03120011, // Add: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x03020011, // Subtract: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x03120011, // Multiply: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x03230011, // Divide: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_EFFECT | IR_OP_HAS_RESULT | IR_OP_FAULTS}
+	0x03230011, // Remainder: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_EFFECT | IR_OP_HAS_RESULT | IR_OP_FAULTS}
+	0x03120011, // Bit_And: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x03120011, // Bit_Or: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x03120011, // Bit_Xor: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x03020411, // Shift_Left: Ir_Op_Info{.Value, .Value, .Imm,   IR_OP_HAS_RESULT}
+	0x03020411, // Shift_Right: Ir_Op_Info{.Value, .Value, .Imm,   IR_OP_HAS_RESULT}
+	0x01020001, // Negate: Ir_Op_Info{.Value, .None,  .None,  IR_OP_HAS_RESULT}
+	0x01020001, // Bit_Not: Ir_Op_Info{.Value, .None,  .None,  IR_OP_HAS_RESULT}
+	0x03120011, // Equal: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x03120011, // Not_Equal: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x03020011, // Less: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x03020011, // Less_Equal: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x03020011, // Greater: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x03020011, // Greater_Equal: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x01020001, // Convert: Ir_Op_Info{.Value, .None,  .None,  IR_OP_HAS_RESULT}
+	0x07020111, // Select: Ir_Op_Info{.Value, .Value, .Value, IR_OP_HAS_RESULT}
+	0x00000044, // Slot: Ir_Op_Info{.Imm,   .Imm,   .None,  0}
+	0x05020101, // Load: Ir_Op_Info{.Value, .None,  .Value, IR_OP_HAS_RESULT}
+	0x07010111, // Store: Ir_Op_Info{.Value, .Value, .Value, IR_OP_HAS_EFFECT}
+	0x0a0b0314, // Call: Ir_Op_Info{.Imm,   .Value, .List,  IR_OP_HAS_EFFECT | IR_OP_HAS_RESULT | IR_OP_CALL}
+	0x00050002, // Jump: Ir_Op_Info{.Block, .None,  .None,  IR_OP_HAS_EFFECT | IR_OP_TERMINATOR}
+	0x01050221, // Branch: Ir_Op_Info{.Value, .Block, .Block, IR_OP_HAS_EFFECT | IR_OP_TERMINATOR}
+	0x01050001, // Return: Ir_Op_Info{.Value, .None,  .None,  IR_OP_HAS_EFFECT | IR_OP_TERMINATOR}
+	0x01050401, // Trap: Ir_Op_Info{.Value, .None,  .Imm,   IR_OP_HAS_EFFECT | IR_OP_TERMINATOR}
+	0x03010411, // Copy: Ir_Op_Info{.Value, .Value, .Imm,   IR_OP_HAS_EFFECT}
+	0x01010401, // Zero: Ir_Op_Info{.Value, .None,  .Imm,   IR_OP_HAS_EFFECT}
+	0x03010411, // Bounds: Ir_Op_Info{.Value, .Value, .Imm,   IR_OP_HAS_EFFECT}
+	0x00000004, // Global_Address: Ir_Op_Info{.Imm,   .None,  .None,  0}
+	0x00000004, // Rodata_Address: Ir_Op_Info{.Imm,   .None,  .None,  0}
+	0x00000004, // Procedure_Address: Ir_Op_Info{.Imm,   .None,  .None,  0}
+	0x01020001, // Sqrt: Ir_Op_Info{.Value, .None,  .None,  IR_OP_HAS_RESULT}
+	0x03020411, // Rotate: Ir_Op_Info{.Value, .Value, .Imm,   IR_OP_HAS_RESULT}
+	0x03020011, // Float_Min: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x03020011, // Float_Max: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x01020401, // Byte_Swap: Ir_Op_Info{.Value, .None,  .Imm,   IR_OP_HAS_RESULT}
+	0x01020401, // Count_Leading_Zeros: Ir_Op_Info{.Value, .None,  .Imm,   IR_OP_HAS_RESULT}
+	0x01020401, // Count_Trailing_Zeros: Ir_Op_Info{.Value, .None,  .Imm,   IR_OP_HAS_RESULT}
+	0x01020001, // Bitcast: Ir_Op_Info{.Value, .None,  .None,  IR_OP_HAS_RESULT}
+	0x05030101, // Vector_Load: Ir_Op_Info{.Value, .None,  .Value, IR_OP_HAS_EFFECT | IR_OP_HAS_RESULT}
+	0x07010111, // Vector_Store: Ir_Op_Info{.Value, .Value, .Value, IR_OP_HAS_EFFECT}
+	0x03020411, // Vector_Value: Ir_Op_Info{.Value, .Value, .Imm,   IR_OP_HAS_RESULT}
+	0x01020401, // Vector_Broadcast: Ir_Op_Info{.Value, .None,  .Imm,   IR_OP_HAS_RESULT}
+	0x03020011, // Vector_Pair: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT}
+	0x01020401, // Vector_Extract: Ir_Op_Info{.Value, .None,  .Imm,   IR_OP_HAS_RESULT}
+	0x01010001, // Slot_End: Ir_Op_Info{.Value, .None,  .None,  IR_OP_HAS_EFFECT}
+	0x07010111, // Move_Memory: Ir_Op_Info{.Value, .Value, .Value, IR_OP_HAS_EFFECT}
+	0x03010011, // Fill_Zero: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_EFFECT}
+	0x03120011, // Mul_High: Ir_Op_Info{.Value, .Value, .None,  IR_OP_HAS_RESULT | IR_OP_COMMUTATIVE}
+	0x07020111, // Add_Carry: Ir_Op_Info{.Value, .Value, .Value, IR_OP_HAS_RESULT}
+	0x01020401, // Count_Ones: Ir_Op_Info{.Value, .None,  .Imm,        IR_OP_HAS_RESULT}
+	0x01050521, // Switch: Ir_Op_Info{.Value, .Block, .Block_List, IR_OP_HAS_EFFECT | IR_OP_TERMINATOR}
+	0x07020111, // Fma: Ir_Op_Info{.Value, .Value, .Value,      IR_OP_HAS_RESULT}
+	0x03020011, // And_Not: Ir_Op_Info{.Value, .Value, .None,       IR_OP_HAS_RESULT}
+	0x080b0304, // Intrinsic: Ir_Op_Info{.Imm,   .None,  .List,       IR_OP_HAS_EFFECT | IR_OP_HAS_RESULT | IR_OP_CALL}
+	0x00020000, // Context_Address: Ir_Op_Info{.None,  .None,  .None,       IR_OP_HAS_RESULT}
+	0x01020401, // Vector_Mask: Ir_Op_Info{.Value, .None,  .Imm,        IR_OP_HAS_RESULT}
+	0x01010001, // Context_Set: Ir_Op_Info{.Value, .None,  .None,       IR_OP_HAS_EFFECT}
+	0x00020000, // Context_Default_Address: Ir_Op_Info{.None,  .None,  .None,  IR_OP_HAS_RESULT}
+}
+
+ir_op_info :: proc(op: Ir_Op) -> Ir_Op_Info #no_bounds_check {
+	bits := IR_OP_INFOS[int(op)]
+	return Ir_Op_Info{Ir_Field_Kind(bits & 0xF), Ir_Field_Kind((bits >> 4) & 0xF), Ir_Field_Kind((bits >> 8) & 0xF), u8(bits >> 16)}
+}
+
+ir_is_terminator :: proc(op: Ir_Op) -> bool {
+	return (ir_op_info(op).flags & IR_OP_TERMINATOR) != 0
+}
+
+ir_op_is_call :: proc(op: Ir_Op) -> bool {
+	return (ir_op_info(op).flags & IR_OP_CALL) != 0
+}
+
+ir_has_effect :: proc(function: ^Ir_Function, value: Value_Id) -> bool #no_bounds_check {
+	op := function.ops[value]
+	// The bits of the table, read here with no decoding: `ir_op_info` here cost 0.16% of a release build of
+	// `src/driver`.
+	info := u8(IR_OP_INFOS[int(op)] >> 16)
+	if (info & IR_OP_HAS_EFFECT) != 0 do return (info & IR_OP_FAULTS) == 0 || (function.flags[value] & FLAG_DIVISION_NO_FAULT) == 0
+	if op == .Load && (function.flags[value] & FLAG_VOLATILE) != 0 do return true
+	// Where a `Context_Set` changes the register of the context, each read of it keeps its place (src/md/infrastructure/ir_context.md).
+	if op == .Context_Address && function.sets_context do return true
+	return false
+}
+
+// Growable u32 array backed by an arena.
+U32_List :: struct {
+	items:    [^]u32,
+	count:    u32,
+	capacity: u32,
+}
+
+@(cold)
+u32_list_grow :: proc(arena: ^memory.Arena, list: ^U32_List) -> bool #no_bounds_check {
+	new_capacity := IR_LIST_INIT_CAP if list.capacity == 0 else list.capacity * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(arena, int(new_capacity) * 4, 4)
+	if !ok do return false
+	next := ([^]u32)(raw_data(raw))
+	for index in u32(0) ..< list.count {
+		next[index] = list.items[index]
+	}
+	list.items = next
+	list.capacity = new_capacity
+	return true
+}
+
+u32_list_push :: proc(arena: ^memory.Arena, list: ^U32_List, item: u32) #no_bounds_check {
+	if #unlikely(list.count == list.capacity) {
+		if !u32_list_grow(arena, list) do return
+	}
+	list.items[list.count] = item
+	list.count += 1
+}
+
+// Growable Value_Id array backed by an arena.
+Value_List :: struct {
+	items:    [^]Value_Id,
+	count:    u32,
+	capacity: u32,
+}
+
+@(cold)
+value_list_grow :: proc(arena: ^memory.Arena, list: ^Value_List) -> bool #no_bounds_check {
+	new_capacity := IR_LIST_INIT_CAP if list.capacity == 0 else list.capacity * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(arena, int(new_capacity) * 4, 4)
+	if !ok do return false
+	next := ([^]Value_Id)(raw_data(raw))
+	for index in u32(0) ..< list.count {
+		next[index] = list.items[index]
+	}
+	list.items = next
+	list.capacity = new_capacity
+	return true
+}
+
+value_list_push :: proc(arena: ^memory.Arena, list: ^Value_List, item: Value_Id) #no_bounds_check {
+	if #unlikely(list.count == list.capacity) {
+		if !value_list_grow(arena, list) do return
+	}
+	list.items[list.count] = item
+	list.count += 1
+}
+
+// Growable Block_Id array backed by an arena.
+Block_List :: struct {
+	items:    [^]Block_Id,
+	count:    u32,
+	capacity: u32,
+}
+
+@(cold)
+block_list_grow :: proc(arena: ^memory.Arena, list: ^Block_List) -> bool #no_bounds_check {
+	new_capacity := IR_LIST_INIT_CAP if list.capacity == 0 else list.capacity * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(arena, int(new_capacity) * 4, 4)
+	if !ok do return false
+	next := ([^]Block_Id)(raw_data(raw))
+	for index in u32(0) ..< list.count {
+		next[index] = list.items[index]
+	}
+	list.items = next
+	list.capacity = new_capacity
+	return true
+}
+
+block_list_push :: proc(arena: ^memory.Arena, list: ^Block_List, item: Block_Id) #no_bounds_check {
+	if #unlikely(list.count == list.capacity) {
+		if !block_list_grow(arena, list) do return
+	}
+	list.items[list.count] = item
+	list.count += 1
+}
+
+// String literal table entry captured during lowering (emitted to .rodata only if SSA succeeds).
+Ir_String_Literal :: struct {
+	text: string,
+}
+
+// Per-procedure SSA IR function.
+Ir_Function :: struct {
+	arena:              ^memory.Arena,
+	symbol_id:          u32,
+	proc_type:          checker.Type_Id,
+	uses_context:       bool,
+	// The function has a `Context_Set`: each `Context_Address` then keeps its place.
+	sets_context:       bool,
+	// A check that only debug keeps reports through the handler of the context, so the register of the context keeps it
+	// while the check is there. Release removes the checks first (`opt_debug_checks_remove`), and with them this need.
+	debug_checks_use_context: bool,
+	has_replacements:         bool,
+	has_nops:                 bool,
+	// SoA instruction arrays indexed by value id (0 ..< value_count)
+	ops:                [^]Ir_Op,
+	types:              [^]Ir_Type,
+	flags:              [^]u8,
+	operand_a:          [^]u32,
+	operand_b:          [^]u32,
+	operand_c:          [^]u32,
+	constants:          [^]i64,
+	blocks:             [^]Block_Id,
+	replacements:       [^]Value_Id,
+	value_count:        u32,
+	value_capacity:     u32,
+	// Raised by each new value and by each renumbering. Facts that a pass computes on the values hold for the epoch
+	// that they record: a value made later has no facts (src/md/infrastructure/compiler_architecture.md, "The
+	// optimisations").
+	epoch:              u32,
+	// The count of the longest list that `ir_list_add` made. No list grows in place, so no list of the function is longer,
+	// and a pass sizes its buffer of operands from it (`ir_operand_buffer`). It and `operand_buffer_limit` fill the
+	// padding of the struct, so `Ir_Function` keeps its size and the offsets of its other fields.
+	longest_list:       u32,
+	// Basic block lists indexed by block id (0 ..< block_count)
+	block_instructions: [^]Value_List,
+	block_predecessors: [^]Block_List,
+	block_count:        u32,
+	block_capacity:     u32,
+	// Packed operand lists: `[count, item0, item1, ...]`
+	extra:              U32_List,
+	// Deferred string literals (indexed by Rodata_Address operand_a)
+	strings:            [^]Ir_String_Literal,
+	string_count:       u32,
+	string_capacity:    u32,
+	// Optional parameter slot info for return buffer
+	return_slot:        Value_Id, // NO_VALUE if void or scalar return
+	// The capacity of the buffer of operands that a pass holds, 0 when none: `ir_list_add` refuses a longer list while it
+	// is held.
+	operand_buffer_limit: u32,
+	// The place in the program of each `Vector_Value` that the lowering made, in the order of the values: a legalization
+	// refuses only such an operation, and its report names the place (src/md/infrastructure/backends.md, "The
+	// legalization"). Only `#simd` code makes them, so a procedure without it records nothing.
+	vector_places:      [^]Vector_Place,
+	vector_place_count: u32,
+	vector_place_capacity: u32,
+}
+
+// The place of a `Vector_Value` in the program: the file and the token of its operator.
+Vector_Place :: struct {
+	value: Value_Id,
+	file:  checker.File_Id,
+	token: u32,
+}
+
+// Records the place of the vector operation `value`.
+ir_vector_place_add :: proc(function: ^Ir_Function, value: Value_Id, file: checker.File_Id, token: u32) #no_bounds_check {
+	if function.vector_place_count == function.vector_place_capacity {
+		capacity := max(function.vector_place_capacity * 2, 8)
+		raw, ok := memory.arena_allocate_bytes_uninitialized(function.arena, int(capacity) * size_of(Vector_Place), align_of(Vector_Place))
+		if !ok do return
+		grown := ([^]Vector_Place)(raw_data(raw))
+		for index in 0 ..< function.vector_place_count do grown[index] = function.vector_places[index]
+		function.vector_places = grown
+		function.vector_place_capacity = capacity
+	}
+	function.vector_places[function.vector_place_count] = Vector_Place{value = value, file = file, token = token}
+	function.vector_place_count += 1
+}
+
+// The place of the vector operation `value`; false when the lowering recorded none.
+ir_vector_place :: proc(function: ^Ir_Function, value: Value_Id) -> (place: Vector_Place, found: bool) #no_bounds_check {
+	for index in 0 ..< function.vector_place_count {
+		if function.vector_places[index].value == value do return function.vector_places[index], true
+	}
+	return Vector_Place{}, false
+}
+
+ir_function_init :: proc(arena: ^memory.Arena, symbol_id: u32, proc_type: checker.Type_Id, uses_context: bool) -> Ir_Function {
+	result := Ir_Function{
+		arena        = arena,
+		symbol_id    = symbol_id,
+		proc_type    = proc_type,
+		uses_context = uses_context,
+		return_slot  = NO_VALUE,
+	}
+	return result
+}
+
+// A copy of `source` in `arena`, with the same values, blocks, lists and strings, and arrays as long as their content.
+// A pass can change the copy and leave the source as it is. With `copy_texts`, the bytes of the strings move to `arena`
+// too: the lowering can make a text in an arena that its owner resets.
+ir_function_copy :: proc(arena: ^memory.Arena, source: ^Ir_Function, copy_texts: bool, extra_values: u32 = 0) -> (copy: Ir_Function, ok: bool) #no_bounds_check {
+	copy = source^
+	copy.arena = arena
+	copy.operand_buffer_limit = 0
+	count := int(source.value_count)
+	capacity := source.value_count + extra_values
+	cap_i := int(capacity)
+	slab, ok_slab := memory.arena_allocate_bytes_uninitialized(arena, cap_i * 31, 8)
+	if !ok_slab do return Ir_Function{}, false
+	raw_constants := slab[0 : cap_i * 8]
+	raw_a := slab[cap_i * 8 : cap_i * 12]
+	raw_b := slab[cap_i * 12 : cap_i * 16]
+	raw_c := slab[cap_i * 16 : cap_i * 20]
+	raw_blocks := slab[cap_i * 20 : cap_i * 24]
+	raw_replacements := slab[cap_i * 24 : cap_i * 28]
+	raw_ops := slab[cap_i * 28 : cap_i * 29]
+	raw_types := slab[cap_i * 29 : cap_i * 30]
+	raw_flags := slab[cap_i * 30 : cap_i * 31]
+	if count > 0 {
+		_ = memory.bytes_copy(raw_constants[:count * 8], ([^]u8)(source.constants)[:count * 8])
+		_ = memory.bytes_copy(raw_a[:count * 4], ([^]u8)(source.operand_a)[:count * 4])
+		_ = memory.bytes_copy(raw_b[:count * 4], ([^]u8)(source.operand_b)[:count * 4])
+		_ = memory.bytes_copy(raw_c[:count * 4], ([^]u8)(source.operand_c)[:count * 4])
+		_ = memory.bytes_copy(raw_blocks[:count * 4], ([^]u8)(source.blocks)[:count * 4])
+		_ = memory.bytes_copy(raw_replacements[:count * 4], ([^]u8)(source.replacements)[:count * 4])
+		_ = memory.bytes_copy(raw_ops[:count], ([^]u8)(source.ops)[:count])
+		_ = memory.bytes_copy(raw_types[:count], ([^]u8)(source.types)[:count])
+		_ = memory.bytes_copy(raw_flags[:count], source.flags[:count])
+	}
+	copy.ops = ([^]Ir_Op)(raw_data(raw_ops))
+	copy.types = ([^]Ir_Type)(raw_data(raw_types))
+	copy.flags = ([^]u8)(raw_data(raw_flags))
+	copy.operand_a = ([^]u32)(raw_data(raw_a))
+	copy.operand_b = ([^]u32)(raw_data(raw_b))
+	copy.operand_c = ([^]u32)(raw_data(raw_c))
+	copy.constants = ([^]i64)(raw_data(raw_constants))
+	copy.blocks = ([^]Block_Id)(raw_data(raw_blocks))
+	copy.replacements = ([^]Value_Id)(raw_data(raw_replacements))
+	copy.value_capacity = capacity
+
+	block_count := source.block_count
+	raw_instructions, ok_instructions := memory.arena_allocate_bytes_uninitialized(arena, int(block_count) * size_of(Value_List), align_of(Value_List))
+	raw_predecessors, ok_predecessors := memory.arena_allocate_bytes_uninitialized(arena, int(block_count) * size_of(Block_List), align_of(Block_List))
+	if !ok_instructions || !ok_predecessors do return Ir_Function{}, false
+	copy.block_instructions = ([^]Value_List)(raw_data(raw_instructions))
+	copy.block_predecessors = ([^]Block_List)(raw_data(raw_predecessors))
+	copy.block_capacity = block_count
+	for block in u32(0) ..< block_count {
+		instructions := source.block_instructions[block]
+		raw_items, ok_items := memory.arena_allocate_bytes_uninitialized(arena, int(instructions.count) * 4, 4)
+		if !ok_items do return Ir_Function{}, false
+		_ = memory.bytes_copy(raw_items, ([^]u8)(instructions.items)[:int(instructions.count) * 4])
+		copy.block_instructions[block] = Value_List{items = ([^]Value_Id)(raw_data(raw_items)), count = instructions.count, capacity = instructions.count}
+		predecessors := source.block_predecessors[block]
+		raw_predecessor_items, ok_predecessor_items := memory.arena_allocate_bytes_uninitialized(arena, int(predecessors.count) * 4, 4)
+		if !ok_predecessor_items do return Ir_Function{}, false
+		_ = memory.bytes_copy(raw_predecessor_items, ([^]u8)(predecessors.items)[:int(predecessors.count) * 4])
+		copy.block_predecessors[block] = Block_List{items = ([^]Block_Id)(raw_data(raw_predecessor_items)), count = predecessors.count, capacity = predecessors.count}
+	}
+
+	raw_extra, ok_extra := memory.arena_allocate_bytes_uninitialized(arena, int(source.extra.count) * 4, 4)
+	raw_strings, ok_strings := memory.arena_allocate_bytes_uninitialized(arena, int(source.string_count) * size_of(Ir_String_Literal), align_of(Ir_String_Literal))
+	if !ok_extra || !ok_strings do return Ir_Function{}, false
+	_ = memory.bytes_copy(raw_extra, ([^]u8)(source.extra.items)[:int(source.extra.count) * 4])
+	copy.extra = U32_List{items = ([^]u32)(raw_data(raw_extra)), count = source.extra.count, capacity = source.extra.count}
+	copy.strings = ([^]Ir_String_Literal)(raw_data(raw_strings))
+	copy.string_capacity = source.string_count
+	for index in u32(0) ..< source.string_count {
+		text := source.strings[index].text
+		if copy_texts && len(text) > 0 {
+			raw_text, ok_text := memory.arena_allocate_bytes_uninitialized(arena, len(text), 1)
+			if !ok_text do return Ir_Function{}, false
+			_ = memory.bytes_copy(raw_text, transmute([]u8)text)
+			text = transmute(string)raw_text
+		}
+		copy.strings[index] = Ir_String_Literal{text = text}
+	}
+	return copy, true
+}
+
+@(cold)
+ir_values_grow_slow :: proc(function: ^Ir_Function, extra: u32) #no_bounds_check {
+	capacity := IR_VALUES_INIT_CAP if function.value_capacity == 0 else function.value_capacity
+	for capacity < function.value_count + extra {
+		capacity *= 2
+	}
+	// Single contiguous allocation (8 + 5*4 + 3*1 = 31 bytes per value, 8-byte aligned sections first).
+	cap_i := int(capacity)
+	total_bytes := cap_i * 31
+	slab, ok := memory.arena_allocate_bytes_uninitialized(function.arena, total_bytes, 8)
+	if !ok do return
+
+	off_consts := 0
+	off_a := cap_i * 8
+	off_b := cap_i * 12
+	off_c := cap_i * 16
+	off_blocks := cap_i * 20
+	off_repl := cap_i * 24
+	off_ops := cap_i * 28
+	off_types := cap_i * 29
+	off_flags := cap_i * 30
+
+	raw_consts := slab[off_consts : off_consts + cap_i * 8]
+	raw_a := slab[off_a : off_a + cap_i * 4]
+	raw_b := slab[off_b : off_b + cap_i * 4]
+	raw_c := slab[off_c : off_c + cap_i * 4]
+	raw_blocks := slab[off_blocks : off_blocks + cap_i * 4]
+	raw_repl := slab[off_repl : off_repl + cap_i * 4]
+	raw_ops := slab[off_ops : off_ops + cap_i]
+	raw_types := slab[off_types : off_types + cap_i]
+	raw_flags := slab[off_flags : off_flags + cap_i]
+
+	if function.value_count > 0 {
+		n := int(function.value_count)
+		_ = memory.bytes_copy(raw_consts[:n * 8], ([^]u8)(function.constants)[:n * 8])
+		_ = memory.bytes_copy(raw_a[:n * 4], ([^]u8)(function.operand_a)[:n * 4])
+		_ = memory.bytes_copy(raw_b[:n * 4], ([^]u8)(function.operand_b)[:n * 4])
+		_ = memory.bytes_copy(raw_c[:n * 4], ([^]u8)(function.operand_c)[:n * 4])
+		_ = memory.bytes_copy(raw_blocks[:n * 4], ([^]u8)(function.blocks)[:n * 4])
+		_ = memory.bytes_copy(raw_repl[:n * 4], ([^]u8)(function.replacements)[:n * 4])
+		_ = memory.bytes_copy(raw_ops[:n], ([^]u8)(function.ops)[:n])
+		_ = memory.bytes_copy(raw_types[:n], ([^]u8)(function.types)[:n])
+		_ = memory.bytes_copy(raw_flags[:n], function.flags[:n])
+	}
+	function.constants = ([^]i64)(raw_data(raw_consts))
+	function.operand_a = ([^]u32)(raw_data(raw_a))
+	function.operand_b = ([^]u32)(raw_data(raw_b))
+	function.operand_c = ([^]u32)(raw_data(raw_c))
+	function.blocks = ([^]Block_Id)(raw_data(raw_blocks))
+	function.replacements = ([^]Value_Id)(raw_data(raw_repl))
+	function.ops = ([^]Ir_Op)(raw_data(raw_ops))
+	function.types = ([^]Ir_Type)(raw_data(raw_types))
+	function.flags = ([^]u8)(raw_data(raw_flags))
+	function.value_capacity = capacity
+}
+
+ir_values_grow :: proc(function: ^Ir_Function, extra: u32) #no_bounds_check {
+	if #likely(function.value_count + extra <= function.value_capacity) do return
+	ir_values_grow_slow(function, extra)
+}
+
+ir_value_new :: proc(function: ^Ir_Function, op: Ir_Op, kind: Ir_Type, block: Block_Id) -> Value_Id #no_bounds_check {
+	if #unlikely(function.value_count >= function.value_capacity) {
+		ir_values_grow_slow(function, 1)
+	}
+	id := Value_Id(function.value_count)
+	function.value_count += 1
+	function.epoch += 1
+	function.ops[id] = op
+	function.types[id] = kind
+	function.flags[id] = 0
+	function.operand_a[id] = u32(NO_VALUE)
+	function.operand_b[id] = u32(NO_VALUE)
+	function.operand_c[id] = u32(NO_VALUE)
+	function.constants[id] = 0
+	function.blocks[id] = block
+	function.replacements[id] = NO_VALUE
+	return id
+}
+
+ir_constant_new :: proc(function: ^Ir_Function, kind: Ir_Type, value: i64) -> Value_Id #no_bounds_check {
+	id := ir_value_new(function, .Constant, kind, NO_BLOCK)
+	function.constants[id] = value
+	return id
+}
+
+@(cold)
+ir_strings_grow :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	capacity := IR_LIST_INIT_CAP if function.string_capacity == 0 else function.string_capacity * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(function.arena, int(capacity) * size_of(Ir_String_Literal), align_of(Ir_String_Literal))
+	if !ok do return false
+	next := ([^]Ir_String_Literal)(raw_data(raw))
+	for index in u32(0) ..< function.string_count {
+		next[index] = function.strings[index]
+	}
+	function.strings = next
+	function.string_capacity = capacity
+	return true
+}
+
+ir_string_add :: proc(function: ^Ir_Function, text: string) -> u32 #no_bounds_check {
+	for index in u32(0) ..< function.string_count {
+		if function.strings[index].text == text do return index
+	}
+	if #unlikely(function.string_count == function.string_capacity) {
+		if !ir_strings_grow(function) do return 0
+	}
+	id := function.string_count
+	function.strings[id] = Ir_String_Literal{text = text}
+	function.string_count += 1
+	return id
+}
+
+@(cold)
+ir_blocks_grow :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	capacity := IR_BLOCKS_INIT_CAP if function.block_capacity == 0 else function.block_capacity * 2
+	raw_insts, ok1 := memory.arena_allocate_bytes_uninitialized(function.arena, int(capacity) * size_of(Value_List), align_of(Value_List))
+	raw_preds, ok2 := memory.arena_allocate_bytes_uninitialized(function.arena, int(capacity) * size_of(Block_List), align_of(Block_List))
+	if !ok1 || !ok2 do return false
+	next_insts := ([^]Value_List)(raw_data(raw_insts))
+	next_preds := ([^]Block_List)(raw_data(raw_preds))
+	for index in u32(0) ..< function.block_count {
+		next_insts[index] = function.block_instructions[index]
+		next_preds[index] = function.block_predecessors[index]
+	}
+	function.block_instructions = next_insts
+	function.block_predecessors = next_preds
+	function.block_capacity = capacity
+	return true
+}
+
+ir_block_add :: proc(function: ^Ir_Function) -> Block_Id #no_bounds_check {
+	if #unlikely(function.block_count == function.block_capacity) {
+		if !ir_blocks_grow(function) do return Block_Id(0)
+	}
+	id := Block_Id(function.block_count)
+	function.block_count += 1
+	function.block_instructions[id] = Value_List{}
+	function.block_predecessors[id] = Block_List{}
+	return id
+}
+
+ir_list_add :: proc(function: ^Ir_Function, count: u32) -> u32 #no_bounds_check {
+	if count > function.longest_list do ir_list_longest_grow(function, count)
+	start := function.extra.count
+	u32_list_push(function.arena, &function.extra, count)
+	for _ in u32(0) ..< count {
+		u32_list_push(function.arena, &function.extra, u32(NO_VALUE))
+	}
+	return start
+}
+
+ir_block_append :: proc(function: ^Ir_Function, block: Block_Id, value: Value_Id) #no_bounds_check {
+	function.blocks[value] = block
+	value_list_push(function.arena, &function.block_instructions[block], value)
+}
+
+// Opens `count` places at the start of the list of `block`, which the caller fills: one move of the list, where an
+// insertion at the start for each value moves it once for each value.
+ir_block_open_front :: proc(function: ^Ir_Function, block: Block_Id, count: u32) #no_bounds_check {
+	if count == 0 do return
+	list := &function.block_instructions[block]
+	old_count := list.count
+	for _ in u32(0) ..< count do value_list_push(function.arena, list, NO_VALUE)
+	if list.count != old_count + count do return
+	for index := old_count; index > 0; index -= 1 {
+		list.items[index - 1 + count] = list.items[index - 1]
+	}
+}
+
+ir_insert_before :: proc(function: ^Ir_Function, block: Block_Id, position: u32, value: Value_Id) #no_bounds_check {
+	function.blocks[value] = block
+	list := &function.block_instructions[block]
+	value_list_push(function.arena, list, value)
+	for index := list.count - 1; index > position; index -= 1 {
+		list.items[index] = list.items[index - 1]
+	}
+	list.items[position] = value
+}
+
+ir_resolve :: proc(function: ^Ir_Function, value_in: Value_Id) -> Value_Id #no_bounds_check {
+	value := value_in
+	for u32(value) < function.value_count && function.ops[value] == .Nop && function.replacements[value] != NO_VALUE {
+		value = function.replacements[value]
+	}
+	return value
+}
+
+ir_operand :: proc(function: ^Ir_Function, value: Value_Id) -> Value_Id #no_bounds_check {
+	if value == NO_VALUE do return NO_VALUE
+	return ir_resolve(function, value)
+}
+
+// The type of `value`, or `.Void` for `NO_VALUE`. A lowering that failed goes on to the end of its form with `NO_VALUE` in
+// place of each value that it did not make (`lower_fail`), and its result is thrown away; a read of `types[NO_VALUE]`
+// under `#no_bounds_check` read 4 GiB past the table and stopped the compiler with SIGSEGV
+// (src/md/infrastructure/one_ir.md, "A failed lowering reads no table at NO_VALUE").
+ir_value_type :: proc "contextless" (function: ^Ir_Function, value: Value_Id) -> Ir_Type #no_bounds_check {
+	if u32(value) >= function.value_count do return .Void
+	return function.types[value]
+}
+
+ir_is_constant :: proc(function: ^Ir_Function, value: Value_Id) -> bool #no_bounds_check {
+	return value != NO_VALUE && u32(value) < function.value_count && function.ops[value] == .Constant
+}
+
+ir_nop :: proc(function: ^Ir_Function, value: Value_Id) #no_bounds_check {
+	function.ops[value] = .Nop
+	function.replacements[value] = NO_VALUE
+	function.has_nops = true
+}
+
+ir_replace_with :: proc(function: ^Ir_Function, value: Value_Id, replacement: Value_Id) #no_bounds_check {
+	function.ops[value] = .Nop
+	function.replacements[value] = replacement
+	function.has_replacements = true
+	function.has_nops = true
+}
+
+ir_nops_remove :: proc(function: ^Ir_Function) #no_bounds_check {
+	if !function.has_nops do return
+	ops := function.ops
+	for block in u32(0) ..< function.block_count {
+		list := &function.block_instructions[block]
+		items := list.items
+		count := list.count
+		kept := u32(0)
+		for index in u32(0) ..< count {
+			v := items[index]
+			if ops[v] != .Nop {
+				items[kept] = v
+				kept += 1
+			}
+		}
+		list.count = kept
+	}
+	function.has_nops = false
+}
+
+ir_resolve_operands :: proc(function: ^Ir_Function) #no_bounds_check {
+	ops := function.ops
+	if !function.has_replacements {
+		if function.has_nops {
+			for block in u32(0) ..< function.block_count {
+				list := &function.block_instructions[block]
+				items := list.items
+				count := list.count
+				kept := u32(0)
+				for index in u32(0) ..< count {
+					v := items[index]
+					if ops[v] != .Nop {
+						items[kept] = v
+						kept += 1
+					}
+				}
+				list.count = kept
+			}
+			function.has_nops = false
+		}
+		return
+	}
+	op_a := function.operand_a
+	op_b := function.operand_b
+	vcount := function.value_count
+	for block in u32(0) ..< function.block_count {
+		list := &function.block_instructions[block]
+		items := list.items
+		count := list.count
+		kept := u32(0)
+		for index in u32(0) ..< count {
+			value := items[index]
+			op := ops[value]
+			if op == .Nop do continue
+			items[kept] = value
+			kept += 1
+			val_mask := IR_OP_INFOS[int(op)] >> 24
+			if val_mask == 0 do continue
+			if (val_mask & IR_OP_VAL_A) != 0 {
+				raw := op_a[value]
+				if raw < vcount && ops[raw] == .Nop {
+					repl := function.replacements
+					for raw < vcount && ops[raw] == .Nop && repl[raw] != NO_VALUE {
+						raw = u32(repl[raw])
+					}
+					op_a[value] = raw
+				}
+			}
+			if (val_mask & IR_OP_VAL_B) != 0 {
+				raw := op_b[value]
+				if raw < vcount && ops[raw] == .Nop {
+					repl := function.replacements
+					for raw < vcount && ops[raw] == .Nop && repl[raw] != NO_VALUE {
+						raw = u32(repl[raw])
+					}
+					op_b[value] = raw
+				}
+			}
+			if (val_mask & (IR_OP_VAL_C | IR_OP_VAL_LIST)) != 0 {
+				op_c := function.operand_c
+				if (val_mask & IR_OP_VAL_C) != 0 {
+					raw := op_c[value]
+					if raw < vcount && ops[raw] == .Nop {
+						repl := function.replacements
+						for raw < vcount && ops[raw] == .Nop && repl[raw] != NO_VALUE {
+							raw = u32(repl[raw])
+						}
+						op_c[value] = raw
+					}
+				} else {
+					list_at := op_c[value]
+					if list_at != u32(NO_VALUE) {
+						extra_items := function.extra.items
+						list_len := extra_items[list_at]
+						for li in u32(0) ..< list_len {
+							raw := extra_items[list_at + 1 + li]
+							if raw < vcount && ops[raw] == .Nop {
+								repl := function.replacements
+								for raw < vcount && ops[raw] == .Nop && repl[raw] != NO_VALUE {
+									raw = u32(repl[raw])
+								}
+								extra_items[list_at + 1 + li] = raw
+							}
+						}
+					}
+				}
+			}
+		}
+		list.count = kept
+	}
+	function.has_replacements = false
+	function.has_nops = false
+}
+
+// Writes the value operands of `v` to `out`, each through `ir_operand`, and returns their count. `out` comes from
+// `ir_operand_buffer`, so it holds the longest list of the function: a call or a phi of any count of operands, and a
+// pass never loses the use of an operand. The passes call the visit for each value, so it has no test and no call: a
+// slice, a pointer to the count, a test in the caller or a call here each cost up to 2% of the instructions of a
+// compile, and a test of the capacity here cost 0.2% in release. A pass that makes a longer list while it holds its
+// buffer fails in `ir_list_add`: a fault of the compiler, never a write past the buffer.
+ir_value_operands :: proc(function: #no_alias ^Ir_Function, v: Value_Id, out: #no_alias [^]Value_Id) -> u32 #no_bounds_check {
+	ops := function.ops
+	val_mask := IR_OP_INFOS[int(ops[v])] >> 24
+	if val_mask == 0 do return 0
+	vcount := function.value_count
+	n := u32(0)
+	if #likely(!function.has_replacements) {
+		if (val_mask & IR_OP_VAL_A) != 0 {
+			a := function.operand_a[v]
+			if a < vcount {
+				out[n] = Value_Id(a)
+				n += 1
+			}
+		}
+		if (val_mask & IR_OP_VAL_B) != 0 {
+			b := function.operand_b[v]
+			if b < vcount {
+				out[n] = Value_Id(b)
+				n += 1
+			}
+		}
+		if (val_mask & (IR_OP_VAL_C | IR_OP_VAL_LIST)) == 0 do return n
+		if (val_mask & IR_OP_VAL_C) != 0 {
+			c := function.operand_c[v]
+			if c < vcount {
+				out[n] = Value_Id(c)
+				n += 1
+			}
+		} else {
+			list_at := function.operand_c[v]
+			if list_at != u32(NO_VALUE) {
+				extra_items := function.extra.items
+				list_len := extra_items[list_at]
+				for i in u32(0) ..< list_len {
+					raw := extra_items[list_at + 1 + i]
+					if raw < vcount {
+						out[n] = Value_Id(raw)
+						n += 1
+					}
+				}
+			}
+		}
+		return n
+	}
+	repl := function.replacements
+	if (val_mask & IR_OP_VAL_A) != 0 {
+		a := function.operand_a[v]
+		if a < vcount {
+			for a < vcount && ops[a] == .Nop && repl[a] != NO_VALUE {
+				a = u32(repl[a])
+			}
+			out[n] = Value_Id(a)
+			n += 1
+		}
+	}
+	if (val_mask & IR_OP_VAL_B) != 0 {
+		b := function.operand_b[v]
+		if b < vcount {
+			for b < vcount && ops[b] == .Nop && repl[b] != NO_VALUE {
+				b = u32(repl[b])
+			}
+			out[n] = Value_Id(b)
+			n += 1
+		}
+	}
+	if (val_mask & (IR_OP_VAL_C | IR_OP_VAL_LIST)) == 0 do return n
+	if (val_mask & IR_OP_VAL_C) != 0 {
+		c := function.operand_c[v]
+		if c < vcount {
+			for c < vcount && ops[c] == .Nop && repl[c] != NO_VALUE {
+				c = u32(repl[c])
+			}
+			out[n] = Value_Id(c)
+			n += 1
+		}
+	} else {
+		list_at := function.operand_c[v]
+		if list_at != u32(NO_VALUE) {
+			extra_items := function.extra.items
+			list_len := extra_items[list_at]
+			for i in u32(0) ..< list_len {
+				raw := extra_items[list_at + 1 + i]
+				if raw < vcount {
+					for raw < vcount && ops[raw] == .Nop && repl[raw] != NO_VALUE {
+						raw = u32(repl[raw])
+					}
+					out[n] = Value_Id(raw)
+					n += 1
+				}
+			}
+		}
+	}
+	return n
+}
+
+// The buffer of operands of a pass, sized once before its loops: `storage` in the frame of the pass holds the usual
+// lists, and the arena of the function holds a longer one. The pass holds it until `ir_operand_buffer_end`, which comes
+// before it makes a list that can be longer. A pointer that stays the same for the whole pass costs a register, where
+// a test at each visit cost more. The 3 places past the list hold the fields `a`, `b` and `c`.
+ir_operand_buffer :: proc(function: ^Ir_Function, storage: ^[IR_MAX_OPERANDS]Value_Id) -> [^]Value_Id {
+	if function.longest_list + 3 <= IR_MAX_OPERANDS {
+		function.operand_buffer_limit = IR_MAX_OPERANDS
+		return ([^]Value_Id)(storage)
+	}
+	return ir_operand_buffer_long(function)
+}
+
+@(cold)
+ir_operand_buffer_long :: proc(function: ^Ir_Function) -> [^]Value_Id {
+	capacity := function.longest_list + 3
+	raw, ok := memory.arena_allocate_bytes_uninitialized(function.arena, int(capacity) * size_of(Value_Id), align_of(Value_Id))
+	assert(ok, "the arena of the IR is exhausted")
+	function.operand_buffer_limit = capacity
+	return ([^]Value_Id)(raw_data(raw))
+}
+
+// The pass holds no buffer of operands any more: it can make a list of any count.
+ir_operand_buffer_end :: proc(function: ^Ir_Function) {
+	function.operand_buffer_limit = 0
+}
+
+// A new longest list: the rest stays out of `ir_list_add`, which the release inliner then keeps at each of its calls.
+@(cold)
+ir_list_longest_grow :: proc(function: ^Ir_Function, count: u32) {
+	function.longest_list = count
+	assert(function.operand_buffer_limit == 0 || count + 3 <= function.operand_buffer_limit, "a pass made an operand list longer than the buffer of operands that it holds")
+}
+
+ir_terminator :: proc(function: ^Ir_Function, block: Block_Id) -> Value_Id #no_bounds_check {
+	list := &function.block_instructions[block]
+	if list.count == 0 do return NO_VALUE
+	last := list.items[list.count - 1]
+	if ir_is_terminator(function.ops[last]) do return last
+	return NO_VALUE
+}
+
+// Collects all unique successor block IDs of `block` (handles Jump, Branch, and Switch).
+ir_block_successors :: proc(function: #no_alias ^Ir_Function, block: Block_Id, out: #no_alias ^[IR_MAX_SUCCESSORS]Block_Id) -> u32 #no_bounds_check {
+	last := ir_terminator(function, block)
+	if last == NO_VALUE do return 0
+	op := function.ops[last]
+	if op == .Jump {
+		out[0] = Block_Id(function.operand_a[last])
+		return 1
+	}
+	if op == .Branch {
+		tb := Block_Id(function.operand_b[last])
+		fb := Block_Id(function.operand_c[last])
+		out[0] = tb
+		if fb != tb {
+			out[1] = fb
+			return 2
+		}
+		return 1
+	}
+	if op == .Switch {
+		n := u32(0)
+		def_b := Block_Id(function.operand_b[last])
+		if def_b != NO_BLOCK {
+			out[0] = def_b
+			n = 1
+		}
+		tlist := function.operand_c[last]
+		if tlist != u32(NO_VALUE) {
+			tcount := function.extra.items[tlist]
+			for i in u32(0) ..< tcount {
+				tb := Block_Id(function.extra.items[tlist + 1 + i])
+				dup := false
+				for j in u32(0) ..< n {
+					if out[j] == tb {
+						dup = true
+						break
+					}
+				}
+				if !dup && n < IR_MAX_SUCCESSORS {
+					out[n] = tb
+					n += 1
+				}
+			}
+		}
+		return n
+	}
+	return 0
+}
+
+ir_byte_swap_u64 :: proc(val: u64, bits: u32) -> u64 {
+	if bits == 16 {
+		return ((val & 0xFF) << 8) | ((val >> 8) & 0xFF)
+	}
+	if bits == 32 {
+		return ((val & 0xFF) << 24) | ((val & 0xFF00) << 8) | ((val >> 8) & 0xFF00) | ((val >> 24) & 0xFF)
+	}
+	if bits == 64 {
+		v := ((val & 0x00FF_00FF_00FF_00FF) << 8) | ((val >> 8) & 0x00FF_00FF_00FF_00FF)
+		v = ((v & 0x0000_FFFF_0000_FFFF) << 16) | ((v >> 16) & 0x0000_FFFF_0000_FFFF)
+		return (v << 32) | (v >> 32)
+	}
+	return val
+}
+
+ir_canonical :: proc(kind: Ir_Type, value: i64) -> i64 {
+	switch kind {
+	case .Signed_8:    return i64(i8(value))
+	case .Unsigned_8:  return i64(u8(value))
+	case .Signed_16:   return i64(i16(value))
+	case .Unsigned_16: return i64(u16(value))
+	case .Signed_32:   return i64(i32(value))
+	case .Unsigned_32: return i64(u32(value))
+	case .Void, .Integer_64, .Float_32, .Float_64, .Vector_128, .Vector_256, .Vector_512:
+		return value
+	}
+	return value
+}
+
+ir_fold_binary :: proc(op: Ir_Op, kind: Ir_Type, width: u32, is_signed: bool, left: i64, right: i64) -> (result: i64, folded: bool) {
+	if ir_type_is_float(kind) {
+		if kind == .Float_64 {
+			x := transmute(f64)u64(left)
+			y := transmute(f64)u64(right)
+			switch op {
+			case .Add:           return i64(transmute(u64)(x + y)), true
+			case .Subtract:      return i64(transmute(u64)(x - y)), true
+			case .Multiply:      return i64(transmute(u64)(x * y)), true
+			case .Divide:
+				if y == 0.0 do return 0, false
+				return i64(transmute(u64)(x / y)), true
+			case .Equal:         return 1 if x == y else 0, true
+			case .Not_Equal:     return 1 if x != y else 0, true
+			case .Less:          return 1 if x < y else 0, true
+			case .Less_Equal:    return 1 if x <= y else 0, true
+			case .Greater:       return 1 if x > y else 0, true
+			case .Greater_Equal: return 1 if x >= y else 0, true
+			case: return 0, false
+			}
+		} else {
+			x := transmute(f32)u32(left)
+			y := transmute(f32)u32(right)
+			switch op {
+			case .Add:           return i64(u64(transmute(u32)(x + y))), true
+			case .Subtract:      return i64(u64(transmute(u32)(x - y))), true
+			case .Multiply:      return i64(u64(transmute(u32)(x * y))), true
+			case .Divide:
+				if y == 0.0 do return 0, false
+				return i64(u64(transmute(u32)(x / y))), true
+			case .Equal:         return 1 if x == y else 0, true
+			case .Not_Equal:     return 1 if x != y else 0, true
+			case .Less:          return 1 if x < y else 0, true
+			case .Less_Equal:    return 1 if x <= y else 0, true
+			case .Greater:       return 1 if x > y else 0, true
+			case .Greater_Equal: return 1 if x >= y else 0, true
+			case: return 0, false
+			}
+		}
+	}
+	switch op {
+	case .Add:      return i64(u64(left) + u64(right)), true
+	case .Subtract: return i64(u64(left) - u64(right)), true
+	case .Multiply: return i64(u64(left) * u64(right)), true
+	case .Bit_And:  return left & right, true
+	case .Bit_Or:   return left | right, true
+	case .Bit_Xor:  return left ~ right, true
+	case .Divide:
+		if right == 0 do return 0, false
+		if is_signed {
+			if left == I64_MIN_VAL && right == -1 do return 0, false
+			return left / right, true
+		}
+		return i64(u64(left) / u64(right)), true
+	case .Remainder:
+		if right == 0 do return 0, false
+		if is_signed {
+			if left == I64_MIN_VAL && right == -1 do return 0, false
+			return left % right, true
+		}
+		return i64(u64(left) % u64(right)), true
+	case .Shift_Left:
+		shift := u64(right)
+		if shift >= u64(width) do return 0, true
+		return i64(u64(left) << shift), true
+	case .Shift_Right:
+		shift := u64(right)
+		if shift >= u64(width) {
+			if is_signed && left < 0 do return -1, true
+			return 0, true
+		}
+		if is_signed {
+			if left < 0 do return i64(~((~u64(left)) >> shift)), true
+			return i64(u64(left) >> shift), true
+		}
+		return i64(u64(left) >> shift), true
+	case .Equal:         return 1 if left == right else 0, true
+	case .Not_Equal:     return 1 if left != right else 0, true
+	case .Less:          return (1 if left < right else 0) if is_signed else (1 if u64(left) < u64(right) else 0), true
+	case .Less_Equal:    return (1 if left <= right else 0) if is_signed else (1 if u64(left) <= u64(right) else 0), true
+	case .Greater:       return (1 if left > right else 0) if is_signed else (1 if u64(left) > u64(right) else 0), true
+	case .Greater_Equal: return (1 if left >= right else 0) if is_signed else (1 if u64(left) >= u64(right) else 0), true
+	case:
+		return 0, false
+	}
+}
+
+// Decoded memory access for alias analysis, load forwarding, and SLP pairing.
+Ir_Access :: struct {
+	base:         Value_Id,
+	index:        Value_Id,
+	scale:        u32,
+	displacement: i64,
+	kind:         Ir_Type,
+}
+
+ir_access_of :: proc(function: ^Ir_Function, value: Value_Id) -> Ir_Access #no_bounds_check {
+	op := function.ops[value]
+	access := Ir_Access{
+		base         = ir_operand(function, Value_Id(function.operand_a[value])),
+		index        = NO_VALUE if function.operand_c[value] == u32(NO_VALUE) else ir_operand(function, Value_Id(function.operand_c[value])),
+		scale        = u32((function.flags[value] >> ADDRESS_SCALE_SHIFT) & ADDRESS_SCALE_MASK),
+		displacement = function.constants[value],
+	}
+	if access.index == NO_VALUE && u32(access.base) < function.value_count && function.ops[access.base] == .Add {
+		left := ir_operand(function, Value_Id(function.operand_a[access.base]))
+		right := ir_operand(function, Value_Id(function.operand_b[access.base]))
+		if ir_is_constant(function, right) {
+			access.base = left
+			access.displacement += function.constants[right]
+		}
+	}
+	if op == .Vector_Load {
+		access.kind = function.types[value]
+	} else if op == .Vector_Store {
+		access.kind = function.types[ir_operand(function, Value_Id(function.operand_b[value]))]
+	} else if op == .Load {
+		access.kind = function.types[value]
+	} else {
+		access.kind = function.types[ir_operand(function, Value_Id(function.operand_b[value]))]
+	}
+	return access
+}
+
+ir_access_apart :: proc(function: ^Ir_Function, first: Ir_Access, second: Ir_Access) -> bool #no_bounds_check {
+	first_width := i64(ir_type_size(first.kind))
+	second_width := i64(ir_type_size(second.kind))
+	if first.base == second.base && first.index == second.index && first.scale == second.scale {
+		return first.displacement + first_width <= second.displacement ||
+			second.displacement + second_width <= first.displacement
+	}
+	if first.base != second.base && u32(first.base) < function.value_count && u32(second.base) < function.value_count {
+		first_op := function.ops[first.base]
+		second_op := function.ops[second.base]
+		if first_op == .Slot && second_op == .Slot do return true
+		if (first_op == .Slot && second_op == .Global_Address) || (first_op == .Global_Address && second_op == .Slot) do return true
+		if first_op == .Global_Address && second_op == .Global_Address && function.operand_a[first.base] != function.operand_a[second.base] do return true
+	}
+	return false
+}
+
+// Compacts dead `.Nop`/unreferenced values and dead empty blocks in-place so downstream
+// register allocation (`backend.register_allocate`) operates on dense `value_count` and `block_count` bitsets.
+ir_compact :: proc(function: ^Ir_Function) #no_bounds_check {
+	old_v := function.value_count
+	old_b := function.block_count
+	if old_v < IR_COMPACT_MIN_VALUES && old_b < IR_COMPACT_MIN_BLOCKS do return
+
+	mark := memory.arena_mark(function.arena)
+	defer memory.arena_reset(function.arena, mark)
+
+	raw_vlive, ok3 := memory.arena_allocate_bytes(function.arena, int(old_v), 1)
+	raw_blive, ok4 := memory.arena_allocate_bytes(function.arena, int(old_b), 1)
+	if !ok3 || !ok4 do return
+	vlive := raw_data(raw_vlive)
+	blive := raw_data(raw_blive)
+
+	ops := function.ops
+	op_a := function.operand_a
+	op_b := function.operand_b
+	op_c := function.operand_c
+	extra_items := function.extra.items
+	has_repl := function.has_replacements
+
+	// Mark live blocks (block 0 and all non-empty blocks) and live values (instructions + operands).
+	blive[0] = 1
+	if function.return_slot != NO_VALUE && u32(function.return_slot) < old_v {
+		vlive[function.return_slot] = 1
+	}
+	for b in u32(0) ..< old_b {
+		list := &function.block_instructions[b]
+		count := list.count
+		if count == 0 do continue
+		blive[b] = 1
+		items := list.items
+		for k in u32(0) ..< count {
+			v := items[k]
+			if u32(v) >= old_v do continue
+			op := ops[v]
+			if op == .Nop do continue
+			vlive[v] = 1
+			bits := IR_OP_INFOS[int(op)]
+			if (bits & 0xFFF) == 0 do continue
+			val_mask := bits >> 24
+			if (val_mask & IR_OP_VAL_A) != 0 {
+				u := op_a[v]
+				if u < old_v {
+					if #unlikely(has_repl && ops[u] == .Nop) {
+						repl := function.replacements
+						for u < old_v && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+						op_a[v] = u
+					}
+					if u < old_v do vlive[u] = 1
+				}
+			} else if (bits & 0xF) == u32(Ir_Field_Kind.Block) {
+				u := op_a[v]
+				if u < old_b do blive[u] = 1
+			}
+			if (val_mask & IR_OP_VAL_B) != 0 {
+				u := op_b[v]
+				if u < old_v {
+					if #unlikely(has_repl && ops[u] == .Nop) {
+						repl := function.replacements
+						for u < old_v && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+						op_b[v] = u
+					}
+					if u < old_v do vlive[u] = 1
+				}
+			} else if ((bits >> 4) & 0xF) == u32(Ir_Field_Kind.Block) {
+				u := op_b[v]
+				if u < old_b do blive[u] = 1
+			}
+			fc := (bits >> 8) & 0xF
+			if fc != 0 {
+				if fc == u32(Ir_Field_Kind.Value) {
+					u := op_c[v]
+					if u < old_v {
+						if #unlikely(has_repl && ops[u] == .Nop) {
+							repl := function.replacements
+							for u < old_v && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+							op_c[v] = u
+						}
+						if u < old_v do vlive[u] = 1
+					}
+				} else if fc == u32(Ir_Field_Kind.Block) {
+					u := op_c[v]
+					if u < old_b do blive[u] = 1
+				} else if fc == u32(Ir_Field_Kind.List) {
+					lat := op_c[v]
+					if lat != u32(NO_VALUE) {
+						llen := extra_items[lat]
+						for li in u32(0) ..< llen {
+							u := extra_items[lat + 1 + li]
+							if u < old_v {
+								if #unlikely(has_repl && ops[u] == .Nop) {
+									repl := function.replacements
+									for u < old_v && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+									extra_items[lat + 1 + li] = u
+								}
+								if u < old_v do vlive[u] = 1
+							}
+						}
+					}
+				} else if fc == u32(Ir_Field_Kind.Block_List) {
+					lat := op_c[v]
+					if lat != u32(NO_VALUE) {
+						llen := extra_items[lat]
+						for li in u32(0) ..< llen {
+							tb := extra_items[lat + 1 + li]
+							if tb < old_b do blive[tb] = 1
+						}
+					}
+				}
+			}
+		}
+	}
+
+	new_v := u32(0)
+	for v in u32(0) ..< old_v {
+		if vlive[v] != 0 do new_v += 1
+	}
+	new_b := u32(0)
+	for b in u32(0) ..< old_b {
+		if blive[b] != 0 do new_b += 1
+	}
+
+	// Skip compaction if both value and block tables are already >= 75% dense.
+	if new_v * IR_COMPACT_DENSE_DEN >= old_v * IR_COMPACT_DENSE_NUM && new_b * IR_COMPACT_DENSE_DEN >= old_b * IR_COMPACT_DENSE_NUM do return
+
+	raw_vmap, ok1 := memory.arena_allocate_bytes_uninitialized(function.arena, int(old_v) * 4, 4)
+	raw_bmap, ok2 := memory.arena_allocate_bytes_uninitialized(function.arena, int(old_b) * 4, 4)
+	if !ok1 || !ok2 do return
+	vmap := ([^]Value_Id)(raw_data(raw_vmap))
+	bmap := ([^]Block_Id)(raw_data(raw_bmap))
+	next_v := u32(0)
+	for v in u32(0) ..< old_v {
+		if vlive[v] != 0 {
+			vmap[v] = Value_Id(next_v)
+			next_v += 1
+		} else {
+			vmap[v] = NO_VALUE
+		}
+	}
+	next_b := u32(0)
+	for b in u32(0) ..< old_b {
+		if blive[b] != 0 {
+			bmap[b] = Block_Id(next_b)
+			next_b += 1
+		} else {
+			bmap[b] = NO_BLOCK
+		}
+	}
+
+	// Compact value arrays monotonically in-place (nv <= v always holds; operands were resolved above).
+	for v in u32(0) ..< old_v {
+		nv := vmap[v]
+		if nv == NO_VALUE do continue
+		op := function.ops[v]
+		info := ir_op_info(op)
+		a := function.operand_a[v]
+		b := function.operand_b[v]
+		c := function.operand_c[v]
+		if info.field_a == .Value && a != u32(NO_VALUE) {
+			a = u32(vmap[a]) if a < old_v else u32(NO_VALUE)
+		} else if info.field_a == .Block && a < old_b {
+			a = u32(bmap[a])
+		}
+		if info.field_b == .Value && b != u32(NO_VALUE) {
+			b = u32(vmap[b]) if b < old_v else u32(NO_VALUE)
+		} else if info.field_b == .Block && b < old_b {
+			b = u32(bmap[b])
+		}
+		if info.field_c == .Value && c != u32(NO_VALUE) {
+			c = u32(vmap[c]) if c < old_v else u32(NO_VALUE)
+		} else if info.field_c == .Block && c < old_b {
+			c = u32(bmap[c])
+		} else if info.field_c == .List && c != u32(NO_VALUE) {
+			llen := function.extra.items[c]
+			for li in u32(0) ..< llen {
+				u := function.extra.items[c + 1 + li]
+				if u != u32(NO_VALUE) {
+					function.extra.items[c + 1 + li] = u32(vmap[u]) if u < old_v else u32(NO_VALUE)
+				}
+			}
+		} else if info.field_c == .Block_List && c != u32(NO_VALUE) {
+			llen := function.extra.items[c]
+			for li in u32(0) ..< llen {
+				tb := function.extra.items[c + 1 + li]
+				if tb < old_b do function.extra.items[c + 1 + li] = u32(bmap[tb])
+			}
+		}
+		blk := function.blocks[v]
+		if u32(blk) < old_b do blk = bmap[blk]
+		function.ops[nv] = op
+		function.types[nv] = function.types[v]
+		function.flags[nv] = function.flags[v]
+		function.operand_a[nv] = a
+		function.operand_b[nv] = b
+		function.operand_c[nv] = c
+		function.constants[nv] = function.constants[v]
+		function.blocks[nv] = blk
+		function.replacements[nv] = NO_VALUE
+	}
+
+	// Compact block lists monotonically in-place (nb <= b always holds).
+	for b in u32(0) ..< old_b {
+		nb := bmap[b]
+		if nb == NO_BLOCK do continue
+		list := function.block_instructions[b]
+		kept := u32(0)
+		for k in u32(0) ..< list.count {
+			ov := list.items[k]
+			if u32(ov) < old_v && vmap[ov] != NO_VALUE {
+				list.items[kept] = vmap[ov]
+				kept += 1
+			}
+		}
+		list.count = kept
+		preds := function.block_predecessors[b]
+		for pi in u32(0) ..< preds.count {
+			op := preds.items[pi]
+			if u32(op) < old_b && bmap[op] != NO_BLOCK {
+				preds.items[pi] = bmap[op]
+			}
+		}
+		function.block_instructions[nb] = list
+		function.block_predecessors[nb] = preds
+	}
+
+	if function.return_slot != NO_VALUE && u32(function.return_slot) < old_v {
+		function.return_slot = vmap[function.return_slot]
+	}
+	function.value_count = new_v
+	function.block_count = new_b
+	function.has_replacements = false
+	function.has_nops = false
+	function.epoch += 1
+}

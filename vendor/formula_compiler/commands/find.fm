@@ -1,0 +1,387 @@
+#module commands
+
+// Fast symbol search across the installed standard library (`std:`), `--collection` folders, and the current project
+// (`formula find <query>`). Ranks `std:` helpers first so contributors find existing procedures before writing copies.
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../checker"
+
+FIND_DEFAULT_LIMIT :: 40
+
+Find_Scope :: enum u8 {
+	All,
+	Std,
+	Project,
+}
+
+Find_Hit :: struct {
+	score:     int,
+	module:    string,
+	name:      string,
+	signature: string,
+	doc:       string,
+	path:      string,
+	line:      int,
+}
+
+Find_Hit_List :: struct {
+	arena: ^memory.Arena,
+	items: []Find_Hit,
+	count: int,
+}
+
+@(private = "file")
+find_push_hit :: proc(list: ^Find_Hit_List, hit: Find_Hit) {
+	if list.count >= len(list.items) {
+		new_cap := 64 if len(list.items) == 0 else len(list.items) * 2
+		raw, ok := memory.arena_allocate_bytes(list.arena, new_cap * size_of(Find_Hit), align_of(Find_Hit))
+		if !ok do return
+		next := ([^]Find_Hit)(raw_data(raw))[:new_cap]
+		for i in 0 ..< list.count do next[i] = list.items[i]
+		list.items = next
+	}
+	list.items[list.count] = hit
+	list.count += 1
+}
+
+@(private = "file")
+find_ascii_lower :: proc "contextless" (b: u8) -> u8 {
+	if b >= 'A' && b <= 'Z' do return b + ('a' - 'A')
+	return b
+}
+
+@(private = "file")
+find_contains_ci :: proc "contextless" (haystack: string, needle_lower: string) -> bool {
+	if len(needle_lower) == 0 do return true
+	if len(needle_lower) > len(haystack) do return false
+	hb := transmute([]u8)haystack
+	nb := transmute([]u8)needle_lower
+	limit := len(hb) - len(nb)
+	for i in 0 ..< limit + 1 {
+		matched := true
+		for j in 0 ..< len(nb) {
+			if find_ascii_lower(hb[i + j]) != nb[j] {
+				matched = false
+				break
+			}
+		}
+		if matched do return true
+	}
+	return false
+}
+
+@(private = "file")
+find_equal_ci :: proc "contextless" (a: string, b_lower: string) -> bool {
+	if len(a) != len(b_lower) do return false
+	ab := transmute([]u8)a
+	bb := transmute([]u8)b_lower
+	for i in 0 ..< len(ab) {
+		if find_ascii_lower(ab[i]) != bb[i] do return false
+	}
+	return true
+}
+
+@(private = "file")
+find_has_prefix_ci :: proc "contextless" (a: string, prefix_lower: string) -> bool {
+	if len(a) < len(prefix_lower) do return false
+	ab := transmute([]u8)a
+	pb := transmute([]u8)prefix_lower
+	for i in 0 ..< len(pb) {
+		if find_ascii_lower(ab[i]) != pb[i] do return false
+	}
+	return true
+}
+
+@(private = "file")
+find_is_ident :: proc "contextless" (b: u8) -> bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+@(private = "file")
+find_parse_decl :: proc(line: string) -> (name: string, signature: string, ok: bool) {
+	if len(line) == 0 do return "", "", false
+	if !find_is_ident(line[0]) || (line[0] >= '0' && line[0] <= '9') do return "", "", false
+	end := 0
+	for end < len(line) && find_is_ident(line[end]) do end += 1
+	name = line[:end]
+	rest := strings.trim_left_space(line[end:])
+	if !strings.has_prefix(rest, "::") do return "", "", false
+	rhs := strings.trim_space(rest[2:])
+	if len(rhs) == 0 do return "", "", false
+	if strings.has_suffix(rhs, "{") {
+		rhs = strings.trim_right_space(rhs[:len(rhs) - 1])
+	}
+	return name, rhs, true
+}
+
+@(private = "file")
+find_score :: proc(module: string, name: string, signature: string, doc: string, display_path: string, tokens: []string, is_std: bool) -> (score: int, matched: bool) {
+	total := 0
+	for token in tokens {
+		token_score := 0
+		if find_equal_ci(name, token) {
+			token_score = 100
+		} else if find_has_prefix_ci(name, token) {
+			token_score = 60
+		} else if find_contains_ci(name, token) {
+			token_score = 40
+		} else if find_contains_ci(module, token) {
+			token_score = 25
+		} else if find_contains_ci(signature, token) {
+			token_score = 15
+		} else if find_contains_ci(doc, token) {
+			token_score = 10
+		} else if find_contains_ci(display_path, token) {
+			token_score = 5
+		}
+		if token_score == 0 do return 0, false
+		total += token_score
+	}
+	if is_std do total += 50
+	if strings.has_prefix(signature, "proc") do total += 15
+	else if strings.has_prefix(signature, "struct") || strings.has_prefix(signature, "enum") || strings.has_prefix(signature, "union") do total += 8
+	return total, true
+}
+
+@(private = "file")
+find_join_path :: proc(arena: ^memory.Arena, left: string, right: string) -> string {
+	if len(left) == 0 || left == "." do return right
+	b := strings.builder_make(len(left) + len(right) + 1, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, left)
+	if left[len(left) - 1] != '/' && left[len(left) - 1] != '\\' do _ = strings.builder_write_byte(&b, '/')
+	_, _ = strings.builder_write_string(&b, right)
+	return strings.to_string(&b)
+}
+
+@(private = "file")
+find_module_label :: proc(arena: ^memory.Arena, collection: string, rel_dir: string) -> string {
+	if len(collection) > 0 {
+		if len(rel_dir) == 0 do return collection
+		b := strings.builder_make(len(collection) + len(rel_dir) + 1, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&b, collection)
+		_ = strings.builder_write_byte(&b, ':')
+		_, _ = strings.builder_write_string(&b, rel_dir)
+		return strings.to_string(&b)
+	}
+	return rel_dir if len(rel_dir) > 0 else "."
+}
+
+@(private = "file")
+find_scan_file :: proc(arena: ^memory.Arena, full_path: string, display_path: string, module_label: string, tokens: []string, include_private: bool, is_std: bool, hits: ^Find_Hit_List) {
+	allocator := memory.arena_allocator(arena)
+	raw, read_err := os.read_entire_file(full_path, allocator)
+	if read_err != .None do return
+	text := transmute(string)raw
+
+	doc_line := ""
+	pending_private := false
+	line_no := 0
+	cursor := 0
+	for cursor <= len(text) {
+		line_start := cursor
+		for cursor < len(text) && text[cursor] != '\n' do cursor += 1
+		line_end := cursor
+		if line_end > line_start && text[line_end - 1] == '\r' do line_end -= 1
+		line := text[line_start:line_end]
+		line_no += 1
+		cursor += 1
+
+		trimmed := strings.trim_space(line)
+		if len(trimmed) == 0 {
+			doc_line = ""
+			pending_private = false
+			continue
+		}
+		if strings.has_prefix(trimmed, "//") {
+			comment := strings.trim_space(trimmed[2:])
+			if len(doc_line) == 0 && len(comment) > 0 && !strings.has_prefix(comment, "===") && !strings.has_prefix(comment, "---") {
+				doc_line = comment
+			}
+			continue
+		}
+		if strings.has_prefix(trimmed, "@(") {
+			if strings.contains(trimmed, "private") do pending_private = true
+			continue
+		}
+		name, sig, is_decl := find_parse_decl(line)
+		if is_decl {
+			if include_private || !pending_private {
+				score, matched := find_score(module_label, name, sig, doc_line, display_path, tokens, is_std)
+				if matched {
+					find_push_hit(hits, Find_Hit{
+						score     = score,
+						module    = module_label,
+						name      = name,
+						signature = sig,
+						doc       = doc_line,
+						path      = display_path,
+						line      = line_no,
+					})
+				}
+			}
+		}
+		doc_line = ""
+		pending_private = false
+	}
+}
+
+@(private = "file")
+find_walk :: proc(arena: ^memory.Arena, base_dir: string, rel_dir: string, collection: string, display_root: string, skip_dir: string, tokens: []string, include_private: bool, is_std: bool, hits: ^Find_Hit_List) {
+	full_dir := find_join_path(arena, base_dir, rel_dir) if len(rel_dir) > 0 else base_dir
+	entries, err := os.read_directory(full_dir, memory.arena_allocator(arena))
+	if err != .None do return
+	module_label := find_module_label(arena, collection, rel_dir)
+	for entry in entries {
+		name := entry.name
+		if len(name) == 0 || name[0] == '.' do continue
+		if entry.is_dir {
+			if name == "build" || name == "tmp" || name == "vendor" || name == "node_modules" do continue
+			if len(rel_dir) == 0 && len(skip_dir) > 0 && name == skip_dir do continue
+			child_rel := find_join_path(arena, rel_dir, name) if len(rel_dir) > 0 else name
+			find_walk(arena, base_dir, child_rel, collection, display_root, skip_dir, tokens, include_private, is_std, hits)
+		} else if entry.type == .Regular && strings.has_suffix(name, ".fm") {
+			child_rel := find_join_path(arena, rel_dir, name) if len(rel_dir) > 0 else name
+			child_full := find_join_path(arena, base_dir, child_rel)
+			display_path := find_join_path(arena, display_root, child_rel) if len(display_root) > 0 else child_rel
+			find_scan_file(arena, child_full, display_path, module_label, tokens, include_private, is_std, hits)
+		}
+	}
+}
+
+@(private = "file")
+find_hit_less :: proc(a: Find_Hit, b: Find_Hit) -> bool {
+	if a.score != b.score do return a.score > b.score
+	if a.module != b.module do return strings.compare(a.module, b.module) < 0
+	if a.name != b.name do return strings.compare(a.name, b.name) < 0
+	if a.path != b.path do return strings.compare(a.path, b.path) < 0
+	return a.line < b.line
+}
+
+@(private = "file")
+find_sort_hits :: proc(items: []Find_Hit) {
+	n := len(items)
+	if n <= 1 do return
+	for i := n / 2 - 1; i >= 0; i -= 1 {
+		root := i
+		for {
+			child := root * 2 + 1
+			if child >= n do break
+			if child + 1 < n && find_hit_less(items[child], items[child + 1]) do child += 1
+			if find_hit_less(items[root], items[child]) {
+				items[root], items[child] = items[child], items[root]
+				root = child
+			} else do break
+		}
+	}
+	for end := n - 1; end > 0; end -= 1 {
+		items[0], items[end] = items[end], items[0]
+		root := 0
+		for {
+			child := root * 2 + 1
+			if child >= end do break
+			if child + 1 < end && find_hit_less(items[child], items[child + 1]) do child += 1
+			if find_hit_less(items[root], items[child]) {
+				items[root], items[child] = items[child], items[root]
+				root = child
+			} else do break
+		}
+	}
+}
+
+command_find :: proc(arena: ^memory.Arena, options: Find_Options, settings: ^Compile_Settings, streams: Streams) -> int {
+	if len(options.query) == 0 {
+		write_error_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, "find requires at least one query word\n")
+		return 2
+	}
+	allocator := memory.arena_allocator(arena)
+
+	raw_tokens, tok_ok := memory.arena_allocate_bytes(arena, len(options.query) * size_of(string), align_of(string))
+	if !tok_ok do return arena_failed(streams)
+	tokens := ([^]string)(raw_data(raw_tokens))[:len(options.query)]
+	token_count := 0
+	for raw in options.query {
+		trimmed := strings.trim_space(raw)
+		if len(trimmed) == 0 do continue
+		buf, bok := memory.arena_allocate_bytes(arena, len(trimmed), 1)
+		if !bok do return arena_failed(streams)
+		src := transmute([]u8)trimmed
+		for i in 0 ..< len(src) do buf[i] = find_ascii_lower(src[i])
+		tokens[token_count] = transmute(string)buf
+		token_count += 1
+	}
+	if token_count == 0 {
+		write_error_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, "find requires at least one non-empty query word\n")
+		return 2
+	}
+	token_slice := tokens[:token_count]
+
+	hits := Find_Hit_List{arena = arena}
+
+	// 1. Installed `std:` library.
+	if (options.scope == .All || options.scope == .Std) && len(settings.library) > 0 && os.is_dir(settings.library) {
+		display := "library" if settings.library == "library" || strings.has_suffix(settings.library, "/library") else settings.library
+		find_walk(arena, settings.library, "", "std", display, "", token_slice, options.all, true, &hits)
+	}
+
+	// 2. Explicit `--collection name=dir` collections and project folder.
+	if options.scope == .All || options.scope == .Project {
+		for c in settings.collections {
+			if c.name == "std" do continue
+			if len(c.value) > 0 && os.is_dir(c.value) {
+				find_walk(arena, c.value, "", c.name, c.value, "", token_slice, options.all, false, &hits)
+			}
+		}
+		if len(options.path) > 0 {
+			if os.is_dir(options.path) {
+				find_walk(arena, options.path, "", "", options.path, "", token_slice, options.all, false, &hits)
+			}
+		} else {
+			// Scan current project root, skipping `library` if already scanned as `std:` and `tests` unless requested via `--path`.
+			skip := "library" if (options.scope == .All && (settings.library == "library" || strings.has_suffix(settings.library, "/library"))) else ""
+			if os.is_dir("src") do find_walk(arena, "src", "", "", "src", "", token_slice, options.all, false, &hits)
+			if os.is_dir("tools") do find_walk(arena, "tools", "", "", "tools", "", token_slice, options.all, false, &hits)
+			if !os.is_dir("src") && !os.is_dir("tools") {
+				find_walk(arena, ".", "", "", "", skip, token_slice, options.all, false, &hits)
+			}
+		}
+	}
+
+	slice := hits.items[:hits.count]
+	find_sort_hits(slice)
+
+	shown := len(slice)
+	if options.limit > 0 && shown > options.limit do shown = options.limit
+
+	out := strings.builder_make(0, allocator)
+	for i in 0 ..< shown {
+		h := slice[i]
+		_, _ = strings.builder_write_string(&out, h.module)
+		_, _ = strings.builder_write_string(&out, "  ")
+		_, _ = strings.builder_write_string(&out, h.name)
+		_, _ = strings.builder_write_string(&out, " :: ")
+		_, _ = strings.builder_write_string(&out, h.signature)
+		_, _ = strings.builder_write_string(&out, "  (")
+		_, _ = strings.builder_write_string(&out, h.path)
+		_ = strings.builder_write_byte(&out, ':')
+		_, _ = strings.builder_write_i64(&out, i64(h.line))
+		_, _ = strings.builder_write_string(&out, ")\n")
+		if len(h.doc) > 0 {
+			_, _ = strings.builder_write_string(&out, "    ")
+			_, _ = strings.builder_write_string(&out, h.doc)
+			_ = strings.builder_write_byte(&out, '\n')
+		}
+	}
+	if shown == 0 {
+		_, _ = strings.builder_write_string(&out, "no symbols matched\n")
+	} else if len(slice) > shown {
+		_, _ = strings.builder_write_string(&out, "... ")
+		_, _ = strings.builder_write_i64(&out, i64(len(slice) - shown))
+		_, _ = strings.builder_write_string(&out, " more matches (pass --limit 0 to show all)\n")
+	}
+	_ = os.write_standard_output(strings.to_string(&out))
+	return 0
+}

@@ -1,0 +1,1118 @@
+#module ir
+
+// Base-pointer and slot escape/alias analysis, dominator load/store
+// forwarding, and loop-invariant code motion (LICM).
+
+#import "std:memory"
+#import "../checker"
+
+LOAD_FWD_MAX          :: 32
+LOAD_FWD_MAX_DEPTH    :: u32(5)
+LICM_MAX_WRITES       :: 64
+ADDR_PEEL_MAX_STEPS   :: 8
+ADDR_PEEL_INDEX_STEPS :: 4
+ADDR_MAX_STRIDE       :: i64(0x10_0000)
+ADDR_MAX_SHIFT_STRIDE :: i64(16)
+
+Opt_Access :: struct {
+	root:   Value_Id,
+	index:  Value_Id,
+	stride: i64, // byte stride of `index` (1<<scale for SIB, C for Multiply, 0 when index == NO_VALUE)
+	disp:   i64,
+	size:   i64,
+	kind:   Ir_Type,
+}
+
+// The alias facts of one epoch of a function (`Ir_Function.epoch`). A value made after that epoch has no entry, so
+// `ir_may_alias` and `opt_access_is_nonescaped_slot` stop the compiler on facts of an older epoch;
+// `opt_alias_current` gives the facts of the current one.
+Opt_Alias_Info :: struct {
+	epoch:            u32,
+	computed:         bool,
+	slot_root:        [^]Value_Id,
+	slot_escaped:     [^]u8,
+	no_alias_group:   [^]u32,
+	no_alias_escaped: [^]u8,
+	no_alias_count:   u32,
+	soa_group:        [^]u32,
+	soa_col:          [^]u32,
+	value_count:      u32,
+	has_slots:        bool,
+	has_no_alias:     bool,
+	has_soa_cols:     bool,
+}
+
+opt_alias_analyze :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, arena: ^memory.Arena) -> (info: Opt_Alias_Info, ok: bool) #no_bounds_check {
+	vcount := function.value_count
+	has_slots := false
+	has_no_alias := false
+	has_soa_cols := false
+	for v in u32(0) ..< vcount {
+		op := function.ops[v]
+		if op == .Slot {
+			has_slots = true
+		} else if op == .Parameter && (function.flags[v] & FLAG_PARAM_NO_ALIAS) != 0 {
+			has_no_alias = true
+		} else if op == .Load && (function.flags[v] & FLAG_LOAD_SOA_COL) != 0 && Value_Id(function.operand_c[v]) == NO_VALUE {
+			has_soa_cols = true
+		}
+	}
+	if !has_slots && !has_no_alias && !has_soa_cols {
+		return Opt_Alias_Info{epoch = function.epoch, computed = true, value_count = vcount}, true
+	}
+
+	sr: [^]Value_Id = nil
+	se: [^]u8 = nil
+	if has_slots {
+		raw_sr, ok1 := memory.arena_allocate_bytes_uninitialized(arena, int(vcount) * 4, 4)
+		raw_se, ok2 := memory.arena_allocate_bytes(arena, int(vcount), 1)
+		if #unlikely(!ok1 || !ok2) do return Opt_Alias_Info{}, false
+		sr = ([^]Value_Id)(raw_data(raw_sr))
+		se = raw_data(raw_se)
+		for v in u32(0) ..< vcount {
+			sr[v] = Value_Id(v) if function.ops[v] == .Slot else NO_VALUE
+		}
+		if function.return_slot != NO_VALUE && u32(function.return_slot) < vcount && sr[function.return_slot] != NO_VALUE {
+			se[sr[function.return_slot]] = 1
+		}
+	}
+
+	nag: [^]u32 = nil
+	nae: [^]u8 = nil
+	param_gid: [^]u32 = nil
+	na_count := u32(0)
+	if has_no_alias {
+		raw_nag, ok3 := memory.arena_allocate_bytes(arena, int(vcount + 1) * 4, 4)
+		raw_pg, ok4 := memory.arena_allocate_bytes(arena, int(vcount + 1) * 4, 4)
+		if #unlikely(!ok3 || !ok4) do return Opt_Alias_Info{}, false
+		nag = ([^]u32)(raw_data(raw_nag))
+		param_gid = ([^]u32)(raw_data(raw_pg))
+		for v in u32(0) ..< vcount {
+			if function.ops[v] == .Parameter && (function.flags[v] & FLAG_PARAM_NO_ALIAS) != 0 {
+				na_count += 1
+				if (function.flags[v] & FLAG_PARAM_IN_MEMORY) != 0 {
+					// Slice parameter in memory: propagate disjoint group to loads of `.data` at offset 0.
+					param_gid[v] = na_count
+				} else {
+					nag[v] = na_count
+				}
+			}
+		}
+		raw_nae, ok5 := memory.arena_allocate_bytes(arena, int(na_count + 2), 1)
+		if #unlikely(!ok5) do return Opt_Alias_Info{}, false
+		nae = raw_data(raw_nae)
+	}
+
+	soa_grp: [^]u32 = nil
+	soa_col: [^]u32 = nil
+	soa_grp_next := u32(0)
+	if has_soa_cols {
+		raw_sg, ok6 := memory.arena_allocate_bytes(arena, int(vcount + 1) * 4, 4)
+		raw_sc, ok7 := memory.arena_allocate_bytes(arena, int(vcount + 1) * 4, 4)
+		if #unlikely(!ok6 || !ok7) do return Opt_Alias_Info{}, false
+		soa_grp = ([^]u32)(raw_data(raw_sg))
+		soa_col = ([^]u32)(raw_data(raw_sc))
+	}
+
+	// Pass 1: Propagate slot, #no_alias, and #soa column-group derivation in RPO order.
+	for r in u32(0) ..< cfg.reachable_count {
+		blk := cfg.order[r]
+		list := &function.block_instructions[blk]
+		cur_soa_base := NO_VALUE
+		cur_soa_grp := u32(0)
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			op := function.ops[v]
+			if has_soa_cols && (op == .Store || op == .Vector_Store || op == .Call || op == .Copy || op == .Move_Memory || op == .Zero || op == .Fill_Zero) {
+				cur_soa_base = NO_VALUE
+			}
+			if op == .Load && Value_Id(function.operand_c[v]) == NO_VALUE {
+				base := ir_operand(function, Value_Id(function.operand_a[v]))
+				if has_no_alias && function.constants[v] == 0 && u32(base) < vcount && param_gid[base] != 0 {
+					nag[v] = param_gid[base]
+				}
+				if has_soa_cols && (function.flags[v] & FLAG_LOAD_SOA_COL) != 0 {
+					if base != cur_soa_base {
+						cur_soa_base = base
+						soa_grp_next += 1
+						cur_soa_grp = soa_grp_next
+					}
+					soa_grp[v] = cur_soa_grp
+					soa_col[v] = u32(function.constants[v]) + 1
+				}
+			} else if op == .Add {
+				a := ir_operand(function, Value_Id(function.operand_a[v]))
+				b := ir_operand(function, Value_Id(function.operand_b[v]))
+				if has_slots {
+					ra := sr[a] if u32(a) < vcount else NO_VALUE
+					rb := sr[b] if u32(b) < vcount else NO_VALUE
+					if ra != NO_VALUE && rb == NO_VALUE {
+						sr[v] = ra
+					} else if rb != NO_VALUE && ra == NO_VALUE {
+						sr[v] = rb
+					} else if ra != NO_VALUE && rb != NO_VALUE {
+						se[ra] = 1
+						se[rb] = 1
+					}
+				}
+				if has_no_alias {
+					ga := nag[a] if u32(a) < vcount else u32(0)
+					gb := nag[b] if u32(b) < vcount else u32(0)
+					if ga != 0 && gb == 0 {
+						nag[v] = ga
+					} else if gb != 0 && ga == 0 {
+						nag[v] = gb
+					} else if ga != 0 && gb != 0 {
+						nae[ga] = 1
+						nae[gb] = 1
+					}
+				}
+				if has_soa_cols {
+					sa := soa_grp[a] if u32(a) < vcount else u32(0)
+					sb := soa_grp[b] if u32(b) < vcount else u32(0)
+					if sa != 0 && sb == 0 {
+						soa_grp[v] = sa
+						soa_col[v] = soa_col[a]
+					} else if sb != 0 && sa == 0 {
+						soa_grp[v] = sb
+						soa_col[v] = soa_col[b]
+					}
+				}
+			} else if op == .Subtract {
+				a := ir_operand(function, Value_Id(function.operand_a[v]))
+				b := ir_operand(function, Value_Id(function.operand_b[v]))
+				if has_slots {
+					ra := sr[a] if u32(a) < vcount else NO_VALUE
+					rb := sr[b] if u32(b) < vcount else NO_VALUE
+					if ra != NO_VALUE && rb == NO_VALUE {
+						sr[v] = ra
+					} else {
+						if ra != NO_VALUE do se[ra] = 1
+						if rb != NO_VALUE do se[rb] = 1
+					}
+				}
+				if has_no_alias {
+					ga := nag[a] if u32(a) < vcount else u32(0)
+					gb := nag[b] if u32(b) < vcount else u32(0)
+					if ga != 0 && gb == 0 {
+						nag[v] = ga
+					} else {
+						if ga != 0 do nae[ga] = 1
+						if gb != 0 do nae[gb] = 1
+					}
+				}
+				if has_soa_cols {
+					sa := soa_grp[a] if u32(a) < vcount else u32(0)
+					sb := soa_grp[b] if u32(b) < vcount else u32(0)
+					if sa != 0 && sb == 0 {
+						soa_grp[v] = sa
+						soa_col[v] = soa_col[a]
+					}
+				}
+			}
+		}
+	}
+
+	// Pass 2: Mark any slot or #no_alias base whose address flows into a non-dereference op, stored value, call, or phi/select as escaped.
+	ops_buf: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &ops_buf)
+	defer ir_operand_buffer_end(function)
+	for r in u32(0) ..< cfg.reachable_count {
+		blk := cfg.order[r]
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			op := function.ops[v]
+			if op == .Nop || op == .Slot || op == .Slot_End || op == .Add || op == .Subtract do continue
+			if op == .Load || op == .Vector_Load {
+				c := Value_Id(function.operand_c[v])
+				if c != NO_VALUE {
+					rc := ir_operand(function, c)
+					if u32(rc) < vcount {
+						if has_slots && sr[rc] != NO_VALUE do se[sr[rc]] = 1
+						if has_no_alias && nag[rc] != 0 do nae[nag[rc]] = 1
+					}
+				}
+				continue
+			}
+			if op == .Store || op == .Vector_Store {
+				b := ir_operand(function, Value_Id(function.operand_b[v]))
+				if u32(b) < vcount {
+					if has_slots && sr[b] != NO_VALUE do se[sr[b]] = 1
+					if has_no_alias && nag[b] != 0 do nae[nag[b]] = 1
+				}
+				c := Value_Id(function.operand_c[v])
+				if c != NO_VALUE {
+					rc := ir_operand(function, c)
+					if u32(rc) < vcount {
+						if has_slots && sr[rc] != NO_VALUE do se[sr[rc]] = 1
+						if has_no_alias && nag[rc] != 0 do nae[nag[rc]] = 1
+					}
+				}
+				continue
+			}
+			if op == .Copy || op == .Move_Memory {
+				if op == .Move_Memory {
+					c := ir_operand(function, Value_Id(function.operand_c[v]))
+					if u32(c) < vcount {
+						if has_slots && sr[c] != NO_VALUE do se[sr[c]] = 1
+						if has_no_alias && nag[c] != 0 do nae[nag[c]] = 1
+					}
+				}
+				continue
+			}
+			if op == .Zero || op == .Fill_Zero {
+				if op == .Fill_Zero {
+					b := ir_operand(function, Value_Id(function.operand_b[v]))
+					if u32(b) < vcount {
+						if has_slots && sr[b] != NO_VALUE do se[sr[b]] = 1
+						if has_no_alias && nag[b] != 0 do nae[nag[b]] = 1
+					}
+				}
+				continue
+			}
+			operand_count := ir_value_operands(function, v, operands)
+			for oi in u32(0) ..< operand_count {
+				u := operands[oi]
+				if u32(u) < vcount {
+					if has_slots && sr[u] != NO_VALUE do se[sr[u]] = 1
+					if has_no_alias && nag[u] != 0 do nae[nag[u]] = 1
+				}
+			}
+		}
+	}
+
+	return Opt_Alias_Info{
+		epoch            = function.epoch,
+		computed         = true,
+		slot_root        = sr,
+		slot_escaped     = se,
+		no_alias_group   = nag,
+		no_alias_escaped = nae,
+		no_alias_count   = na_count,
+		soa_group        = soa_grp,
+		soa_col          = soa_col,
+		value_count      = vcount,
+		has_slots        = has_slots,
+		has_no_alias     = has_no_alias,
+		has_soa_cols     = has_soa_cols,
+	}, true
+}
+
+opt_peel_addr :: proc(function: ^Ir_Function, base_in: Value_Id, index_in: Value_Id, stride_in: i64, disp_in: i64, size: i64, kind: Ir_Type) -> Opt_Access #no_bounds_check {
+	base := base_in
+	index := index_in
+	stride := stride_in if index_in != NO_VALUE else i64(0)
+	disp := disp_in
+	vcount := function.value_count
+
+	for _ in 0 ..< ADDR_PEEL_MAX_STEPS {
+		if base == NO_VALUE || u32(base) >= vcount || function.ops[base] != .Add do break
+		a := ir_operand(function, Value_Id(function.operand_a[base]))
+		b := ir_operand(function, Value_Id(function.operand_b[base]))
+		if ir_is_constant(function, b) {
+			disp += function.constants[b]
+			base = a
+			continue
+		}
+		if ir_is_constant(function, a) {
+			disp += function.constants[a]
+			base = b
+			continue
+		}
+		if index == NO_VALUE {
+			if u32(b) < vcount && function.ops[b] == .Multiply {
+				ma := ir_operand(function, Value_Id(function.operand_a[b]))
+				mb := ir_operand(function, Value_Id(function.operand_b[b]))
+				if ir_is_constant(function, mb) && function.constants[mb] > 0 && function.constants[mb] <= ADDR_MAX_STRIDE {
+					index = ma
+					stride = function.constants[mb]
+					base = a
+					continue
+				}
+			}
+			if u32(a) < vcount && function.ops[a] == .Multiply {
+				ma := ir_operand(function, Value_Id(function.operand_a[a]))
+				mb := ir_operand(function, Value_Id(function.operand_b[a]))
+				if ir_is_constant(function, mb) && function.constants[mb] > 0 && function.constants[mb] <= ADDR_MAX_STRIDE {
+					index = ma
+					stride = function.constants[mb]
+					base = b
+					continue
+				}
+			}
+			if u32(b) < vcount && function.ops[b] == .Shift_Left {
+				sa := ir_operand(function, Value_Id(function.operand_a[b]))
+				sb := ir_operand(function, Value_Id(function.operand_b[b]))
+				if ir_is_constant(function, sb) && function.constants[sb] >= 0 && function.constants[sb] <= ADDR_MAX_SHIFT_STRIDE {
+					index = sa
+					stride = i64(1) << u64(function.constants[sb])
+					base = a
+					continue
+				}
+			}
+			if u32(a) < vcount && function.ops[a] == .Shift_Left {
+				sa := ir_operand(function, Value_Id(function.operand_a[a]))
+				sb := ir_operand(function, Value_Id(function.operand_b[a]))
+				if ir_is_constant(function, sb) && function.constants[sb] >= 0 && function.constants[sb] <= ADDR_MAX_SHIFT_STRIDE {
+					index = sa
+					stride = i64(1) << u64(function.constants[sb])
+					base = b
+					continue
+				}
+			}
+			if u32(a) < vcount && (function.ops[a] == .Slot || function.ops[a] == .Global_Address || function.ops[a] == .Parameter) {
+				index = b
+				stride = 1
+				base = a
+				continue
+			}
+			if u32(b) < vcount && (function.ops[b] == .Slot || function.ops[b] == .Global_Address || function.ops[b] == .Parameter) {
+				index = a
+				stride = 1
+				base = b
+				continue
+			}
+		}
+		break
+	}
+
+	if index != NO_VALUE && stride > 0 {
+		for _ in 0 ..< ADDR_PEEL_INDEX_STEPS {
+			if u32(index) >= vcount || function.ops[index] != .Add do break
+			ia := ir_operand(function, Value_Id(function.operand_a[index]))
+			ib := ir_operand(function, Value_Id(function.operand_b[index]))
+			if ir_is_constant(function, ib) && function.constants[ib] >= -IR_MAX_INDEX_OFFSET && function.constants[ib] <= IR_MAX_INDEX_OFFSET {
+				disp += function.constants[ib] * stride
+				index = ia
+				continue
+			}
+			if ir_is_constant(function, ia) && function.constants[ia] >= -IR_MAX_INDEX_OFFSET && function.constants[ia] <= IR_MAX_INDEX_OFFSET {
+				disp += function.constants[ia] * stride
+				index = ib
+				continue
+			}
+			break
+		}
+	}
+
+	return Opt_Access{
+		root   = base,
+		index  = index,
+		stride = stride,
+		disp   = disp,
+		size   = size,
+		kind   = kind,
+	}
+}
+
+opt_access_of :: proc(function: ^Ir_Function, value: Value_Id) -> Opt_Access #no_bounds_check {
+	op := function.ops[value]
+	base := ir_operand(function, Value_Id(function.operand_a[value]))
+	index := NO_VALUE if Value_Id(function.operand_c[value]) == NO_VALUE else ir_operand(function, Value_Id(function.operand_c[value]))
+	scale := u32((function.flags[value] >> ADDRESS_SCALE_SHIFT) & ADDRESS_SCALE_MASK)
+	stride := (i64(1) << scale) if index != NO_VALUE else i64(0)
+	disp := function.constants[value]
+	kind := Ir_Type.Void
+	if op == .Vector_Load {
+		kind = function.types[value]
+	} else if op == .Vector_Store {
+		kind = function.types[ir_operand(function, Value_Id(function.operand_b[value]))]
+	} else if op == .Load {
+		kind = function.types[value]
+	} else {
+		kind = function.types[ir_operand(function, Value_Id(function.operand_b[value]))]
+	}
+	return opt_peel_addr(function, base, index, stride, disp, i64(ir_type_size(kind)), kind)
+}
+
+opt_access_same :: proc(a: Opt_Access, b: Opt_Access) -> bool {
+	return a.root == b.root && a.index == b.index && a.stride == b.stride && a.disp == b.disp && a.kind == b.kind
+}
+
+// The facts of the current epoch: `facts` when they are current, else a new analysis into it. Nil when the analysis
+// has no memory.
+opt_alias_current :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, facts: ^Opt_Alias_Info) -> ^Opt_Alias_Info {
+	if facts.computed && facts.epoch == function.epoch do return facts
+	info, ok := opt_alias_analyze(function, cfg, function.arena)
+	if !ok {
+		facts^ = Opt_Alias_Info{}
+		return nil
+	}
+	facts^ = info
+	return facts
+}
+
+opt_access_is_nonescaped_slot :: proc(function: ^Ir_Function, alias: ^Opt_Alias_Info, acc: Opt_Access) -> bool #no_bounds_check {
+	assert(alias.epoch == function.epoch, "alias facts of an older epoch")
+	if !alias.has_slots || u32(acc.root) >= alias.value_count do return false
+	s := alias.slot_root[acc.root]
+	return s != NO_VALUE && alias.slot_escaped[s] == 0
+}
+
+ir_may_alias :: proc(function: #no_alias ^Ir_Function, alias: #no_alias ^Opt_Alias_Info, a: Opt_Access, b: Opt_Access) -> bool #no_bounds_check {
+	assert(alias.epoch == function.epoch, "alias facts of an older epoch")
+	// A root that the facts never saw has no slot and no group, so it can address any memory.
+	if u32(a.root) >= alias.value_count || u32(b.root) >= alias.value_count do return true
+	vcount := function.value_count
+	slot_a := alias.slot_root[a.root] if (alias.has_slots && u32(a.root) < alias.value_count) else NO_VALUE
+	slot_b := alias.slot_root[b.root] if (alias.has_slots && u32(b.root) < alias.value_count) else NO_VALUE
+
+	// Two distinct stack slots never alias, even if escaped.
+	if slot_a != NO_VALUE && slot_b != NO_VALUE && slot_a != slot_b do return false
+	// A non-escaped stack slot never aliases any non-slot pointer (Param, Load, Global, etc.).
+	if slot_a != NO_VALUE && alias.slot_escaped[slot_a] == 0 && slot_b != slot_a do return false
+	if slot_b != NO_VALUE && alias.slot_escaped[slot_b] == 0 && slot_a != slot_b do return false
+
+	// #no_alias parameter bases belong to mutually disjoint alias groups.
+	if alias.has_no_alias && u32(a.root) < alias.value_count && u32(b.root) < alias.value_count {
+		ga := alias.no_alias_group[a.root]
+		gb := alias.no_alias_group[b.root]
+		if ga != gb {
+			if ga != 0 && gb != 0 do return false
+			if ga != 0 {
+				if alias.no_alias_escaped[ga] == 0 do return false
+				if u32(b.root) < vcount {
+					op_b := function.ops[b.root]
+					if slot_b != NO_VALUE || op_b == .Slot || op_b == .Global_Address || op_b == .Rodata_Address || op_b == .Parameter do return false
+				}
+			}
+			if gb != 0 {
+				if alias.no_alias_escaped[gb] == 0 do return false
+				if u32(a.root) < vcount {
+					op_a := function.ops[a.root]
+					if slot_a != NO_VALUE || op_a == .Slot || op_a == .Global_Address || op_a == .Rodata_Address || op_a == .Parameter do return false
+				}
+			}
+		}
+	}
+
+	// Distinct field columns loaded from the same #soa slice snapshot never alias.
+	if alias.has_soa_cols && u32(a.root) < alias.value_count && u32(b.root) < alias.value_count {
+		sga := alias.soa_group[a.root]
+		sgb := alias.soa_group[b.root]
+		if sga != 0 && sga == sgb && alias.soa_col[a.root] != alias.soa_col[b.root] do return false
+	}
+
+	if u32(a.root) < vcount && u32(b.root) < vcount {
+		op_a := function.ops[a.root]
+		op_b := function.ops[b.root]
+		// Stack slot vs global/rodata never alias.
+		if (slot_a != NO_VALUE || op_a == .Slot) && (op_b == .Global_Address || op_b == .Rodata_Address) do return false
+		if (slot_b != NO_VALUE || op_b == .Slot) && (op_a == .Global_Address || op_a == .Rodata_Address) do return false
+		// Distinct globals or global vs rodata never alias.
+		if op_a == .Global_Address && op_b == .Global_Address && function.operand_a[a.root] != function.operand_a[b.root] do return false
+		if (op_a == .Global_Address && op_b == .Rodata_Address) || (op_a == .Rodata_Address && op_b == .Global_Address) do return false
+		// By-value in-memory parameter slots are disjoint from local slots, globals, and other in-memory params.
+		a_mem_param := op_a == .Parameter && (function.flags[a.root] & FLAG_PARAM_IN_MEMORY) != 0
+		b_mem_param := op_b == .Parameter && (function.flags[b.root] & FLAG_PARAM_IN_MEMORY) != 0
+		if a_mem_param && (slot_b != NO_VALUE || op_b == .Slot || op_b == .Global_Address || op_b == .Rodata_Address || (b_mem_param && a.root != b.root)) do return false
+		if b_mem_param && (slot_a != NO_VALUE || op_a == .Slot || op_a == .Global_Address || op_a == .Rodata_Address || (a_mem_param && a.root != b.root)) do return false
+	}
+
+	// Same base root: compare constant displacement ranges.
+	if a.root == b.root {
+		if a.index == b.index && a.stride == b.stride {
+			if a.size > 0 && b.size > 0 {
+				if a.disp + a.size <= b.disp || b.disp + b.size <= a.disp do return false
+			}
+		} else {
+			// Struct-array element disambiguation: `root + i*S + off_a` vs `root + j*S + off_b` with non-overlapping fields within stride S.
+			s := a.stride if a.stride > 0 else b.stride
+			if s >= 8 && (a.stride == s || a.index == NO_VALUE) && (b.stride == s || b.index == NO_VALUE) {
+				if a.size > 0 && b.size > 0 && a.disp >= 0 && a.disp + a.size <= s && b.disp >= 0 && b.disp + b.size <= s {
+					if a.disp + a.size <= b.disp || b.disp + b.size <= a.disp do return false
+				}
+			}
+		}
+	}
+
+	return true
+}
+
+Load_Fwd_Entry :: struct {
+	access: Opt_Access,
+	value:  Value_Id,
+	block:  Block_Id,
+	valid:  bool,
+}
+
+opt_access_is_readonly :: proc(function: ^Ir_Function, program: ^checker.Program, acc: Opt_Access) -> bool #no_bounds_check {
+	if u32(acc.root) >= function.value_count do return false
+	op := function.ops[acc.root]
+	if op == .Parameter && (function.flags[acc.root] & FLAG_PARAM_IN_MEMORY) != 0 {
+		return true
+	}
+	if op == .Rodata_Address do return true
+	if op == .Global_Address {
+		sym := function.operand_a[acc.root]
+		if sym > 0 && sym < program.symbol_count && program.symbols[sym].kind == .Const {
+			return true
+		}
+	}
+	return false
+}
+
+opt_loads_forward_block :: proc(
+	function: ^Ir_Function,
+	program: ^checker.Program,
+	alias: ^Opt_Alias_Info,
+	blk: Block_Id,
+	visited: [^]u8,
+	entries: ^[LOAD_FWD_MAX]Load_Fwd_Entry,
+	in_count: u32,
+	depth: u32,
+) -> bool #no_bounds_check {
+	visited[blk] = 1
+	ecount := in_count
+
+	changed := false
+	ops := function.ops
+	flags := function.flags
+	list := &function.block_instructions[blk]
+	items := list.items
+	count := list.count
+	for k in u32(0) ..< count {
+		v := items[k]
+		op := ops[v]
+		#partial switch op {
+		case .Load:
+			if (flags[v] & FLAG_VOLATILE) != 0 do continue
+			acc := opt_access_of(function, v)
+			matched := NO_VALUE
+			for ei in u32(0) ..< ecount {
+				if entries[ei].valid && opt_access_same(entries[ei].access, acc) {
+					matched = entries[ei].value
+					break
+				}
+			}
+			if matched != NO_VALUE {
+				ir_replace_with(function, v, matched)
+				changed = true
+			} else if ecount < LOAD_FWD_MAX {
+				entries[ecount] = Load_Fwd_Entry{access = acc, value = v, block = blk, valid = true}
+				ecount += 1
+			}
+		case .Store:
+			if (flags[v] & FLAG_VOLATILE) != 0 {
+				for ei in u32(0) ..< ecount {
+					if entries[ei].valid && !opt_access_is_readonly(function, program, entries[ei].access) {
+						entries[ei].valid = false
+					}
+				}
+				continue
+			}
+			acc := opt_access_of(function, v)
+			stored := ir_operand(function, Value_Id(function.operand_b[v]))
+			for ei in u32(0) ..< ecount {
+				if !entries[ei].valid do continue
+				if ir_may_alias(function, alias, entries[ei].access, acc) {
+					entries[ei].valid = false
+				}
+			}
+			inserted := false
+			for ei in u32(0) ..< ecount {
+				if !entries[ei].valid {
+					entries[ei] = Load_Fwd_Entry{access = acc, value = stored, block = blk, valid = true}
+					inserted = true
+					break
+				}
+			}
+			if !inserted && ecount < LOAD_FWD_MAX {
+				entries[ecount] = Load_Fwd_Entry{access = acc, value = stored, block = blk, valid = true}
+				ecount += 1
+			}
+		case .Vector_Store:
+			if ecount == 0 do continue
+			acc := opt_access_of(function, v)
+			for ei in u32(0) ..< ecount {
+				if entries[ei].valid && ir_may_alias(function, alias, entries[ei].access, acc) {
+					entries[ei].valid = false
+				}
+			}
+		case .Copy, .Zero:
+			if ecount == 0 do continue
+			dst_base := ir_operand(function, Value_Id(function.operand_a[v]))
+			dst_acc := opt_peel_addr(function, dst_base, NO_VALUE, 0, 0, i64(function.operand_c[v]), .Void)
+			for ei in u32(0) ..< ecount {
+				if entries[ei].valid && !opt_access_is_readonly(function, program, entries[ei].access) {
+					if ir_may_alias(function, alias, entries[ei].access, dst_acc) {
+						entries[ei].valid = false
+					}
+				}
+			}
+		case .Call, .Intrinsic:
+			if ecount == 0 || (op == .Call && (flags[v] & FLAG_CALL_PURE) != 0) do continue
+			// Calls cannot modify readonly memory or non-escaped stack slots.
+			for ei in u32(0) ..< ecount {
+				if !entries[ei].valid do continue
+				if opt_access_is_readonly(function, program, entries[ei].access) do continue
+				if opt_access_is_nonescaped_slot(function, alias, entries[ei].access) do continue
+				entries[ei].valid = false
+			}
+		case .Move_Memory, .Fill_Zero:
+			for ei in u32(0) ..< ecount {
+				if entries[ei].valid && !opt_access_is_readonly(function, program, entries[ei].access) {
+					entries[ei].valid = false
+				}
+			}
+		}
+	}
+
+	// Propagate live load/store state into single-predecessor successors (bounded depth, zero copy for 1-succ Jump!).
+	if depth < LOAD_FWD_MAX_DEPTH && ecount > 0 {
+		term := ir_terminator(function, blk)
+		if term != NO_VALUE {
+			top := ops[term]
+			if top == .Jump {
+				s := Block_Id(function.operand_a[term])
+				if u32(s) < function.block_count && s != blk && visited[s] == 0 && function.block_predecessors[s].count == 1 {
+					if opt_loads_forward_block(function, program, alias, s, visited, entries, ecount, depth + 1) {
+						changed = true
+					}
+				}
+			} else if top == .Branch {
+				tb := Block_Id(function.operand_b[term])
+				fb := Block_Id(function.operand_c[term])
+				t_go := u32(tb) < function.block_count && tb != blk && visited[tb] == 0 && function.block_predecessors[tb].count == 1
+				f_go := u32(fb) < function.block_count && fb != blk && fb != tb && visited[fb] == 0 && function.block_predecessors[fb].count == 1
+				if t_go && f_go {
+					saved: [LOAD_FWD_MAX]Load_Fwd_Entry = ---
+					for ei in u32(0) ..< ecount do saved[ei] = entries[ei]
+					if opt_loads_forward_block(function, program, alias, tb, visited, entries, ecount, depth + 1) {
+						changed = true
+					}
+					if opt_loads_forward_block(function, program, alias, fb, visited, &saved, ecount, depth + 1) {
+						changed = true
+					}
+				} else if t_go {
+					if opt_loads_forward_block(function, program, alias, tb, visited, entries, ecount, depth + 1) {
+						changed = true
+					}
+				} else if f_go {
+					if opt_loads_forward_block(function, program, alias, fb, visited, entries, ecount, depth + 1) {
+						changed = true
+					}
+				}
+			}
+		}
+	}
+
+	return changed
+}
+
+// Returns true if instruction `v` may write to memory overlapping `acc`.
+@(private = "file")
+opt_inst_may_clobber :: proc(function: ^Ir_Function, program: ^checker.Program, alias: ^Opt_Alias_Info, v: Value_Id, acc: Opt_Access) -> bool #no_bounds_check {
+	op := function.ops[v]
+	if op == .Store {
+		if (function.flags[v] & FLAG_VOLATILE) != 0 do return !opt_access_is_readonly(function, program, acc)
+		wacc := opt_access_of(function, v)
+		return ir_may_alias(function, alias, acc, wacc)
+	}
+	if op == .Copy || op == .Zero {
+		if opt_access_is_readonly(function, program, acc) do return false
+		dst_base := ir_operand(function, Value_Id(function.operand_a[v]))
+		dst_acc := opt_peel_addr(function, dst_base, NO_VALUE, 0, 0, i64(function.operand_c[v]), .Void)
+		return ir_may_alias(function, alias, acc, dst_acc)
+	}
+	if ir_op_is_call(op) {
+		if op == .Call && (function.flags[v] & FLAG_CALL_PURE) != 0 do return false
+		if opt_access_is_readonly(function, program, acc) do return false
+		if opt_access_is_nonescaped_slot(function, alias, acc) do return false
+		return true
+	}
+	if op == .Move_Memory || op == .Fill_Zero {
+		return !opt_access_is_readonly(function, program, acc)
+	}
+	return false
+}
+
+// Returns true if `blk` contains any instruction that may clobber `acc` in `[start_idx, end_idx)`.
+@(private = "file")
+opt_block_range_clobbers :: proc(function: ^Ir_Function, program: ^checker.Program, alias: ^Opt_Alias_Info, blk: Block_Id, start_idx: u32, end_idx: u32, acc: Opt_Access) -> bool #no_bounds_check {
+	list := &function.block_instructions[blk]
+	limit := min(end_idx, list.count)
+	for k := start_idx; k < limit; k += 1 {
+		v := list.items[k]
+		if function.ops[v] == .Nop do continue
+		if opt_inst_may_clobber(function, program, alias, v, acc) do return true
+	}
+	return false
+}
+
+// Forwards non-volatile loads from dominating blocks into multi-predecessor merge blocks when every
+// path from the dominating load to the merge block is proven alias-free (e.g. `knucleotide` `e.count`).
+@(private = "file")
+opt_loads_forward_dominators :: proc(function: ^Ir_Function, program: ^checker.Program, cfg: ^Ir_Cfg, alias: ^Opt_Alias_Info) -> bool #no_bounds_check {
+	if function.block_count < 3 do return false
+	raw_flags, ok := memory.arena_allocate_bytes(function.arena, int(function.block_count) * 2, 1)
+	if !ok do return false
+	has_load := raw_data(raw_flags)
+	has_write := ([^]u8)(uintptr(raw_data(raw_flags)) + uintptr(function.block_count))
+	any_merge_load := false
+	for r in u32(0) ..< cfg.reachable_count {
+		blk := cfg.order[r]
+		list := &function.block_instructions[blk]
+		ld := u8(0)
+		wr := u8(0)
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			op := function.ops[v]
+			if op == .Load && (function.flags[v] & FLAG_VOLATILE) == 0 {
+				ld = 1
+			} else if op == .Store || op == .Copy || op == .Zero || op == .Move_Memory || op == .Fill_Zero || (ir_op_is_call(op) && !(op == .Call && (function.flags[v] & FLAG_CALL_PURE) != 0)) {
+				wr = 1
+			}
+		}
+		has_load[blk] = ld
+		has_write[blk] = wr
+		if ld != 0 && function.block_predecessors[blk].count >= 2 do any_merge_load = true
+	}
+	if !any_merge_load do return false
+
+	changed := false
+	bfs_queue: [16]Block_Id = ---
+	bfs_seen: [16]Block_Id = ---
+	for r in u32(0) ..< cfg.reachable_count {
+		blk := cfg.order[r]
+		if has_load[blk] == 0 || function.block_predecessors[blk].count < 2 do continue
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			if function.ops[v] != .Load || (function.flags[v] & FLAG_VOLATILE) != 0 do continue
+			v_kind := function.types[v]
+			v_a := ir_operand(function, Value_Id(function.operand_a[v]))
+			v_c_raw := Value_Id(function.operand_c[v])
+			v_c := NO_VALUE if v_c_raw == NO_VALUE else ir_operand(function, v_c_raw)
+			v_disp := function.constants[v]
+			v_flags := function.flags[v]
+
+			// Search up to 4 immediate dominators for an identically-addressed load before computing alias info.
+			dom := cfg.idom[blk]
+			acc: Opt_Access
+			acc_ready := false
+			blk_clobber_checked := false
+			for _ in 0 ..< 4 {
+				if dom == NO_BLOCK || dom == blk do break
+				if has_load[dom] != 0 {
+					dlist := &function.block_instructions[dom]
+					match_val := NO_VALUE
+					match_idx := u32(0)
+					for dk := int(dlist.count) - 1; dk >= 0; dk -= 1 {
+						dv := dlist.items[dk]
+						if function.ops[dv] == .Load && function.types[dv] == v_kind && function.constants[dv] == v_disp && function.flags[dv] == v_flags &&
+						   ir_operand(function, Value_Id(function.operand_a[dv])) == v_a {
+							dv_c_raw := Value_Id(function.operand_c[dv])
+							dv_c := NO_VALUE if dv_c_raw == NO_VALUE else ir_operand(function, dv_c_raw)
+							if dv_c == v_c {
+								match_val = dv
+								match_idx = u32(dk)
+								break
+							}
+						}
+					}
+					if match_val != NO_VALUE {
+						if !acc_ready {
+							acc = opt_access_of(function, v)
+							acc_ready = true
+							if acc.root == NO_VALUE do break
+						}
+						if !blk_clobber_checked {
+							blk_clobber_checked = true
+							if has_write[blk] != 0 && opt_block_range_clobbers(function, program, alias, blk, 0, k, acc) do break
+						}
+						// Verify no clobber in `dom` after `match_val`, nor in any block strictly between `dom` and `blk`.
+						clean := true
+						if has_write[dom] != 0 && opt_block_range_clobbers(function, program, alias, dom, match_idx + 1, dlist.count, acc) {
+							clean = false
+						}
+						if clean {
+							q_head := 0
+							q_tail := 0
+							seen_count := 0
+							preds := &function.block_predecessors[blk]
+							for pi in u32(0) ..< preds.count {
+								pb := preds.items[pi]
+								if pb == dom do continue
+								already := false
+								for si in 0 ..< seen_count {
+									if bfs_seen[si] == pb { already = true; break }
+								}
+								if already do continue
+								if seen_count >= len(bfs_seen) { clean = false; break }
+								bfs_seen[seen_count] = pb
+								seen_count += 1
+								bfs_queue[q_tail] = pb
+								q_tail += 1
+							}
+							for clean && q_head < q_tail {
+								mid := bfs_queue[q_head]
+								q_head += 1
+								if has_write[mid] != 0 && opt_block_range_clobbers(function, program, alias, mid, 0, function.block_instructions[mid].count, acc) {
+									clean = false
+									break
+								}
+								mpreds := &function.block_predecessors[mid]
+								if mpreds.count == 0 { clean = false; break }
+								for pi in u32(0) ..< mpreds.count {
+									pb := mpreds.items[pi]
+									if pb == dom do continue
+									already := false
+									for si in 0 ..< seen_count {
+										if bfs_seen[si] == pb { already = true; break }
+									}
+									if already do continue
+									if seen_count >= len(bfs_seen) { clean = false; break }
+									bfs_seen[seen_count] = pb
+									seen_count += 1
+									bfs_queue[q_tail] = pb
+									q_tail += 1
+								}
+							}
+						}
+						if clean {
+							ir_replace_with(function, v, match_val)
+							changed = true
+							break
+						}
+					}
+				}
+				dom = cfg.idom[dom]
+			}
+		}
+	}
+	return changed
+}
+// Dominator read-only load forwarding + alias-disambiguated intra-block & single-pred load/store forwarding.
+opt_loads_forward :: proc(function: ^Ir_Function, program: ^checker.Program, cfg: ^Ir_Cfg, alias_in: ^Opt_Alias_Info = nil) -> bool #no_bounds_check {
+	changed := false
+	// First: forward read-only parameter/const loads across the entire dominator tree (never clobbered!).
+	ro_entries: [LOAD_FWD_MAX]Load_Fwd_Entry = ---
+	ro_count := u32(0)
+	for r in u32(0) ..< cfg.reachable_count {
+		blk := cfg.order[r]
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			if function.ops[v] != .Load || (function.flags[v] & FLAG_VOLATILE) != 0 do continue
+			raw_base := ir_operand(function, Value_Id(function.operand_a[v]))
+			if u32(raw_base) >= function.value_count do continue
+			bop := function.ops[raw_base]
+			if bop != .Parameter && bop != .Rodata_Address && bop != .Global_Address && bop != .Add do continue
+			acc := opt_access_of(function, v)
+			if !opt_access_is_readonly(function, program, acc) do continue
+			matched := NO_VALUE
+			for ei in u32(0) ..< ro_count {
+				if opt_access_same(ro_entries[ei].access, acc) && ir_cfg_dominates(cfg, ro_entries[ei].block, blk) {
+					matched = ro_entries[ei].value
+					break
+				}
+			}
+			if matched != NO_VALUE {
+				ir_replace_with(function, v, matched)
+				changed = true
+			} else if ro_count < LOAD_FWD_MAX {
+				ro_entries[ro_count] = Load_Fwd_Entry{access = acc, value = v, block = blk, valid = true}
+				ro_count += 1
+			}
+		}
+	}
+
+	// Second: alias-aware intra-block and single-predecessor load & store forwarding.
+	fwd_mark := memory.arena_mark(function.arena)
+	defer memory.arena_reset(function.arena, fwd_mark)
+	local_alias: Opt_Alias_Info
+	alias := alias_in
+	alias_ok := true
+	if alias == nil {
+		local_alias, alias_ok = opt_alias_analyze(function, cfg, function.arena)
+		alias = &local_alias
+	}
+	raw_vis, vis_ok := memory.arena_allocate_bytes(function.arena, int(function.block_count + 1), 1)
+	if alias_ok && vis_ok {
+		visited := raw_data(raw_vis)
+		work_entries: [LOAD_FWD_MAX]Load_Fwd_Entry = ---
+		for r in u32(0) ..< cfg.reachable_count {
+			blk := cfg.order[r]
+			if visited[blk] != 0 do continue
+			if opt_loads_forward_block(function, program, alias, blk, visited, &work_entries, 0, 0) {
+				changed = true
+			}
+		}
+		if opt_loads_forward_dominators(function, program, cfg, alias) {
+			changed = true
+		}
+	}
+
+	if changed do ir_resolve_operands(function)
+	return changed
+}
+
+// ============================================================================
+// 8. Loop-Invariant Code Motion (LICM) with Alias Disambiguation
+// ============================================================================
+
+opt_defined_outside_loop :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, loop_index: u32, v: Value_Id) -> bool #no_bounds_check {
+	if v == NO_VALUE || u32(v) >= function.value_count do return true
+	blk := function.blocks[v]
+	if blk == NO_BLOCK || u32(blk) >= function.block_count do return true
+	return !ir_cfg_in_loop(cfg, loop_index, blk)
+}
+
+opt_header_tests_ptr_zero :: proc(function: ^Ir_Function, header: Block_Id, root: Value_Id) -> bool #no_bounds_check {
+	term := ir_terminator(function, header)
+	if term == NO_VALUE || function.ops[term] != .Branch do return false
+	cond := ir_operand(function, Value_Id(function.operand_a[term]))
+	if u32(cond) >= function.value_count do return false
+	cop := function.ops[cond]
+	if cop != .Equal && cop != .Not_Equal do return false
+	a := ir_operand(function, Value_Id(function.operand_a[cond]))
+	b := ir_operand(function, Value_Id(function.operand_b[cond]))
+	return (a == root && ir_is_constant(function, b) && function.constants[b] == 0) ||
+		(b == root && ir_is_constant(function, a) && function.constants[a] == 0)
+}
+
+opt_invariants_hoist :: proc(function: ^Ir_Function, program: ^checker.Program, cfg: ^Ir_Cfg, alias_in: ^Opt_Alias_Info = nil) -> bool #no_bounds_check {
+	if cfg.loop_count == 0 do return false
+	changed := false
+
+	local_alias: Opt_Alias_Info
+	alias := alias_in
+	if alias == nil {
+		alias_ok: bool
+		local_alias, alias_ok = opt_alias_analyze(function, cfg, function.arena)
+		if !alias_ok do return false
+		alias = &local_alias
+	}
+
+	loop_writes: [LICM_MAX_WRITES]Opt_Access = ---
+	ops_buf: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &ops_buf)
+	defer ir_operand_buffer_end(function)
+
+	// Process loops from innermost (highest RPO header) to outermost.
+	for li := int(cfg.loop_count) - 1; li >= 0; li -= 1 {
+		loop_idx := u32(li)
+		if cfg.loop_outside_count[loop_idx] != 1 do continue
+		preheader := cfg.loop_outside[loop_idx]
+		if preheader == NO_BLOCK do continue
+		pre_term := ir_terminator(function, preheader)
+		if pre_term == NO_VALUE || function.ops[pre_term] != .Jump || Block_Id(function.operand_a[pre_term]) != cfg.loop_headers[loop_idx] {
+			continue
+		}
+
+		// Collect all memory writes and call/bulk-write flags inside this loop.
+		loop_has_call := false
+		loop_has_unknown_write := false
+		write_count := u32(0)
+		for r in u32(0) ..< cfg.reachable_count {
+			blk := cfg.order[r]
+			if !ir_cfg_in_loop(cfg, loop_idx, blk) do continue
+			list := &function.block_instructions[blk]
+			for k in u32(0) ..< list.count {
+				iv := list.items[k]
+				op := function.ops[iv]
+				if ir_op_is_call(op) {
+					if !(op == .Call && (function.flags[iv] & FLAG_CALL_PURE) != 0) {
+						loop_has_call = true
+					}
+				} else if op == .Store || op == .Vector_Store {
+					if (function.flags[iv] & FLAG_VOLATILE) != 0 {
+						loop_has_unknown_write = true
+					} else if write_count < LICM_MAX_WRITES {
+						loop_writes[write_count] = opt_access_of(function, iv)
+						write_count += 1
+					} else {
+						loop_has_unknown_write = true
+					}
+				} else if op == .Copy || op == .Zero {
+					if write_count < LICM_MAX_WRITES {
+						dst_base := ir_operand(function, Value_Id(function.operand_a[iv]))
+						loop_writes[write_count] = opt_peel_addr(function, dst_base, NO_VALUE, 0, 0, i64(function.operand_c[iv]), .Void)
+						write_count += 1
+					} else {
+						loop_has_unknown_write = true
+					}
+				} else if op == .Move_Memory || op == .Fill_Zero {
+					loop_has_unknown_write = true
+				}
+			}
+		}
+
+		header := cfg.loop_headers[loop_idx]
+		// Iterate until no more instructions can be hoisted into `preheader`.
+		hoisted_any := true
+		for hoisted_any {
+			hoisted_any = false
+			for r in u32(0) ..< cfg.reachable_count {
+				blk := cfg.order[r]
+				if !ir_cfg_in_loop(cfg, loop_idx, blk) do continue
+				always_exec := blk == header || cfg.idom[blk] == header
+				list := &function.block_instructions[blk]
+				seen_bounds := false
+				for k := u32(0); k < list.count; {
+					v := list.items[k]
+					op := function.ops[v]
+					if op == .Bounds do seen_bounds = true
+					can_hoist := false
+					if op == .Nop || op == .Phi || op == .Constant || op == .Parameter || op == .Slot || ir_is_terminator(op) {
+						k += 1
+						continue
+					}
+					if !ir_has_effect(function, v) {
+						if op == .Load {
+							if always_exec && (function.flags[v] & FLAG_VOLATILE) == 0 {
+								acc := opt_access_of(function, v)
+								is_ro := opt_access_is_readonly(function, program, acc)
+								is_safe_mem := is_ro || (u32(acc.root) < function.value_count && (function.ops[acc.root] == .Slot || function.ops[acc.root] == .Global_Address || function.ops[acc.root] == .Rodata_Address))
+								spec_ok := blk == header || is_safe_mem || (!seen_bounds && !opt_header_tests_ptr_zero(function, header, acc.root))
+								if spec_ok {
+									if is_ro {
+										can_hoist = true
+									} else if !loop_has_unknown_write {
+										if !loop_has_call || opt_access_is_nonescaped_slot(function, alias, acc) {
+											clobbered := false
+											for wi in u32(0) ..< write_count {
+												if ir_may_alias(function, alias, acc, loop_writes[wi]) {
+													clobbered = true
+													break
+												}
+											}
+											if !clobbered do can_hoist = true
+										}
+									}
+								}
+							}
+						} else {
+							can_hoist = true
+						}
+					}
+					if can_hoist {
+						operand_count := ir_value_operands(function, v, operands)
+						for oi in u32(0) ..< operand_count {
+							if !opt_defined_outside_loop(function, cfg, loop_idx, operands[oi]) {
+								can_hoist = false
+								break
+							}
+						}
+					}
+					if can_hoist {
+						// Remove `v` from `blk` and insert before `preheader`'s Jump.
+						for m := k; m + 1 < list.count; m += 1 {
+							list.items[m] = list.items[m + 1]
+						}
+						list.count -= 1
+						pre_list := &function.block_instructions[preheader]
+						ir_insert_before(function, preheader, pre_list.count - 1, v)
+						hoisted_any = true
+						changed = true
+					} else {
+						k += 1
+					}
+				}
+			}
+		}
+	}
+	return changed
+}

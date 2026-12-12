@@ -958,7 +958,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 			return false
 		}
 		formula_phase(arena, &since, "native builds and comparisons")
-		out_fmt(arena, "modustool: {} console modules, kernel.module, signed image, BOOTX64.EFI and FAT32 match Linux byte for byte and by BLAKE3\n", mcnt - 1)
+		out_fmt(arena, "modustool: Formula, {} console modules, kernel.module, signed image, BOOTX64.EFI and FAT32 match Linux byte for byte and by BLAKE3\n", mcnt - 1)
 	}
 	if !qemu_session_send_serial_line(&sess, "shutdown()") {
 		sess.failure_reason = "cannot write shutdown() to COM2"
@@ -1349,7 +1349,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("modustool machine <scenario> [--release|--debug] [--clean] [--timeout=N]\n\n")
 		out_str("Available scenarios:\n")
 		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
-		out_str("  formula          Rebuild the console through BOOTX64.EFI on modus\n")
+		out_str("  formula          Rebuild Formula and the FAT32 console volume on modus\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")

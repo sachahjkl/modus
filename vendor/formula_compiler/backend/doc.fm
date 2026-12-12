@@ -1,0 +1,7 @@
+#module backend
+
+/*
+Shared machine table, register allocator, stack-slot layout, legalization helpers, and parallel code-generation state.
+
+Part of the `formula:` collection (changes between releases). Defines the target-independent `Machine` table, linear-scan register allocator (`register_allocate.fm`), stack-slot coloring (`stack_slots.fm`), vector legalization helpers (`legalize.fm`), and per-worker codegen state (`state.fm`, `parallel.fm`).
+*/

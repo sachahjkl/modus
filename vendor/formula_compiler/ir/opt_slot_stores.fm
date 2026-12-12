@@ -1,0 +1,135 @@
+#module ir
+
+// The stores of an argument slot move to the block of the call that reads it (src/md/infrastructure/
+// compiler_architecture.md, "The stores of an argument move to its call").
+
+#import "std:memory"
+#import "std:strings"
+
+// The block of a slot that two blocks use, or that a store which cannot move writes: it takes no move.
+@(private = "file")
+SLOT_SINK_MIXED :: Block_Id(0xFFFF_FFFE)
+
+// Moves the stores of each argument slot (`FLAG_SLOT_ARGUMENT`) to the front of the block that reads it, when one block
+// writes the slot, one other block that it dominates reads it, and the reader is not in a deeper loop. Only the call of
+// an argument reads its slot, so the stores can come at the call: after inlining, the argument of the slow path of a
+// callee (the `Source_Place` of an allocation, which the short path of an arena never reads) is then built on that
+// path only. A store reads only values, which dominate the reader; a `Copy` reads memory when it runs, so it never
+// moves. Returns true when it moved a store.
+//
+// Its cost is a search of bytes for the slots, and a walk of the operands only in a procedure with an argument slot;
+// the CFG comes only when a slot has its stores and its reader in two blocks, which only inlining makes.
+opt_slot_stores_sink :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	operation_bytes := transmute(string)(([^]u8)(function.ops)[:function.value_count])
+	argument_count := 0
+	at := 0
+	for at < len(operation_bytes) {
+		found := strings.index_byte(operation_bytes[at:], u8(Ir_Op.Slot))
+		if found < 0 do break
+		if (function.flags[at + found] & FLAG_SLOT_ARGUMENT) != 0 do argument_count += 1
+		at += found + 1
+	}
+	if argument_count == 0 do return false
+	arena := function.arena
+	// Only the entries of the argument slots are written and read.
+	writers, writers_ok := memory.arena_allocate_slice_uninitialized(arena, Block_Id, int(function.value_count))
+	readers, readers_ok := memory.arena_allocate_slice_uninitialized(arena, Block_Id, int(function.value_count))
+	if !writers_ok || !readers_ok do return false
+	at = 0
+	for at < len(operation_bytes) {
+		found := strings.index_byte(operation_bytes[at:], u8(Ir_Op.Slot))
+		if found < 0 do break
+		writers[at + found] = NO_BLOCK
+		readers[at + found] = NO_BLOCK
+		at += found + 1
+	}
+	storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &storage)
+	for block in u32(0) ..< function.block_count {
+		list := &function.block_instructions[block]
+		for index in u32(0) ..< list.count {
+			v := list.items[index]
+			op := function.ops[v]
+			if op == .Nop do continue
+			base := slot_sink_argument(function, v) if (op == .Store || op == .Zero) else NO_VALUE
+			if base != NO_VALUE {
+				movable := op == .Zero || (function.flags[v] & 1) == 0
+				if !movable || (writers[base] != NO_BLOCK && writers[base] != Block_Id(block)) {
+					writers[base] = SLOT_SINK_MIXED
+				} else if writers[base] != SLOT_SINK_MIXED {
+					writers[base] = Block_Id(block)
+				}
+			}
+			count := ir_value_operands(function, v, operands)
+			for k in u32(0) ..< count {
+				read := operands[k]
+				if read == NO_VALUE || read == base || function.ops[read] != .Slot || (function.flags[read] & FLAG_SLOT_ARGUMENT) == 0 do continue
+				// A `Copy` into a slot writes it with a read of memory, which cannot move.
+				if op == .Copy && read == ir_operand(function, Value_Id(function.operand_a[v])) {
+					writers[read] = SLOT_SINK_MIXED
+				} else if op == .Phi || (readers[read] != NO_BLOCK && readers[read] != Block_Id(block)) {
+					readers[read] = SLOT_SINK_MIXED
+				} else if readers[read] != SLOT_SINK_MIXED {
+					readers[read] = Block_Id(block)
+				}
+			}
+		}
+	}
+	ir_operand_buffer_end(function)
+	// A candidate has its stores in one block and its reader in another.
+	candidates := false
+	at = 0
+	for at < len(operation_bytes) {
+		found := strings.index_byte(operation_bytes[at:], u8(Ir_Op.Slot))
+		if found < 0 do break
+		slot := at + found
+		at += found + 1
+		if (function.flags[slot] & FLAG_SLOT_ARGUMENT) == 0 do continue
+		writer := writers[slot]
+		reader := readers[slot]
+		if writer != NO_BLOCK && writer != SLOT_SINK_MIXED && reader != NO_BLOCK && reader != SLOT_SINK_MIXED && reader != writer {
+			candidates = true
+			break
+		}
+	}
+	if !candidates do return false
+	cfg, cfg_ok := ir_cfg_compute(function, arena)
+	if !cfg_ok do return false
+	// The count of stores that each block took at its front, so the moved stores keep their order.
+	taken, taken_ok := memory.arena_allocate_slice(arena, u32, int(function.block_count))
+	if !taken_ok do return false
+	moved := false
+	for block in u32(0) ..< function.block_count {
+		list := &function.block_instructions[block]
+		kept := u32(0)
+		for index in u32(0) ..< list.count {
+			v := list.items[index]
+			list.items[kept] = v
+			kept += 1
+			op := function.ops[v]
+			if op != .Store && op != .Zero do continue
+			base := slot_sink_argument(function, v)
+			if base == NO_VALUE do continue
+			target := readers[base]
+			if writers[base] != Block_Id(block) || target == NO_BLOCK || target == SLOT_SINK_MIXED || target == Block_Id(block) do continue
+			if !ir_cfg_dominates(&cfg, Block_Id(block), target) || cfg.block_depths[target] > cfg.block_depths[block] do continue
+			kept -= 1
+			reader := &function.block_instructions[target]
+			position := u32(0)
+			for position < reader.count && function.ops[reader.items[position]] == .Phi do position += 1
+			ir_insert_before(function, target, position + taken[target], v)
+			taken[target] += 1
+			moved = true
+		}
+		list.count = kept
+	}
+	return moved
+}
+
+// The argument slot that the store or the zeroing `v` writes, else `NO_VALUE`.
+@(private = "file")
+slot_sink_argument :: proc(function: ^Ir_Function, v: Value_Id) -> Value_Id #no_bounds_check {
+	base := ir_operand(function, Value_Id(function.operand_a[v]))
+	if base == NO_VALUE || function.ops[base] != .Slot || (function.flags[base] & FLAG_SLOT_ARGUMENT) == 0 do return NO_VALUE
+	return base
+}

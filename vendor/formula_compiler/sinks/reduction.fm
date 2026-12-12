@@ -1,0 +1,135 @@
+#module sinks
+
+// The form of `formula report`: a live region while it reduces, then the case that it wrote.
+
+#import "std:io"
+#import "std:strings"
+#import "std:sync"
+#import "std:temporal"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../trace"
+
+// A count of tries: "1 try", "85 tries".
+@(private)
+tries_text :: proc(text: ^Number_Text, tries: int) {
+	count_text(text, tries)
+	number_add(text, " try" if tries == 1 else " tries")
+}
+
+@(private)
+reduction_start :: proc(display: ^Display, start: trace.Reduction) {
+	sync.mutex_lock(&display.lock)
+	display.reduction = start
+	display.reduced_lines = start.lines
+	display.reduce_tries = 0
+	sync.mutex_unlock(&display.lock)
+	if display.form == .Terminal {
+		region_begin(display, reduction_render)
+		return
+	}
+	if display.quiet do return
+	// Reducing long_fill.fm (120 lines)
+	output := line_begin(display)
+	style.output_write(&output, "Reducing ")
+	style.output_write(&output, start.root)
+	lines: Number_Text
+	number_add(&lines, " (")
+	counted_text(&lines, start.lines, "line")
+	number_add(&lines, ")\n")
+	style.output_write(&output, number_string(&lines))
+	line_emit(display, .Output)
+}
+
+@(private)
+reduction_progress :: proc(display: ^Display, progress: trace.Reduction_Try) {
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	display.reduced_lines = progress.lines
+	display.reduce_tries = progress.tries
+}
+
+// ⠋ Reducing long_fill.fm  ·  120 lines → 12  ·  85 tries
+@(private)
+reduction_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: style.Capabilities, writer: io.Writer) {
+	display := (^Display)(data)
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	theme := display.theme
+	output := style.Output{writer = writer}
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.accent, widgets.spinner_frame(widgets.SPINNER_BRAILLE_SIX, elapsed), capabilities)
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.strong, "Reducing", capabilities)
+	style.output_write(&output, " ")
+	style.output_write(&output, display.reduction.root)
+	style.output_span(&output, theme.muted, widgets.SEPARATOR, capabilities)
+	from: Number_Text
+	counted_text(&from, display.reduction.lines, "line")
+	number_add(&from, " → ")
+	style.output_span(&output, theme.muted, number_string(&from), capabilities)
+	now: Number_Text
+	count_text(&now, display.reduced_lines)
+	style.output_span(&output, theme.number, number_string(&now), capabilities)
+	tries: Number_Text
+	number_add(&tries, widgets.SEPARATOR)
+	tries_text(&tries, display.reduce_tries)
+	style.output_span(&output, theme.muted, number_string(&tries), capabilities)
+}
+
+@(private)
+reduction_end :: proc(display: ^Display, end: trace.Reduction_Result, nanoseconds: i64) {
+	region_end(display)
+	if !end.succeeded || display.quiet do return
+	output := line_begin(display)
+	time: Number_Text
+	seconds_text(&time, nanoseconds)
+	lines: Number_Text
+	counted_text(&lines, end.lines, "line")
+	number_add(&lines, ", from ")
+	count_text(&lines, end.original_lines)
+	if display.form == .Plain {
+		// Wrote long_fill.report.fm (9 lines, from 120) in 1.3 s
+		style.output_write(&output, "Wrote ")
+		style.output_write(&output, end.output)
+		style.output_write(&output, " (")
+		style.output_write(&output, number_string(&lines))
+		style.output_write(&output, ") in ")
+		style.output_write(&output, number_string(&time))
+		style.output_write(&output, "\n")
+		line_emit(display, .Output)
+		return
+	}
+	// ✓ Wrote long_fill.report.fm  9 lines, from 120  in 1.3 s
+	capabilities := display.capabilities
+	theme := display.theme
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.success, "✓", capabilities)
+	style.output_write(&output, " Wrote ")
+	style.output_span(&output, path_style(display), end.output, capabilities)
+	style.output_write(&output, "  ")
+	style.output_span(&output, theme.number, number_string(&lines), capabilities)
+	style.output_write(&output, "  in ")
+	style.output_span(&output, theme.number, number_string(&time), capabilities)
+	// The procedure, what formula can't compile in the words of the error (src/md/features/diagnostics.md, "Internal
+	// errors"), the line of the compiler and the tries. A builder, not a Number_Text: the words of an operation and its
+	// processors can pass its 160 bytes, which would cut the line.
+	failure := trace.Internal_Error{procedure = end.procedure, construct = end.construct, construct_name = end.construct_name, conversion = end.conversion, operation = end.operation, operation_type = end.operation_type, machine = end.machine, machine_choice = end.machine_choice, local_name = end.local_name, local_type = end.local_type}
+	refusal := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&refusal, end.procedure)
+	_, _ = strings.builder_write_string(&refusal, " · ")
+	trace.internal_error_object(&refusal, &failure, false)
+	_, _ = strings.builder_write_string(&refusal, " · stopped at ")
+	_, _ = strings.builder_write_string(&refusal, end.compiler_file)
+	_ = strings.builder_write_byte(&refusal, ':')
+	_, _ = strings.builder_write_i64(&refusal, i64(end.compiler_line))
+	_, _ = strings.builder_write_string(&refusal, " · ")
+	tries: Number_Text
+	tries_text(&tries, end.tries)
+	_, _ = strings.builder_write_string(&refusal, number_string(&tries))
+	style.output_write(&output, "\n   ")
+	style.output_span(&output, theme.muted, strings.to_string(&refusal), capabilities)
+	style.output_write(&output, "\n")
+	strings.destroy(&refusal)
+	line_emit(display, .Error)
+}

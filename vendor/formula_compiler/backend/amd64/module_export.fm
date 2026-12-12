@@ -1,0 +1,146 @@
+#module amd64
+
+// The entry of an export of a module of modus, which a caller of modus calls with the convention of System V: it
+// moves the arguments into the parameter block of the convention of formula, calls the procedure, and gives its
+// result back in `rax` or `xmm0` (src/md/infrastructure/backends.md, "Step 5: the writers as planned"). Moved from
+// `src/codegen/modus.fm` with landing 7 of step 5: it is code, so it is part of the image of the module.
+
+#import "std:memory"
+encoder :: #import "std:arch/amd64"
+#import "../../backend"
+#import "../../checker"
+
+// Emits a SysV x86-64 ABI trampoline for an exported procedure so external Modus
+// callers pass arguments in RDI/RSI/RDX/RCX/R8/R9 (or XMM0..XMM7) and receive
+// the return value in RAX (or XMM0), forwarding seamlessly to the internal ABI.
+emit_module_export_thunk :: proc(cg: ^backend.Codegen, symbol_id: u32) -> u32 {
+	program := cg.program
+	symbol := program.symbols[symbol_id]
+	proc_type := program.types[symbol.type_id]
+
+	thunk_offset := cg.code.length
+
+	has_return := proc_type.return_type != checker.TYPE_VOID
+	sysv_abi := abi_descriptor_for(.SysV, .Linux)
+	callee_abi := abi_descriptor_for_proc_type(cg, symbol.type_id)
+	if abi_uses_register_arguments(&callee_abi) && callee_abi.slot_pairing == .Independent && callee_abi.aggregate_rule == .SysV_Eightbyte {
+		// Callee already uses the SysV AMD64 register convention matching Modus external callers.
+		if has_return || proc_type.field_count > u32(sysv_abi.integer_argument_count) {
+			return symbol.code_offset
+		}
+		encoder.emit_push(&cg.code, encoder.RBP)
+		encoder.emit_mov(&cg.code, encoder.RBP, encoder.RSP)
+		call_patch := encoder.emit_call_rel32(&cg.code)
+		backend.add_patch(cg, .Relative_32, .Procedure, call_patch, symbol_id)
+		encoder.emit_mov_immediate(&cg.code, register_hardware_index(sysv_abi.integer_returns[0]), 0)
+		encoder.emit_pop(&cg.code, encoder.RBP)
+		encoder.emit_ret(&cg.code)
+		return thunk_offset
+	}
+
+	return_size := backend.type_size_safe(program, proc_type.return_type) if has_return else u32(0)
+	return_alloc := u32(memory.align_forward(int(return_size), 16)) if has_return else u32(0)
+	if has_return && return_alloc < 16 do return_alloc = 16
+
+	param_total := backend.param_block_total(program, symbol.type_id)
+	block_size := u32(memory.align_forward(int(param_total), 16))
+	total_frame := return_alloc + block_size
+
+	encoder.emit_push(&cg.code, encoder.RBP)
+	encoder.emit_mov(&cg.code, encoder.RBP, encoder.RSP)
+	if total_frame > 0 {
+		emit_sub_rsp_probed(cg, total_frame)
+	}
+
+	gpr_limit := int(sysv_abi.integer_argument_count)
+	xmm_limit := int(sysv_abi.float_argument_count)
+	gpr_index := 0
+	xmm_index := 0
+	stack_arg_offset := i32(16)
+
+	for param_index in 0 ..< proc_type.field_count {
+		param_field := program.fields[proc_type.first_field + param_index]
+		param_type := program.types[param_field.type_id]
+		dest_offset := i32(backend.param_block_offset(program, symbol.type_id, param_index))
+
+		if backend.is_scalar_type(program, param_field.type_id) {
+			if checker.type_is_float(program, param_field.type_id) {
+				if xmm_index < xmm_limit {
+					xmm_reg := abi_float_argument_register(&sysv_abi, u32(xmm_index))
+					if param_type.size == 4 {
+						encoder.emit_movd_gpr_xmm(&cg.code, encoder.RAX, xmm_reg)
+					} else {
+						encoder.emit_movq_gpr_xmm(&cg.code, encoder.RAX, xmm_reg)
+					}
+					encoder.emit_store(&cg.code, encoder.RSP, dest_offset, encoder.RAX, param_type.size)
+					xmm_index += 1
+				} else {
+					encoder.emit_load(&cg.code, encoder.RAX, encoder.RBP, stack_arg_offset, param_type.size, false)
+					encoder.emit_store(&cg.code, encoder.RSP, dest_offset, encoder.RAX, param_type.size)
+					stack_arg_offset += 8
+				}
+			} else {
+				if gpr_index < gpr_limit {
+					encoder.emit_store(&cg.code, encoder.RSP, dest_offset, abi_integer_argument_register(&sysv_abi, u32(gpr_index)), param_type.size)
+					gpr_index += 1
+				} else {
+					encoder.emit_load(&cg.code, encoder.RAX, encoder.RBP, stack_arg_offset, param_type.size, backend.scalar_load_signed(program, param_field.type_id))
+					encoder.emit_store(&cg.code, encoder.RSP, dest_offset, encoder.RAX, param_type.size)
+					stack_arg_offset += 8
+				}
+			}
+		} else {
+			word_count := (param_type.size + 7) / 8
+			if param_type.size <= 16 && gpr_index + int(word_count) <= gpr_limit {
+				encoder.emit_store(&cg.code, encoder.RSP, dest_offset, abi_integer_argument_register(&sysv_abi, u32(gpr_index)), 8)
+				gpr_index += 1
+				if word_count == 2 {
+					encoder.emit_store(&cg.code, encoder.RSP, dest_offset + 8, abi_integer_argument_register(&sysv_abi, u32(gpr_index)), 8)
+					gpr_index += 1
+				}
+			} else {
+				// Copy multi-word aggregate passed on the SysV stack.
+				for word_idx in u32(0) ..< word_count {
+					encoder.emit_load(&cg.code, encoder.RAX, encoder.RBP, stack_arg_offset + i32(word_idx * 8), 8, false)
+					encoder.emit_store(&cg.code, encoder.RSP, dest_offset + i32(word_idx * 8), encoder.RAX, 8)
+				}
+				stack_arg_offset += i32(word_count * 8)
+			}
+		}
+	}
+
+	if has_return {
+		encoder.emit_lea(&cg.code, encoder.RDI, encoder.RBP, -i32(return_alloc))
+	}
+	call_patch := encoder.emit_call_rel32(&cg.code)
+	backend.add_patch(cg, .Relative_32, .Procedure, call_patch, symbol_id)
+
+	if has_return {
+		int_ret0 := register_hardware_index(sysv_abi.integer_returns[0])
+		if backend.is_scalar_type(program, proc_type.return_type) {
+			encoder.emit_load(&cg.code, int_ret0, encoder.RBP, -i32(return_alloc), return_size, backend.scalar_load_signed(program, proc_type.return_type))
+			if checker.type_is_float(program, proc_type.return_type) {
+				flt_ret0 := register_hardware_index(sysv_abi.float_returns[0])
+				if return_size == 4 {
+					encoder.emit_movd_xmm_gpr(&cg.code, flt_ret0, int_ret0)
+				} else {
+					encoder.emit_movq_xmm_gpr(&cg.code, flt_ret0, int_ret0)
+				}
+			}
+		} else if return_size <= 16 {
+			encoder.emit_load(&cg.code, int_ret0, encoder.RBP, -i32(return_alloc), 8, false)
+			if return_size > 8 {
+				encoder.emit_load(&cg.code, register_hardware_index(sysv_abi.integer_returns[1]), encoder.RBP, -i32(return_alloc) + 8, 8, false)
+			}
+		} else {
+			encoder.emit_mov_immediate(&cg.code, int_ret0, 0)
+		}
+	} else {
+		encoder.emit_mov_immediate(&cg.code, register_hardware_index(sysv_abi.integer_returns[0]), 0)
+	}
+
+	encoder.emit_mov(&cg.code, encoder.RSP, encoder.RBP)
+	encoder.emit_pop(&cg.code, encoder.RBP)
+	encoder.emit_ret(&cg.code)
+	return thunk_offset
+}

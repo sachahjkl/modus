@@ -1,0 +1,537 @@
+#module ir
+
+// Superword-level parallelism (SLP) pairing of two f64 chains within a block
+// into vector operations of 16 bytes, where the machine computes them in one instruction (port of bootstrap/slp.c).
+
+#import "std:memory"
+#import "../backend"
+
+PAIR_NODES_MOST  :: 64
+PAIR_ROOTS_MOST  :: 32
+PAIR_DEPTH_MOST  :: 8
+PAIR_BLOCK_MOST  :: 4096
+PAIR_STORES_MOST :: 256
+PAIR_NO_NODE     :: IR_NO_INDEX
+PAIR_ROOT_DROP   :: u8(1)
+PAIR_ROOT_STORE  :: u8(2)
+PAIR_ROOT_SUM    :: u8(3)
+
+Pair_Kind :: enum u8 {
+	Op        = 0,
+	Load      = 1,
+	Broadcast = 2,
+	Gather    = 3,
+}
+
+Pair_Root_Kind :: enum u8 {
+	Store = 0,
+	Sum   = 1,
+}
+
+Pair_Node :: struct {
+	lanes:     [2]Value_Id,
+	kind:      Pair_Kind,
+	demoted:   bool,
+	reached:   bool,
+	children:  [2]u32,
+	vector:    Value_Id,
+	operation: Vector_Op,
+}
+
+Pair_Root :: struct {
+	kind:       Pair_Root_Kind,
+	dropped:    bool,
+	first:      Value_Id,
+	second:     Value_Id,
+	lane_first: u32,
+	child:      u32,
+}
+
+Pairing :: struct {
+	function:    ^Ir_Function,
+	machine:     ^backend.Machine,
+	block:       Block_Id,
+	count:       u32,
+	position:    [^]u32,
+	uses:        [^]u32,
+	covered:     [^]u32,
+	scalar_used: [^]u8,
+	nodes:       [PAIR_NODES_MOST]Pair_Node,
+	node_count:  u32,
+	roots:       [PAIR_ROOTS_MOST]Pair_Root,
+	root_count:  u32,
+}
+
+pair_disjoint :: proc(function: ^Ir_Function, x: Value_Id, y: Value_Id) -> bool {
+	return ir_access_apart(function, ir_access_of(function, x), ir_access_of(function, y))
+}
+
+pair_movable :: proc(p: ^Pairing, access: Value_Id, from: u32, to: u32) -> bool #no_bounds_check {
+	function := p.function
+	list := &function.block_instructions[p.block]
+	low := from if from < to else to
+	high := to if from < to else from
+	for k := low + 1; k < high; k += 1 {
+		w := list.items[k]
+		op := function.ops[w]
+		if op == .Load && (function.flags[w] & FLAG_VOLATILE) == 0 {
+			if function.ops[access] == .Store && !pair_disjoint(function, access, w) do return false
+		} else if op == .Store && (function.flags[w] & FLAG_VOLATILE) == 0 {
+			if !pair_disjoint(function, access, w) do return false
+		} else if op == .Slot_End {
+			// no effect
+		} else if ir_has_effect(function, w) || op == .Load {
+			return false
+		}
+	}
+	return true
+}
+
+// True when `op` pairs: one of the four float operations, which the machine computes on two `f64` lanes.
+pair_like_op :: proc(p: ^Pairing, op: Ir_Op) -> bool {
+	if op != .Add && op != .Subtract && op != .Multiply && op != .Divide do return false
+	return backend.machine_vector_native(p.machine, pair_vector_operation(op), .Float_64, .Vector_128)
+}
+
+pair_vector_operation :: proc(op: Ir_Op) -> Vector_Op {
+	return .Add if op == .Add else (.Subtract if op == .Subtract else (.Multiply if op == .Multiply else .Divide))
+}
+
+pair_node_build :: proc(p: ^Pairing, v0: Value_Id, v1: Value_Id, depth: u32) -> u32 #no_bounds_check {
+	function := p.function
+	for i in u32(0) ..< p.node_count {
+		if p.nodes[i].lanes[0] == v0 && p.nodes[i].lanes[1] == v1 do return i
+	}
+	if u32(v0) >= p.count || u32(v1) >= p.count || function.types[v0] != .Float_64 || function.types[v1] != .Float_64 do return PAIR_NO_NODE
+	if p.node_count >= PAIR_NODES_MOST do return PAIR_NO_NODE
+
+	res := p.node_count
+	p.node_count += 1
+	n := &p.nodes[res]
+	n.lanes[0] = v0
+	n.lanes[1] = v1
+	n.demoted = false
+	n.reached = false
+	n.children[0] = PAIR_NO_NODE
+	n.children[1] = PAIR_NO_NODE
+	n.vector = NO_VALUE
+	n.operation = .Add
+	n.kind = .Gather
+
+	inside := p.position[v0] != 0 && p.position[v1] != 0
+	op := function.ops[v0]
+	if v0 == v1 {
+		n.kind = .Broadcast
+	} else if inside && op == .Load && function.ops[v1] == .Load && (function.flags[v0] & FLAG_VOLATILE) == 0 && (function.flags[v1] & FLAG_VOLATILE) == 0 {
+		a0 := ir_access_of(function, v0)
+		a1 := ir_access_of(function, v1)
+		adj := a0.base == a1.base && a0.index == a1.index && a0.scale == a1.scale && a1.displacement == a0.displacement + 8
+		early := v0 if p.position[v0] < p.position[v1] else v1
+		late := v1 if early == v0 else v0
+		if adj && pair_movable(p, late, p.position[late] - 1, p.position[early] - 1) {
+			n.kind = .Load
+		}
+	} else if inside && pair_like_op(p, op) && function.ops[v1] == op && depth < PAIR_DEPTH_MOST {
+		a := pair_node_build(p, ir_operand(function, Value_Id(function.operand_a[v0])), ir_operand(function, Value_Id(function.operand_a[v1])), depth + 1)
+		b := PAIR_NO_NODE if a == PAIR_NO_NODE else pair_node_build(p, ir_operand(function, Value_Id(function.operand_b[v0])), ir_operand(function, Value_Id(function.operand_b[v1])), depth + 1)
+		n = &p.nodes[res]
+		if a != PAIR_NO_NODE && b != PAIR_NO_NODE {
+			n.kind = .Op
+			n.operation = pair_vector_operation(op)
+			n.children[0] = a
+			n.children[1] = b
+		}
+	}
+	return res
+}
+
+pair_vector_node :: proc(p: ^Pairing, node: u32) -> bool #no_bounds_check {
+	n := &p.nodes[node]
+	return n.kind == .Load || (n.kind == .Op && !n.demoted)
+}
+
+pair_reach :: proc(p: ^Pairing, node: u32) #no_bounds_check {
+	n := &p.nodes[node]
+	if !n.reached {
+		n.reached = true
+		if n.kind == .Op && !n.demoted {
+			pair_reach(p, n.children[0])
+			pair_reach(p, n.children[1])
+		}
+	}
+}
+
+pair_cover :: proc(p: ^Pairing, node: u32) #no_bounds_check {
+	if pair_vector_node(p, node) {
+		p.covered[p.nodes[node].lanes[0]] += 1
+		p.covered[p.nodes[node].lanes[1]] += 1
+	}
+}
+
+pair_settle :: proc(p: ^Pairing) #no_bounds_check {
+	function := p.function
+	raw_owners, ok1 := memory.arena_allocate_bytes(function.arena, int(p.count + 1) * 4, 4)
+	raw_sum, ok2 := memory.arena_allocate_bytes(function.arena, int(p.count + 1), 1)
+	if !ok1 || !ok2 do return
+	op_owners := ([^]u32)(raw_data(raw_owners))
+	sum_root := raw_data(raw_sum)
+
+	changed := true
+	for changed {
+		changed = false
+		for i in u32(0) ..< p.node_count {
+			n := &p.nodes[i]
+			n.reached = false
+			p.covered[n.lanes[0]] = 0
+			p.covered[n.lanes[1]] = 0
+			p.scalar_used[n.lanes[0]] = 0
+			p.scalar_used[n.lanes[1]] = 0
+			op_owners[n.lanes[0]] = 0
+			op_owners[n.lanes[1]] = 0
+		}
+		for r in u32(0) ..< p.root_count {
+			if p.roots[r].kind == .Sum do sum_root[p.roots[r].first] = 0
+		}
+		for r in u32(0) ..< p.root_count {
+			root := &p.roots[r]
+			vc := pair_vector_node(p, root.child) if root.kind == .Store else (p.nodes[root.child].kind == .Op && !p.nodes[root.child].demoted)
+			if !root.dropped && !vc {
+				root.dropped = true
+				changed = true
+			}
+			if !root.dropped {
+				if root.kind == .Sum do sum_root[root.first] = 1
+				pair_reach(p, root.child)
+				pair_cover(p, root.child)
+			}
+		}
+		for i in u32(0) ..< p.node_count {
+			n := &p.nodes[i]
+			if !n.reached do continue
+			if n.kind == .Op && !n.demoted {
+				pair_cover(p, n.children[0])
+				pair_cover(p, n.children[1])
+				op_owners[n.lanes[0]] += 1
+				op_owners[n.lanes[1]] += 1
+			} else if !pair_vector_node(p, i) {
+				p.scalar_used[n.lanes[0]] = 1
+				p.scalar_used[n.lanes[1]] = 1
+			}
+		}
+		for i in u32(0) ..< p.node_count {
+			n := &p.nodes[i]
+			if !n.reached || n.kind != .Op || n.demoted do continue
+			l0 := n.lanes[0]
+			l1 := n.lanes[1]
+			whole := p.covered[l0] == p.uses[l0] && p.covered[l1] == p.uses[l1]
+			conflict := l0 == l1 || p.scalar_used[l0] != 0 || p.scalar_used[l1] != 0 || op_owners[l0] > 1 || op_owners[l1] > 1 || sum_root[l0] != 0 || sum_root[l1] != 0
+			if !whole || conflict {
+				n.demoted = true
+				changed = true
+			}
+		}
+		for r in u32(0) ..< p.root_count {
+			root := &p.roots[r]
+			if root.dropped || root.kind != .Store do continue
+			stores := [2]Value_Id{root.first, root.second}
+			store_at := p.position[root.second]
+			for i in u32(0) ..< p.node_count {
+				n := &p.nodes[i]
+				if !n.reached || n.kind != .Load do continue
+				early := n.lanes[0] if p.position[n.lanes[0]] < p.position[n.lanes[1]] else n.lanes[1]
+				load_at := p.position[early]
+				flips := false
+				for a in u32(0) ..< 2 {
+					for b in u32(0) ..< 2 {
+						before := p.position[stores[a]] < p.position[n.lanes[b]]
+						after := store_at < load_at
+						if before != after && !pair_disjoint(function, stores[a], n.lanes[b]) do flips = true
+					}
+				}
+				if flips {
+					n.kind = .Gather
+					changed = true
+				}
+			}
+			for r2 := r + 1; r2 < p.root_count; r2 += 1 {
+				other := &p.roots[r2]
+				if other.dropped || other.kind != .Store do continue
+				ostores := [2]Value_Id{other.first, other.second}
+				other_at := p.position[other.second]
+				flips := false
+				for a in u32(0) ..< 2 {
+					for b in u32(0) ..< 2 {
+						before := p.position[stores[a]] < p.position[ostores[b]]
+						after := store_at < other_at
+						if before != after && !pair_disjoint(function, stores[a], ostores[b]) do flips = true
+					}
+				}
+				if flips {
+					other.dropped = true
+					changed = true
+				}
+			}
+		}
+	}
+}
+
+pair_profit :: proc(p: ^Pairing) -> i32 #no_bounds_check {
+	result := i32(0)
+	for i in u32(0) ..< p.node_count {
+		n := &p.nodes[i]
+		if !n.reached do continue
+		l0 := n.lanes[0]
+		l1 := n.lanes[1]
+		whole := p.covered[l0] == p.uses[l0] && p.covered[l1] == p.uses[l1] && p.scalar_used[l0] == 0 && p.scalar_used[l1] == 0
+		if n.kind == .Op && !n.demoted do result += 1
+		else if n.kind == .Load do result += 1 if whole else -1
+		else do result -= 2
+	}
+	for r in u32(0) ..< p.root_count {
+		if p.roots[r].dropped do continue
+		result += 1 if p.roots[r].kind == .Store else -2
+	}
+	return result
+}
+
+pair_emit_value :: proc(function: ^Ir_Function, out: ^Value_List, blk: Block_Id, op: Ir_Op, kind: Ir_Type, a: u32, b: u32, c: u32, fl: u8) -> Value_Id #no_bounds_check {
+	v := ir_value_new(function, op, kind, blk)
+	function.operand_a[v] = a
+	function.operand_b[v] = b
+	function.operand_c[v] = c
+	function.flags[v] = fl
+	value_list_push(function.arena, out, v)
+	return v
+}
+
+pair_emit :: proc(p: ^Pairing, out: ^Value_List, node: u32) -> Value_Id #no_bounds_check {
+	function := p.function
+	n := &p.nodes[node]
+	if n.vector == NO_VALUE {
+		if n.kind == .Op && !n.demoted {
+			a := pair_emit(p, out, n.children[0])
+			b := pair_emit(p, out, n.children[1])
+			p.nodes[node].vector = pair_emit_value(function, out, p.block, .Vector_Value, .Vector_128, u32(a), u32(b), u32(Ir_Type.Float_64), u8(n.operation))
+		} else if n.kind == .Broadcast {
+			p.nodes[node].vector = pair_emit_value(function, out, p.block, .Vector_Broadcast, .Vector_128, u32(n.lanes[0]), u32(NO_VALUE), u32(Ir_Type.Float_64), 0)
+		} else {
+			p.nodes[node].vector = pair_emit_value(function, out, p.block, .Vector_Pair, .Vector_128, u32(n.lanes[0]), u32(n.lanes[1]), u32(NO_VALUE), 0)
+		}
+	}
+	return p.nodes[node].vector
+}
+
+pair_roots_find :: proc(p: ^Pairing) #no_bounds_check {
+	function := p.function
+	list := &function.block_instructions[p.block]
+	store_count := u32(0)
+	for k in u32(0) ..< list.count {
+		if function.ops[list.items[k]] == .Store do store_count += 1
+	}
+	for k in u32(0) ..< list.count {
+		if p.root_count >= PAIR_ROOTS_MOST do break
+		v := list.items[k]
+		if function.ops[v] == .Store && (function.flags[v] & FLAG_VOLATILE) == 0 && store_count <= PAIR_STORES_MOST && function.types[ir_operand(function, Value_Id(function.operand_b[v]))] == .Float_64 {
+			a0 := ir_access_of(function, v)
+			rooted := false
+			for r in u32(0) ..< p.root_count {
+				if p.roots[r].first == v || p.roots[r].second == v do rooted = true
+			}
+			for j in u32(0) ..< list.count {
+				if rooted do break
+				w := list.items[j]
+				if w == v || function.ops[w] != .Store || (function.flags[w] & FLAG_VOLATILE) != 0 || function.types[ir_operand(function, Value_Id(function.operand_b[w]))] != .Float_64 do continue
+				taken := false
+				for r in u32(0) ..< p.root_count {
+					if p.roots[r].first == w || p.roots[r].second == w do taken = true
+				}
+				if taken do continue
+				a1 := ir_access_of(function, w)
+				adj := a0.base == a1.base && a0.index == a1.index && a0.scale == a1.scale && a1.displacement == a0.displacement + 8
+				early := v if k < j else w
+				late := w if k < j else v
+				if !adj || !pair_movable(p, early, p.position[early] - 1, p.position[late] - 1) do continue
+				child := pair_node_build(p, ir_operand(function, Value_Id(function.operand_b[v])), ir_operand(function, Value_Id(function.operand_b[w])), 0)
+				if child == PAIR_NO_NODE || p.root_count >= PAIR_ROOTS_MOST do continue
+				root := &p.roots[p.root_count]
+				p.root_count += 1
+				root.kind = .Store
+				root.dropped = false
+				root.first = early
+				root.second = late
+				root.lane_first = 0 if early == v else 1
+				root.child = child
+				rooted = true
+			}
+		} else if function.ops[v] == .Add && function.types[v] == .Float_64 {
+			x0 := ir_operand(function, Value_Id(function.operand_a[v]))
+			x1 := ir_operand(function, Value_Id(function.operand_b[v]))
+			like := x0 != x1 && u32(x0) < p.count && u32(x1) < p.count && p.position[x0] != 0 && p.position[x1] != 0 && pair_like_op(p, function.ops[x0]) && function.ops[x1] == function.ops[x0]
+			if like {
+				child := pair_node_build(p, x0, x1, 0)
+				if child != PAIR_NO_NODE && p.root_count < PAIR_ROOTS_MOST {
+					root := &p.roots[p.root_count]
+					p.root_count += 1
+					root.kind = .Sum
+					root.dropped = false
+					root.first = v
+					root.second = NO_VALUE
+					root.lane_first = 0
+					root.child = child
+				}
+			}
+		}
+	}
+}
+
+pair_block :: proc(p: ^Pairing) #no_bounds_check {
+	function := p.function
+	list := &function.block_instructions[p.block]
+	for k in u32(0) ..< list.count {
+		if u32(list.items[k]) < p.count do p.position[list.items[k]] = k + 1
+	}
+	p.node_count = 0
+	p.root_count = 0
+	pair_roots_find(p)
+	if p.root_count > 0 {
+		pair_settle(p)
+		if pair_profit(p) > 0 {
+			raw_role, ok1 := memory.arena_allocate_bytes(function.arena, int(function.value_count + 1), 1)
+			raw_hl, ok2 := memory.arena_allocate_bytes(function.arena, int(function.value_count + 1), 1)
+			raw_ro, ok3 := memory.arena_allocate_bytes(function.arena, int(function.value_count + 1), 1)
+			raw_ri, ok4 := memory.arena_allocate_bytes(function.arena, int(function.value_count + 1) * 4, 4)
+			if ok1 && ok2 && ok3 && ok4 {
+				role := raw_data(raw_role)
+				has_load := raw_data(raw_hl)
+				root_of := raw_data(raw_ro)
+				root_index := ([^]u32)(raw_data(raw_ri))
+				early_of: [PAIR_NODES_MOST]Value_Id
+				for i in u32(0) ..< p.node_count do early_of[i] = NO_VALUE
+
+				for i in u32(0) ..< p.node_count {
+					n := &p.nodes[i]
+					if !n.reached do continue
+					l0 := n.lanes[0]
+					l1 := n.lanes[1]
+					if n.kind == .Op && !n.demoted {
+						role[l0] = 1
+						role[l1] = 1
+					} else if n.kind == .Load {
+						early := l0 if p.position[l0] < p.position[l1] else l1
+						if p.covered[l0] == p.uses[l0] && p.scalar_used[l0] == 0 do role[l0] = 1
+						if p.covered[l1] == p.uses[l1] && p.scalar_used[l1] == 0 do role[l1] = 1
+						early_of[i] = early
+						has_load[early] = 1
+					}
+				}
+				for r in u32(0) ..< p.root_count {
+					root := &p.roots[r]
+					if root.dropped do continue
+					if root.kind == .Store {
+						root_of[root.first] = PAIR_ROOT_DROP
+						root_of[root.second] = PAIR_ROOT_STORE
+						root_index[root.second] = r
+					} else {
+						root_of[root.first] = PAIR_ROOT_SUM
+						root_index[root.first] = r
+					}
+				}
+
+				out := Value_List{}
+				for k in u32(0) ..< list.count {
+					v := list.items[k]
+					if has_load[v] != 0 {
+						for i in u32(0) ..< p.node_count {
+							if early_of[i] != v do continue
+							n := &p.nodes[i]
+							lane0 := n.lanes[0]
+							idx := NO_VALUE if Value_Id(function.operand_c[lane0]) == NO_VALUE else ir_operand(function, Value_Id(function.operand_c[lane0]))
+							load := pair_emit_value(function, &out, p.block, .Vector_Load, .Vector_128, u32(ir_operand(function, Value_Id(function.operand_a[lane0]))), u32(NO_VALUE), u32(idx), function.flags[lane0] & ~FLAG_VOLATILE)
+							function.constants[load] = function.constants[lane0]
+							n.vector = load
+						}
+					}
+					if role[v] == 1 || root_of[v] == PAIR_ROOT_DROP {
+						ir_nop(function, v)
+						continue
+					}
+					if root_of[v] == PAIR_ROOT_STORE {
+						root := &p.roots[root_index[v]]
+						vec := pair_emit(p, &out, root.child)
+						lane0 := root.first if root.lane_first == 0 else root.second
+						idx := NO_VALUE if Value_Id(function.operand_c[lane0]) == NO_VALUE else ir_operand(function, Value_Id(function.operand_c[lane0]))
+						st := pair_emit_value(function, &out, p.block, .Vector_Store, .Void, u32(ir_operand(function, Value_Id(function.operand_a[lane0]))), u32(vec), u32(idx), function.flags[lane0] & ~FLAG_VOLATILE)
+						function.constants[st] = function.constants[lane0]
+						ir_nop(function, v)
+						continue
+					}
+					if root_of[v] == PAIR_ROOT_SUM {
+						root := &p.roots[root_index[v]]
+						vec := pair_emit(p, &out, root.child)
+						low := pair_emit_value(function, &out, p.block, .Vector_Extract, .Float_64, u32(vec), u32(NO_VALUE), 0, 0)
+						high := pair_emit_value(function, &out, p.block, .Vector_Extract, .Float_64, u32(vec), u32(NO_VALUE), 1, 0)
+						function.operand_a[v] = u32(low)
+						function.operand_b[v] = u32(high)
+					}
+					value_list_push(function.arena, &out, v)
+				}
+				list = &function.block_instructions[p.block]
+				for k in u32(0) ..< list.count {
+					if u32(list.items[k]) < p.count do p.position[list.items[k]] = 0
+				}
+				list.count = 0
+				for k in u32(0) ..< out.count {
+					value_list_push(function.arena, list, out.items[k])
+				}
+			}
+		}
+	}
+	list = &function.block_instructions[p.block]
+	for k in u32(0) ..< list.count {
+		if u32(list.items[k]) < p.count do p.position[list.items[k]] = 0
+	}
+}
+
+values_pair :: proc(function: ^Ir_Function, machine: ^backend.Machine) #no_bounds_check {
+	count := function.value_count
+	if count == 0 do return
+	raw_pos, ok1 := memory.arena_allocate_bytes(function.arena, int(count + 1) * 4, 4)
+	raw_uses, ok2 := memory.arena_allocate_bytes(function.arena, int(count + 1) * 4, 4)
+	raw_cov, ok3 := memory.arena_allocate_bytes(function.arena, int(count + 1) * 4, 4)
+	raw_su, ok4 := memory.arena_allocate_bytes(function.arena, int(count + 1), 1)
+	if !ok1 || !ok2 || !ok3 || !ok4 do return
+
+	p := Pairing{
+		function    = function,
+		machine     = machine,
+		count       = count,
+		position    = ([^]u32)(raw_data(raw_pos)),
+		uses        = ([^]u32)(raw_data(raw_uses)),
+		covered     = ([^]u32)(raw_data(raw_cov)),
+		scalar_used = raw_data(raw_su),
+	}
+
+	any_f64 := false
+	ops_buf: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &ops_buf)
+	defer ir_operand_buffer_end(function)
+	for blk in u32(0) ..< function.block_count {
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			if function.types[v] == .Float_64 do any_f64 = true
+			operand_count := ir_value_operands(function, v, operands)
+			for oi in u32(0) ..< operand_count {
+				if u32(operands[oi]) < count do p.uses[operands[oi]] += 1
+			}
+		}
+	}
+	if !any_f64 do return
+
+	blocks := function.block_count
+	for blk in u32(0) ..< blocks {
+		if function.block_instructions[blk].count > PAIR_BLOCK_MOST do continue
+		p.block = Block_Id(blk)
+		pair_block(&p)
+	}
+}

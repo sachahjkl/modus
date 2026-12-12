@@ -1,0 +1,249 @@
+#module driver
+
+// The command line of formula: it turns `argv` into one call of `formula:commands`, and writes the help, the version
+// and the errors of the command line (src/md/features/command_line.md). `std:command_line` parses `argv` from the
+// records of `formula:commands`; `std:term` draws the help and the errors on a terminal.
+
+#import "base:target"
+#import "std:command_line"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/windows"
+#import "std:temporal"
+#import "std:term"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "std:threads"
+#import "../checker"
+#import "../commands"
+#import "../ir"
+#import "../sinks"
+#import "../trace"
+
+// Address space only: the command line takes its pages as the help and the parse use them.
+COMMAND_LINE_ARENA_RESERVE :: 256 * commands.MIB
+
+#if target.OS == .Windows {
+	main :: proc() -> int {
+		arena, ok := os.arena_reserve(COMMAND_LINE_ARENA_RESERVE)
+		if !ok {
+			checker.sys_write_fd(commands.STDERR_FD, "error: failed to reserve the arena of the command line\n")
+			return 1
+		}
+		cmd_utf8, dec_ok := checker.win_utf16_to_utf8(&arena, windows.GetCommandLineW())
+		if !dec_ok {
+			checker.sys_write_fd(commands.STDERR_FD, "error: failed to decode command line\n")
+			return 1
+		}
+		args := commands.win_parse_command_line(&arena, cmd_utf8, 0)
+		return driver_run_with_allocators(args, &arena)
+	}
+} else {
+	main :: proc(argument_count: int, argument_values: [^][^]u8) -> int {
+		arena, ok := os.arena_reserve(COMMAND_LINE_ARENA_RESERVE)
+		if !ok {
+			checker.sys_write_fd(commands.STDERR_FD, "error: failed to reserve the arena of the command line\n")
+			return 1
+		}
+		argc := argument_count if argument_count > 0 else 0
+		args_raw, aok := memory.arena_allocate_bytes(&arena, max(argc, 1) * size_of(string), align_of(string))
+		if !aok do return 1
+		args := ([^]string)(raw_data(args_raw))[:argc]
+		for i in 0 ..< argc {
+			args[i] = commands.cstr_to_string(argument_values[i])
+		}
+		return driver_run_with_allocators(args, &arena)
+	}
+}
+
+// Runs the driver on the main thread, with the allocators of the compiler. A walk of the compiler whose depth the
+// program controls keeps its pending work in a list, so the stack that the system gives the main thread is enough
+// (src/md/infrastructure/compiler_architecture.md, "The job system").
+driver_run_with_allocators :: proc(args: []string, pre_arena: ^memory.Arena) -> int {
+	status := 0
+	push_context(allocator = os.heap_allocator(), temp_allocator = os.temp_allocator()) {
+		status = driver_run_impl(args, pre_arena)
+		os.temp_allocator_destroy_thread()
+	}
+	return status
+}
+// Each context of the process, of the main thread and of each worker, calls the handler of the compiler when a check
+// fails: a worker pushes a fresh context, which holds the defaults (src/md/features/diagnostics.md, "Internal errors").
+#context_default assertion_failed = driver_assertion_failed
+
+// Set by the first thread whose check fails: it alone writes the report.
+@(private = "file")
+driver_trap_reported: Atomic(u32)
+
+// The handler of a failed check of the compiler: the report of an internal error, then the end of the process with the
+// exit code 1, so the check never traps (src/md/features/diagnostics.md, "Internal errors").
+driver_assertion_failed :: proc "contextless" (message: string, place: Source_Place) {
+	push_context() {
+		if _, first := driver_trap_reported.compare_exchange(0, 1, .Acquire, .Relaxed); !first {
+			// Another thread writes its report: the end of the process stops this one, and the bound ends the process
+			// should that thread stop in its report.
+			threads.sleep(temporal.Second)
+			os.exit(1)
+		}
+		checker.sys_write_fd(commands.STDERR_FD, "error: formula can't finish the command because of a bug in formula. Your code is not the cause.\n")
+		checker.sys_write_fd(commands.STDERR_FD, "    help: to report the bug, open a new issue at ")
+		checker.sys_write_fd(commands.STDERR_FD, trace.ISSUES_URL)
+		checker.sys_write_fd(commands.STDERR_FD, ". Give the command and the files that it reads.\n")
+		checker.sys_write_fd(commands.STDERR_FD, "    note: for formula developers: the compiler stopped at ")
+		checker.sys_write_fd(commands.STDERR_FD, place.file)
+		checker.sys_write_fd(commands.STDERR_FD, ":")
+		commands.print_int(commands.STDERR_FD, i64(place.line))
+		if len(place.procedure) > 0 {
+			checker.sys_write_fd(commands.STDERR_FD, " in ")
+			checker.sys_write_fd(commands.STDERR_FD, place.procedure)
+		}
+		checker.sys_write_fd(commands.STDERR_FD, ": ")
+		checker.sys_write_fd(commands.STDERR_FD, message)
+		checker.sys_write_fd(commands.STDERR_FD, ".\n")
+		os.exit(1)
+	}
+}
+
+// Returns the capabilities of a standard stream under `--color`: `always` forces colors, as CLICOLOR_FORCE does, and
+// `never` removes them, as NO_COLOR does; a terminal keeps its width either way.
+stream_capabilities :: proc(stream: os.Standard_Stream, mode: commands.Color_Mode) -> style.Capabilities {
+	detected := term.detect(stream)
+	storage: [1024]u8
+	environment := term.environment_read(storage[:])
+	switch mode {
+	case .Auto:
+	case .Always:
+		environment.no_color = ""
+		environment.color_force = "1"
+	case .Never:
+		environment.no_color = "1"
+	}
+	return term.capabilities_from(detected.terminal, detected.width, environment)
+}
+
+// Writes text to a standard stream in one write.
+write_stream :: proc(stream: os.Standard_Stream, text: string) {
+	_ = os.write_standard_output(text) if stream == .Output else os.write_standard_error(text)
+}
+
+driver_run_impl :: proc(args: []string, pre_arena: ^memory.Arena) -> int {
+	// `#run` runs on the interpreter of the IR where it can (src/md/infrastructure/one_ir.md, "Step 5").
+	checker.run_on_ir = ir.interpret_run
+	checker.run_modify_on_ir = ir.interpret_run_modify
+	// Silently clean up a previous Windows self-upgrade `.old` executable once the new binary runs.
+	#if target.OS == .Windows {
+		if pre_arena != nil {
+			cleanup_mark := memory.arena_mark(pre_arena)
+			if exe, exe_err := os.executable_path(memory.arena_allocator(pre_arena)); exe_err == .None && len(exe) > 0 {
+				ob := strings.builder_make(len(exe) + 4, memory.arena_allocator(pre_arena))
+				_, _ = strings.builder_write_string(&ob, exe)
+				_, _ = strings.builder_write_string(&ob, ".old")
+				old_exe := strings.to_string(&ob)
+				if os.exists(old_exe) {
+					_ = os.remove(old_exe)
+				}
+			}
+			memory.arena_reset(pre_arena, cleanup_mark)
+		}
+	}
+
+	local_arena: memory.Arena
+	arena := pre_arena
+	if arena == nil {
+		ok: bool
+		local_arena, ok = os.arena_reserve(COMMAND_LINE_ARENA_RESERVE)
+		if !ok {
+			checker.sys_write_fd(commands.STDERR_FD, "error: failed to reserve the arena of the command line\n")
+			return 1
+		}
+		arena = &local_arena
+	}
+	allocator := memory.arena_allocator(arena)
+
+	// The values of the records before the parse are the defaults that the help shows.
+	globals: commands.Global_Options
+	options: commands.Commands
+	host := commands.default_target()
+	options.build.target.target = host
+	options.check.target.target = host
+	options.code.target.target = host
+	options.measure.target.target = host
+	options.find.limit = commands.FIND_DEFAULT_LIMIT
+	default_globals := globals
+	default_options := options
+
+	arguments := args[1:] if len(args) > 0 else args
+	result := command_line.parse(&globals, &options, arguments, allocator)
+	output := stream_capabilities(.Output, globals.color)
+	errors := stream_capabilities(.Error, globals.color)
+	builder := strings.builder_make(0, allocator)
+	writer := strings.builder_to_writer(&builder)
+	switch result.status {
+	case .Help:
+		if result.command < 0 {
+			_ = command_line.write_program_help(&default_globals, commands.Commands, commands.PROGRAM, output, widgets.THEME, writer, allocator)
+		} else {
+			_ = command_line.write_command_help(&default_options, result.command, commands.PROGRAM, output, widgets.THEME, writer, allocator)
+		}
+		write_stream(.Output, strings.to_string(&builder))
+		return 0
+	case .Version:
+		write_stream(.Output, "formula " + commands.FORMULA_BUILD_VERSION + " by Froment Software\n")
+		return 0
+	case .Failed:
+		if result.error.kind == .Missing_Command {
+			_ = command_line.write_program_help(&default_globals, commands.Commands, commands.PROGRAM, errors, widgets.THEME, writer, allocator)
+		} else {
+			message := command_line.error_message(result.error, commands.PROGRAM.name, allocator)
+			_ = command_line.write_message(message, errors, widgets.THEME, writer)
+		}
+		write_stream(.Error, strings.to_string(&builder))
+		return 2
+	case .Command:
+	}
+	// JSON for a program; the live region when a person reads both streams; else plain lines, as a pipe of the standard
+	// output asks (src/md/features/command_line.md, "Steps 3 and 4 as built").
+	form := sinks.Form.Plain
+	if globals.format == .Json {
+		form = .Json
+	} else if output.terminal && errors.terminal {
+		form = .Terminal
+	}
+	// The trace of the command and its sinks (src/md/infrastructure/trace.md): the display in its form, the sums of a
+	// measure, and the timeline of `formula measure --trace`.
+	display := sinks.display_make(form, output if form == .Json else errors, globals.quiet)
+	defer sinks.display_finish(&display)
+	trace_of_command := trace.trace_make()
+	_ = trace.add_sink(&trace_of_command, sinks.display_sink(&display))
+	// Only `formula measure` has a root in its record; it reads the spans of each procedure.
+	measuring := len(options.measure.root) > 0
+	measure := sinks.measure_make(&display)
+	if measuring do _ = trace.add_sink(&trace_of_command, sinks.measure_sink(&measure))
+	timeline: sinks.Chrome
+	writes_timeline := measuring && len(options.measure.trace) > 0
+	if writes_timeline {
+		sinks.chrome_start(&timeline)
+		_ = trace.add_sink(&trace_of_command, sinks.chrome_sink(&timeline))
+	}
+	streams := commands.Streams{
+		trace        = &trace_of_command,
+		output_color = output.colors != .None,
+		error_color  = errors.colors != .None,
+	}
+	options.build.schedule.threads = globals.threads
+	options.check.schedule.threads = globals.threads
+	options.run.schedule.threads = globals.threads
+	options.test.schedule.threads = globals.threads
+	options.ir.schedule.threads = globals.threads
+	options.measure.schedule.threads = globals.threads
+	options.docs.schedule.threads = globals.threads
+	options.code.schedule.threads = globals.threads
+	options.report.schedule.threads = globals.threads
+	status := commands.execute(&options, result.command, streams)
+	if writes_timeline && status == 0 && os.write_entire_file(options.measure.trace, transmute([]u8)sinks.chrome_text(&timeline)) != .None {
+		write_stream(.Error, "error: cannot write the trace file\n")
+		return 1
+	}
+	return status
+}

@@ -1,0 +1,24 @@
+#module codegen
+
+/*
+The outputs of a program: its image, and the writer of each format.
+
+Takes the procedures that `formula:backend` generates into its output (`backend.Codegen`, `src/backend/state.fm`; the
+jobs and the seam in `src/backend/parallel.fm`) and gives each output the image of the program with the roots of its
+purpose. Output is byte-for-byte deterministic across single-threaded and multi-threaded builds.
+
+## Pipeline Architecture
+
+- **Reachability** (`reachability.fm`): Finds the procedures, globals and constant arrays that the roots of an output reach.
+- **Runtime type information** (`rtti.fm`): the `typeid` tables of the program, written into the read-only data of the output.
+- **The image** (`workspace_img.fm`): `compile_image` lays out the code, the read-only data and the data at base 0 with their rebases and references, for each purpose (`Image_Purpose`), and `image_record` gives it to the writers as an `image.Image`; the image of a workspace too.
+
+## Output Formats
+
+The compiler writes no format: each output calls the writer of its format in `std:binary`, the writer of build programs too (src/md/infrastructure/outputs.md).
+
+- **Executables** (`outputs.fm`, `pe.fm`): `elf.executable_file` for a static Linux executable, `pe.windows_file` for a PE32+ executable that imports each foreign procedure from the DLL of its `#foreign` block.
+- **Objects** (`outputs.fm`): the relocatable ELF64 `ET_REL` and COFF `.obj` files of `--emit obj`, from the image of `compile_image(.Object)`, which `elf.object_file` and `pe.object_file` write.
+- **Modules of modus** (`outputs.fm`): position-independent `.module` files, which `std:binary/modus` writes from the image of `compile_image(.Module)`.
+- **WebAssembly** (`formula:backend/wasm`): `wasm64p32` modules emitted directly from SSA IR.
+*/

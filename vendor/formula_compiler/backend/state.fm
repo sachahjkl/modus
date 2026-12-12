@@ -1,0 +1,1563 @@
+#module backend
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+encoder :: #import "std:arch/amd64"
+#import "amd64"
+#import "../checker"
+#import "../ir"
+
+// What the field of a patch holds, whatever instruction or table holds it. Each writer maps a form to the numbers of
+// its format (src/md/infrastructure/backends.md, "Step 5: the writers as planned").
+Patch_Form :: enum u8 {
+	Relative_32,              // the place of the target less the end of the 4-byte field
+	Absolute_64,              // the address of the target: a rebase in an executable, a relocation in an object
+	Entry_Relative_32,        // an entry of a jump table: the place of the target plus the entry, less the place of the entry
+	Thread_Offset_32,         // the place of a thread-local variable in the block of its thread
+	Thread_Index_Relative_32, // `Relative_32` to the index of the thread-local block of a Windows module, `_tls_index`
+}
+
+// What a patch or a relocation of the data designates.
+Patch_Target :: enum u8 {
+	Procedure,    // `target` is the symbol of a procedure
+	Rodata,       // `target` is a place in the read-only data
+	Data,         // `target` is a place in the data
+	Thread_Local, // `target` is the symbol of a thread-local variable
+	None,         // `Thread_Index_Relative_32`: the format names the index
+}
+
+Patch :: struct {
+	form:        Patch_Form,
+	target_kind: Patch_Target,
+	in_rodata:   bool, // the field is in the read-only data, else in the code
+	code_offset: u32,  // the place of the field in its part
+	target:      u32,
+}
+
+// Fail fast if a patch references a procedure with a body that Pass 4 or DCE failed to emit, rather than silently targeting `.text + 0`.
+checked_proc_code_offset :: proc(program: ^checker.Program, sid: u32) -> u32 {
+	s := program.symbols[sid]
+	has_body := s.decl_node != parser.NO_NODE && u32(s.file_index) < program.file_count && program.files[s.file_index].ast.nodes[s.decl_node].c != parser.NO_NODE
+	assert(s.kind == .Proc && (!has_body || s.is_foreign || (s.checked && (s.code_size > 0 || s.is_asm))), "unemitted procedure target in codegen patch")
+	return s.code_offset
+}
+
+RODATA_STR_BUCKETS        :: 16384
+RODATA_STR_DEDUP_MAX_LEN  :: 4096
+CODEGEN_INIT_PATCH_GROW_CAP :: 4096
+CODEGEN_INIT_RODATA_OP_CAP  :: 1024
+PAGE_SIZE                   :: 4096
+
+// FNV-1a 64-bit hash parameters.
+FNV1A_64_OFFSET_BASIS :: u64(0xCBF29CE484222325)
+FNV1A_64_PRIME        :: u64(1099511628211)
+
+// Shared codegen sentinels and default buffer capacities.
+CODEGEN_INVALID_U32         :: u32(0xFFFF_FFFF)
+CODEGEN_DEFAULT_CODE_CAP    :: 16777216 // 16 MiB
+CODEGEN_DEFAULT_RODATA_CAP  :: 2097152  // 2 MiB
+CODEGEN_DEFAULT_PATCH_CAP   :: 524288
+
+Rodata_Str_Entry :: struct {
+	hash:   u64,
+	offset: u32,
+	length: u32,
+	used:   bool,
+}
+
+RODATA_LOCAL_BIT :: u32(0x80000000)
+
+Rodata_Op_Kind :: enum u8 {
+	String     = 0,
+	Comptime_Value   = 1,
+	Enum_Table = 2,
+	File_Path  = 3,
+	Jump_Tables = 4,
+	Check_Place = 5,
+}
+
+Debug_Line_Entry :: struct {
+	code_offset: u32,
+	file_index:  u32,
+	line:        u32,
+	column:      u32,
+}
+
+Rodata_Op :: struct {
+	kind:       Rodata_Op_Kind,
+	text:       string,
+	tid:        checker.Type_Id,
+	file_index: checker.File_Id,
+	cv:         checker.Comptime_Value,
+	symbol:     u32, // the procedure of `.Jump_Tables` and of `.Check_Place`
+	line:       u32, // the place of `.Check_Place`
+	column:     u32,
+}
+
+// A place of the read-only data (`rodata_add_check_place`), found by its file, line, column and procedure.
+Rodata_Check_Place :: struct {
+	file_index: checker.File_Id,
+	line:       u32,
+	column:     u32,
+	symbol:     u32,
+	offset:     u32,
+	used:       bool,
+}
+
+Codegen :: struct {
+	arena:           ^memory.Arena,
+	ssa_arena:       memory.Arena, // reserved on first use (os.arena_reserve); empty until then
+	program:         ^checker.Program,
+	target:         Target_OS,
+	release:        bool,
+	no_simd:        bool,
+	machine:        ^Machine, // the machine of the program: the baseline under `--no-simd`
+	code:           encoder.Byte_Buffer,
+	rodata:         encoder.Byte_Buffer,
+	rodata_strs:    []Rodata_Str_Entry,
+	data_size:      u32,
+	tbss_size:      u32,
+	thread_local_block: bool, // the thread-local globals live in a block of each thread (src/md/features/thread_local.md)
+	patches:        []Patch,
+	patch_count:    u32,
+	// The procedure that is being generated.
+	proc_symbol:       u32,
+	is_entry_main:     bool,
+	reachable:         []bool,
+	has_ctx_runtime:   bool,
+	ctx_def_data_off:  u32,
+	rtti_table_sym:    u32,
+	rtti_table_ro_off: u32,
+	rtti_table_count:  u32,
+	rtti_root_tids:    []u32,
+	rtti_root_count:   u32,
+	// Why the IR path refused the last procedure: its lowering, its legalization, or the verifier of its allocation;
+	// `refused` is false in each, and the rule of `allocation` is `.None`, when it compiled.
+	refusal:           ir.Lower_Failure,
+	legalization:      Legalization_Refusal,
+	// The fault that the verifier of an allocation found (`allocation_verify`); its rule is `.None` when it found none.
+	allocation:        Allocation_Fault,
+	// The phases of the last procedure, measured only for `formula measure` (`Procedure_Span`).
+	phase_lower_ns:    i64,
+	phase_optimize_ns: i64,
+	phase_allocate_ns: i64,
+	defer_rodata:      bool,
+	rodata_ops:        []Rodata_Op,
+	rodata_op_count:   u32,
+	// Precomputed SWAR per-file newline offset tables (shared read-only across parallel workers).
+	line_offsets_data: []u32,
+	file_line_start:   []u32,
+	file_line_count:   []u32,
+	file_lines_ready:  bool,
+	// Cached `.rodata` string offsets for file paths (indexed by file_index; 0xFFFFFFFF = uncached).
+	file_path_ro_off:  []u32,
+	// The places of the failed checks in the read-only data, one for each place (`rodata_add_check_place`): a table
+	// with open addressing, half full at most.
+	rodata_check_places:      []Rodata_Check_Place,
+	rodata_check_place_count: u32,
+	// Cached `.rodata` offsets of emitted `Program.constant_objects` (0xFFFFFFFF = not yet emitted).
+	constant_object_ro_off:   []u32,
+	// Per-procedure out-of-line cold bounds-check stubs (flushed right after epilogue `ret`).
+	bounds_stubs:      []amd64.Cold_Bounds_Stub,
+	bounds_stub_count: u32,
+	// The callees that the release inliner of this worker prepared, and the symbols that it never takes
+	// (`codegen_inline_cache`).
+	inline_cache:      ir.Inline_Cache,
+	// Debug info (`-g` / `--debug-info`) side table — never read by code emission.
+	debug_info:        bool,
+	debug_lines:       []Debug_Line_Entry,
+	debug_line_count:  u32,
+	failed:            bool,
+}
+
+@(cold)
+grow_patches :: proc(cg: ^Codegen) -> bool #no_bounds_check {
+	new_cap := CODEGEN_INIT_PATCH_GROW_CAP if len(cg.patches) == 0 else len(cg.patches) * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(cg.arena, new_cap * size_of(Patch), align_of(Patch))
+	if !ok {
+		cg.failed = true
+		return false
+	}
+	next := ([^]Patch)(raw_data(raw))[:new_cap]
+	if cg.patch_count > 0 {
+		_ = memory.bytes_copy(raw[:int(cg.patch_count) * size_of(Patch)], ([^]u8)(raw_data(cg.patches))[:int(cg.patch_count) * size_of(Patch)])
+	}
+	cg.patches = next
+	return true
+}
+
+// Adds a patch of the field at `code_offset` in the code.
+add_patch :: proc(cg: ^Codegen, form: Patch_Form, target_kind: Patch_Target, code_offset: u32, target: u32) #no_bounds_check {
+	if #unlikely(int(cg.patch_count) >= len(cg.patches)) {
+		if !grow_patches(cg) do return
+	}
+	cg.patches[cg.patch_count] = Patch{form = form, target_kind = target_kind, code_offset = code_offset, target = target}
+	cg.patch_count += 1
+}
+
+// Adds a patch of the field at `rodata_offset` in the read-only data.
+add_rodata_patch :: proc(cg: ^Codegen, form: Patch_Form, target_kind: Patch_Target, rodata_offset: u32, target: u32) #no_bounds_check {
+	if #unlikely(int(cg.patch_count) >= len(cg.patches)) {
+		if !grow_patches(cg) do return
+	}
+	cg.patches[cg.patch_count] = Patch{form = form, target_kind = target_kind, in_rodata = true, code_offset = rodata_offset, target = target}
+	cg.patch_count += 1
+}
+
+is_scalar_type :: proc(p: ^checker.Program, tid: checker.Type_Id) -> bool #no_bounds_check {
+	if tid == checker.TYPE_INVALID do return true
+	cur := checker.type_unwrap_distinct(p, tid)
+	t := &p.types[cur]
+	if t.size > 8 do return false
+	k := t.kind
+	return k == .Bool || k == .Int || k == .Float || k == .Enum || k == .Bit_Set || k == .Bit_Field || k == .Pointer || k == .Rel_Pointer || k == .Rawptr || k == .Proc || k == .Nil || k == .Untyped_Int || k == .Untyped_Float || k == .Untyped_Bool || k == .Typeid || k == .Cstring
+}
+
+is_int128_type :: proc(p: ^checker.Program, tid: checker.Type_Id) -> bool #no_bounds_check {
+	if tid == checker.TYPE_INVALID do return false
+	cur := checker.type_unwrap_distinct(p, tid)
+	t := &p.types[cur]
+	return t.kind == .Int && t.size == 16
+}
+
+// Returns true when loading scalar `tid` from memory should sign-extend.
+scalar_load_signed :: proc(p: ^checker.Program, tid: checker.Type_Id) -> bool {
+	if checker.type_is_float(p, tid) do return false
+	return checker.type_is_signed(p, tid)
+}
+
+// An address in the data: an `Absolute_64` patch of a field of the data.
+Data_Reloc :: struct {
+	offset:      u32,
+	target:      u32,
+	target_kind: Patch_Target,
+}
+
+Data_Reloc_List :: struct {
+	arena: ^memory.Arena,
+	items: []Data_Reloc,
+	count: u32,
+	// A growth that the arena refused: a relocation is lost, so the data would hold a wrong address. The writer of the
+	// data reads it (`serialize_static_data_globals`).
+	lost:  bool,
+}
+
+@(cold)
+grow_data_relocs :: proc(list: ^Data_Reloc_List) -> bool {
+	new_cap := 64 if len(list.items) == 0 else len(list.items) * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(list.arena, new_cap * size_of(Data_Reloc), align_of(Data_Reloc))
+	if !ok do return false
+	next := ([^]Data_Reloc)(raw_data(raw))[:new_cap]
+	for i in u32(0) ..< list.count {
+		next[i] = list.items[i]
+	}
+	list.items = next
+	return true
+}
+
+data_reloc_push :: proc(list: ^Data_Reloc_List, rel: Data_Reloc) {
+	if #unlikely(int(list.count) >= len(list.items)) {
+		if !grow_data_relocs(list) {
+			list.lost = true
+			return
+		}
+	}
+	list.items[list.count] = rel
+	list.count += 1
+}
+
+static_patch_scalar :: proc(cg: ^Codegen, dst: []u8, relocs: ^Data_Reloc_List, base_off: u32, size: u32, v: u64, v_hi: u64 = 0) {
+	if relocs != nil {
+		if int(base_off + size) > len(dst) do return
+		if size == 1 {
+			dst[base_off] = u8(v)
+		} else if size == 2 {
+			dst[base_off + 0] = u8(v & 0xFF)
+			dst[base_off + 1] = u8((v >> 8) & 0xFF)
+		} else if size == 4 {
+			ws_put_u32(dst, base_off, u32(v))
+		} else if size == 8 {
+			ws_put_u64(dst, base_off, v)
+		} else if size == 16 {
+			ws_put_u64(dst, base_off, v)
+			ws_put_u64(dst, base_off + 8, v_hi)
+		}
+		return
+	}
+	if size == 16 {
+		encoder.patch_u64(&cg.rodata, base_off, v)
+		encoder.patch_u64(&cg.rodata, base_off + 8, v_hi)
+		return
+	}
+	rodata_patch_scalar(cg, base_off, size, v)
+}
+
+static_emit_ptr_reloc :: proc(cg: ^Codegen, relocs: ^Data_Reloc_List, base_off: u32, kind: Patch_Target, target: u32) {
+	if relocs != nil {
+		data_reloc_push(relocs, Data_Reloc{offset = base_off, target = target, target_kind = kind})
+		return
+	}
+	if kind == .Rodata || kind == .Procedure || kind == .Data do add_rodata_patch(cg, .Absolute_64, kind, base_off, target)
+}
+
+static_copy_bytes :: proc(cg: ^Codegen, dst: []u8, relocs: ^Data_Reloc_List, base_off: u32, src: []u8) {
+	n := len(src)
+	if n == 0 do return
+	if relocs != nil {
+		if int(base_off) + n > len(dst) do n = len(dst) - int(base_off)
+		if n > 0 do _ = memory.bytes_copy(dst[int(base_off) : int(base_off) + n], src[:n])
+		return
+	}
+	if int(base_off) + n <= int(cg.rodata.length) {
+		_ = memory.bytes_copy(cg.rodata.data[base_off : base_off + u32(n)], src[:n])
+	}
+}
+
+// Ensures `Program.constant_objects[obj_id]` (and every transitively referenced object) is emitted in `cg.rodata`
+// iteratively (zero recursion; deduplicates shared DAG nodes and terminates on cycles).
+rodata_ensure_constant_object :: proc(cg: ^Codegen, obj_id: u32) -> u32 {
+	p := cg.program
+	if obj_id == 0 || obj_id >= p.constant_object_count do return 0
+	if len(cg.constant_object_ro_off) < int(p.constant_object_count) {
+		raw, ok := memory.arena_allocate_bytes_uninitialized(cg.arena, int(p.constant_object_count) * size_of(u32), align_of(u32))
+		if !ok {
+			cg.failed = true
+			return 0
+		}
+		grown := ([^]u32)(raw_data(raw))[:p.constant_object_count]
+		for i in 0 ..< len(cg.constant_object_ro_off) do grown[i] = cg.constant_object_ro_off[i]
+		for i in len(cg.constant_object_ro_off) ..< int(p.constant_object_count) do grown[i] = 0xFFFFFFFF
+		cg.constant_object_ro_off = grown
+	}
+	if cg.constant_object_ro_off[obj_id] != 0xFFFFFFFF do return cg.constant_object_ro_off[obj_id]
+
+	queue_inline: [64]u32
+	queue := queue_inline[:]
+	q_head := 0
+	q_tail := 0
+
+	reserve_one :: proc(cg: ^Codegen, id: u32, queue: ^[]u32, q_tail: ^int) -> u32 {
+		if cg.constant_object_ro_off[id] != 0xFFFFFFFF do return cg.constant_object_ro_off[id]
+		obj := &cg.program.constant_objects[id]
+		al := obj.align if obj.align >= 1 else u32(1)
+		for (cg.rodata.length % al) != 0 do encoder.emit_u8(&cg.rodata, 0)
+		off := cg.rodata.length
+		if len(obj.bytes) > 0 {
+			encoder.buffer_append_zeros(&cg.rodata, u32(len(obj.bytes)))
+			_ = memory.bytes_copy(cg.rodata.data[off : off + u32(len(obj.bytes))], obj.bytes)
+		}
+		cg.constant_object_ro_off[id] = off
+		if obj.reloc_count > 0 {
+			if q_tail^ >= len(queue^) {
+				nc := len(queue^) * 2
+				raw, ok := memory.arena_allocate_bytes_uninitialized(cg.arena, nc * size_of(u32), align_of(u32))
+				if !ok {
+					cg.failed = true
+					return off
+				}
+				grown := ([^]u32)(raw_data(raw))[:nc]
+				for qi in 0 ..< q_tail^ do grown[qi] = (queue^)[qi]
+				queue^ = grown
+			}
+			(queue^)[q_tail^] = id
+			q_tail^ += 1
+		}
+		return off
+	}
+
+	root_off := reserve_one(cg, obj_id, &queue, &q_tail)
+	for q_head < q_tail {
+		cur_id := queue[q_head]
+		q_head += 1
+		cur_off := cg.constant_object_ro_off[cur_id]
+		obj := &p.constant_objects[cur_id]
+		for ri in u32(0) ..< obj.reloc_count {
+			rel := obj.relocs[ri]
+			switch rel.kind {
+			case .Object:
+				if rel.target > 0 && rel.target < p.constant_object_count {
+					t_off := reserve_one(cg, rel.target, &queue, &q_tail)
+					add_rodata_patch(cg, .Absolute_64, .Rodata, cur_off + rel.offset, t_off + rel.addend)
+				}
+			case .Procedure:
+				if rel.target > 0 && rel.target < p.symbol_count {
+					psym := checker.resolve_symbol_alias(p, rel.target)
+					if p.symbols[psym].kind == .Proc {
+						add_rodata_patch(cg, .Absolute_64, .Procedure, cur_off + rel.offset, psym)
+					}
+				}
+			case .Global:
+				if rel.target > 0 && rel.target < p.symbol_count && p.symbols[rel.target].kind == .Global {
+					add_rodata_patch(cg, .Absolute_64, .Data, cur_off + rel.offset, p.symbols[rel.target].global_offset + rel.addend)
+				}
+			}
+		}
+	}
+	return root_off
+}
+
+// Writes a compile-time `Comptime_Value` into pre-allocated `.rodata` (when `relocs == nil`) or `.data` (`dst`) at `base_off`.
+write_comptime_value_into :: proc(cg: ^Codegen, dst: []u8, relocs: ^Data_Reloc_List, tid: checker.Type_Id, cv: checker.Comptime_Value, base_off: u32) {
+	p := cg.program
+	cur := checker.type_unwrap_distinct(p, checker.type_default_concrete(p, tid))
+	t := p.types[cur]
+	if cv.kind == .Object && cv.object_id > 0 && cv.object_id < p.constant_object_count {
+		obj := &p.constant_objects[cv.object_id]
+		src_end := min(cv.byte_offset + t.size, u32(len(obj.bytes)))
+		if src_end > cv.byte_offset {
+			static_copy_bytes(cg, dst, relocs, base_off, obj.bytes[cv.byte_offset:src_end])
+		}
+		for ri in u32(0) ..< obj.reloc_count {
+			rel := obj.relocs[ri]
+			if rel.offset < cv.byte_offset || rel.offset >= src_end do continue
+			place := base_off + (rel.offset - cv.byte_offset)
+			switch rel.kind {
+			case .Object:
+				if rel.target > 0 && rel.target < p.constant_object_count {
+					t_off := rodata_ensure_constant_object(cg, rel.target)
+					static_emit_ptr_reloc(cg, relocs, place, .Rodata, t_off + rel.addend)
+				}
+			case .Procedure:
+				if rel.target > 0 && rel.target < p.symbol_count {
+					psym := checker.resolve_symbol_alias(p, rel.target)
+					if p.symbols[psym].kind == .Proc {
+						static_emit_ptr_reloc(cg, relocs, place, .Procedure, psym)
+					}
+				}
+			case .Global:
+				if rel.target > 0 && rel.target < p.symbol_count && p.symbols[rel.target].kind == .Global {
+					static_emit_ptr_reloc(cg, relocs, place, .Data, p.symbols[rel.target].global_offset + rel.addend)
+				}
+			}
+		}
+		return
+	}
+	if t.kind == .String || t.kind == .Untyped_String {
+		if len(cv.str_val) > 0 {
+			str_off := rodata_add_string(cg, cv.str_val)
+			static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, str_off)
+			static_patch_scalar(cg, dst, relocs, base_off + 8, 8, u64(len(cv.str_val)))
+		}
+		return
+	}
+	if t.kind == .Cstring {
+		if cv.kind == .String {
+			str_off := rodata_add_string(cg, cv.str_val)
+			static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, str_off)
+		}
+		return
+	}
+	if t.kind == .Proc {
+		if cv.int_val > 0 && u64(cv.int_val) < u64(p.symbol_count) {
+			psym := checker.resolve_symbol_alias(p, u32(cv.int_val))
+			if p.symbols[psym].kind == .Proc {
+				static_emit_ptr_reloc(cg, relocs, base_off, .Procedure, psym)
+			}
+		}
+		return
+	}
+	if t.kind == .Slice {
+		elem_t := p.types[t.element_type]
+		elem_size := elem_t.size
+		elem_align := elem_t.align
+		if elem_align < 1 do elem_align = 1
+		if (cv.kind == .String || cv.kind == .Bytes) && len(cv.str_val) > 0 {
+			s_off := rodata_add_aligned_bytes(cg, transmute([]u8)cv.str_val, elem_align)
+			static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, s_off)
+			elem_count := u64(len(cv.str_val)) / u64(elem_size) if elem_size > 1 else u64(len(cv.str_val))
+			static_patch_scalar(cg, dst, relocs, base_off + 8, 8, elem_count)
+		}
+		return
+	}
+	if t.kind == .Float {
+		fv := cv.float_val if cv.kind == .Float else f64(cv.int_val)
+		if t.size == 4 do static_patch_scalar(cg, dst, relocs, base_off, 4, u64(transmute(u32)f32(fv)))
+		else do static_patch_scalar(cg, dst, relocs, base_off, 8, transmute(u64)fv)
+		return
+	}
+	if t.kind == .Int || t.kind == .Bool || t.kind == .Enum || t.kind == .Bit_Set || t.kind == .Bit_Field || t.kind == .Rawptr || t.kind == .Pointer || t.kind == .Typeid {
+		if cur == checker.TYPE_TYPEID && cv.int_val > 0 && u64(cv.int_val) < u64(p.type_count) {
+			rtti_record_root_tid(cg, checker.Type_Id(cv.int_val))
+		}
+		static_patch_scalar(cg, dst, relocs, base_off, t.size, u64(cv.int_val), cv.int_hi)
+		return
+	}
+	if (t.kind == .Array || t.kind == .Simd) && (cv.kind == .Bytes || cv.kind == .String) && len(cv.str_val) > 0 {
+		n := len(cv.str_val)
+		if u32(n) > t.size do n = int(t.size)
+		static_copy_bytes(cg, dst, relocs, base_off, (transmute([]u8)cv.str_val)[:n])
+		return
+	}
+}
+
+// Writes a compile-time `Comptime_Value` into pre-allocated `cg.rodata` space at `base_off`.
+rodata_write_comptime_value_at :: proc(cg: ^Codegen, tid: checker.Type_Id, cv: checker.Comptime_Value, base_off: u32) {
+	write_comptime_value_into(cg, nil, nil, tid, cv, base_off)
+}
+
+// Serializes a compile-time `Comptime_Value` into `cg.rodata` matching the x86-64 ABI layout of `tid`.
+rodata_emit_comptime_value :: proc(cg: ^Codegen, tid: checker.Type_Id, cv: checker.Comptime_Value) {
+	p := cg.program
+	ctid := checker.type_default_concrete(p, tid)
+	t := p.types[checker.type_unwrap_distinct(p, ctid)]
+	base_off := cg.rodata.length
+	encoder.buffer_append_zeros(&cg.rodata, t.size)
+	rodata_write_comptime_value_at(cg, ctid, cv, base_off)
+}
+
+@(cold)
+grow_rodata_ops :: proc(cg: ^Codegen) -> bool {
+	new_cap := CODEGEN_INIT_RODATA_OP_CAP if len(cg.rodata_ops) == 0 else len(cg.rodata_ops) * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(cg.arena, new_cap * size_of(Rodata_Op), align_of(Rodata_Op))
+	if !ok {
+		cg.failed = true
+		return false
+	}
+	next := ([^]Rodata_Op)(raw_data(raw))[:new_cap]
+	if cg.rodata_op_count > 0 {
+		_ = memory.bytes_copy(raw[:int(cg.rodata_op_count) * size_of(Rodata_Op)], ([^]u8)(raw_data(cg.rodata_ops))[:int(cg.rodata_op_count) * size_of(Rodata_Op)])
+	}
+	cg.rodata_ops = next
+	return true
+}
+
+add_rodata_op :: proc(cg: ^Codegen, op: Rodata_Op) -> u32 {
+	item := op
+	if item.kind == .String && len(item.text) > 0 {
+		// Clone string bytes into `cg.arena` so transient SSA scratch resets cannot invalidate `item.text`.
+		if cloned, cok := memory.arena_clone_string(cg.arena, item.text); cok {
+			item.text = cloned
+		} else {
+			cg.failed = true
+			return RODATA_LOCAL_BIT
+		}
+	}
+	if #unlikely(int(cg.rodata_op_count) >= len(cg.rodata_ops)) {
+		if !grow_rodata_ops(cg) do return RODATA_LOCAL_BIT
+	}
+	idx := cg.rodata_op_count
+	cg.rodata_ops[idx] = item
+	cg.rodata_op_count += 1
+	return RODATA_LOCAL_BIT | idx
+}
+
+rodata_emit_comptime_value_aligned :: proc(cg: ^Codegen, tid: checker.Type_Id, cv: checker.Comptime_Value) -> u32 {
+	p := cg.program
+	ctid := checker.type_default_concrete(p, tid)
+	if cg.defer_rodata {
+		return add_rodata_op(cg, Rodata_Op{kind = .Comptime_Value, tid = ctid, cv = cv})
+	}
+	t := p.types[checker.type_unwrap_distinct(p, ctid)]
+	al := t.align
+	if al < 1 do al = 1
+	for (cg.rodata.length % al) != 0 do encoder.emit_u8(&cg.rodata, 0)
+	ro_off := cg.rodata.length
+	rodata_emit_comptime_value(cg, ctid, cv)
+	return ro_off
+}
+
+rodata_emit_enum_table :: proc(cg: ^Codegen, enum_tid: checker.Type_Id) -> u32 {
+	if cg.defer_rodata {
+		return add_rodata_op(cg, Rodata_Op{kind = .Enum_Table, tid = enum_tid})
+	}
+	p := cg.program
+	et := p.types[enum_tid]
+	ro_off := u32(memory.align_forward(int(cg.rodata.length), 8))
+	for cg.rodata.length < ro_off do encoder.emit_u8(&cg.rodata, 0)
+	for ei := et.first_field; ei < et.first_field + et.field_count; ei += 1 {
+		encoder.emit_u64(&cg.rodata, u64(p.enum_values[ei].value))
+	}
+	return ro_off
+}
+
+type_size_safe :: proc(p: ^checker.Program, tid: checker.Type_Id) -> u32 {
+	if tid == checker.TYPE_INVALID || tid == checker.TYPE_VOID do return 0
+	return p.types[tid].size
+}
+
+// Adds the jump tables of the procedure `symbol` as one area: 32-bit entries, each the offset of its target in the
+// procedure plus its own offset in the area. The writers turn each entry into the distance from the start of the area
+// to the target (`Entry_Relative_32`). The area shares no bytes: equal entries of two procedures give different
+// distances.
+rodata_add_jump_tables :: proc(cg: ^Codegen, entries: string, symbol: u32) -> u32 {
+	if cg.defer_rodata do return add_rodata_op(cg, Rodata_Op{kind = .Jump_Tables, text = entries, symbol = symbol})
+	for cg.rodata.length % 4 != 0 do encoder.emit_u8(&cg.rodata, 0)
+	start := cg.rodata.length
+	encoder.buffer_append_bytes(&cg.rodata, transmute([]u8)entries)
+	for at := u32(0); at < u32(len(entries)); at += 4 do add_rodata_patch(cg, .Entry_Relative_32, .Procedure, start + at, symbol)
+	return start
+}
+
+// The text address that the entry of a jump table at `entry` of `.rodata` designates, as an offset of `.text`: the
+// procedure `symbol` plus the bytes of the entry (`Rodata_Text_Rel32`). The entry holds this less its own address.
+rodata_jump_entry_target :: proc(cg: ^Codegen, entry: u32, symbol: u32) -> i64 #no_bounds_check {
+	d := cg.rodata.data
+	in_place := u32(d[entry]) | u32(d[entry + 1]) << 8 | u32(d[entry + 2]) << 16 | u32(d[entry + 3]) << 24
+	return i64(checked_proc_code_offset(cg.program, symbol)) + i64(in_place)
+}
+
+rodata_add_string :: proc(cg: ^Codegen, text: string) -> u32 {
+	if cg.defer_rodata {
+		return add_rodata_op(cg, Rodata_Op{kind = .String, text = text})
+	}
+	bytes := transmute([]u8)text
+	nlen := u32(len(bytes))
+	// Skip hash deduplication for multi-KB blobs (e.g. multi-MB `#load` payloads).
+	if nlen <= RODATA_STR_DEDUP_MAX_LEN && len(cg.rodata_strs) == RODATA_STR_BUCKETS {
+		h := FNV1A_64_OFFSET_BASIS
+		for b in bytes {
+			h ~= u64(b)
+			h *= FNV1A_64_PRIME
+		}
+		mask := u32(RODATA_STR_BUCKETS - 1)
+		slot := u32(h) & mask
+		for probe in 0 ..< 64 {
+			idx := (slot + u32(probe)) & mask
+			ent := cg.rodata_strs[idx]
+			if !ent.used {
+				offset := cg.rodata.length
+				encoder.buffer_append_bytes(&cg.rodata, bytes)
+				encoder.emit_u8(&cg.rodata, 0)
+				cg.rodata_strs[idx] = Rodata_Str_Entry{hash = h, offset = offset, length = nlen, used = true}
+				return offset
+			}
+			if ent.hash == h && ent.length == nlen {
+				same := true
+				for i in u32(0) ..< nlen {
+					if cg.rodata.data[ent.offset + i] != bytes[i] {
+						same = false
+						break
+					}
+				}
+				if same do return ent.offset
+			}
+		}
+	}
+	offset := cg.rodata.length
+	encoder.buffer_append_bytes(&cg.rodata, bytes)
+	encoder.emit_u8(&cg.rodata, 0)
+	return offset
+}
+
+rodata_add_aligned_bytes :: proc(cg: ^Codegen, bytes: []u8, align: u32) -> u32 {
+	if align <= 1 {
+		return rodata_add_string(cg, transmute(string)bytes)
+	}
+	for (cg.rodata.length % align) != 0 {
+		encoder.emit_u8(&cg.rodata, 0)
+	}
+	offset := cg.rodata.length
+	encoder.buffer_append_bytes(&cg.rodata, bytes)
+	encoder.emit_u8(&cg.rodata, 0)
+	return offset
+}
+
+// Computes the byte offset of parameter `param_index` inside the uniform stack arg block.
+param_block_offset :: proc(p: ^checker.Program, proc_type: checker.Type_Id, param_index: u32) -> u32 {
+	pt := p.types[proc_type]
+	offset := u32(0)
+	for i in 0 ..< param_index {
+		sz := p.types[p.fields[pt.first_field + i].type_id].size
+		slot := u32(memory.align_forward(int(sz), 8))
+		if slot < 8 do slot = 8
+		offset += slot
+	}
+	return offset
+}
+
+param_block_total :: proc(p: ^checker.Program, proc_type: checker.Type_Id) -> u32 {
+	pt := p.types[proc_type]
+	return param_block_offset(p, proc_type, pt.field_count)
+}
+
+// Builds flat SWAR-scanned per-file line-start offset tables once per program
+// so `cg_location_of` runs in O(log L) instead of O(file_len), and initializes
+// the per-file `.rodata` path cache. Shared read-only across parallel workers.
+// With `reachable`, only the files that hold a reachable symbol get a table: a file with no code in the output needs no
+// lines, and such files held 31% of the 17.7 MB that each build of `src/driver` scanned (2026-12-10). A file with no
+// table falls back to `lexer.location_of`, which gives the same place.
+cg_init_line_tables :: proc(cg: ^Codegen, reachable: []bool = nil) #no_bounds_check {
+	if cg.file_lines_ready do return
+	p := cg.program
+	fc := int(p.file_count)
+	if fc <= 0 {
+		cg.file_lines_ready = true
+		return
+	}
+	wanted: [^]bool = nil
+	if reachable != nil {
+		raw_wanted, ok_wanted := memory.arena_allocate_bytes(cg.arena, fc, 1)
+		if !ok_wanted do return
+		wanted = ([^]bool)(raw_data(raw_wanted))
+		for sid in 1 ..< min(len(reachable), int(p.symbol_count)) {
+			if reachable[sid] && int(p.symbols[sid].file_index) < fc {
+				fi := int(p.symbols[sid].file_index)
+				wanted[fi] = true
+				origin := int(p.files[fi].origin_file)
+				if origin < fi {
+					wanted[origin] = true
+				}
+			}
+		}
+	}
+	raw_start, ok1 := memory.arena_allocate_bytes_uninitialized(cg.arena, fc * size_of(u32), align_of(u32))
+	raw_count, ok2 := memory.arena_allocate_bytes_uninitialized(cg.arena, fc * size_of(u32), align_of(u32))
+	if !ok1 || !ok2 do return
+	starts := ([^]u32)(raw_data(raw_start))[:fc]
+	counts := ([^]u32)(raw_data(raw_count))[:fc]
+
+	if !cg.defer_rodata && len(cg.file_path_ro_off) < fc {
+		raw_ro, ok_ro := memory.arena_allocate_bytes_uninitialized(cg.arena, fc * size_of(u32), align_of(u32))
+		if ok_ro {
+			ro_slice := ([^]u32)(raw_data(raw_ro))[:fc]
+			for i in 0 ..< fc do ro_slice[i] = CODEGEN_INVALID_U32
+			cg.file_path_ro_off = ro_slice
+		}
+	}
+
+	total_bytes := 0
+	for fi in 0 ..< fc {
+		if wanted != nil && !wanted[fi] do continue
+		origin := int(p.files[fi].origin_file)
+		if origin < fi && len(p.files[fi].ast.source) == len(p.files[origin].ast.source) && raw_data(p.files[fi].ast.source) == raw_data(p.files[origin].ast.source) {
+			continue
+		}
+		total_bytes += len(p.files[fi].ast.source)
+	}
+	cap := total_bytes / 16 + fc + 256
+	raw_off, ok3 := memory.arena_allocate_bytes_uninitialized(cg.arena, cap * size_of(u32), align_of(u32))
+	if !ok3 do return
+	offs := ([^]u32)(raw_data(raw_off))[:cap]
+	used := u32(0)
+
+	SWAR_LF    :: u64(0x0A0A_0A0A_0A0A_0A0A)
+	SWAR_HIGHS :: u64(0x8080_8080_8080_8080)
+
+	for fi in 0 ..< fc {
+		if wanted != nil && !wanted[fi] {
+			starts[fi] = used
+			counts[fi] = 0
+			continue
+		}
+		// Cloned files (#expand, polymorphic instances, #for) share the exact source buffer of their origin file.
+		origin := int(p.files[fi].origin_file)
+		if origin < fi && counts[origin] > 0 && len(p.files[fi].ast.source) == len(p.files[origin].ast.source) && raw_data(p.files[fi].ast.source) == raw_data(p.files[origin].ast.source) {
+			starts[fi] = starts[origin]
+			counts[fi] = counts[origin]
+			continue
+		}
+		starts[fi] = used
+		if int(used) >= cap {
+			new_cap := cap * 2
+			raw_new, okn := memory.arena_allocate_bytes_uninitialized(cg.arena, new_cap * size_of(u32), align_of(u32))
+			if !okn do return
+			next := ([^]u32)(raw_data(raw_new))[:new_cap]
+			_ = memory.bytes_copy(raw_new[:int(used) * 4], ([^]u8)(raw_data(offs))[:int(used) * 4])
+			offs = next
+			cap = new_cap
+		}
+		offs[used] = 0
+		used += 1
+
+		bytes := transmute([]u8)p.files[fi].ast.source
+		n := len(bytes)
+		i := 0
+		for i + 8 <= n {
+			w := intrinsics.unaligned_load((^u64)(&bytes[i]))
+			x := w ~ SWAR_LF
+			low := (x &~ SWAR_HIGHS) + ~SWAR_HIGHS
+			m := ~(low | x | ~SWAR_HIGHS)
+			for m != 0 {
+				tz := int(intrinsics.count_trailing_zeros(m) >> 3)
+				if int(used) >= cap {
+					new_cap := cap * 2
+					raw_new, okn := memory.arena_allocate_bytes_uninitialized(cg.arena, new_cap * size_of(u32), align_of(u32))
+					if !okn do return
+					next := ([^]u32)(raw_data(raw_new))[:new_cap]
+					_ = memory.bytes_copy(raw_new[:int(used) * 4], ([^]u8)(raw_data(offs))[:int(used) * 4])
+					offs = next
+					cap = new_cap
+				}
+				offs[used] = u32(i + tz + 1)
+				used += 1
+				m &= m - 1
+			}
+			i += 8
+		}
+		for i < n {
+			if bytes[i] == '\n' {
+				if int(used) >= cap {
+					new_cap := cap * 2
+					raw_new, okn := memory.arena_allocate_bytes_uninitialized(cg.arena, new_cap * size_of(u32), align_of(u32))
+					if !okn do return
+					next := ([^]u32)(raw_data(raw_new))[:new_cap]
+					_ = memory.bytes_copy(raw_new[:int(used) * 4], ([^]u8)(raw_data(offs))[:int(used) * 4])
+					offs = next
+					cap = new_cap
+				}
+				offs[used] = u32(i + 1)
+				used += 1
+			}
+			i += 1
+		}
+		counts[fi] = used - starts[fi]
+	}
+
+	cg.line_offsets_data = offs[:used]
+	cg.file_line_start = starts
+	cg.file_line_count = counts
+	cg.file_lines_ready = true
+	// The program keeps the same tables, so the lowering on each worker reads lines with no write (`file_location_of`).
+	for fi in 0 ..< fc {
+		if len(p.files[fi].line_offsets) == 0 && counts[fi] > 0 {
+			p.files[fi].line_offsets = offs[starts[fi] : starts[fi] + counts[fi]]
+		}
+	}
+}
+
+// O(log L) exact equivalent of `lexer.location_of` backed by `cg.line_offsets_data`.
+cg_location_of :: proc(cg: ^Codegen, loc_file: checker.File_Id, byte_offset: int) -> lexer.Source_Location #no_bounds_check {
+	if !cg.file_lines_ready && !cg.defer_rodata {
+		cg_init_line_tables(cg)
+	}
+	lf := &cg.program.files[loc_file]
+	if !cg.file_lines_ready || int(loc_file) >= len(cg.file_line_start) {
+		return lexer.location_of(lf.ast.source, byte_offset)
+	}
+	start := cg.file_line_start[loc_file]
+	count := cg.file_line_count[loc_file]
+	if count == 0 {
+		return lexer.location_of(lf.ast.source, byte_offset)
+	}
+	limit := byte_offset
+	src_len := len(lf.ast.source)
+	if limit < 0 do limit = 0
+	if limit > src_len do limit = src_len
+	lo := u32(0)
+	hi := count
+	target := u32(limit)
+	base := cg.line_offsets_data[start : start + count]
+	for lo + 1 < hi {
+		mid := lo + ((hi - lo) >> 1)
+		if base[mid] <= target {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	return lexer.Source_Location{line = int(lo) + 1, column = limit - int(base[lo]) + 1}
+}
+
+// Returns the 1-based `(line, column)` of procedure `sym_id`'s declaration token.
+cg_proc_source_location :: proc(cg: ^Codegen, sym_id: u32) -> (line: u32, column: u32) {
+	p := cg.program
+	s := p.symbols[sym_id]
+	if u32(s.file_index) >= p.file_count do return 1, 1
+	lf := &p.files[s.file_index]
+	if s.decl_node == parser.NO_NODE || s.decl_node >= lf.ast.node_count do return 1, 1
+	tok := lf.ast.nodes[s.decl_node].token
+	offset := int(lf.ast.tokens[tok].start) if tok < u32(len(lf.ast.tokens)) else 0
+	loc := cg_location_of(cg, s.file_index, offset)
+	line_num := u32(loc.line) if loc.line > 0 else u32(1)
+	col_num := u32(loc.column) if loc.column > 0 else u32(1)
+	return line_num, col_num
+}
+
+@(cold)
+grow_debug_lines :: proc(cg: ^Codegen) -> bool {
+	new_cap := 256 if len(cg.debug_lines) == 0 else len(cg.debug_lines) * 2
+	raw, ok := memory.arena_allocate_bytes_uninitialized(cg.arena, new_cap * size_of(Debug_Line_Entry), align_of(Debug_Line_Entry))
+	if !ok do return false
+	next := ([^]Debug_Line_Entry)(raw_data(raw))[:new_cap]
+	if cg.debug_line_count > 0 {
+		_ = memory.bytes_copy(raw[:int(cg.debug_line_count) * size_of(Debug_Line_Entry)], ([^]u8)(raw_data(cg.debug_lines))[:int(cg.debug_line_count) * size_of(Debug_Line_Entry)])
+	}
+	cg.debug_lines = next
+	return true
+}
+
+// Appends a `(code_offset, file_index, line, column)` entry to the debug line side table.
+cg_record_debug_line :: proc(cg: ^Codegen, code_offset: u32, file_index: checker.File_Id, line: u32, column: u32) {
+	if !cg.debug_info do return
+	fi := u32(file_index)
+	ln := line if line > 0 else u32(1)
+	if cg.debug_line_count > 0 {
+		prev := &cg.debug_lines[cg.debug_line_count - 1]
+		if prev.code_offset == code_offset {
+			prev.file_index = fi
+			prev.line = ln
+			prev.column = column
+			return
+		}
+		if prev.file_index == fi && prev.line == ln {
+			return
+		}
+	}
+	if int(cg.debug_line_count) >= len(cg.debug_lines) {
+		if !grow_debug_lines(cg) do return
+	}
+	cg.debug_lines[cg.debug_line_count] = Debug_Line_Entry{
+		code_offset = code_offset,
+		file_index  = fi,
+		line        = ln,
+		column      = column,
+	}
+	cg.debug_line_count += 1
+}
+
+// Populates `cg.debug_lines` from emitted procedures in deterministic ascending `code_offset` order.
+// Runs strictly after code emission so `-g` never alters a single byte of `.text`.
+cg_collect_proc_debug_lines :: proc(cg: ^Codegen, proc_syms: []u32) {
+	if !cg.debug_info || len(proc_syms) == 0 do return
+	cg_init_line_tables(cg)
+	p := cg.program
+	count := len(proc_syms)
+	raw, ok := memory.arena_allocate_bytes_uninitialized(cg.arena, count * size_of(u32), align_of(u32))
+	if !ok do return
+	sorted := ([^]u32)(raw_data(raw))[:count]
+	emitted := 0
+	for sid in proc_syms {
+		s := p.symbols[sid]
+		if s.code_size == 0 || s.is_foreign || u32(s.file_index) >= p.file_count do continue
+		sorted[emitted] = sid
+		emitted += 1
+	}
+	// Insertion sort by `code_offset` ascending (already nearly sorted in canonical symbol order).
+	for i := 1; i < emitted; i += 1 {
+		key := sorted[i]
+		key_off := p.symbols[key].code_offset
+		j := i
+		for j > 0 && p.symbols[sorted[j - 1]].code_offset > key_off {
+			sorted[j] = sorted[j - 1]
+			j -= 1
+		}
+		sorted[j] = key
+	}
+	for i in 0 ..< emitted {
+		sid := sorted[i]
+		s := p.symbols[sid]
+		line, col := cg_proc_source_location(cg, sid)
+		cg_record_debug_line(cg, s.code_offset, s.file_index, line, col)
+	}
+}
+
+buf_append_uleb128 :: proc(buf: ^encoder.Byte_Buffer, value: u64) {
+	v := value
+	for {
+		b := u8(v & 0x7F)
+		v >>= 7
+		if v != 0 do b |= 0x80
+		encoder.emit_u8(buf, b)
+		if v == 0 do break
+	}
+}
+
+buf_append_sleb128 :: proc(buf: ^encoder.Byte_Buffer, value: i64) {
+	v := value
+	for {
+		b := u8(v & 0x7F)
+		v >>= 7
+		more := !((v == 0 && (b & 0x40) == 0) || (v == -1 && (b & 0x40) != 0))
+		if more do b |= 0x80
+		encoder.emit_u8(buf, b)
+		if !more do break
+	}
+}
+
+buf_append_cstr :: proc(buf: ^encoder.Byte_Buffer, text: string) {
+	if len(text) > 0 {
+		encoder.buffer_append_bytes(buf, transmute([]u8)text)
+	}
+	encoder.emit_u8(buf, 0)
+}
+
+patch_u16 :: proc(buf: ^encoder.Byte_Buffer, offset: u32, v: u16) {
+	if offset + 2 > buf.capacity do return
+	buf.data[offset] = u8(v & 0xFF)
+	buf.data[offset + 1] = u8((v >> 8) & 0xFF)
+}
+
+// The name of a source file in debug information: its output path, with `/` for the `:` after its collection
+// (`std/os/file.fm`), so a debugger maps each collection to its folder with one rule (compiler_architecture.md, "Outputs
+// and debug information").
+source_debug_path :: proc(arena: ^memory.Arena, program: ^checker.Program, file: u32) -> string {
+	if file >= program.file_count do return "module.fm"
+	f := &program.files[file]
+	if len(f.output_path) == 0 do return "module.fm"
+	collection := program.modules[f.module_index].collection
+	length := len(collection)
+	if length == 0 || len(f.output_path) <= length || f.output_path[length] != ':' || f.output_path[:length] != collection do return f.output_path
+	bytes, ok := memory.arena_allocate_bytes_uninitialized(arena, len(f.output_path), 1)
+	if !ok do return f.output_path
+	_ = memory.bytes_copy(bytes, transmute([]u8)f.output_path)
+	bytes[length] = '/'
+	return transmute(string)bytes
+}
+
+// Returns the deduplicated `.rodata` offset for `program.files[loc_file].output_path`, cached per file: a source place
+// names no folder of the host (compiler_architecture.md, "Determinism", rule 7).
+cg_rodata_file_path :: proc(cg: ^Codegen, loc_file: checker.File_Id) -> u32 {
+	if cg.defer_rodata {
+		return add_rodata_op(cg, Rodata_Op{kind = .File_Path, file_index = loc_file})
+	}
+	if int(loc_file) < len(cg.file_path_ro_off) {
+		cached := cg.file_path_ro_off[loc_file]
+		if cached != CODEGEN_INVALID_U32 do return cached
+		off := rodata_add_string(cg, cg.program.files[loc_file].output_path)
+		cg.file_path_ro_off[loc_file] = off
+		return off
+	}
+	return rodata_add_string(cg, cg.program.files[loc_file].output_path)
+}
+
+// The place of the token `token` of `file_index` in the procedure `symbol` as a `Check_Place` of the prelude in the
+// read-only data, which the failure of a check gives to the prelude with one `lea`. An inlined check names the procedure
+// of its source, not the one that the code generator emits (src/md/features/context.md, "The state of the compiler").
+rodata_add_check_place :: proc(cg: ^Codegen, file_index: checker.File_Id, token: u32, symbol: u32) -> u32 {
+	file := &cg.program.files[file_index]
+	at := token if token < u32(len(file.ast.tokens)) else u32(0)
+	offset := int(file.ast.tokens[at].start) if len(file.ast.tokens) > 0 else 0
+	place := cg_location_of(cg, file_index, offset)
+	if cg.defer_rodata {
+		return add_rodata_op(cg, Rodata_Op{kind = .Check_Place, file_index = file_index, line = u32(place.line), column = u32(place.column), symbol = symbol})
+	}
+	return rodata_check_place(cg, file_index, u32(place.line), u32(place.column), symbol)
+}
+
+// The record of one place: each check of the place, and each copy of it that the inliner makes, points at the same 24
+// bytes. The record names the strings that the read-only data holds once, the path of the file (`cg_rodata_file_path`)
+// and the name of the procedure (`rodata_add_string`), by their distance from it: the read-only data is one block in each
+// output, so the distance holds wherever it is loaded, and the record needs no rebase (`tests/dce_stack_rodata.fm`).
+rodata_check_place :: proc(cg: ^Codegen, file_index: checker.File_Id, line: u32, column: u32, symbol: u32) -> u32 #no_bounds_check {
+	if cg.rodata_check_place_count * 2 >= u32(len(cg.rodata_check_places)) {
+		if !grow_rodata_check_places(cg) do return 0
+	}
+	mask := u32(len(cg.rodata_check_places) - 1)
+	slot := rodata_check_place_hash(file_index, line, column, symbol) & mask
+	for cg.rodata_check_places[slot].used {
+		entry := cg.rodata_check_places[slot]
+		if entry.file_index == file_index && entry.line == line && entry.column == column && entry.symbol == symbol do return entry.offset
+		slot = (slot + 1) & mask
+	}
+	p := cg.program
+	file_ro := cg_rodata_file_path(cg, file_index)
+	name := p.symbols[symbol].name if symbol > 0 else ""
+	name_ro := rodata_add_string(cg, name)
+	for cg.rodata.length % 4 != 0 do encoder.emit_u8(&cg.rodata, 0)
+	offset := cg.rodata.length
+	encoder.emit_u32(&cg.rodata, u32(i64(file_ro) - i64(offset)))
+	encoder.emit_u32(&cg.rodata, u32(len(p.files[file_index].output_path)))
+	encoder.emit_u32(&cg.rodata, line)
+	encoder.emit_u32(&cg.rodata, column)
+	encoder.emit_u32(&cg.rodata, u32(i64(name_ro) - i64(offset)))
+	encoder.emit_u32(&cg.rodata, u32(len(name)))
+	cg.rodata_check_places[slot] = Rodata_Check_Place{file_index = file_index, line = line, column = column, symbol = symbol, offset = offset, used = true}
+	cg.rodata_check_place_count += 1
+	return offset
+}
+
+rodata_check_place_hash :: proc(file_index: checker.File_Id, line: u32, column: u32, symbol: u32) -> u32 {
+	h := u64(file_index)
+	h = h * checker.HASH_GOLDEN_RATIO_64 + u64(line)
+	h = h * checker.HASH_GOLDEN_RATIO_64 + u64(column)
+	h = h * checker.HASH_GOLDEN_RATIO_64 + u64(symbol)
+	return u32((h * checker.HASH_GOLDEN_RATIO_64) >> 32)
+}
+
+@(cold)
+grow_rodata_check_places :: proc(cg: ^Codegen) -> bool #no_bounds_check {
+	capacity := 1024 if len(cg.rodata_check_places) == 0 else len(cg.rodata_check_places) * 2
+	raw, ok := memory.arena_allocate_bytes(cg.arena, capacity * size_of(Rodata_Check_Place), align_of(Rodata_Check_Place))
+	if !ok {
+		cg.failed = true
+		return false
+	}
+	next := ([^]Rodata_Check_Place)(raw_data(raw))[:capacity]
+	mask := u32(capacity - 1)
+	for entry in cg.rodata_check_places {
+		if !entry.used do continue
+		slot := rodata_check_place_hash(entry.file_index, entry.line, entry.column, entry.symbol) & mask
+		for next[slot].used do slot = (slot + 1) & mask
+		next[slot] = entry
+	}
+	cg.rodata_check_places = next
+	return true
+}
+
+// Writes an integer/enum/bit_set scalar `v` of `size` bytes into `cg.rodata` at `base_off`.
+rodata_patch_scalar :: proc(cg: ^Codegen, base_off: u32, size: u32, v: u64) {
+	if size == 1 {
+		cg.rodata.data[base_off] = u8(v)
+	} else if size == 2 {
+		cg.rodata.data[base_off] = u8(v & 0xFF)
+		cg.rodata.data[base_off + 1] = u8((v >> 8) & 0xFF)
+	} else if size == 4 {
+		encoder.patch_u32(&cg.rodata, base_off, u32(v))
+	} else if size == 8 {
+		encoder.patch_u64(&cg.rodata, base_off, v)
+	}
+}
+
+// Recursively writes a compile-time constant expression of type `tid` into
+// `cg.rodata` (when `relocs == nil`) or into `.data` buffer `dst` (when `relocs != nil`) at `base_off`.
+write_const_expr_into :: proc(cg: ^Codegen, dst: []u8, relocs: ^Data_Reloc_List, fi: checker.File_Id, tid: checker.Type_Id, node: u32, base_off: u32) {
+	p := cg.program
+	f := &p.files[fi]
+	utid := checker.type_unwrap_distinct(p, tid)
+	t := p.types[utid]
+	if node == parser.NO_NODE do return
+	cur_node := node
+	n := f.ast.nodes[cur_node]
+	if t.kind == .String {
+		sv, sok := checker.eval_const_string(p, fi, cur_node)
+		if sok && len(sv) > 0 {
+			s_off := rodata_add_string(cg, sv)
+			static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, s_off)
+			static_patch_scalar(cg, dst, relocs, base_off + 8, 8, u64(len(sv)))
+		}
+		return
+	}
+	if t.kind == .Cstring {
+		if n.kind == .Expr_Nil do return
+		sv, sok := checker.eval_const_string(p, fi, cur_node)
+		if sok {
+			s_off := rodata_add_string(cg, sv)
+			static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, s_off)
+		}
+		return
+	}
+	if t.kind == .Proc {
+		psym := u32(0)
+		if n.kind == .Expr_Ident {
+			psym = f.node_symbols[cur_node]
+			if psym == 0 {
+				psym = checker.lookup_module_symbol_in_file(p, f.module_index, fi, checker.node_tok_text(p, fi, n.token))
+			}
+		} else if n.kind == .Expr_Selector && n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident {
+			psym = f.node_symbols[cur_node]
+			if psym == 0 {
+				tmod, is_imp := checker.lookup_import(p, fi, checker.node_tok_text(p, fi, f.ast.nodes[n.a].token))
+				if is_imp {
+					psym = checker.lookup_module_symbol(p, tmod, checker.node_tok_text(p, fi, n.token))
+				}
+			}
+		} else if n.kind == .Expr_Proc_Lit {
+			psym = f.node_symbols[cur_node]
+		}
+		if psym > 0 && psym < checker.COMPTIME_SYMBOL_BASE && p.symbols[psym].kind == .Proc {
+			if p.symbols[psym].alias_target != 0 do psym = p.symbols[psym].alias_target
+			static_emit_ptr_reloc(cg, relocs, base_off, .Procedure, psym)
+		}
+		return
+	}
+	if (t.kind == .Pointer || t.kind == .Rawptr) && n.kind == .Expr_Unary && f.ast.tokens[n.token].kind == .Ampersand && n.a != parser.NO_NODE {
+		an := f.ast.nodes[n.a]
+		tsym := u32(0)
+		if an.kind == .Expr_Ident {
+			tsym = f.node_symbols[n.a]
+			if tsym == 0 {
+				tsym = checker.lookup_module_symbol_in_file(p, f.module_index, fi, checker.node_tok_text(p, fi, an.token))
+			}
+		} else if an.kind == .Expr_Selector && an.a != parser.NO_NODE && f.ast.nodes[an.a].kind == .Expr_Ident {
+			tsym = f.node_symbols[n.a]
+			if tsym == 0 {
+				tmod, is_imp := checker.lookup_import(p, fi, checker.node_tok_text(p, fi, f.ast.nodes[an.a].token))
+				if is_imp {
+					tsym = checker.lookup_module_symbol(p, tmod, checker.node_tok_text(p, fi, an.token))
+				}
+			}
+		}
+		if tsym > 0 && tsym < checker.COMPTIME_SYMBOL_BASE {
+			if p.symbols[tsym].alias_target != 0 do tsym = p.symbols[tsym].alias_target
+			if p.symbols[tsym].kind == .Global {
+				static_emit_ptr_reloc(cg, relocs, base_off, .Data, p.symbols[tsym].global_offset)
+				return
+			}
+			if p.symbols[tsym].kind == .Const && p.symbols[tsym].const_is_array {
+				static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, p.symbols[tsym].rodata_offset)
+				return
+			}
+		}
+	}
+	if t.kind == .Struct || t.kind == .Array || t.kind == .Simd || t.kind == .Union || t.kind == .Bit_Set || t.kind == .Bit_Field || t.kind == .Slice {
+		csym := u32(0)
+		if n.kind == .Expr_Ident {
+			csym = f.node_symbols[cur_node]
+			if csym == 0 {
+				csym = checker.lookup_module_symbol_in_file(p, f.module_index, fi, checker.node_tok_text(p, fi, n.token))
+			}
+		} else if n.kind == .Expr_Selector && n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident {
+			tmod, is_imp := checker.lookup_import(p, fi, checker.node_tok_text(p, fi, f.ast.nodes[n.a].token))
+			if is_imp {
+				csym = checker.lookup_module_symbol(p, tmod, checker.node_tok_text(p, fi, n.token))
+			}
+		}
+		if checker.node_sym_is_comptime(csym) {
+			write_comptime_value_into(cg, dst, relocs, tid, p.comptime_values[csym - checker.COMPTIME_SYMBOL_BASE], base_off)
+			return
+		}
+		if csym > 0 && csym < checker.COMPTIME_SYMBOL_BASE && p.symbols[csym].kind == .Const {
+			if p.symbols[csym].alias_target != 0 do csym = p.symbols[csym].alias_target
+			cs := p.symbols[csym]
+			if cs.const_comptime_id != 0 {
+				write_comptime_value_into(cg, dst, relocs, tid, p.comptime_values[cs.const_comptime_id], base_off)
+				return
+			}
+			cdecl := p.files[cs.file_index].ast.nodes[cs.decl_node]
+			if cdecl.b != parser.NO_NODE {
+				write_const_expr_into(cg, dst, relocs, cs.file_index, tid, cdecl.b, base_off)
+				return
+			}
+		}
+		// A field or an element of a constant (`THEME.accent.foreground`, `TABLE[2]`) is the node that it names. A form
+		// that names no node is a constant that `checker.const_aggregate_settle` evaluated.
+		if n.kind == .Expr_Selector || n.kind == .Expr_Index {
+			efi, enode, _, ezero, eok := checker.resolve_const_aggregate_literal(p, fi, cur_node)
+			if eok {
+				if !ezero do write_const_expr_into(cg, dst, relocs, efi, tid, enode, base_off)
+				return
+			}
+		}
+	}
+	if t.kind == .Enum {
+		if n.kind == .Expr_Selector && n.a == parser.NO_NODE {
+			ev, _ := checker.lookup_enum_member(p, utid, checker.node_tok_text(p, fi, n.token))
+			static_patch_scalar(cg, dst, relocs, base_off, t.size, u64(ev))
+			return
+		}
+		ev, _ := checker.eval_const_int(p, fi, cur_node)
+		static_patch_scalar(cg, dst, relocs, base_off, t.size, u64(ev))
+		return
+	}
+	if t.kind == .Bit_Set && n.kind == .Expr_Compound {
+		elem_t := checker.type_unwrap_distinct(p, t.element_type)
+		lo := t.array_low
+		mask_lo := u64(0)
+		mask_hi := u64(0)
+		cur := n.b
+		for cur != parser.NO_NODE {
+			en := f.ast.nodes[cur]
+			ev := i64(0)
+			if p.types[elem_t].kind == .Enum && en.kind == .Expr_Selector && en.a == parser.NO_NODE {
+				ev, _ = checker.lookup_enum_member(p, elem_t, checker.node_tok_text(p, fi, en.token))
+			} else {
+				ev, _ = checker.eval_const_int(p, fi, cur)
+			}
+			bit := u64(ev - lo)
+			if bit < 64 do mask_lo |= u64(1) << bit
+			else if bit < 128 do mask_hi |= u64(1) << (bit - 64)
+			cur = en.next
+		}
+		static_patch_scalar(cg, dst, relocs, base_off, t.size, mask_lo, mask_hi)
+		return
+	}
+	if t.kind == .Union {
+		if n.kind == .Expr_Nil || (n.kind == .Expr_Compound && n.a == parser.NO_NODE && n.b == parser.NO_NODE) {
+			return
+		}
+		vi := u32(0)
+		if t.field_count > 1 {
+			nt := f.node_types[cur_node]
+			for i in u32(0) ..< t.field_count {
+				if p.fields[t.first_field + i].type_id == nt {
+					vi = i
+					break
+				}
+			}
+		}
+		if vi < t.field_count {
+			vtid := p.fields[t.first_field + vi].type_id
+			write_const_expr_into(cg, dst, relocs, fi, vtid, cur_node, base_off)
+			if t.tag_size > 0 {
+				tag := checker.union_variant_tag(p, utid, vi)
+				static_patch_scalar(cg, dst, relocs, base_off + t.tag_offset, t.tag_size, u64(tag))
+			}
+		}
+		return
+	}
+	if t.kind == .Bit_Field && n.kind == .Expr_Compound {
+		lo := u64(0)
+		hi := u64(0)
+		pos := u32(0)
+		cur := n.b
+		for cur != parser.NO_NODE {
+			en := f.ast.nodes[cur]
+			fid := u32(0)
+			val_node := cur
+			found := false
+			if en.kind == .Field_Init {
+				fid, found = checker.lookup_bit_field_member(p, utid, checker.node_tok_text(p, fi, en.token))
+				val_node = en.a
+			} else if pos < t.field_count {
+				fid = t.first_field + pos
+				pos += 1
+				found = true
+			}
+			if found {
+				fld := p.fields[fid]
+				ftu := checker.type_unwrap_distinct(p, fld.type_id)
+				vn := f.ast.nodes[val_node]
+				ev := i64(0)
+				eok := false
+				if vn.kind == .Expr_Selector && vn.a == parser.NO_NODE && p.types[ftu].kind == .Enum {
+					ev, eok = checker.lookup_enum_member(p, ftu, checker.node_tok_text(p, fi, vn.token))
+				} else {
+					ev, eok = checker.eval_const_int(p, fi, val_node)
+				}
+				if eok {
+					if p.types[ftu].kind == .Bool do ev = 1 if ev != 0 else 0
+					lo, hi = checker.bit_field_insert_u128(lo, hi, fld.bit_offset, fld.bit_width, u64(ev))
+				}
+			}
+			cur = en.next
+		}
+		if t.size == 16 {
+			static_patch_scalar(cg, dst, relocs, base_off, 8, lo)
+			static_patch_scalar(cg, dst, relocs, base_off + 8, 8, hi)
+		} else {
+			if t.is_big_endian && t.size > 1 do lo = checker.bit_field_swap_u64(lo, t.size)
+			static_patch_scalar(cg, dst, relocs, base_off, t.size, lo)
+		}
+		return
+	}
+	if t.kind == .Struct && n.kind == .Expr_Compound {
+		pos := u32(0)
+		cur := n.b
+		for cur != parser.NO_NODE {
+			en := f.ast.nodes[cur]
+			if en.kind == .Field_Init {
+				fname := checker.node_tok_text(p, fi, en.token)
+				ftid, foff, found := checker.lookup_struct_field_deep(p, utid, fname)
+				if found {
+					write_const_expr_into(cg, dst, relocs, fi, ftid, en.a, base_off + foff)
+				}
+			} else {
+				for pos < t.field_count && p.fields[t.first_field + pos].is_placed {
+					pos += 1
+				}
+				if pos < t.field_count {
+					fld := p.fields[t.first_field + pos]
+					write_const_expr_into(cg, dst, relocs, fi, fld.type_id, cur, base_off + fld.offset)
+					pos += 1
+				}
+			}
+			cur = en.next
+		}
+		return
+	}
+	if t.kind == .Slice {
+		elem_t := p.types[t.element_type]
+		elem_size := elem_t.size
+		elem_align := elem_t.align
+		if elem_align < 1 do elem_align = 1
+		if n.kind == .Expr_Compound {
+			// Determine slice length (supports both positional and keyed initializers).
+			max_len := u32(0)
+			idx := u32(0)
+			cur := n.b
+			for cur != parser.NO_NODE {
+				en := f.ast.nodes[cur]
+				target_idx := idx
+				if en.kind == .Field_Init {
+					cval, _ := checker.eval_field_init_key_int(p, fi, cur, 0)
+					target_idx = u32(cval)
+					idx = target_idx + 1
+				} else {
+					idx += 1
+				}
+				if target_idx + 1 > max_len do max_len = target_idx + 1
+				cur = en.next
+			}
+			if max_len > 0 {
+				for (cg.rodata.length % elem_align) != 0 {
+					encoder.emit_u8(&cg.rodata, 0)
+				}
+				elems_off := cg.rodata.length
+				encoder.buffer_append_zeros(&cg.rodata, max_len * elem_size)
+				static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, elems_off)
+				static_patch_scalar(cg, dst, relocs, base_off + 8, 8, u64(max_len))
+				idx = 0
+				cur = n.b
+				for cur != parser.NO_NODE {
+					en := f.ast.nodes[cur]
+					target_idx := idx
+					val_node := cur
+					if en.kind == .Field_Init {
+						cval, _ := checker.eval_field_init_key_int(p, fi, cur, 0)
+						target_idx = u32(cval)
+						idx = target_idx + 1
+						val_node = en.a
+					} else {
+						idx += 1
+					}
+					if target_idx < max_len {
+						write_const_expr_into(cg, nil, nil, fi, t.element_type, val_node, elems_off + target_idx * elem_size)
+					}
+					cur = en.next
+				}
+			}
+			return
+		}
+		sv, sok := checker.eval_const_string(p, fi, cur_node)
+		if sok && len(sv) > 0 {
+			s_off := rodata_add_aligned_bytes(cg, transmute([]u8)sv, elem_align)
+			static_emit_ptr_reloc(cg, relocs, base_off, .Rodata, s_off)
+			elem_count := u64(len(sv)) / u64(elem_size) if elem_size > 1 else u64(len(sv))
+			static_patch_scalar(cg, dst, relocs, base_off + 8, 8, elem_count)
+		}
+		return
+	}
+	if t.kind == .Array || t.kind == .Simd {
+		if n.kind == .Expr_Compound {
+			elem_size := p.types[t.element_type].size
+			idx := u32(0)
+			cur := n.b
+			for cur != parser.NO_NODE {
+				en := f.ast.nodes[cur]
+				target_idx := idx
+				val_node := cur
+				if en.kind == .Field_Init {
+					cval, _ := checker.eval_field_init_key_int(p, fi, cur, t.index_enum)
+					kv := cval - (t.array_low if t.index_enum != 0 else 0)
+					target_idx = u32(kv)
+					idx = target_idx + 1
+					val_node = en.a
+				} else {
+					idx += 1
+				}
+				if target_idx < t.array_length {
+					write_const_expr_into(cg, dst, relocs, fi, t.element_type, val_node, base_off + target_idx * elem_size)
+				}
+				cur = en.next
+			}
+			return
+		}
+		sv, sok := checker.eval_const_string(p, fi, cur_node)
+		if sok && len(sv) > 0 {
+			n_copy := len(sv)
+			if u32(n_copy) > t.size do n_copy = int(t.size)
+			static_copy_bytes(cg, dst, relocs, base_off, (transmute([]u8)sv)[:n_copy])
+		}
+		return
+	}
+	if checker.type_is_float(p, utid) {
+		fv, _ := checker.eval_const_float(p, fi, cur_node)
+		if t.size == 4 {
+			static_patch_scalar(cg, dst, relocs, base_off, 4, u64(transmute(u32)f32(fv)))
+		} else {
+			static_patch_scalar(cg, dst, relocs, base_off, 8, transmute(u64)fv)
+		}
+		return
+	}
+	v, _ := checker.eval_const_int(p, fi, cur_node)
+	if utid == checker.TYPE_TYPEID && v > 0 && u64(v) < u64(p.type_count) {
+		rtti_record_root_tid(cg, checker.Type_Id(v))
+	}
+	v_hi := ~u64(0) if (t.size == 16 && t.is_signed && v < 0) else u64(0)
+	static_patch_scalar(cg, dst, relocs, base_off, t.size, u64(v), v_hi)
+}
+
+// Recursively writes a compile-time constant expression of type `tid` into `cg.rodata` at `base_off`.
+write_const_expr_to_rodata :: proc(cg: ^Codegen, fi: checker.File_Id, tid: checker.Type_Id, node: u32, base_off: u32) {
+	write_const_expr_into(cg, nil, nil, fi, tid, node, base_off)
+}
+
+emit_constant_array_rodata :: proc(cg: ^Codegen, sym_id: u32) {
+	p := cg.program
+	sym := &p.symbols[sym_id]
+	arr_t := p.types[checker.type_unwrap_distinct(p, sym.type_id)]
+	al := arr_t.align
+	if al < 1 do al = 1
+	for (cg.rodata.length % al) != 0 {
+		encoder.emit_u8(&cg.rodata, 0)
+	}
+	sym.rodata_offset = cg.rodata.length
+
+	// A constant that is not a literal of written forms takes the value of the interpreter. The check settles each constant
+	// of a module; one that a later step made settles here.
+	checker.const_aggregate_settle(p, sym_id)
+	// Compile-time evaluated `#run` aggregate constant (array, struct, or #simd).
+	if sym.const_comptime_id != 0 {
+		rodata_emit_comptime_value(cg, sym.type_id, p.comptime_values[sym.const_comptime_id])
+		return
+	}
+
+	f := &p.files[sym.file_index]
+	decl := f.ast.nodes[sym.decl_node]
+	base_off := cg.rodata.length
+	encoder.buffer_append_zeros(&cg.rodata, arr_t.size)
+	write_const_expr_to_rodata(cg, sym.file_index, sym.type_id, decl.b, base_off)
+}
+
+// The system of the output, which the code generator reads for the convention of a call, the probes of a frame and the
+// thread-local data.
+Target_OS :: enum u8 {
+	Linux     = 0,
+	Windows   = 1,
+	Modus     = 2,
+	Wasm64p32 = 3,
+}
+
+// An allocation of the code generator that its arena refused is an error that names its size and what it holds, so a
+// build never fails with no reason (src/md/infrastructure/outputs.md, "A refusal names its reason"). Gives `ok`.
+codegen_allocated :: proc(program: ^checker.Program, ok: bool, bytes: int, what: string) -> bool {
+	if !ok do codegen_allocation_refused(program, bytes, what)
+	return ok
+}
+
+@(cold)
+codegen_allocation_refused :: proc(program: ^checker.Program, bytes: int, what: string) {
+	checker.codegen_error_message(program, checker.message_one("the arena of the code generator cannot give ", checker.subject_value(i64(bytes)), what))
+}
+
+// Whether the buffers of the code generator on the main thread kept each byte: a growth that its arena refused sets
+// `failed` or `overflowed`, and each later write is lost. Until 2026-12-10 nothing read them after the emission, so such
+// a program was written with lost bytes and no error.
+codegen_buffers_kept :: proc(cg: ^Codegen) -> bool {
+	if !cg.failed && !cg.code.overflowed && !cg.rodata.overflowed do return true
+	codegen_buffers_refused(cg)
+	return false
+}
+
+@(cold)
+codegen_buffers_refused :: proc(cg: ^Codegen) {
+	what := " bytes of code" if cg.code.overflowed || cg.failed else " bytes of read-only data"
+	size := cg.code.length if cg.code.overflowed || cg.failed else cg.rodata.length
+	checker.codegen_error_message(cg.program, checker.message_one("the arena of the code generator cannot grow past ", checker.subject_value(i64(size)), what))
+}
+
+RTTI_INIT_ROOT_CAP :: 256
+
+// Records a `Type_Id` observed while emitting `.rodata` constant aggregates (e.g. `typeid` fields in const tables).
+rtti_record_root_tid :: proc(cg: ^Codegen, tid: checker.Type_Id) {
+	if tid == checker.TYPE_INVALID do return
+	if int(cg.rtti_root_count) >= len(cg.rtti_root_tids) {
+		new_cap := RTTI_INIT_ROOT_CAP if len(cg.rtti_root_tids) == 0 else len(cg.rtti_root_tids) * 2
+		raw, ok := memory.arena_allocate_bytes(cg.arena, new_cap * size_of(u32), align_of(u32))
+		if !ok do return
+		next := ([^]u32)(raw_data(raw))[:new_cap]
+		if cg.rtti_root_count > 0 {
+			_ = memory.bytes_copy(raw[:int(cg.rtti_root_count) * size_of(u32)], ([^]u8)(raw_data(cg.rtti_root_tids))[:int(cg.rtti_root_count) * size_of(u32)])
+		}
+		cg.rtti_root_tids = next
+	}
+	cg.rtti_root_tids[cg.rtti_root_count] = u32(tid)
+	cg.rtti_root_count += 1
+}
+
+ws_put_u64 :: proc(buf: []u8, at: u32, val: u64) {
+	if int(at) + 8 > len(buf) do return
+	for i in u32(0) ..< 8 {
+		buf[at + i] = u8((val >> (i * 8)) & 0xFF)
+	}
+}
+
+ws_put_u32 :: proc(buf: []u8, at: u32, val: u32) {
+	if int(at) + 4 > len(buf) do return
+	buf[at + 0] = u8(val & 0xFF)
+	buf[at + 1] = u8((val >> 8) & 0xFF)
+	buf[at + 2] = u8((val >> 16) & 0xFF)
+	buf[at + 3] = u8((val >> 24) & 0xFF)
+}

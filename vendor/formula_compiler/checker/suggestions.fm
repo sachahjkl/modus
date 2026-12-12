@@ -1,0 +1,317 @@
+#module checker
+
+// The notes around an error: the closest name to one that is not declared, the fields of a record, the range of an
+// integer type, the type that a place wants (src/md/features/diagnostics.md, "Suggestions and notes"). A caller adds a
+// note after its error, and only when `program_notes_wanted` says that the error is recorded: the walks cost work in
+// proportion to the scope, which is fine for a rare event and is why a program with no error pays nothing.
+
+#import "std:collections"
+#import "std:strings"
+#import "std:lang/parser"
+
+// The names of the language that a suggestion proposes after the names in scope: the builtins of `builtin_lookup`, the
+// basic types of `primitive_type_lookup` and the types of the prelude of `prelude_type_lookup`. A test checks that each
+// one resolves (`tests/checker_suggestions.fm`).
+LANGUAGE_NAMES :: [?]string{
+	"len", "raw_data", "size_of", "align_of", "offset_of", "assert", "ensure", "assert_contextless", "ensure_contextless",
+	"panic", "panic_contextless", "unreachable", "copy", "copy_slice", "copy_from_string", "card", "bits", "read",
+	"write", "typeid_of", "context_default", "reduce", "enum_valid", "min", "max", "clamp", "abs", "select",
+	"bool", "i8", "i16", "i32", "i64", "i128", "int", "u8", "byte", "u16", "u32", "u64", "u128", "uint", "uintptr",
+	"string", "rawptr", "f32", "f64", "typeid", "u16le", "u16be", "u32le", "u32be", "u64le", "u64be", "i16le", "i16be",
+	"i32le", "i32be", "i64le", "i64be", "rune", "Atomic_Memory_Order", "b8", "b16", "b32", "b64", "cstring", "any",
+	"Code", "Scope", "Context", "Source_Place", "Allocator", "Logger", "cstring16",
+}
+
+// The most fields that a note lists when no field is close to the name that a record does not have.
+SUGGESTION_FIELDS_LISTED :: 8
+
+// True when an error now reaches a reader, so a message that names a type is worth its text: not in the code
+// generation, not in a worker of a parallel check (which checks again in series), not in a speculative check.
+program_error_shown :: proc "contextless" (program: ^Program) -> bool {
+	return !program.in_codegen && !program.parallel_mode && !program.suppress_errors
+}
+
+// The closest name to a written one among candidates, in the order that they come: a tie keeps the first.
+Suggestion :: struct {
+	written:  string,
+	best:     string,
+	distance: int, // the distance of `best`; past the limit of `strings.name_distance_limit` while there is none
+}
+
+suggestion_make :: proc "contextless" (written: string) -> Suggestion {
+	return Suggestion{written = written, distance = strings.name_distance_limit(len(written)) + 1}
+}
+
+suggestion_consider :: proc "contextless" (suggestion: ^Suggestion, candidate: string) {
+	if len(candidate) == 0 || candidate == suggestion.written || candidate == "_" do return
+	// The distance is at least the difference of the lengths, so most candidates cost no distance.
+	if abs(len(candidate) - len(suggestion.written)) >= suggestion.distance do return
+	distance := strings.name_distance(suggestion.written, candidate)
+	if distance < suggestion.distance {
+		suggestion.distance = distance
+		suggestion.best = candidate
+	}
+}
+
+// True when `name` is a name that a program can write: a letter or `_`, then letters, digits and `_`. The symbols that
+// the compiler makes (an instance, a lifted procedure literal) have other bytes.
+name_is_written :: proc "contextless" (name: string) -> bool {
+	if len(name) == 0 do return false
+	for index in 0 ..< len(name) {
+		c := name[index]
+		letter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80
+		if !letter && (index == 0 || c < '0' || c > '9') do return false
+	}
+	return true
+}
+
+// Considers the names in scope of a body, in the order of the lookup: the locals from the innermost scope, the local
+// constants, then the names that its file sees (`suggestion_consider_file`).
+suggestion_consider_body :: proc(bc: ^Body_Checker, suggestion: ^Suggestion) {
+	if bc.scope_count > 0 {
+		bindings := body_bindings(bc)
+		if !bc.has_hygienic_scopes {
+			for index := int(bc.scope_count) - 1; index >= 0; index -= 1 do suggestion_consider(suggestion, bindings[index].name)
+		} else {
+			scopes := body_lex_scopes(bc)
+			for scope := bc.current_scope; scope != NO_SCOPE; scope = scopes[scope].parent {
+				for index := int(bc.scope_count) - 1; index >= 0; index -= 1 {
+					if bindings[index].scope_id == scope do suggestion_consider(suggestion, bindings[index].name)
+				}
+			}
+		}
+	}
+	for index := int(bc.local_const_count) - 1; index >= 0; index -= 1 do suggestion_consider(suggestion, bc.local_consts[index].name)
+	suggestion_consider_file(bc.program, bc.module_index, bc.file_index, suggestion)
+}
+
+// Considers the names that a file sees outside its procedures, in the order of the lookup: its imports, the
+// declarations of its module that it sees, then the names of the language.
+suggestion_consider_file :: proc(p: ^Program, module_index: Module_Id, file_index: File_Id, suggestion: ^Suggestion) {
+	if int(file_index) < int(p.file_count) {
+		origin := p.files[file_index].origin_file
+		of := &p.files[origin]
+		for index := of.first_import; index < of.first_import + of.import_count; index += 1 do suggestion_consider(suggestion, p.imports[index].alias)
+		suggestion_consider_declarations(p, module_index, origin, false, false, suggestion)
+	}
+	for name in LANGUAGE_NAMES do suggestion_consider(suggestion, name)
+}
+
+// Considers the declarations of a module: the ones that the file `origin` sees, or its public ones (`public_only`), or
+// its constants only (`constants_only`).
+suggestion_consider_declarations :: proc(p: ^Program, module_index: Module_Id, origin: File_Id, public_only: bool, constants_only: bool, suggestion: ^Suggestion) {
+	if int(module_index) >= int(p.module_count) do return
+	for symbol_id := p.modules[module_index].first_symbol; symbol_id != 0; symbol_id = p.symbols[symbol_id].next_module_sym {
+		symbol := &p.symbols[symbol_id]
+		if symbol.removed || !name_is_written(symbol.name) do continue
+		if public_only && (symbol.is_private || symbol.is_private_file) do continue
+		if symbol.is_private_file && p.files[symbol.file_index].origin_file != origin do continue
+		if constants_only && symbol.kind != .Const do continue
+		suggestion_consider(suggestion, symbol.name)
+	}
+}
+
+// The place of the declaration of `name` when it is a slice of the text of a file: its line, and the file as an output
+// names it when that file is not the file of the error. A line of 0 when no file holds the name: a name that the
+// compiler wrote, or a name of the language.
+name_declaration_place :: proc(p: ^Program, name: string, error_file: File_Id) -> (path: string, line: int) {
+	at := uintptr(raw_data(name))
+	for index in u32(0) ..< p.file_count {
+		file := &p.files[index]
+		source := file.ast.source
+		if len(source) == 0 do continue
+		start := uintptr(raw_data(source))
+		if at < start || at + uintptr(len(name)) > start + uintptr(len(source)) do continue
+		line = file_location_of(p, File_Id(index), u32(at - start)).line
+		same_file := int(error_file) < int(p.file_count) && p.files[error_file].path == file.path
+		if !same_file do path = file.output_path if len(file.output_path) > 0 else file.path
+		return path, line
+	}
+	return "", 0
+}
+
+// Adds the help of a suggestion to the error recorded last: ``did you mean `best`?``, the name that replaces the span
+// of the error, and the place of its declaration.
+suggestion_note :: proc(p: ^Program, suggestion: ^Suggestion, error_file: File_Id) {
+	if len(suggestion.best) == 0 do return
+	declared_path, declared_line := name_declaration_place(p, suggestion.best, error_file)
+	message := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&message, "did you mean `")
+	_, _ = strings.builder_write_string(&message, suggestion.best)
+	_, _ = strings.builder_write_string(&message, "`?")
+	program_note(p, .Help, strings.to_string(&message), suggestion.best, declared_path, declared_line)
+	strings.destroy(&message)
+}
+
+// Proposes the closest name in scope of a body to `name`, which is not declared.
+suggest_name :: proc(bc: ^Body_Checker, name: string) {
+	if !program_notes_wanted(bc.program) do return
+	suggestion := suggestion_make(name)
+	suggestion_consider_body(bc, &suggestion)
+	suggestion_note(bc.program, &suggestion, bc.file_index)
+}
+
+// Proposes the closest name that a file sees outside its procedures to `name`, which is not declared.
+suggest_file_name :: proc(p: ^Program, module_index: Module_Id, file_index: File_Id, name: string) {
+	if !program_notes_wanted(p) do return
+	suggestion := suggestion_make(name)
+	suggestion_consider_file(p, module_index, file_index, &suggestion)
+	suggestion_note(p, &suggestion, file_index)
+}
+
+// Proposes the closest public declaration of an imported module to `name`, which it does not declare.
+suggest_module_member :: proc(p: ^Program, module_index: Module_Id, file_index: File_Id, name: string) {
+	if !program_notes_wanted(p) do return
+	suggestion := suggestion_make(name)
+	suggestion_consider_declarations(p, module_index, NO_FILE, true, false, &suggestion)
+	suggestion_note(p, &suggestion, file_index)
+}
+
+// Proposes the closest constant in scope of a body to the name of a binding that its case does not use: a misspelled
+// constant binds a name.
+suggest_constant :: proc(bc: ^Body_Checker, name: string) {
+	p := bc.program
+	if !program_notes_wanted(p) do return
+	suggestion := suggestion_make(name)
+	for index := int(bc.local_const_count) - 1; index >= 0; index -= 1 do suggestion_consider(&suggestion, bc.local_consts[index].name)
+	origin := p.files[bc.file_index].origin_file
+	suggestion_consider_declarations(p, bc.module_index, origin, false, true, &suggestion)
+	suggestion_note(p, &suggestion, bc.file_index)
+}
+
+// Proposes the closest field of a record to `name`, which it does not have; with none close and a few fields, a note
+// lists them.
+suggest_field :: proc(p: ^Program, record_type: Type_Id, name: string, error_file: File_Id) {
+	if !program_notes_wanted(p) || record_type == TYPE_INVALID || u32(record_type) >= p.type_count do return
+	record := &p.types[type_unwrap_distinct(p, record_type)]
+	suggestion := suggestion_make(name)
+	for index in 0 ..< record.field_count do suggestion_consider(&suggestion, p.fields[record.first_field + index].name)
+	if len(suggestion.best) > 0 {
+		suggestion_note(p, &suggestion, error_file)
+		return
+	}
+	if record.field_count == 0 || record.field_count > SUGGESTION_FIELDS_LISTED do return
+	message := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&message, "the fields are ")
+	for index in 0 ..< record.field_count {
+		if index > 0 do _, _ = strings.builder_write_string(&message, " and " if index + 1 == record.field_count else ", ")
+		_ = strings.builder_write_byte(&message, '`')
+		_, _ = strings.builder_write_string(&message, p.fields[record.first_field + index].name)
+		_ = strings.builder_write_byte(&message, '`')
+	}
+	program_note(p, .Note, strings.to_string(&message))
+	strings.destroy(&message)
+}
+
+// Writes the name of a type between backticks, as a message names it.
+type_name_marked :: proc(p: ^Program, builder: ^strings.Builder, type_id: Type_Id) {
+	_ = strings.builder_write_byte(builder, '`')
+	append_program_type_name(p, builder, type_id)
+	_ = strings.builder_write_byte(builder, '`')
+}
+
+// Adds the range of an integer type after a constant that does not fit in it: ``note: `u8` holds 0 to 255``.
+integer_range_note :: proc(p: ^Program, type_id: Type_Id) {
+	if !program_notes_wanted(p) || type_id == TYPE_INVALID do return
+	integer := p.types[type_unwrap_distinct(p, type_id)]
+	if integer.kind != .Int || integer.size == 0 || integer.size > 8 do return
+	bits := u64(integer.size) * 8
+	message := strings.builder_make(0, context.temp_allocator)
+	type_name_marked(p, &message, type_id)
+	_, _ = strings.builder_write_string(&message, " holds ")
+	if integer.is_signed {
+		_, _ = strings.builder_write_i64(&message, i64(u64(1) << 63) if bits == 64 else -(i64(1) << (bits - 1)))
+		_, _ = strings.builder_write_string(&message, " to ")
+		_, _ = strings.builder_write_u64(&message, (u64(1) << (bits - 1)) - 1)
+	} else {
+		_, _ = strings.builder_write_string(&message, "0 to ")
+		_, _ = strings.builder_write_u64(&message, ~u64(0) if bits == 64 else (u64(1) << bits) - 1)
+	}
+	program_note(p, .Note, strings.to_string(&message))
+	strings.destroy(&message)
+}
+
+// Reports a value whose type its place does not take: ``the argument has the type `string` ``, then
+// ``expected: `u8` ``. `what` names the value: `argument`, `value`, `returned value`.
+program_error_type :: proc(p: ^Program, file_index: File_Id, token: u32, what: string, value_type: Type_Id, wanted: Type_Id) {
+	if !program_error_shown(p) {
+		// The error counts, and no reader sees its text.
+		program_error(p, file_index, token, "a value has another type")
+		return
+	}
+	message := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&message, "the ")
+	_, _ = strings.builder_write_string(&message, what)
+	_, _ = strings.builder_write_string(&message, " has the type ")
+	type_name_marked(p, &message, value_type)
+	program_error(p, file_index, token, strings.to_string(&message))
+	strings.destroy(&message)
+	if !program_notes_wanted(p) do return
+	expected := strings.builder_make(0, context.temp_allocator)
+	type_name_marked(p, &expected, wanted)
+	program_note(p, .Expected, strings.to_string(&expected))
+	strings.destroy(&expected)
+}
+
+// The bytes of `node` in the source of its file: from the first byte of its first token to the end of its last, with
+// the closing brackets that its tokens leave open (the `)` of a call, the `]` of an index, the `}` of a literal), cut
+// at the end of the line of its first token: `-40000`, `a + b * c`, `len(a, b)`. Only an error asks it: the parser
+// keeps no span of an expression, which cost 1.6% of the check (src/md/features/diagnostics.md, "The form"). The walk
+// keeps its pending nodes on a stack, as a chain of operators can be long.
+node_span :: proc(p: ^Program, file_index: File_Id, node: u32) -> (start: int, end: int) {
+	f := &p.files[file_index]
+	token_count := u32(len(f.ast.tokens))
+	node_count := u32(len(f.ast.nodes))
+	if node == parser.NO_NODE || node >= node_count || f.ast.nodes[node].token >= token_count do return -1, -1
+	first := f.ast.nodes[node].token
+	last := first
+	inline_nodes: [16]u32
+	stack := walk_stack_make(inline_nodes[:])
+	walk_push(&stack, node)
+	for stack.count > 0 {
+		stack.count -= 1
+		current := &f.ast.nodes[stack.items[stack.count]]
+		// A node that the compiler made has token 0, the first token of the file: it widens no span.
+		if current.token != 0 && current.token < token_count {
+			first = min(first, current.token)
+			last = max(last, current.token)
+		}
+		mask := parser.node_child_mask(current.kind)
+		fields := [4]u32{current.a, current.b, current.c, current.d}
+		for field, index in fields {
+			if (mask & (u8(1) << u8(index))) == 0 do continue
+			for child := field; child != parser.NO_NODE && child < node_count; child = f.ast.nodes[child].next do walk_push(&stack, child)
+		}
+	}
+	collections.stack_release(&stack)
+	// The brackets that the tokens open and do not close end after the last token of the node.
+	open := 0
+	for index in first ..= last {
+		#partial switch f.ast.tokens[index].kind {
+		case .Left_Paren, .Left_Bracket, .Left_Brace:    open += 1
+		case .Right_Paren, .Right_Bracket, .Right_Brace: open -= 1
+		}
+	}
+	for open > 0 && last + 1 < token_count {
+		#partial switch f.ast.tokens[last + 1].kind {
+		case .Right_Paren, .Right_Bracket, .Right_Brace:
+			last += 1
+			open -= 1
+			continue
+		}
+		break
+	}
+	start = int(f.ast.tokens[first].start)
+	end = int(f.ast.tokens[last].start) + int(f.ast.tokens[last].length)
+	// A node on more than one line: the end of its last token on its first line, not a comment after it.
+	for index in start ..< end {
+		if f.ast.source[index] != '\n' do continue
+		end = int(f.ast.tokens[first].start) + int(f.ast.tokens[first].length)
+		for token in first ..= last {
+			token_start := int(f.ast.tokens[token].start)
+			if token_start < index do end = max(end, min(token_start + int(f.ast.tokens[token].length), index))
+		}
+		break
+	}
+	return start, max(end, start + 1)
+}

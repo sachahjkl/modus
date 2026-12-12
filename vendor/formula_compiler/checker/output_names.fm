@@ -1,0 +1,111 @@
+#module checker
+
+// The names that the outputs give a module and a procedure (src/md/infrastructure/compiler_architecture.md,
+// "Determinism", rule 8): a module by a qualifier that no other module of the program has, and a procedure by its module
+// and its name, unless the program gives its name.
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/parser"
+
+// The qualifier of the module of `output_path`, other than the root, which `module_find_or_add` keeps: the output path of
+// a module of a collection (`std:media/image`), which no folder of the host enters; and for a module of the program, its
+// folder relative to the folder of the root after `./` or `../` (`./image`, `../commands`), which a module name never
+// starts with. The output path of a module of the program joins its import to the output path of the module that
+// imports it, from the root as the command named it, so the way from the root to it does not depend on that name. A
+// module that the program imports by an absolute path keeps that path, which its source writes.
+module_qualifier_make :: proc(p: ^Program, output_path: string, collection: string) -> string {
+	if len(collection) > 0 do return output_path
+	root := p.modules[0].output_path
+	if strings.has_suffix(root, ".fm") do root = path_folder(root)
+	relative, relative_ok := path_relative(p.arena, root, output_path)
+	if !relative_ok do return output_path
+	if strings.has_prefix(relative, "..") do return relative
+	builder := strings.builder_make(len(relative) + 2, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&builder, "./")
+	_, _ = strings.builder_write_string(&builder, relative)
+	return strings.to_string(&builder)
+}
+
+// Writes the name of the module `module_index` in a mangled name or an output name: the `#module` name of the root
+// module, of which a program has one, and the qualifier of another module (`Module_Info.qualifier`). Two modules of one
+// `#module` name (`std:media/image` and `std:binary/image` are both `image`) so give two names, and each name is the
+// same for each working folder and each way that a command names the root.
+append_module_qualifier :: proc(p: ^Program, builder: ^strings.Builder, module_index: Module_Id) {
+	_, _ = strings.builder_write_string(builder, module_output_name(p, module_index))
+}
+
+// The name of the module `module_index` in the outputs, which `append_module_qualifier` writes.
+module_output_name :: proc(p: ^Program, module_index: Module_Id) -> string {
+	module := &p.modules[module_index]
+	return module.qualifier if module_index != 0 && len(module.qualifier) > 0 else module.name
+}
+
+// The file where the code of the file `file_index` stands, at the end of its places (`source_place_next`): a source
+// file for its own text, the text of an `#insert`, the copy of an `#expand` body and a replaced declaration.
+code_file :: proc(p: ^Program, file_index: File_Id) -> File_Id {
+	file := file_index
+	for _ in 0 ..< LITERAL_PLACE_LIMIT {
+		next, _, linked := source_place_next(p, file)
+		if !linked do break
+		file = next
+	}
+	return file
+}
+
+// Writes the scope of a declaration of the module `module_index` whose code stands in the file `file_index`: its module,
+// then `/` and the name of its file when the declaration is file-private, `private_file` (`./pair/a.fm`), as two files
+// of one module can each declare one of the same name. The path of a file in the form of the path of its module is the
+// name of no module, as a folder and a file of one folder cannot share a name
+// (src/md/infrastructure/compiler_architecture.md, "Determinism", rule 8).
+append_declaration_scope :: proc(p: ^Program, builder: ^strings.Builder, module_index: Module_Id, file_index: File_Id, private_file: bool) {
+	append_module_qualifier(p, builder, module_index)
+	if !private_file || u32(file_index) >= p.file_count do return
+	_ = strings.builder_write_byte(builder, '/')
+	_, _ = strings.builder_write_string(builder, path_file_name(p.files[code_file(p, file_index)].path))
+}
+
+// Whether the named type `t` is file-private: its declaration has `@(private = "file")`.
+type_is_private_file :: proc(p: ^Program, t: ^Type_Info) -> bool {
+	if u32(t.decl_file) >= p.file_count || t.decl_node == parser.NO_NODE do return false
+	nodes := p.files[t.decl_file].ast.nodes
+	return int(t.decl_node) < len(nodes) && (nodes[t.decl_node].flags & parser.NODE_FLAG_PRIVATE_FILE) != 0
+}
+
+// Whether an image of the procedures `procedures` is a library whose interface is its root module: a program with no
+// entry and no `@(export)`.
+image_is_library :: proc(p: ^Program, procedures: []u32) -> bool {
+	if p.entry_symbol != 0 do return false
+	for symbol in procedures {
+		if p.symbols[symbol].is_export do return false
+	}
+	return true
+}
+
+// Whether an image makes the procedure `symbol` a global symbol: an `@(export)`, or in a library (`image_is_library`) a
+// public procedure that the source of the root module declares, which another program links by its name.
+procedure_is_global :: proc(p: ^Program, symbol: u32, library: bool) -> bool {
+	s := &p.symbols[symbol]
+	if s.is_export do return true
+	if !library || s.module_index != 0 || s.is_private || s.is_private_file do return false
+	// A procedure that the checker made with no declaration of its own (a procedure literal, a thunk of a closure)
+	// stays local: no program links to it by name.
+	return s.decl_node != parser.NO_NODE && u32(s.file_index) < p.file_count && p.files[s.file_index].ast.nodes[s.decl_node].kind != .Expr_Proc_Lit
+}
+
+// The name of the procedure `symbol` in the symbol tables, the debug data and the images: `<scope>.<name>`, its module or
+// for a file-private one its file (`append_declaration_scope`), so that no two procedures of a program have one name. A
+// name that the program gives keeps its form: an `@(link_name)`, a foreign procedure, an `@(export)`, the entry, and a
+// name that the image gives (`given`: a global symbol, an export of a module of modus). A thunk of a closure holds the
+// scope of its target in its name (`ensure_closure_thunk`).
+procedure_output_name :: proc(arena: ^memory.Arena, p: ^Program, symbol: u32, given: bool) -> string {
+	s := &p.symbols[symbol]
+	if len(s.link_name) > 0 do return s.link_name
+	if given || s.is_foreign || s.is_export || symbol == p.entry_symbol || s.decl_node == parser.NO_NODE do return s.name
+	module := module_output_name(p, s.module_index)
+	builder := strings.builder_make(len(module) + 1 + len(s.name), memory.arena_allocator(arena))
+	append_declaration_scope(p, &builder, s.module_index, s.file_index, s.is_private_file)
+	_ = strings.builder_write_byte(&builder, '.')
+	_, _ = strings.builder_write_string(&builder, s.name)
+	return strings.to_string(&builder)
+}

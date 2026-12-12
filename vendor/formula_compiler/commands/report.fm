@@ -1,0 +1,179 @@
+#module commands
+
+// What the commands record into the trace of their work, and the facts that they name: src/md/infrastructure/trace.md.
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:sys/windows"
+#import "../checker"
+#import "../trace"
+
+// Records the diagnostics, then the internal errors, of program as events of the trace, in the order of the check and
+// of the generation, which is the same for any count of threads. With no sink of them, as in the bootstrap seed, their
+// text goes to the standard error. Each internal error names command, which writes a reduced case of it. Returns the
+// counts of errors, of warnings and of internal errors.
+report_errors :: proc(streams: Streams, program: ^checker.Program, command: string) -> (errors: int, warnings: int, internal_errors: int) {
+	for index in 0 ..< int(program.diagnostic_count) {
+		if program.diagnostics[index].severity == .Warning {
+			warnings += 1
+		} else {
+			errors += 1
+		}
+	}
+	for index in 0 ..< int(program.refusal_count) do program.refusals[index].command = command
+	internal_errors = int(program.refusal_count)
+	if !trace.reads(streams.trace, .Diagnostic) {
+		checker.sys_write_fd(STDERR_FD, checker.program_error_text(program, streams.error_color))
+		return
+	}
+	for index in 0 ..< int(program.diagnostic_count) do trace.event(streams.trace, .Diagnostic, &program.diagnostics[index])
+	for index in 0 ..< int(program.refusal_count) do trace.event(streams.trace, .Internal_Error, &program.refusals[index])
+	return
+}
+
+// Records a diagnostic that no check gave, or writes its text when no sink reads diagnostics.
+report_diagnostic :: proc(streams: Streams, diagnostic: trace.Diagnostic) {
+	recorded := diagnostic
+	if !trace.reads(streams.trace, .Diagnostic) {
+		builder := strings.builder_make(len(diagnostic.message) + len(diagnostic.path) + 16, context.temp_allocator)
+		trace.diagnostic_text(&builder, &recorded, streams.error_color)
+		checker.sys_write_fd(STDERR_FD, strings.to_string(&builder))
+		return
+	}
+	trace.event(streams.trace, .Diagnostic, &recorded)
+}
+
+// Records an error with no place: `error: message` in the text of a failure.
+report_message :: proc(streams: Streams, message: string) {
+	report_diagnostic(streams, trace.Diagnostic{message = message})
+}
+// True when program has a failure to report: an error of the checker or an internal error of the code generator. A
+// warning is no failure.
+program_failed :: proc(program: ^checker.Program) -> bool {
+	if program.error_count > 0 || program.refusal_count > 0 do return true
+	for index in 0 ..< int(program.diagnostic_count) {
+		if program.diagnostics[index].severity == .Error do return true
+	}
+	return false
+}
+
+// The count of the warnings of program.
+program_warning_count :: proc(program: ^checker.Program) -> int {
+	count := 0
+	for index in 0 ..< int(program.diagnostic_count) {
+		if program.diagnostics[index].severity == .Warning do count += 1
+	}
+	return count
+}
+
+// The flags of a command line that give a compile of settings: the mode, the system and its oldest release, the vectors
+// and the defines.
+compile_flags :: proc(arena: ^memory.Arena, settings: ^Compile_Settings) -> string {
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	if settings.release do _, _ = strings.builder_write_string(&builder, " -O")
+	host_system, host_architecture := target_resolve(default_target())
+	if settings.target != host_system || settings.architecture != host_architecture {
+		_, _ = strings.builder_write_string(&builder, " --target ")
+		_, _ = strings.builder_write_string(&builder, target_name(settings))
+	}
+	if settings.os_minimum != 0 {
+		defined_os := ""
+		for define in settings.defines {
+			if define.name == "TARGET_OS" do defined_os = define.value
+		}
+		_, _ = strings.builder_write_string(&builder, " --os-minimum ")
+		if os_minimum_system(settings.target, defined_os) == .Linux {
+			version: [linux.VERSION_TEXT_MOST]u8
+			_, _ = strings.builder_write_string(&builder, linux.version_text(&version, settings.os_minimum))
+		} else {
+			version: [windows.VERSION_TEXT_MOST]u8
+			_, _ = strings.builder_write_string(&builder, windows.version_text(&version, settings.os_minimum))
+		}
+	}
+	if settings.no_simd do _, _ = strings.builder_write_string(&builder, " --no-simd")
+	for define in settings.defines {
+		_, _ = strings.builder_write_string(&builder, " -D ")
+		_, _ = strings.builder_write_string(&builder, define.name)
+		if len(define.value) > 0 {
+			_ = strings.builder_write_byte(&builder, '=')
+			_, _ = strings.builder_write_string(&builder, define.value)
+		}
+	}
+	return strings.to_string(&builder)
+}
+
+// The command that writes a reduced case of an internal error of a compile of root.
+report_command :: proc(arena: ^memory.Arena, settings: ^Compile_Settings, root: string) -> string {
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, "formula report ")
+	_, _ = strings.builder_write_string(&builder, root)
+	_, _ = strings.builder_write_string(&builder, compile_flags(arena, settings))
+	return strings.to_string(&builder)
+}
+
+// The mode of a compile, as the reporters name it.
+mode_name :: proc(settings: ^Compile_Settings) -> string {
+	return "release" if settings.release else "debug"
+}
+
+// The system and the processor of a compile, as the reporters name them.
+target_name :: proc(settings: ^Compile_Settings) -> string {
+	switch settings.target {
+	case .Windows:
+		return "windows-amd64"
+	case .Modus:
+		return "modus-amd64"
+	case .Wasm64p32:
+		return "freestanding-wasm64p32"
+	case .Linux:
+	}
+	return "linux-arm64" if settings.architecture == .arm64 else "linux-amd64"
+}
+
+// The threads of a compile: the flag, else one for each core.
+threads_of :: proc(settings: ^Compile_Settings) -> int {
+	return int(settings.threads) if settings.threads > 0 else int(checker.default_thread_count())
+}
+
+// The procedures that the check of program checked.
+checked_procedure_count :: proc(program: ^checker.Program) -> int {
+	count := 0
+	for symbol := u32(1); symbol < program.symbol_count; symbol += 1 {
+		info := &program.symbols[symbol]
+		if info.kind == .Proc && info.checked && !info.is_foreign && !info.is_polymorphic do count += 1
+	}
+	return count
+}
+
+// The files that program loaded, each counted once.
+loaded_file_count :: proc(program: ^checker.Program) -> int {
+	count := 0
+	for file in u32(0) ..< program.file_count {
+		if program.files[file].origin_file == checker.File_Id(file) do count += 1
+	}
+	return count
+}
+
+// The lines of the sources of program.
+source_line_count :: proc(program: ^checker.Program) -> int {
+	lines := 0
+	for file in u32(0) ..< program.file_count {
+		if program.files[file].origin_file != checker.File_Id(file) do continue
+		source := program.files[file].ast.source
+		if len(source) == 0 do continue
+		lines += 1
+		for character in transmute([]u8)source {
+			if character == '\n' do lines += 1
+		}
+		if source[len(source) - 1] == '\n' do lines -= 1
+	}
+	return lines
+}
+
+// The size of the file at path; 0 when it cannot be read.
+output_size :: proc(path: string) -> i64 {
+	size, err := os.file_size_path(path)
+	return size if err == .None else 0
+}

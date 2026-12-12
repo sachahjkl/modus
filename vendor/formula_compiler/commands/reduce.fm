@@ -1,0 +1,240 @@
+#module commands
+
+// `formula report <root>`: reduces a program that the code generator refuses to a small case that gives the same
+// refusal, the same construct at the same line of the compiler, and writes it with the version and the command that
+// gives the error (src/md/features/command_line.md, "Step 5, the live counters and the modes of a test as built").
+// The reduction is the delta debugging of `std:lang/reduce` over the files of the root module; each try checks and
+// generates the candidate in this process, its texts as overrides of the files.
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:lang/reduce"
+#import "../checker"
+#import "../trace"
+// The most tries of one reduction: a reduction that does not converge stops there, with the smallest case so far.
+REDUCE_MAXIMUM_TRIES :: 2000
+
+// The refusal that a reduction keeps: the construct of a lowering, or the operation and the machine of a legalization,
+// at one line of the compiler.
+Refusal_Mark :: struct {
+	procedure:      string,
+	construct:      string,
+	construct_name: string,
+	conversion:     bool,
+	operation:      string,
+	operation_type: string,
+	machine:        string,
+	machine_choice: string,
+	local_name:     string,
+	local_type:     string,
+	compiler_file:  string,
+	compiler_line:  int,
+}
+
+// A reduction: the files of the root module as the loader names them, their texts now, and the tries.
+Reduction :: struct {
+	arena:    ^memory.Arena,
+	settings: ^Compile_Settings,
+	streams: Streams,
+	root:     string,
+	paths:    []string,
+	texts:    []string, // on the heap; a rejected candidate is freed
+	mark:     Refusal_Mark,
+	tries:    int,
+	scratch:  string, // the file that a try writes and deletes
+}
+
+// Checks and generates the program at the root, with texts in place of its files when texts is not nil. Returns its
+// first internal error; refused is false when the program has an error of the checker or no internal error.
+@(private = "file")
+reduction_compile :: proc(r: ^Reduction, texts: []string) -> (record: trace.Internal_Error, refused: bool) {
+	mark := memory.arena_mark(r.arena)
+	defer memory.arena_reset(r.arena, mark)
+	program, ok := checker.program_create(r.arena)
+	if !ok do return {}, false
+	defer checker.program_destroy(&program)
+	apply_cli_options(&program, r.settings)
+	program.demand_driven = true
+	program.color_errors = false
+	if texts != nil {
+		overrides, overrides_error := memory.make_slice(checker.Source_Override, len(r.paths), memory.arena_allocator(r.arena))
+		if overrides_error != .None do return {}, false
+		for path, index in r.paths do overrides[index] = checker.Source_Override{path = path, source = texts[index]}
+		program.overrides = overrides
+	}
+	if !checker.load_program(&program, r.root) || !checker.check_program(&program) || program.error_count > 0 do return {}, false
+	emitted := emit_executable(r.arena, &program, r.settings, r.scratch, false)
+	_ = os.remove(r.scratch)
+	if emitted || program.refusal_count == 0 do return {}, false
+	return program.refusals[0], true
+}
+
+// The question of the reduction: true when the texts give the refusal that it keeps.
+@(private = "file")
+reduction_reproduces :: proc(user: rawptr, texts: []string) -> bool {
+	r := (^Reduction)(user)
+	record, refused := reduction_compile(r, texts)
+	return refused && record.construct == r.mark.construct && record.operation == r.mark.operation && record.operation_type == r.mark.operation_type && record.machine == r.mark.machine && record.compiler_file == r.mark.compiler_file && record.compiler_line == r.mark.compiler_line
+}
+
+// Records the end of a try: the lines of the case now and the tries so far.
+@(private = "file")
+reduction_progress :: proc(user: rawptr, texts: []string, tries: int) {
+	r := (^Reduction)(user)
+	r.tries = tries
+	if !trace.reads(r.streams.trace, .Reduction_Try) do return
+	progress := trace.Reduction_Try{lines = reduce.lines_of(texts), tries = tries}
+	trace.event(r.streams.trace, .Reduction_Try, &progress)
+}
+// The path of the case: the flag, else `<name>.report.fm` for a file and `<name>.report` for a folder, in the working
+// folder.
+@(private = "file")
+case_path :: proc(arena: ^memory.Arena, root: string, out: string) -> string {
+	if len(out) > 0 do return out
+	name := path_basename(checker.path_normalize(arena, root))
+	builder := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&builder, strings.trim_suffix(name, ".fm"))
+	_, _ = strings.builder_write_string(&builder, ".report.fm" if strings.has_suffix(root, ".fm") else ".report")
+	return strings.to_string(&builder)
+}
+
+// The facts of the refusal that a reduction keeps, as an internal error, for its words.
+@(private = "file")
+mark_failure :: proc(mark: ^Refusal_Mark) -> trace.Internal_Error {
+	return trace.Internal_Error{
+		procedure      = mark.procedure,
+		construct      = mark.construct,
+		construct_name = mark.construct_name,
+		conversion     = mark.conversion,
+		operation      = mark.operation,
+		operation_type = mark.operation_type,
+		machine        = mark.machine,
+		machine_choice = mark.machine_choice,
+		local_name     = mark.local_name,
+		local_type     = mark.local_type,
+	}
+}
+
+// Writes the text of a file of the case with its header: the version, the command that gives the error, the refusal.
+@(private = "file")
+case_write :: proc(r: ^Reduction, path: string, build_path: string, text: string) -> bool {
+	builder := strings.builder_make(0, memory.arena_allocator(r.arena))
+	_, _ = strings.builder_write_string(&builder, "// A reduced case of an internal error of formula ")
+	_, _ = strings.builder_write_string(&builder, FORMULA_BUILD_VERSION)
+	_, _ = strings.builder_write_string(&builder, ", from ")
+	_, _ = strings.builder_write_string(&builder, r.root)
+	_, _ = strings.builder_write_string(&builder, ".\n// It gives the error with: formula build ")
+	_, _ = strings.builder_write_string(&builder, build_path)
+	_, _ = strings.builder_write_string(&builder, compile_flags(r.arena, r.settings))
+	// The problem in the words of the error (src/md/features/diagnostics.md, "Internal errors"), then the line of the
+	// compiler that stopped.
+	failure := mark_failure(&r.mark)
+	_, _ = strings.builder_write_string(&builder, "\n// ")
+	trace.internal_error_problem(&builder, &failure, true)
+	_, _ = strings.builder_write_string(&builder, ", in the procedure `")
+	_, _ = strings.builder_write_string(&builder, r.mark.procedure)
+	_, _ = strings.builder_write_string(&builder, "`; the ")
+	_, _ = strings.builder_write_string(&builder, "legalization" if len(r.mark.machine) > 0 else "lowering")
+	_, _ = strings.builder_write_string(&builder, " stopped at ")
+	_, _ = strings.builder_write_string(&builder, r.mark.compiler_file)
+	_ = strings.builder_write_byte(&builder, ':')
+	_, _ = strings.builder_write_i64(&builder, i64(r.mark.compiler_line))
+	_, _ = strings.builder_write_string(&builder, ".\n")
+	_, _ = strings.builder_write_string(&builder, text)
+	return checker.sys_write_file(r.arena, path, transmute([]u8)strings.to_string(&builder), false)
+}
+
+// Runs `formula report`: finds the refusal of the root, reduces the files of its root module, writes the case.
+command_report :: proc(arena: ^memory.Arena, root: string, out: string, settings: ^Compile_Settings, streams: Streams) -> Report_Result {
+	r := Reduction{arena = arena, settings = settings, streams = streams, root = root, scratch = make_temp_bin_path(arena, "report", 0)}
+	end := trace.Reduction_Result{root = root}
+
+	// The refusal of the root, and the files of its root module as the loader names them.
+	{
+		mark := memory.arena_mark(arena)
+		program, ok := checker.program_create(arena)
+		if !ok do return {exit_code = arena_failed(streams)}
+		apply_cli_options(&program, settings)
+		program.demand_driven = true
+		program.color_errors = false
+		if !checker.load_program(&program, root) || !checker.check_program(&program) {
+			_, _, _ = report_errors(streams, &program, "")
+			checker.program_destroy(&program)
+			return {exit_code = 1}
+		}
+		file_count := 0
+		for file in u32(0) ..< program.file_count {
+			if program.files[file].module_index == 0 && program.files[file].origin_file == checker.File_Id(file) && strings.has_suffix(program.files[file].path, ".fm") do file_count += 1
+		}
+		r.paths, _ = memory.make_slice(string, file_count, context.allocator)
+		r.texts, _ = memory.make_slice(string, file_count, context.allocator)
+		index := 0
+		for file in u32(0) ..< program.file_count {
+			source_file := &program.files[file]
+			if source_file.module_index != 0 || source_file.origin_file != checker.File_Id(file) || !strings.has_suffix(source_file.path, ".fm") do continue
+			r.paths[index], _ = strings.clone(source_file.path, context.allocator)
+			r.texts[index], _ = strings.clone(source_file.ast.source, context.allocator)
+			index += 1
+		}
+		emitted := emit_executable(arena, &program, settings, r.scratch, false)
+		_ = os.remove(r.scratch)
+		if !emitted && program.refusal_count > 0 {
+			first := program.refusals[0]
+			r.mark.procedure, _ = strings.clone(first.procedure, context.allocator)
+			r.mark.construct, _ = strings.clone(first.construct, context.allocator)
+			r.mark.construct_name, _ = strings.clone(first.construct_name, context.allocator)
+			r.mark.conversion = first.conversion
+			r.mark.operation, _ = strings.clone(first.operation, context.allocator)
+			r.mark.operation_type, _ = strings.clone(first.operation_type, context.allocator)
+			r.mark.machine, _ = strings.clone(first.machine, context.allocator)
+			r.mark.machine_choice, _ = strings.clone(first.machine_choice, context.allocator)
+			r.mark.local_name, _ = strings.clone(first.local_name, context.allocator)
+			r.mark.local_type, _ = strings.clone(first.local_type, context.allocator)
+			r.mark.compiler_file, _ = strings.clone(first.compiler_file, context.allocator)
+			r.mark.compiler_line = first.compiler_line
+		}
+		checker.program_destroy(&program)
+		memory.arena_reset(arena, mark)
+	}
+	if len(r.mark.construct) == 0 && len(r.mark.compiler_file) == 0 {
+		report_diagnostic(streams, trace.Diagnostic{path = root, message = "the build gives no internal error: formula report reduces a program that the code generator refuses"})
+		return {exit_code = 1}
+	}
+
+	end.original_lines = reduce.lines_of(r.texts)
+	reduction := trace.Reduction{root = root, lines = end.original_lines}
+	started := trace.begin(streams.trace, .Reduction, &reduction)
+	r.tries = reduce.reduce(r.texts, reduce.Reducer{interesting = reduction_reproduces, progress = reduction_progress, user = &r, maximum_tries = REDUCE_MAXIMUM_TRIES}, context.allocator)
+
+	// One file is written as a file, the files of a folder into a folder, each with the header.
+	end.output = case_path(arena, root, out)
+	written: bool
+	if len(r.texts) == 1 {
+		written = case_write(&r, end.output, end.output, r.texts[0])
+	} else {
+		written = os.make_directory_all(end.output) == .None
+		for path, index in r.paths {
+			if !written do break
+			written = case_write(&r, checker.path_join(arena, end.output, path_basename(path)), end.output, r.texts[index])
+		}
+	}
+	end.succeeded = written
+	end.lines = reduce.lines_of(r.texts)
+	end.tries = r.tries
+	end.procedure = r.mark.procedure
+	end.construct = r.mark.construct
+	end.construct_name = r.mark.construct_name
+	end.conversion = r.mark.conversion
+	end.operation = r.mark.operation
+	end.operation_type = r.mark.operation_type
+	end.machine = r.mark.machine
+	end.machine_choice = r.mark.machine_choice
+	end.local_name = r.mark.local_name
+	end.local_type = r.mark.local_type
+	end.compiler_file = r.mark.compiler_file
+	end.compiler_line = int(r.mark.compiler_line)
+	if !written do report_diagnostic(streams, trace.Diagnostic{path = end.output, message = "cannot write the case"})
+	trace.end(streams.trace, .Reduction, started, &end)
+	return {exit_code = 0 if written else 1, output = end.output, lines = end.lines}
+}

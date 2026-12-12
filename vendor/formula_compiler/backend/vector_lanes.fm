@@ -1,0 +1,100 @@
+#module backend
+
+// The lane forms of the vector operations that a machine lacks: a helper of the legalization that each backend shares
+// (src/md/infrastructure/backends.md, "The legalization").
+
+#import "../ir"
+
+// Writes the lane form of the `Vector_Value` `value` into `out`, the instruction list of `block` that the caller
+// rebuilds: each operand in a slot of the vector size, the scalar operation of each lane, each lane in a result slot.
+// `value` then becomes one `Vector_Load` of the result, so its users keep their operand. False for an operation that
+// has no lane form here: an integer division needs the check of each lane, which only the lowering writes.
+vector_lanes_expand :: proc(function: ^ir.Ir_Function, out: ^ir.Value_List, block: ir.Block_Id, value: ir.Value_Id) -> bool #no_bounds_check {
+	kind := function.types[value]
+	lane := ir.Ir_Type(function.operand_c[value])
+	operation := ir.Vector_Op(function.flags[value])
+	if operation == .Divide && !ir.ir_type_is_float(lane) do return false
+	left := ir.ir_operand(function, ir.Value_Id(function.operand_a[value]))
+	right := ir.ir_operand(function, ir.Value_Id(function.operand_b[value]))
+	size := ir.ir_type_size(kind)
+	lane_size := ir.ir_type_size(lane)
+	left_lanes := vector_lanes_slot(function, size)
+	right_lanes := vector_lanes_slot(function, size)
+	result_lanes := vector_lanes_slot(function, size)
+	vector_lanes_emit_store(function, out, block, left_lanes, left, 0)
+	vector_lanes_emit_store(function, out, block, right_lanes, right, 0)
+	for index in u32(0) ..< size / lane_size {
+		displacement := i64(index * lane_size)
+		a := vector_lanes_emit_load(function, out, block, left_lanes, lane, displacement)
+		b := vector_lanes_emit_load(function, out, block, right_lanes, lane, displacement)
+		result := ir.NO_VALUE
+		switch operation {
+		case .Add:      result = vector_lanes_emit_binary(function, out, block, .Add, lane, a, b)
+		case .Subtract: result = vector_lanes_emit_binary(function, out, block, .Subtract, lane, a, b)
+		case .Multiply: result = vector_lanes_emit_binary(function, out, block, .Multiply, lane, a, b)
+		case .Divide:   result = vector_lanes_emit_binary(function, out, block, .Divide, lane, a, b)
+		case .Bit_And:  result = vector_lanes_emit_binary(function, out, block, .Bit_And, lane, a, b)
+		case .Bit_Or:   result = vector_lanes_emit_binary(function, out, block, .Bit_Or, lane, a, b)
+		case .Bit_Xor:  result = vector_lanes_emit_binary(function, out, block, .Bit_Xor, lane, a, b)
+		case .And_Not:
+			inverted := vector_lanes_emit(function, out, block, .Bit_Not, lane)
+			function.operand_a[inverted] = u32(a)
+			result = vector_lanes_emit_binary(function, out, block, .Bit_And, lane, inverted, b)
+		case .Equal:
+			// A lane of the mask is all ones or zero: 0 - (0 or 1), as the lane form of `simd_lanes_eq`.
+			hit := vector_lanes_emit_binary(function, out, block, .Equal, .Unsigned_8, a, b)
+			wide := vector_lanes_emit(function, out, block, .Convert, lane)
+			function.operand_a[wide] = u32(hit)
+			result = vector_lanes_emit_binary(function, out, block, .Subtract, lane, ir.ir_constant_new(function, lane, 0), wide)
+		}
+		vector_lanes_emit_store(function, out, block, result_lanes, result, displacement)
+	}
+	function.ops[value] = .Vector_Load
+	function.operand_a[value] = u32(result_lanes)
+	function.operand_b[value] = u32(ir.NO_VALUE)
+	function.operand_c[value] = u32(ir.NO_VALUE)
+	function.constants[value] = 0
+	function.flags[value] = 0
+	ir.value_list_push(function.arena, out, value)
+	return true
+}
+
+@(private = "file")
+vector_lanes_slot :: proc(function: ^ir.Ir_Function, size: u32) -> ir.Value_Id #no_bounds_check {
+	slot := ir.ir_value_new(function, .Slot, .Integer_64, ir.NO_BLOCK)
+	function.operand_a[slot] = size
+	function.operand_b[slot] = 16
+	return slot
+}
+
+@(private = "file")
+vector_lanes_emit :: proc(function: ^ir.Ir_Function, out: ^ir.Value_List, block: ir.Block_Id, operation: ir.Ir_Op, kind: ir.Ir_Type) -> ir.Value_Id #no_bounds_check {
+	value := ir.ir_value_new(function, operation, kind, block)
+	ir.value_list_push(function.arena, out, value)
+	return value
+}
+
+@(private = "file")
+vector_lanes_emit_binary :: proc(function: ^ir.Ir_Function, out: ^ir.Value_List, block: ir.Block_Id, operation: ir.Ir_Op, kind: ir.Ir_Type, left: ir.Value_Id, right: ir.Value_Id) -> ir.Value_Id #no_bounds_check {
+	value := vector_lanes_emit(function, out, block, operation, kind)
+	function.operand_a[value] = u32(left)
+	function.operand_b[value] = u32(right)
+	return value
+}
+
+@(private = "file")
+vector_lanes_emit_load :: proc(function: ^ir.Ir_Function, out: ^ir.Value_List, block: ir.Block_Id, address: ir.Value_Id, kind: ir.Ir_Type, displacement: i64) -> ir.Value_Id #no_bounds_check {
+	value := vector_lanes_emit(function, out, block, .Load, kind)
+	function.operand_a[value] = u32(address)
+	function.constants[value] = displacement
+	return value
+}
+
+@(private = "file")
+vector_lanes_emit_store :: proc(function: ^ir.Ir_Function, out: ^ir.Value_List, block: ir.Block_Id, address: ir.Value_Id, stored: ir.Value_Id, displacement: i64) #no_bounds_check {
+	operation := ir.Ir_Op.Vector_Store if ir.ir_type_is_vector(function.types[stored]) else ir.Ir_Op.Store
+	value := vector_lanes_emit(function, out, block, operation, .Void)
+	function.operand_a[value] = u32(address)
+	function.operand_b[value] = u32(stored)
+	function.constants[value] = displacement
+}

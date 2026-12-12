@@ -50,6 +50,7 @@ Each source that the build fetches or pins and whose record gives no licence: th
 | `doomgeneric` | doomgeneric | GPL-2.0-or-later | — |
 | `flake-compat` | flake-compat | MIT | https://opencollective.com/nixos |
 | `formula` | Formula | MIT | — |
+| `formula_compiler` | Formula compiler sources | MIT | — |
 | `git-hooks` | git-hooks.nix | Apache-2.0 | — |
 | `lex` | Lex | MIT | — |
 | `lexpkgs` | lexpkgs | MIT | — |

@@ -1,0 +1,7 @@
+#module arm64
+
+/*
+ARM64 (`arm64`) machine table, AAPCS64 register sets, and legalization.
+
+Part of the `formula:` collection (changes between releases). Supplies the NEON `Machine` table and legalization pass that verify every shared compiler stage stays architecture-independent up to register allocation; instruction selection returns not-implemented.
+*/

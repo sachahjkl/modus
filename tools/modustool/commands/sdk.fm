@@ -560,9 +560,8 @@ build_outside_module :: proc(
 		_ = collections.append(&cmd, "--collection")
 		_ = collections.append(&cmd, "tool=tools/modustool/commands")
 		mapping := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&mapping, "formula=")
+		_ = sb_append_str(&mapping, "formula_compiler=")
 		_ = sb_append_str(&mapping, compiler_source)
-		_ = sb_append_str(&mapping, "/src")
 		_ = collections.append(&cmd, "--collection")
 		_ = collections.append(&cmd, strings.to_string(&mapping))
 	}

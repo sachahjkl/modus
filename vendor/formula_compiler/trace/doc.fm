@@ -1,0 +1,7 @@
+#module trace
+
+/*
+Structured event types for compiler command reporting.
+
+Part of the `formula:` collection (changes between releases). Defines the `Kind` enum, event payloads, and `Sink` interface decoupling compiler commands (`formula:commands`) from display renderers (`formula:sinks`).
+*/

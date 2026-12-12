@@ -1,0 +1,861 @@
+#module checker
+
+// Compile-time value representation (`Comptime_Value`, `Comptime_Eval`) and IR `#run` / `#modify` dispatch
+// (`src/md/infrastructure/one_ir.md`, "Step 5: `#run` on the IR"). Constant expressions fold via
+// `constant_value_fold` (`const_eval.fm`); runtime `#run` expressions and `#modify` blocks lower to
+// IR and execute on `src/ir/interpret.fm` via `run_on_ir` / `run_modify_on_ir`.
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/parser"
+
+COMPTIME_MAX_STEPS :: u64(1) << 32
+U64_MODULUS_F64    :: 18446744073709551616.0
+
+// Maximum call depth of `#run` on the IR interpreter (frames live in a heap `Stack`, not on the native stack).
+COMPTIME_MAX_DEPTH :: u32(1024)
+
+// Help texts shared across compile-time diagnostics.
+COMPTIME_CONSTANT_CALL_HELP :: "write `#run` before the call"
+COMPTIME_IMPURE_HELP        :: "build with `--impure` to run it on the host"
+
+Comptime_Eval :: struct {
+	program:         ^Program,
+	steps:           u64,
+	had_error:       bool,
+	error_reported:  bool,
+	forbid_globals:  bool,
+	constant_value:  bool,
+	error_file:      File_Id,
+	error_tok:       u32,
+	error_msg:       string,
+	error_help:      string,
+	error_parts:     Message_Parts,
+	error_has_parts: bool,
+	run_placed:      bool,
+	run_file:        File_Id,
+	run_token:       u32,
+	ir_whole_run:    bool,
+}
+
+@(cold)
+comptime_fail_variable_read :: proc(ev: ^Comptime_Eval, file_index: File_Id, tok: u32) {
+	if ev.constant_value {
+		comptime_fail_subject(ev, file_index, tok, "the value of a constant reads the variable ", node_tok_text(ev.program, file_index, tok), "", "")
+	} else {
+		comptime_fail(ev, file_index, tok, "note expression must be a compile-time constant")
+	}
+}
+
+@(cold)
+comptime_fail_constant_call :: proc(ev: ^Comptime_Eval, file_index: File_Id, tok: u32, callee: string, closure_type: Type_Id = TYPE_INVALID) {
+	if len(callee) == 0 {
+		comptime_fail_message(ev, file_index, tok, message_one("the value of a constant calls a closure of the type ", subject_type(closure_type), ""), COMPTIME_CONSTANT_CALL_HELP)
+		return
+	}
+	comptime_fail_subject(ev, file_index, tok, "the value of a constant calls ", callee, "", COMPTIME_CONSTANT_CALL_HELP)
+}
+
+@(cold)
+comptime_fail_subject :: proc(ev: ^Comptime_Eval, file_index: File_Id, tok: u32, before: string, subject: string, after: string, help: string) {
+	comptime_fail_message(ev, file_index, tok, message_one(before, subject_name(subject), after), help)
+}
+
+@(cold)
+comptime_fail_message :: proc(ev: ^Comptime_Eval, file_index: File_Id, tok: u32, parts: Message_Parts, help: string = "") {
+	if ev.had_error do return
+	ev.had_error = true
+	ev.error_file = file_index
+	ev.error_tok = tok
+	ev.error_parts = parts
+	ev.error_has_parts = true
+	ev.error_help = help
+}
+
+comptime_fail :: proc(ev: ^Comptime_Eval, file_index: File_Id, tok: u32, message: string) {
+	if !ev.had_error {
+		ev.had_error = true
+		ev.error_file = file_index
+		ev.error_tok = tok
+		ev.error_msg = message
+		ev.error_help = ""
+		ev.error_has_parts = false
+	}
+}
+
+comptime_fail_help :: proc(ev: ^Comptime_Eval, file_index: File_Id, tok: u32, message: string, help: string) {
+	first := !ev.had_error
+	comptime_fail(ev, file_index, tok, message)
+	if first do ev.error_help = help
+}
+
+// Forwards diagnostics from any failed inner workspace into `p` when an outer `#run` stops with an error.
+@(cold)
+workspace_forward_failed_diagnostics :: proc(p: ^Program) {
+	for wi in u32(0) ..< p.workspace_count {
+		ws := &p.workspaces[wi]
+		if ws.failed && ws.sub != nil && ws.sub.diagnostic_count > 0 && !ws.diagnostics_forwarded {
+			ws.diagnostics_forwarded = true
+			program_forward_diagnostics(p, ws.sub)
+		}
+	}
+}
+
+comptime_error_report :: proc(p: ^Program, ev: ^Comptime_Eval) {
+	workspace_forward_failed_diagnostics(p)
+	if ev.error_reported do return
+	if ev.error_has_parts {
+		program_error_message(p, ev.error_file, ev.error_tok, ev.error_parts)
+	} else {
+		program_error(p, ev.error_file, ev.error_tok, ev.error_msg)
+	}
+	if len(ev.error_help) > 0 do program_note(p, .Help, ev.error_help)
+}
+
+@(cold)
+comptime_fail_recursion :: proc(ev: ^Comptime_Eval, file_index: File_Id, tok: u32, sym_id: u32) {
+	if ev.had_error do return
+	message := strings.builder_make(0, memory.arena_allocator(ev.program.arena))
+	_, _ = strings.builder_write_string(&message, "#run recursion reached ")
+	_, _ = strings.builder_write_i64(&message, i64(COMPTIME_MAX_DEPTH))
+	_, _ = strings.builder_write_string(&message, " nested calls in `")
+	_, _ = strings.builder_write_string(&message, ev.program.symbols[sym_id].name)
+	_, _ = strings.builder_write_string(&message, "`")
+	comptime_fail(ev, file_index, tok, strings.to_string(&message))
+}
+
+comptime_fail_run_cycle :: proc(ev: ^Comptime_Eval, file_index: File_Id, token: u32, name: string) {
+	comptime_fail_subject(ev, file_index, token, "`#run` calls ", name, ", whose check is not done", "")
+}
+
+comptime_fail_body_reported :: proc(ev: ^Comptime_Eval, file_index: File_Id, token: u32) {
+	comptime_fail(ev, file_index, token, "the body that `#run` calls has an error")
+	ev.error_reported = true
+}
+
+// Pure-64-bit 128-bit integer and bit_set helpers for compile-time evaluation.
+comptime_is_wide_int :: proc(p: ^Program, tid: Type_Id) -> bool {
+	if tid == TYPE_INVALID do return false
+	cur := type_unwrap_distinct(p, tid)
+	t := p.types[cur]
+	return (t.kind == .Int || t.kind == .Bit_Set || t.kind == .Bit_Field) && t.size == 16
+}
+
+comptime_u128_add :: proc(alo: u64, ahi: u64, blo: u64, bhi: u64) -> (lo: u64, hi: u64) {
+	rlo := alo + blo
+	carry := u64(1) if rlo < alo else u64(0)
+	return rlo, ahi + bhi + carry
+}
+
+comptime_u128_sub :: proc(alo: u64, ahi: u64, blo: u64, bhi: u64) -> (lo: u64, hi: u64) {
+	rlo := alo - blo
+	borrow := u64(1) if alo < blo else u64(0)
+	return rlo, ahi - bhi - borrow
+}
+
+comptime_u128_neg :: proc(lo: u64, hi: u64) -> (rlo: u64, rhi: u64) {
+	return comptime_u128_sub(0, 0, lo, hi)
+}
+
+comptime_u128_mul :: proc(alo: u64, ahi: u64, blo: u64, bhi: u64) -> (lo: u64, hi: u64) {
+	a0 := alo & U32_MASK
+	a1 := alo >> 32
+	b0 := blo & U32_MASK
+	b1 := blo >> 32
+	p00 := a0 * b0
+	p01 := a0 * b1
+	p10 := a1 * b0
+	p11 := a1 * b1
+	mid := (p00 >> 32) + (p01 & U32_MASK) + (p10 & U32_MASK)
+	rlo := (p00 & U32_MASK) | (mid << 32)
+	rhi := p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32) + alo * bhi + ahi * blo
+	return rlo, rhi
+}
+
+comptime_u128_shl :: proc(lo: u64, hi: u64, s: u64) -> (rlo: u64, rhi: u64) {
+	if s == 0 do return lo, hi
+	if s >= 128 do return 0, 0
+	if s >= 64 do return 0, lo << (s - 64)
+	return lo << s, (hi << s) | (lo >> (64 - s))
+}
+
+comptime_u128_shr :: proc(lo: u64, hi: u64, s: u64, signed: bool) -> (rlo: u64, rhi: u64) {
+	if s == 0 do return lo, hi
+	neg := signed && (hi & (u64(1) << 63)) != 0
+	fill := ~u64(0) if neg else u64(0)
+	if s >= 128 do return fill, fill
+	if s >= 64 {
+		sh := s - 64
+		if signed do return u64(i64(hi) >> sh), fill
+		return hi >> sh, 0
+	}
+	nlo := (lo >> s) | (hi << (64 - s))
+	nhi := u64(i64(hi) >> s) if signed else (hi >> s)
+	return nlo, nhi
+}
+
+comptime_u128_cmp :: proc(alo: u64, ahi: u64, blo: u64, bhi: u64, signed: bool) -> i64 {
+	if ahi != bhi {
+		if signed do return -1 if i64(ahi) < i64(bhi) else 1
+		return -1 if ahi < bhi else 1
+	}
+	if alo == blo do return 0
+	return -1 if alo < blo else 1
+}
+
+comptime_u128_divmod :: proc(alo: u64, ahi: u64, blo: u64, bhi: u64) -> (qlo: u64, qhi: u64, rlo: u64, rhi: u64) {
+	if bhi == 0 && ahi == 0 {
+		return alo / blo, 0, alo % blo, 0
+	}
+	rem_lo := u64(0)
+	rem_hi := u64(0)
+	quo_lo := u64(0)
+	quo_hi := u64(0)
+	cur_lo := alo
+	cur_hi := ahi
+	for _ in 0 ..< 128 {
+		top := cur_hi >> 63
+		cur_hi = (cur_hi << 1) | (cur_lo >> 63)
+		cur_lo <<= 1
+		rem_hi = (rem_hi << 1) | (rem_lo >> 63)
+		rem_lo = (rem_lo << 1) | top
+		quo_hi = (quo_hi << 1) | (quo_lo >> 63)
+		quo_lo <<= 1
+		if comptime_u128_cmp(rem_lo, rem_hi, blo, bhi, false) >= 0 {
+			rem_lo, rem_hi = comptime_u128_sub(rem_lo, rem_hi, blo, bhi)
+			quo_lo |= 1
+		}
+	}
+	return quo_lo, quo_hi, rem_lo, rem_hi
+}
+
+comptime_val_to_u128 :: proc(p: ^Program, v: Comptime_Value) -> (lo: u64, hi: u64) {
+	lo = u64(v.int_val)
+	if comptime_is_wide_int(p, v.type_id) || v.int_hi != 0 || v.type_id == TYPE_UNTYPED_INT {
+		return lo, v.int_hi
+	}
+	if v.int_val < 0 && type_is_signed(p, v.type_id) {
+		return lo, ~u64(0)
+	}
+	return lo, 0
+}
+
+comptime_normalize_int :: proc(p: ^Program, tid: Type_Id, val: i64) -> i64 {
+	if tid == TYPE_INVALID do return val
+	cur := type_unwrap_distinct(p, tid)
+	t := p.types[cur]
+	if t.kind == .Bool || t.kind == .Untyped_Bool {
+		return 1 if val != 0 else 0
+	}
+	if t.kind == .Bit_Set || t.kind == .Bit_Field {
+		if t.size == 1 do return i64(u8(val))
+		if t.size == 2 do return i64(u16(val))
+		if t.size == 4 do return i64(u32(val))
+		return val
+	}
+	if t.kind == .Enum {
+		cur = t.element_type
+		t = p.types[cur]
+	}
+	if t.kind != .Int do return val
+	return truncate_const(p, cur, val)
+}
+
+comptime_zero_value :: proc(ev: ^Comptime_Eval, tid: Type_Id, file_index: File_Id, tok: u32) -> Comptime_Value {
+	p := ev.program
+	if tid == TYPE_INVALID || tid == TYPE_VOID {
+		return Comptime_Value{kind = .Int, type_id = TYPE_VOID, int_val = 0}
+	}
+	ensure_type_layout(p, tid)
+	cur := type_unwrap_distinct(p, tid)
+	t := p.types[cur]
+	if t.kind == .Float || t.kind == .Untyped_Float {
+		return Comptime_Value{kind = .Float, type_id = tid, float_val = f64(0)}
+	}
+	if t.kind == .String || t.kind == .Untyped_String {
+		return Comptime_Value{kind = .String, type_id = tid, str_val = ""}
+	}
+	if t.kind == .Array || t.kind == .Simd || t.kind == .Struct || t.kind == .Tuple || t.kind == .Slice || t.kind == .Rel_Slice || t.kind == .Closure || t.kind == .Any || (t.kind == .Union && t.is_no_nil) {
+		obj_id, ok := constant_object_new(p, t.size, t.align)
+		if !ok {
+			comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+			return Comptime_Value{}
+		}
+		return Comptime_Value{kind = .Object, type_id = tid, object_id = obj_id, byte_offset = 0}
+	}
+	return Comptime_Value{kind = .Int, type_id = tid, int_val = 0}
+}
+
+comptime_coerce :: proc(ev: ^Comptime_Eval, v: Comptime_Value, dst_type: Type_Id, file_index: File_Id, tok: u32) -> Comptime_Value {
+	p := ev.program
+	if dst_type == TYPE_INVALID || v.kind == .Invalid do return v
+	cur := type_unwrap_distinct(p, dst_type)
+	ensure_type_layout(p, cur)
+	dt := p.types[cur]
+	if dt.kind == .Rel_Pointer {
+		if v.kind == .Object {
+			out := v
+			out.type_id = dst_type
+			return out
+		}
+		return Comptime_Value{kind = .Int, type_id = dst_type, int_val = 0}
+	}
+	if dt.kind == .Rel_Slice {
+		if v.kind == .Object || v.kind == .Bytes {
+			out := v
+			out.type_id = dst_type
+			return out
+		}
+		return comptime_zero_value(ev, dst_type, file_index, tok)
+	}
+	if dt.kind == .Float {
+		fv := f64(0)
+		if v.kind == .Float {
+			fv = v.float_val
+		} else if comptime_is_wide_int(p, v.type_id) || v.int_hi != 0 || v.type_id == TYPE_UNTYPED_INT {
+			signed_v := type_is_signed(p, v.type_id)
+			if signed_v && (v.int_hi & (u64(1) << 63)) != 0 {
+				mlo, mhi := comptime_u128_neg(u64(v.int_val), v.int_hi)
+				fv = -(f64(mlo) + f64(mhi) * U64_MODULUS_F64)
+			} else {
+				fv = f64(u64(v.int_val)) + f64(v.int_hi) * U64_MODULUS_F64
+			}
+		} else if v.type_id != TYPE_INVALID && !type_is_signed(p, v.type_id) {
+			fv = f64(u64(v.int_val))
+		} else {
+			fv = f64(v.int_val)
+		}
+		if dt.size == 4 do fv = f64(f32(fv))
+		return Comptime_Value{kind = .Float, type_id = dst_type, float_val = fv}
+	}
+	if dt.kind == .Int || dt.kind == .Bool || dt.kind == .Enum || dt.kind == .Bit_Set || dt.kind == .Bit_Field {
+		if dt.size == 16 {
+			if v.kind == .Float {
+				fv := v.float_val
+				neg := fv < 0
+				if neg do fv = -fv
+				hi := u64(fv / U64_MODULUS_F64)
+				rem := fv - f64(hi) * U64_MODULUS_F64
+				lo := u64(rem)
+				if neg do lo, hi = comptime_u128_neg(lo, hi)
+				return Comptime_Value{kind = .Int, type_id = dst_type, int_val = i64(lo), int_hi = hi}
+			}
+			lo, hi := comptime_val_to_u128(p, v)
+			return Comptime_Value{kind = .Int, type_id = dst_type, int_val = i64(lo), int_hi = hi}
+		}
+		iv := i64(v.float_val) if v.kind == .Float else v.int_val
+		return Comptime_Value{kind = .Int, type_id = dst_type, int_val = comptime_normalize_int(p, dst_type, iv)}
+	}
+	if dt.kind == .String && v.kind == .String {
+		return Comptime_Value{kind = .String, type_id = dst_type, str_val = v.str_val}
+	}
+	if (dt.kind == .Simd || dt.kind == .Array) && v.kind != .Object {
+		obj_id, ok := constant_object_new(p, dt.size, dt.align)
+		if !ok {
+			comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+			return Comptime_Value{}
+		}
+		if (v.kind == .Bytes || v.kind == .String) && type_unwrap_distinct(p, dt.element_type) == TYPE_U8 {
+			_ = constant_object_write_value(p, obj_id, 0, dst_type, v)
+		} else {
+			elem := comptime_coerce(ev, v, dt.element_type, file_index, tok)
+			elem_cur := type_unwrap_distinct(p, dt.element_type)
+			ensure_type_layout(p, elem_cur)
+			elem_size := p.types[elem_cur].size
+			for i in u32(0) ..< dt.array_length {
+				_ = constant_object_write_value(p, obj_id, i * elem_size, dt.element_type, elem)
+			}
+		}
+		return Comptime_Value{kind = .Object, type_id = dst_type, object_id = obj_id, byte_offset = 0}
+	}
+	if dt.kind == .Simd && v.kind == .Object && v.type_id != TYPE_INVALID && p.types[type_unwrap_distinct(p, v.type_id)].kind == .Simd && type_unwrap_distinct(p, v.type_id) != cur {
+		obj_id, ok := constant_object_new(p, dt.size, dt.align)
+		if !ok {
+			comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+			return Comptime_Value{}
+		}
+		elem_cur := type_unwrap_distinct(p, dt.element_type)
+		ensure_type_layout(p, elem_cur)
+		elem_size := p.types[elem_cur].size
+		for i in u32(0) ..< dt.array_length {
+			src_el, sok := constant_object_index(p, v, u64(i))
+			if !sok do src_el = Comptime_Value{}
+			coerced := comptime_coerce(ev, src_el, dt.element_type, file_index, tok)
+			_ = constant_object_write_value(p, obj_id, i * elem_size, dt.element_type, coerced)
+		}
+		return Comptime_Value{kind = .Object, type_id = dst_type, object_id = obj_id, byte_offset = 0}
+	}
+	if dt.kind == .Union {
+		if v.type_id != TYPE_INVALID && type_unwrap_distinct(p, v.type_id) == cur {
+			out := v
+			out.type_id = dst_type
+			return out
+		}
+		if v.type_id == TYPE_NIL || v.type_id == TYPE_VOID || v.kind == .Invalid {
+			return Comptime_Value{kind = .Int, type_id = dst_type, int_val = 0}
+		}
+		vidx, _, vok := union_find_variant(p, cur, v.type_id)
+		if !vok && (v.type_id == TYPE_UNTYPED_INT || v.type_id == TYPE_UNTYPED_FLOAT || v.type_id == TYPE_UNTYPED_BOOL || v.type_id == TYPE_UNTYPED_STRING) {
+			vidx, _, vok = union_find_variant(p, cur, type_default_concrete(p, v.type_id))
+		}
+		if !vok {
+			for i in 0 ..< dt.field_count {
+				vt := p.fields[dt.first_field + i].type_id
+				if types_assignable(p, vt, v.type_id) {
+					vidx = i
+					vok = true
+					break
+				}
+			}
+		}
+		if !vok {
+			return Comptime_Value{kind = .Int, type_id = dst_type, int_val = 0}
+		}
+		vt := p.fields[dt.first_field + vidx].type_id
+		payload := comptime_coerce(ev, v, vt, file_index, tok)
+		obj_id, ok := constant_object_new(p, dt.size, dt.align)
+		if !ok {
+			comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+			return Comptime_Value{}
+		}
+		_ = constant_object_write_value(p, obj_id, 0, vt, payload)
+		if dt.tag_size > 0 {
+			constant_object_put_scalar(p.constant_objects[obj_id].bytes, dt.tag_offset, dt.tag_size, u64(union_variant_tag(p, cur, vidx)))
+		}
+		return Comptime_Value{kind = .Object, type_id = dst_type, object_id = obj_id, byte_offset = 0}
+	}
+	if dt.kind == .Slice && v.type_id != TYPE_INVALID {
+		st := p.types[type_unwrap_distinct(p, v.type_id)]
+		if st.kind == .Slice && dt.is_soa == st.is_soa && dt.element_type == st.element_type {
+			out := v
+			out.type_id = dst_type
+			return out
+		}
+	}
+	if dt.kind == .Slice && (v.type_id == TYPE_NIL || v.kind == .Invalid) {
+		return comptime_zero_value(ev, dst_type, file_index, tok)
+	}
+	if dt.kind == .Closure {
+		if v.type_id == TYPE_NIL || v.kind == .Invalid {
+			return comptime_zero_value(ev, dst_type, file_index, tok)
+		}
+		if v.kind == .Int {
+			obj_id, ok := constant_object_new(p, dt.size, dt.align)
+			if !ok {
+				comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+				return Comptime_Value{}
+			}
+			if v.int_val > 0 && u64(v.int_val) < u64(p.symbol_count) {
+				psym := resolve_symbol_alias(p, u32(v.int_val))
+				if p.symbols[psym].kind == .Proc {
+					_ = constant_object_reloc_add(p, obj_id, Constant_Reloc{offset = 0, target = psym, addend = 0, kind = .Procedure})
+				}
+			}
+			return Comptime_Value{kind = .Object, type_id = dst_type, object_id = obj_id, byte_offset = 0}
+		}
+	}
+	out := v
+	out.type_id = dst_type
+	if dt.kind == .Untyped_Int && v.kind == .Int && v.type_id != TYPE_UNTYPED_INT && !comptime_is_wide_int(p, v.type_id) {
+		_, out.int_hi = comptime_val_to_u128(p, v)
+	}
+	return out
+}
+
+comptime_commit_value :: proc(p: ^Program, ev: ^Comptime_Eval, v: Comptime_Value) -> u32 {
+	_ = ev
+	if int(p.comptime_value_count) >= len(p.comptime_values) do return 0
+	id := comptime_value_add(p)
+	p.comptime_values[id] = v
+	return id
+}
+
+@(cold)
+comptime_commit_error :: proc(p: ^Program, ev: ^Comptime_Eval, file_index: File_Id, token: u32) {
+	_ = ev
+	program_error(p, file_index, token, "compile-time value table exhausted")
+}
+
+// Outcome of a `#run` on the IR interpreter (`src/ir/interpret.fm`).
+Run_On_Ir_Outcome :: enum u8 {
+	Done = 0,
+	Gave_Up,
+	Failed,
+}
+
+Run_On_Ir :: proc(ev: ^Comptime_Eval, file_index: File_Id, node: u32, callee: u32, arguments: []Comptime_Value, result_type: Type_Id) -> (value: Comptime_Value, outcome: Run_On_Ir_Outcome)
+run_on_ir: Run_On_Ir
+
+Run_Modify_On_Ir :: proc(p: ^Program, file_index: File_Id, block_node: u32, first_local: u32, local_count: u32, param_count: u32, values: []Comptime_Value, call_file: File_Id, call_tok: u32) -> (ok_bool: bool, err_msg: string, ran_ok: bool)
+run_modify_on_ir: Run_Modify_On_Ir
+
+// Evaluates a compile-time expression for `#abi`, `#insert`, or `@(note)` via `constant_value_fold` first, and via the
+// IR `#run` interpreter when the expression is a `#run` or calls a procedure.
+eval_constant_or_run :: proc(ev: ^Comptime_Eval, file_index: File_Id, expr_node: u32, expected: Type_Id, bc: ^Body_Checker = nil) -> (val: Comptime_Value, ok: bool) {
+	p := ev.program
+	f := &p.files[file_index]
+	n := f.ast.nodes[expr_node]
+	target_node := n.a if n.kind == .Expr_Run && n.a != parser.NO_NODE else expr_node
+	if n.kind != .Expr_Run {
+		folded_val, folded := constant_value_fold(ev, file_index, expr_node, expected)
+		if folded do return folded_val, true
+		if ev.had_error do return {}, false
+	}
+	if run_on_ir != nil {
+		run_bc := bc if (bc != nil && bc.file_index == file_index) else nil
+		if comptime_has_polymorphic_call(p, file_index, target_node, false) && !comptime_check_polymorphic_calls(p, file_index, target_node, run_bc) {
+			ev.had_error = true
+			ev.error_reported = true
+			return {}, false
+		}
+		if !check_run_operand(p, file_index, target_node, expected, run_bc) {
+			ev.had_error = true
+			ev.error_reported = true
+			return {}, false
+		}
+		rval, outcome := comptime_run_on_ir(ev, file_index, target_node, true)
+		if outcome == .Done do return rval, true
+		if outcome == .Failed {
+			ev.had_error = true
+			ev.error_reported = true
+			return {}, false
+		}
+	}
+	return {}, false
+}
+
+// Runs the `#run` expression `node` on the IR interpreter (`src/ir/interpret.fm`). Direct calls with constant arguments
+// invoke `callee` directly; any other expression lowers via `ir.lower_run_expression`.
+comptime_run_on_ir :: proc(ev: ^Comptime_Eval, file_index: File_Id, node: u32, whole := false) -> (value: Comptime_Value, outcome: Run_On_Ir_Outcome) {
+	ran: bool
+	value, outcome, ran = comptime_run_call_on_ir(ev, file_index, node, whole)
+	if ran {
+		if outcome == .Failed do workspace_forward_failed_diagnostics(ev.program)
+		return value, outcome
+	}
+	p := ev.program
+	result_type := p.files[file_index].node_types[node] if int(node) < len(p.files[file_index].node_types) else TYPE_INVALID
+	if result_type == TYPE_INVALID do return {}, .Gave_Up
+	if !comptime_expression_calls(p, file_index, node) {
+		if folded, ok := constant_value_fold(ev, file_index, node, result_type); ok do return folded, .Done
+		if ev.had_error do return {}, .Failed
+	}
+	ev.ir_whole_run = whole
+	value, outcome = run_on_ir(ev, file_index, node, 0, nil, result_type)
+	ev.ir_whole_run = false
+	if outcome == .Failed do workspace_forward_failed_diagnostics(ev.program)
+	return value, outcome
+}
+
+// Fast path for a direct call with constant arguments: calls `callee` directly without lowering a wrapper expression.
+comptime_run_call_on_ir :: proc(ev: ^Comptime_Eval, file_index: File_Id, node: u32, whole := false) -> (value: Comptime_Value, outcome: Run_On_Ir_Outcome, ran: bool) {
+	p := ev.program
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if n.kind != .Expr_Call || n.a == parser.NO_NODE do return {}, .Gave_Up, false
+	callee_node := f.ast.nodes[n.a]
+	callee := u32(0)
+	if int(node) < len(f.node_symbols) {
+		ns := f.node_symbols[node]
+		if ns > 0 && ns < p.symbol_count && p.symbols[ns].kind == .Proc && !p.symbols[ns].is_polymorphic && !p.symbols[ns].is_expand && p.symbols[ns].alias_target == 0 {
+			callee = ns
+		}
+	}
+	if callee == 0 {
+		if callee_node.kind == .Expr_Ident {
+			callee = lookup_module_symbol_in_file(p, f.module_index, file_index, node_tok_text(p, file_index, callee_node.token))
+		} else if callee_node.kind == .Expr_Selector && callee_node.a != parser.NO_NODE && f.ast.nodes[callee_node.a].kind == .Expr_Ident {
+			module, is_import := lookup_import(p, file_index, node_tok_text(p, file_index, f.ast.nodes[callee_node.a].token))
+			if !is_import || p.modules[module].path == "base:compiler" || p.modules[module].is_intrinsics do return {}, .Gave_Up, false
+			callee = lookup_module_symbol(p, module, node_tok_text(p, file_index, callee_node.token))
+		}
+	}
+	if callee == 0 || callee >= p.symbol_count do return {}, .Gave_Up, false
+	symbol := &p.symbols[callee]
+	if symbol.kind != .Proc || symbol.is_polymorphic || symbol.is_expand || symbol.alias_target != 0 do return {}, .Gave_Up, false
+	if p.modules[symbol.module_index].path == "base:compiler" do return {}, .Gave_Up, false
+	procedure_type := &p.types[symbol.type_id]
+	if procedure_type.kind != .Proc do return {}, .Gave_Up, false
+	count := procedure_type.field_count
+	if count > 16 do return {}, .Gave_Up, false
+	arguments: [16]Comptime_Value
+	given := u32(0)
+	position := u32(0)
+	raw_position := u32(0)
+	named := false
+	scratch := ev^
+	for argument := n.b; argument != parser.NO_NODE; argument = f.ast.nodes[argument].next {
+		argument_node := f.ast.nodes[argument]
+		index := position
+		value_node := argument
+		if argument_node.kind == .Field_Init {
+			named = true
+			name := node_tok_text(p, file_index, argument_node.token)
+			index = count
+			for candidate in 0 ..< count {
+				if p.fields[procedure_type.first_field + candidate].name == name {
+					index = candidate
+					break
+				}
+			}
+			value_node = argument_node.a
+			if index == count && symbol.comptime_arg_mask != 0 do continue
+		} else {
+			if named || (argument_node.flags & parser.NODE_FLAG_VARIADIC) != 0 do return {}, .Gave_Up, false
+			arg_pos := raw_position
+			raw_position += 1
+			if arg_pos < 32 && (symbol.comptime_arg_mask & (u32(1) << arg_pos)) != 0 do continue
+			position += 1
+		}
+		if index >= count || (given & (u32(1) << index)) != 0 do return {}, .Gave_Up, false
+		given |= u32(1) << index
+		parameter := &p.fields[procedure_type.first_field + index]
+		if parameter.is_variadic || parameter.is_c_vararg || parameter.is_caller_location do return {}, .Gave_Up, false
+		val_arg, folded := constant_value_fold(&scratch, file_index, value_node, parameter.type_id)
+		if !folded || scratch.had_error do return {}, .Gave_Up, false
+		arguments[index] = comptime_coerce(&scratch, val_arg, parameter.type_id, file_index, argument_node.token)
+		if scratch.had_error do return {}, .Gave_Up, false
+	}
+	for index in 0 ..< count {
+		if (given & (u32(1) << index)) != 0 do continue
+		parameter := &p.fields[procedure_type.first_field + index]
+		if !parameter.has_default || parameter.is_variadic || parameter.is_c_vararg || parameter.is_caller_location do return {}, .Gave_Up, false
+		val_arg, folded := constant_value_fold(&scratch, parameter.default_file, parameter.default_node, parameter.type_id)
+		if !folded || scratch.had_error do return {}, .Gave_Up, false
+		arguments[index] = comptime_coerce(&scratch, val_arg, parameter.type_id, parameter.default_file, p.files[parameter.default_file].ast.nodes[parameter.default_node].token)
+		if scratch.had_error do return {}, .Gave_Up, false
+	}
+	ev.steps = scratch.steps
+	ev.ir_whole_run = whole
+	value, outcome = run_on_ir(ev, file_index, node, callee, arguments[:count], procedure_type.return_type)
+	ev.ir_whole_run = false
+	return value, outcome, true
+}
+
+check_run_operand :: proc(p: ^Program, file_index: File_Id, node: u32, expected: Type_Id, body: ^Body_Checker) -> bool {
+	if p.parallel_mode do return true
+	f := &p.files[file_index]
+	if p.poly_binding_count == 0 && int(node) < len(f.node_types) && f.node_types[node] != TYPE_INVALID do return true
+	errors := p.error_count
+	wanted := expected if expected != TYPE_VOID else TYPE_INVALID
+	if body != nil && body.file_index == file_index {
+		_ = check_expr(body, node, wanted)
+	} else {
+		checker: Body_Checker = ---
+		body_checker_init(&checker, p, file_index, f.module_index)
+		body_ensure_root_scope(&checker)
+		checker.proc_symbol = 0
+		checker.proc_type = TYPE_INVALID
+		checker.in_pure_proc = false
+		checker.parallel_depth = 0
+		previous := p.active_bc
+		p.active_bc = &checker
+		_ = check_expr(&checker, node, wanted)
+		p.active_bc = previous
+	}
+	if p.waiting_mode && p.waiting_hit do return false
+	return p.error_count == errors
+}
+
+// Public entry point: evaluates a compile-time constant (`constant_value = true`) via `constant_value_fold`, or a
+// `#run` expression via the IR interpreter (`run_on_ir`), and commits its result into `p.comptime_values`.
+eval_comptime_run :: proc(p: ^Program, file_index: File_Id, expr_node: u32, expected: Type_Id, body: ^Body_Checker = nil, constant_value := false) -> (comptime_id: u32, result_type: Type_Id, ok: bool) {
+	saved_poly := p.poly_binding_count
+	saved_lc := p.local_const_count
+	defer {
+		p.poly_binding_count = saved_poly
+		p.local_const_count = saved_lc
+	}
+	if !constant_value && comptime_has_polymorphic_call(p, file_index, expr_node, false) && !comptime_check_polymorphic_calls(p, file_index, expr_node, body) {
+		return 0, TYPE_INVALID, false
+	}
+	ev := Comptime_Eval{
+		program        = p,
+		constant_value = constant_value,
+		run_placed     = true,
+		run_file       = file_index,
+		run_token      = p.files[file_index].ast.nodes[expr_node].token,
+	}
+	val: Comptime_Value
+	done := false
+	if constant_value {
+		val, done = constant_value_fold(&ev, file_index, expr_node, expected)
+		if !done {
+			if ev.had_error && !(p.waiting_mode && p.waiting_hit) && !ev.error_reported do comptime_error_report(p, &ev)
+			return 0, TYPE_INVALID, false
+		}
+	} else if run_on_ir != nil {
+		outcome: Run_On_Ir_Outcome
+		val, outcome = comptime_run_on_ir(&ev, file_index, expr_node, true)
+		if outcome == .Done do done = true
+	}
+	if ev.had_error {
+		if !(p.waiting_mode && p.waiting_hit) && !ev.error_reported do comptime_error_report(p, &ev)
+		return 0, TYPE_INVALID, false
+	}
+	if !done do return 0, TYPE_INVALID, false
+	if expected == TYPE_VOID {
+		return 0, TYPE_VOID, true
+	}
+	if expected != TYPE_INVALID {
+		val = comptime_coerce(&ev, val, expected, file_index, p.files[file_index].ast.nodes[expr_node].token)
+	}
+	tid := val.type_id
+	if tid == TYPE_INVALID {
+		if val.kind == .Float do tid = TYPE_UNTYPED_FLOAT
+		else if val.kind == .String do tid = TYPE_STRING
+		else if val.kind == .Code do tid = TYPE_CODE
+		else do tid = TYPE_UNTYPED_INT
+	}
+	val.type_id = tid
+	cid := comptime_commit_value(p, &ev, val)
+	if cid == 0 {
+		comptime_commit_error(p, &ev, file_index, error_place_node(expr_node))
+		return 0, TYPE_INVALID, false
+	}
+	return cid, tid, true
+}
+
+comptime_expression_calls :: proc(p: ^Program, file_index: File_Id, node: u32) -> bool #no_bounds_check {
+	COMPTIME_CALL_WALK_DEPTH :: 64
+	f := &p.files[file_index]
+	pending: [COMPTIME_CALL_WALK_DEPTH]u32 = ---
+	count := 1
+	pending[0] = node
+	for count > 0 {
+		count -= 1
+		current := pending[count]
+		n := &f.ast.nodes[current]
+		if count > 0 || current != node {
+			if n.next != parser.NO_NODE {
+				if count == COMPTIME_CALL_WALK_DEPTH do return true
+				pending[count] = n.next
+				count += 1
+			}
+		}
+		if n.kind == .Expr_Call {
+			callee := f.node_symbols[current]
+			conversion := node_sym_is_type(callee) || node_sym_is_comptime(callee)
+			builtin := callee >= BUILTIN_SYMBOL_BASE && callee < LOCAL_SYMBOL_BASE && !is_host_builtin(callee - BUILTIN_SYMBOL_BASE)
+			if !conversion && !builtin do return true
+		}
+		if n.kind == .Expr_Proc_Lit || n.kind == .Expr_Code do continue
+		mask := parser.node_child_mask(n.kind)
+		if mask == 0 do continue
+		if count + 4 > COMPTIME_CALL_WALK_DEPTH do return true
+		if (mask & parser.AST_CHILD_A) != 0 && n.a != parser.NO_NODE {
+			pending[count] = n.a
+			count += 1
+		}
+		if (mask & parser.AST_CHILD_B) != 0 && n.b != parser.NO_NODE {
+			pending[count] = n.b
+			count += 1
+		}
+		if (mask & parser.AST_CHILD_C) != 0 && n.c != parser.NO_NODE {
+			pending[count] = n.c
+			count += 1
+		}
+		if (mask & parser.AST_CHILD_D) != 0 && n.d != parser.NO_NODE {
+			pending[count] = n.d
+			count += 1
+		}
+	}
+	return false
+}
+
+comptime_has_polymorphic_call :: proc(p: ^Program, file_index: File_Id, node: u32, follow_next: bool) -> bool {
+	f := &p.files[file_index]
+	cur := node
+	for cur != parser.NO_NODE {
+		n := f.ast.nodes[cur]
+		if n.kind == .Expr_Call && comptime_call_needs_instance(p, file_index, cur) do return true
+		if n.kind != .Expr_Proc_Lit && n.kind != .Expr_Code {
+			mask := parser.node_child_mask(n.kind)
+			if (mask & parser.AST_CHILD_A) != 0 && comptime_has_polymorphic_call(p, file_index, n.a, true) do return true
+			if (mask & parser.AST_CHILD_B) != 0 && comptime_has_polymorphic_call(p, file_index, n.b, true) do return true
+			if (mask & parser.AST_CHILD_C) != 0 && comptime_has_polymorphic_call(p, file_index, n.c, true) do return true
+			if (mask & parser.AST_CHILD_D) != 0 && comptime_has_polymorphic_call(p, file_index, n.d, true) do return true
+		}
+		if !follow_next do break
+		cur = n.next
+	}
+	return false
+}
+
+comptime_call_needs_instance :: proc(p: ^Program, file_index: File_Id, call: u32) -> bool {
+	f := &p.files[file_index]
+	n := f.ast.nodes[call]
+	if comptime_names_polymorphic_procedure(p, file_index, n.a) do return true
+	argument := n.b
+	for argument != parser.NO_NODE {
+		value := f.ast.nodes[argument].a if f.ast.nodes[argument].kind == .Field_Init else argument
+		if comptime_names_polymorphic_procedure(p, file_index, value) do return true
+		argument = f.ast.nodes[argument].next
+	}
+	return false
+}
+
+comptime_names_polymorphic_procedure :: proc(p: ^Program, file_index: File_Id, node: u32) -> bool {
+	if node == parser.NO_NODE do return false
+	f := &p.files[file_index]
+	name := f.ast.nodes[node]
+	symbol := u32(0)
+	if name.kind == .Expr_Ident {
+		symbol = lookup_module_symbol_in_file(p, f.module_index, file_index, node_tok_text(p, file_index, name.token))
+	} else if name.kind == .Expr_Selector && name.a != parser.NO_NODE && f.ast.nodes[name.a].kind == .Expr_Ident {
+		imported_module, imported := lookup_import(p, file_index, node_tok_text(p, file_index, f.ast.nodes[name.a].token))
+		if !imported || p.modules[imported_module].is_intrinsics do return false
+		symbol = lookup_module_symbol(p, imported_module, node_tok_text(p, file_index, name.token))
+	}
+	if symbol == 0 || symbol >= p.symbol_count do return false
+	info := &p.symbols[symbol]
+	if info.kind == .Proc do return info.is_polymorphic && !info.is_expand
+	if info.kind == .Proc_Group {
+		for member in u32(0) ..< info.member_count {
+			if p.symbols[p.group_members[info.first_member + member]].is_polymorphic do return true
+		}
+	}
+	return false
+}
+
+comptime_check_polymorphic_calls :: proc(p: ^Program, file_index: File_Id, expr_node: u32, body: ^Body_Checker) -> bool {
+	checker: Body_Checker = ---
+	if body != nil {
+		checker = body^
+	} else {
+		body_checker_init(&checker, p, file_index, p.files[file_index].module_index)
+		body_ensure_root_scope(&checker)
+	}
+	checker.proc_symbol = 0
+	checker.proc_type = TYPE_INVALID
+	checker.in_pure_proc = false
+	checker.parallel_depth = 0
+	previous_body := p.active_bc
+	p.active_bc = &checker
+	checked := comptime_check_calls_in(&checker, file_index, expr_node, false)
+	p.active_bc = previous_body
+	return checked
+}
+
+comptime_check_calls_in :: proc(checker: ^Body_Checker, file_index: File_Id, node: u32, follow_next: bool) -> bool {
+	p := checker.program
+	f := &p.files[file_index]
+	cur := node
+	for cur != parser.NO_NODE {
+		n := f.ast.nodes[cur]
+		if n.kind == .Expr_Call && comptime_call_needs_instance(p, file_index, cur) {
+			errors := p.error_count
+			_ = check_expr(checker, cur, TYPE_INVALID)
+			if p.error_count > errors do return false
+		} else if n.kind != .Expr_Proc_Lit && n.kind != .Expr_Code {
+			mask := parser.node_child_mask(n.kind)
+			if (mask & parser.AST_CHILD_A) != 0 && !comptime_check_calls_in(checker, file_index, n.a, true) do return false
+			if (mask & parser.AST_CHILD_B) != 0 && !comptime_check_calls_in(checker, file_index, n.b, true) do return false
+			if (mask & parser.AST_CHILD_C) != 0 && !comptime_check_calls_in(checker, file_index, n.c, true) do return false
+			if (mask & parser.AST_CHILD_D) != 0 && !comptime_check_calls_in(checker, file_index, n.d, true) do return false
+		}
+		if !follow_next do break
+		cur = n.next
+	}
+	return true
+}

@@ -1,0 +1,349 @@
+#module sinks
+
+// The JSON form: one object a line, on the standard output (scene 9 of src/md/features/recordings.md). A name in a
+// message stays between backticks, as Markdown. Times are milliseconds, rounded to tenths. On a terminal with colors,
+// the keys take the flag role, the strings the color of warnings, the numbers the number role and the brackets the
+// muted role; a pipe gets no escape sequence.
+
+#import "std:encoding/json"
+#import "std:io"
+#import "std:os"
+#import "std:strings"
+#import "std:term/style"
+#import "../trace"
+
+@(private)
+Json_Line :: struct {
+	builder: ^strings.Builder,
+	first:   bool, // no field written in the object that is open
+}
+
+@(private)
+json_raw :: proc(line: ^Json_Line, text: string) {
+	_, _ = strings.builder_write_string(line.builder, text)
+}
+
+@(private)
+json_string :: proc(line: ^Json_Line, text: string) {
+	_ = json.quote_into(line.builder, text)
+}
+
+@(private)
+json_key :: proc(line: ^Json_Line, key: string) {
+	if !line.first do json_raw(line, ",")
+	line.first = false
+	json_string(line, key)
+	json_raw(line, ":")
+}
+
+@(private)
+json_field_string :: proc(line: ^Json_Line, key: string, value: string) {
+	json_key(line, key)
+	json_string(line, value)
+}
+
+@(private)
+json_field_int :: proc(line: ^Json_Line, key: string, value: i64) {
+	json_key(line, key)
+	_, _ = strings.builder_write_i64(line.builder, value)
+}
+
+@(private)
+json_field_bool :: proc(line: ^Json_Line, key: string, value: bool) {
+	json_key(line, key)
+	json_raw(line, "true" if value else "false")
+}
+
+// Milliseconds rounded to tenths, with no decimal when it is 0: 4.1, 63.
+@(private)
+json_field_milliseconds :: proc(line: ^Json_Line, key: string, nanoseconds: i64) {
+	json_key(line, key)
+	tenths := (max(nanoseconds, 0) + 50_000) / 100_000
+	_, _ = strings.builder_write_i64(line.builder, tenths / 10)
+	if tenths % 10 != 0 {
+		_ = strings.builder_write_byte(line.builder, '.')
+		_ = strings.builder_write_byte(line.builder, u8('0' + tenths % 10))
+	}
+}
+
+@(private)
+json_open :: proc(line: ^Json_Line, key: string, bracket: string) {
+	if len(key) > 0 {
+		json_key(line, key)
+	} else {
+		if !line.first do json_raw(line, ",")
+	}
+	json_raw(line, bracket)
+	line.first = true
+}
+
+@(private)
+json_close :: proc(line: ^Json_Line, bracket: string) {
+	json_raw(line, bracket)
+	line.first = false
+}
+
+@(private)
+json_place :: proc(line: ^Json_Line, path: string, number: int, column: int, length: int) {
+	json_open(line, "place", "{")
+	json_field_string(line, "file", path)
+	if number > 0 {
+		json_field_int(line, "line", i64(number))
+		json_field_int(line, "column", i64(column))
+		json_field_int(line, "length", i64(length))
+	}
+	json_close(line, "}")
+}
+
+// Writes the notes of one kind of a diagnostic as an array named by the kind (scene 9 of
+// src/md/features/recordings.md): `"help":[{"message":"did you mean \`count\`?","replace":"count","declared":{"line":41}}]`.
+// Nothing when the diagnostic has no note of that kind.
+@(private)
+json_notes :: proc(line: ^Json_Line, diagnostic: ^trace.Diagnostic, kind: trace.Note_Kind) {
+	opened := false
+	for index in 0 ..< len(diagnostic.notes) {
+		note := &diagnostic.notes[index]
+		if note.kind != kind do continue
+		if !opened do json_open(line, trace.note_kind_name(kind), "[")
+		opened = true
+		json_open(line, "", "{")
+		json_field_string(line, "message", note.message)
+		if len(note.replace) > 0 do json_field_string(line, "replace", note.replace)
+		if note.declared_line > 0 {
+			json_open(line, "declared", "{")
+			if len(note.declared_path) > 0 do json_field_string(line, "file", note.declared_path)
+			json_field_int(line, "line", i64(note.declared_line))
+			json_close(line, "}")
+		}
+		json_close(line, "}")
+	}
+	if opened do json_close(line, "]")
+}
+
+// Writes one record as a line of JSON. A start writes nothing: the end of each span carries its facts. The phases and
+// the end of a measure write no line; the measure sink writes its table.
+@(private)
+json_receive :: proc(display: ^Display, record: ^trace.Record) {
+	builder := strings.builder_make(0, os.heap_allocator())
+	defer strings.destroy(&builder)
+	line := Json_Line{builder = &builder, first = true}
+	json_raw(&line, "{")
+	duration := i64(record.duration)
+	if record.phase == .Begin {
+		if trace.Kind(record.kind) == .Build do display.measuring = (^trace.Build)(record.fields).measure
+		return
+	}
+	#partial switch trace.Kind(record.kind) {
+	case .Reduction:
+		value := (^trace.Reduction_Result)(record.fields)
+		if !value.succeeded do return
+		json_field_string(&line, "event", "report")
+		json_field_string(&line, "output", value.output)
+		json_field_int(&line, "lines", i64(value.lines))
+		json_field_int(&line, "from", i64(value.original_lines))
+		json_field_int(&line, "tries", i64(value.tries))
+		json_field_string(&line, "procedure", value.procedure)
+		if len(value.construct) > 0 do json_field_string(&line, "construct", value.construct)
+		if len(value.construct_name) > 0 do json_field_string(&line, "construct_name", value.construct_name)
+		if value.conversion do json_field_bool(&line, "conversion", true)
+		if len(value.operation) > 0 do json_field_string(&line, "operation", value.operation)
+		if len(value.operation_type) > 0 do json_field_string(&line, "operation_type", value.operation_type)
+		if len(value.machine) > 0 do json_field_string(&line, "machine", value.machine)
+		if len(value.machine_choice) > 0 do json_field_string(&line, "machine_choice", value.machine_choice)
+		json_open(&line, "refused_at", "{")
+		json_field_string(&line, "file", value.compiler_file)
+		json_field_int(&line, "line", i64(value.compiler_line))
+		json_close(&line, "}")
+		json_field_milliseconds(&line, "ms", duration)
+	case .Phase:
+		value := (^trace.Phase_Result)(record.fields)
+		if display.measuring || record.phase != .End || int(value.phase) >= trace.PHASE_COUNT do return
+		json_field_string(&line, "event", "phase")
+		json_field_string(&line, "name", trace.phase_name(value.phase))
+		json_field_int(&line, trace.phase_unit(value.phase), i64(value.count))
+		json_field_milliseconds(&line, "ms", duration)
+	case .Diagnostic:
+		value := (^trace.Diagnostic)(record.fields)
+		json_field_string(&line, "event", "diagnostic")
+		json_field_string(&line, "severity", trace.severity_name(value.severity))
+		json_field_string(&line, "message", value.message)
+		if len(value.path) > 0 do json_place(&line, value.path, value.line, value.column, value.length)
+		json_notes(&line, value, .Help)
+		json_notes(&line, value, .Note)
+		json_notes(&line, value, .Expected)
+	case .Internal_Error:
+		value := (^trace.Internal_Error)(record.fields)
+		json_field_string(&line, "event", "internal_error")
+		json_field_string(&line, "procedure", value.procedure)
+		if value.line > 0 do json_place(&line, value.path, value.line, value.column, 0)
+		if len(value.construct) > 0 do json_field_string(&line, "construct", value.construct)
+		if len(value.construct_name) > 0 do json_field_string(&line, "construct_name", value.construct_name)
+		if value.conversion do json_field_bool(&line, "conversion", true)
+		if len(value.operation) > 0 do json_field_string(&line, "operation", value.operation)
+		if len(value.operation_type) > 0 do json_field_string(&line, "operation_type", value.operation_type)
+		if len(value.machine) > 0 do json_field_string(&line, "machine", value.machine)
+		if len(value.machine_choice) > 0 do json_field_string(&line, "machine_choice", value.machine_choice)
+		if len(value.allocation) > 0 do json_field_string(&line, "allocation", value.allocation)
+		if value.line > 0 do json_field_string(&line, "excerpt", value.excerpt)
+		json_open(&line, "refused_at", "{")
+		json_field_string(&line, "file", value.compiler_file)
+		json_field_int(&line, "line", i64(value.compiler_line))
+		json_close(&line, "}")
+		json_field_string(&line, "report", value.command)
+	case .Build:
+		if display.measuring {
+			display.measuring = false
+			return
+		}
+		value := (^trace.Build_Result)(record.fields)
+		// An internal error is shown as one, with no result, when the program has no error.
+		if !value.succeeded && value.errors == 0 && value.internal_errors > 0 do return
+		json_field_string(&line, "event", "result")
+		json_field_int(&line, "errors", i64(value.errors))
+		json_field_int(&line, "warnings", i64(value.warnings))
+		if value.warnings_failed do json_field_bool(&line, "warnings_failed", true)
+		if (value.succeeded || value.warnings_failed) && len(value.output) > 0 {
+			json_field_string(&line, "output", value.output)
+			json_field_int(&line, "bytes", value.output_bytes)
+		}
+		if value.cached do json_field_bool(&line, "cached", true)
+		json_field_milliseconds(&line, "ms", duration)
+	case .Test_File:
+		value := (^trace.Test_File)(record.fields)
+		json_field_string(&line, "event", "test_file")
+		json_field_string(&line, "file", value.path)
+		json_field_string(&line, "status", trace.status_name(value.status))
+		json_field_int(&line, "checks", i64(value.checks))
+		json_field_int(&line, "failed", i64(value.failed))
+		json_field_milliseconds(&line, "ms", value.nanoseconds)
+		if len(value.reasons) > 0 do json_field_string(&line, "reasons", value.reasons)
+		json_open(&line, "modes", "[")
+		for run, mode in value.runs {
+			if !run.ran do continue
+			json_open(&line, "", "{")
+			json_field_string(&line, "mode", trace.mode_name(trace.Mode(mode)))
+			json_field_string(&line, "status", trace.status_name(run.status))
+			json_field_int(&line, "failed", i64(run.failed))
+			json_field_milliseconds(&line, "ms", run.nanoseconds)
+			if len(run.output) > 0 do json_field_string(&line, "output", run.output)
+			json_close(&line, "}")
+		}
+		json_close(&line, "]")
+	case .Test_Run:
+		value := (^trace.Test_Run_Result)(record.fields)
+		failed, passed, known := 0, 0, 0
+		for file in value.files {
+			switch file.status {
+			case .Failed:
+				failed += 1
+			case .Known_Fault:
+				known += 1
+			case .Passed, .Skipped:
+				passed += 1
+			}
+		}
+		json_field_string(&line, "event", "test_result")
+		json_field_int(&line, "failed", i64(failed))
+		json_field_int(&line, "passed", i64(passed))
+		json_field_int(&line, "known_faults", i64(known))
+		json_field_int(&line, "files", i64(len(value.files)))
+		json_field_milliseconds(&line, "ms", duration)
+	case:
+		return
+	}
+	json_line_emit(display, &line)
+}
+
+// Writes the table of a measure as one line of JSON.
+@(private)
+json_measure :: proc(display: ^Display, value: Measure_Table) {
+	builder := strings.builder_make(0, os.heap_allocator())
+	defer strings.destroy(&builder)
+	line := Json_Line{builder = &builder, first = true}
+	json_raw(&line, "{")
+	json_field_string(&line, "event", "measure")
+	json_field_string(&line, "root", value.root)
+	json_field_string(&line, "mode", value.mode)
+	json_field_int(&line, "threads", i64(value.threads))
+	json_field_int(&line, "lines", i64(value.lines))
+	json_field_milliseconds(&line, "ms", value.nanoseconds)
+	json_open(&line, "phases", "[")
+	for row in value.rows {
+		json_open(&line, "", "{")
+		json_field_string(&line, "name", row.name)
+		json_field_milliseconds(&line, "ms", row.nanoseconds)
+		if row.part do json_field_bool(&line, "part", true)
+		json_close(&line, "}")
+	}
+	json_close(&line, "]")
+	json_open(&line, "slowest", "[")
+	for procedure in value.slowest {
+		json_open(&line, "", "{")
+		json_field_string(&line, "procedure", procedure.name)
+		json_field_milliseconds(&line, "ms", procedure.nanoseconds)
+		json_close(&line, "}")
+	}
+	json_close(&line, "]")
+	json_line_emit(display, &line)
+}
+
+// Ends a line of JSON and writes it, in colors on a terminal.
+@(private)
+json_line_emit :: proc(display: ^Display, line: ^Json_Line) {
+	json_raw(line, "}\n")
+	text := strings.to_string(line.builder)
+	if display.capabilities.colors != .None {
+		colored := strings.builder_make(0, os.heap_allocator())
+		defer strings.destroy(&colored)
+		json_colors(display, text, &colored)
+		json_emit(display, strings.to_string(&colored))
+		return
+	}
+	json_emit(display, text)
+}
+@(private)
+json_emit :: proc(display: ^Display, text: string) {
+	if io.Stream(display.writer).procedure != nil {
+		_, _ = io.write_string(display.writer, text)
+	} else {
+		_ = os.write_standard_output(text)
+	}
+}
+
+// Writes text, a line of JSON, with the colors of its parts.
+@(private)
+json_colors :: proc(display: ^Display, text: string, builder: ^strings.Builder) {
+	writer := strings.builder_to_writer(builder)
+	output := style.Output{writer = writer}
+	capabilities := display.capabilities
+	theme := display.theme
+	string_style := style.Style{foreground = theme.warning.foreground}
+	index := 0
+	for index < len(text) {
+		character := text[index]
+		if character == '"' {
+			end := index + 1
+			for end < len(text) && text[end] != '"' {
+				if text[end] == '\\' do end += 1
+				end += 1
+			}
+			end = min(end + 1, len(text))
+			is_key := end < len(text) && text[end] == ':'
+			style.output_span(&output, theme.flag if is_key else string_style, text[index:end], capabilities)
+			index = end
+		} else if character == '{' || character == '}' || character == '[' || character == ']' {
+			end := index + 1
+			for end < len(text) && (text[end] == '{' || text[end] == '}' || text[end] == '[' || text[end] == ']') do end += 1
+			style.output_span(&output, theme.muted, text[index:end], capabilities)
+			index = end
+		} else if (character >= '0' && character <= '9') || character == '-' || character == 't' || character == 'f' {
+			end := index + 1
+			for end < len(text) && text[end] != ',' && text[end] != '}' && text[end] != ']' && text[end] != '\n' do end += 1
+			style.output_span(&output, theme.number, text[index:end], capabilities)
+			index = end
+		} else {
+			style.output_write(&output, text[index:index + 1])
+			index += 1
+		}
+	}
+}

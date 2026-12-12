@@ -1,0 +1,167 @@
+#module arm64
+
+// The convention of AAPCS64 for the allocator (src/md/infrastructure/backends.md, "Landing 3 as planned: the reach"):
+// the registers that a procedure keeps, the registers of its result, and the registers that each call destroys.
+
+#import "std:memory"
+#import "../../backend"
+#import "../../checker"
+#import "../../ir"
+
+// The registers of `set` as masks of the encoding of arm64: x0 to x30 are the bits 32 to 62 of the set, and v0 to v15
+// the bits 16 to 31, which the registers of amd64 share (`checker.Abi_Register`).
+register_masks :: proc(set: checker.Abi_Register_Set) -> (general: u32, float: u32) {
+	bits := transmute(u64)set
+	return u32(bits >> 32) & 0x7FFF_FFFF, u32(bits >> 16) & 0xFFFF
+}
+
+// The number of `register` in the encoding of arm64.
+register_number :: proc(register: checker.Abi_Register) -> u8 {
+	raw := u8(register)
+	if raw >= u8(checker.Abi_Register.X0) do return raw - u8(checker.Abi_Register.X0)
+	if raw >= u8(checker.Abi_Register.V0) do return raw - u8(checker.Abi_Register.V0)
+	return raw
+}
+
+// The descriptor of a procedure type: the one that the checker interned, or the one of its convention on arm64.
+descriptor_for_proc_type :: proc(program: ^checker.Program, procedure_type: checker.Type_Id) -> checker.Abi_Descriptor {
+	proc_type := &program.types[procedure_type]
+	if u32(proc_type.abi_id) < program.abi_descriptor_count do return program.abi_descriptors[proc_type.abi_id]
+	return checker.abi_descriptor_for_target(proc_type.calling_convention, program.target_os, "arm64")
+}
+
+// How AAPCS64 passes a composite: in float registers, one for each member of a homogeneous aggregate of 1 to 4 floats
+// of one type; in integer registers, one for each 8 bytes of at most 16; or in memory, by the address of a copy.
+Composite_Class :: enum u8 {
+	Integers,
+	Floats,
+	Memory,
+}
+
+// Adds the members of `type_id` to a candidate homogeneous float aggregate: `member_size` is the size of its floats,
+// 0 before the first one.
+@(private = "file")
+composite_float_members :: proc(program: ^checker.Program, type_id: checker.Type_Id, member_size: ^u32, members: ^u32, homogeneous: ^bool) {
+	if !homogeneous^ do return
+	info := program.types[checker.type_unwrap_distinct(program, type_id)]
+	#partial switch info.kind {
+	case .Float:
+		if member_size^ != 0 && member_size^ != info.size {
+			homogeneous^ = false
+			return
+		}
+		member_size^ = info.size
+		members^ += 1
+	case .Struct, .Tuple:
+		for field_index in u32(0) ..< info.field_count {
+			composite_float_members(program, program.fields[info.first_field + field_index].type_id, member_size, members, homogeneous)
+		}
+	case .Array:
+		for _ in u32(0) ..< info.array_length {
+			if members^ > 4 do break
+			composite_float_members(program, info.element_type, member_size, members, homogeneous)
+		}
+	case:
+		homogeneous^ = false
+	}
+}
+
+// Classifies a composite of AAPCS64, and gives the count of its registers.
+composite_classify :: proc(program: ^checker.Program, type_id: checker.Type_Id) -> (class: Composite_Class, count: u32) {
+	size := backend.type_size_safe(program, type_id)
+	if size == 0 do return .Integers, 0
+	member_size := u32(0)
+	members := u32(0)
+	homogeneous := true
+	composite_float_members(program, type_id, &member_size, &members, &homogeneous)
+	if homogeneous && members >= 1 && members <= 4 && member_size * members == size do return .Floats, members
+	if size <= 16 do return .Integers, (size + 7) / 8
+	return .Memory, 0
+}
+
+// True when the result of `procedure_type` goes to memory whose address the caller passes in x8: a composite of more
+// than 16 bytes that is no homogeneous float aggregate, and each list of several results, as on amd64.
+uses_indirect_return :: proc(program: ^checker.Program, procedure_type: checker.Type_Id) -> bool {
+	proc_type := &program.types[procedure_type]
+	if proc_type.return_type == checker.TYPE_VOID do return false
+	if proc_type.return_count > 1 do return true
+	if backend.is_scalar_type(program, proc_type.return_type) do return false
+	class, _ := composite_classify(program, proc_type.return_type)
+	return class == .Memory
+}
+
+// The registers that hold the result of `procedure_type` when it returns.
+result_registers :: proc(program: ^checker.Program, descriptor: ^checker.Abi_Descriptor, procedure_type: checker.Type_Id) -> (general: u32, float: u32) {
+	proc_type := &program.types[procedure_type]
+	if proc_type.return_type == checker.TYPE_VOID || uses_indirect_return(program, procedure_type) do return 0, 0
+	if backend.is_scalar_type(program, proc_type.return_type) {
+		if checker.type_is_float(program, proc_type.return_type) do return 0, u32(1) << register_number(descriptor.float_returns[0])
+		return u32(1) << register_number(descriptor.integer_returns[0]), 0
+	}
+	class, count := composite_classify(program, proc_type.return_type)
+	for index in u32(0) ..< count {
+		if class == .Floats && index < u32(descriptor.float_return_count) {
+			float |= u32(1) << register_number(descriptor.float_returns[index])
+		} else if class == .Integers && index < u32(descriptor.integer_return_count) {
+			general |= u32(1) << register_number(descriptor.integer_returns[index])
+		}
+	}
+	return general, float
+}
+
+// The registers that a call to a procedure of `descriptor` destroys: each register that the callee does not keep, its
+// argument and result registers, and x8. A descriptor of another architecture keeps nothing: the checker refuses its
+// procedures with a body, and a call of a foreign one has no convention on arm64.
+call_clobbers :: proc(descriptor: ^checker.Abi_Descriptor, registers: ^backend.Registers) -> (general: u32, float: u32) {
+	if descriptor.architecture != .Aarch64 do return registers.general_all, registers.float_all
+	preserved_general, preserved_float := register_masks(descriptor.preserved_registers)
+	general = (registers.general_all &~ preserved_general) | (u32(1) << X8)
+	float = registers.float_all &~ preserved_float
+	for index in 0 ..< int(descriptor.integer_argument_count) do general |= u32(1) << register_number(descriptor.integer_arguments[index])
+	for index in 0 ..< int(descriptor.float_argument_count) do float |= u32(1) << register_number(descriptor.float_arguments[index])
+	for index in 0 ..< int(descriptor.integer_return_count) do general |= u32(1) << register_number(descriptor.integer_returns[index])
+	for index in 0 ..< int(descriptor.float_return_count) do float |= u32(1) << register_number(descriptor.float_returns[index])
+	return general, float
+}
+
+// What each call and intrinsic of `function` does, for the allocator: the registers that it destroys, and the bytes
+// that a call writes to its result buffer. An intrinsic destroys what a call of AAPCS64 destroys, as no selection of
+// arm64 says less yet, but a fence and `pause`, which write no register.
+call_effects :: proc(cg: ^backend.Codegen, function: ^ir.Ir_Function, convention: ^backend.Register_Convention) -> bool #no_bounds_check {
+	p := cg.program
+	registers := &cg.machine.registers
+	raw_general, general_ok := memory.arena_allocate_bytes(&cg.ssa_arena, int(function.value_count + 1) * 4, 4)
+	raw_float, float_ok := memory.arena_allocate_bytes(&cg.ssa_arena, int(function.value_count + 1) * 4, 4)
+	raw_results, results_ok := memory.arena_allocate_bytes(&cg.ssa_arena, int(function.value_count + 1) * 4, 4)
+	if !general_ok || !float_ok || !results_ok do return false
+	general := ([^]u32)(raw_data(raw_general))[:function.value_count]
+	float := ([^]u32)(raw_data(raw_float))[:function.value_count]
+	results := ([^]u32)(raw_data(raw_results))[:function.value_count]
+	intrinsic := checker.abi_descriptor_aapcs64(.None)
+	intrinsic_general, intrinsic_float := call_clobbers(&intrinsic, registers)
+	for block_index in u32(0) ..< function.block_count {
+		instructions := &function.block_instructions[block_index]
+		for instruction_index in u32(0) ..< instructions.count {
+			value := instructions.items[instruction_index]
+			op := function.ops[value]
+			if op == .Call {
+				is_indirect := (function.flags[value] & ir.FLAG_CALL_INDIRECT) != 0
+				callee_type := checker.Type_Id(function.constants[value]) if is_indirect else p.symbols[function.operand_a[value]].type_id
+				callee := descriptor_for_proc_type(p, callee_type)
+				general[value], float[value] = call_clobbers(&callee, registers)
+				if ir.Value_Id(function.operand_b[value]) != ir.NO_VALUE {
+					return_type := p.types[checker.type_unwrap_distinct(p, callee_type)].return_type
+					results[value] = p.types[checker.type_unwrap_distinct(p, return_type)].size
+				}
+			} else if op == .Intrinsic {
+				// A fence and `pause` write no register.
+				kind := ir.Intrinsic_Kind(function.operand_a[value])
+				if kind != .Fence && kind != .Pause do general[value], float[value] = intrinsic_general, intrinsic_float
+			}
+		}
+	}
+	convention.call_general = general
+	convention.call_float = float
+	convention.call_result_bytes = results
+	return true
+}

@@ -12,9 +12,11 @@ The host builds the console image and records the exact build programs, their in
 
 Read `build/tool/work/machine/formula/com1.log` for the file names. If a byte differs, the log gives its offset and both values. Source paths matter: a runtime check can include the path of its source file.
 
-The host prints elapsed milliseconds for each phase. The input and process build times are part of the comparison process time. The serial log gives microseconds for each native build and comparison. Module builds on the host can overlap. Use the wall time for the total.
+The host prints elapsed milliseconds for each phase. The comparison process time includes the Linux compiler build, input collection and process build. The serial log gives microseconds for each native build and comparison. Module builds on the host can overlap. Use the wall time for the total.
 
-The test compares the console modules, `kernel_formula.o`, `processor.asm.o`, `kernel.module`, the signed console image and `BOOTX64.EFI`. Formula assembles `src/modulus/processor.asm` and links both objects directly into the kernel module. The host checks the relocated instructions with `llvm-objdump`.
+Each Lex module recipe uses the compiler sources in `vendor/formula_compiler` and the standard library in `vendor/std`. Both pins select the same Formula commit. The host CLI and the native process compile `vendor/formula_compiler/driver` for modus. The process compares the resulting bytes before it builds the console. It does not execute the new driver.
+
+The test compares `formula.module`, the console modules, `kernel_formula.o`, `processor.asm.o`, `kernel.module`, the signed console image and `BOOTX64.EFI`. Formula assembles `src/modulus/processor.asm` and links both objects directly into the kernel module. The host checks the relocated instructions with `llvm-objdump`.
 
 The host supplies the public test key and signature. The process on modus verifies the signature against the description it builds from its own outputs. It then builds the signed image and embeds it in the EFI program. A second image runs the test process so the reference never contains itself. Both builders put the EFI file at `EFI/BOOT/BOOTX64.EFI` on a FAT32 volume. The test compares the entire volume, including unused sectors.
 

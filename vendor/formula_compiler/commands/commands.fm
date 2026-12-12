@@ -1,0 +1,987 @@
+#module commands
+
+// The commands of formula as procedures. Each takes its record of options and its `Streams`, and returns its result;
+// none reads a global. A program calls them with no command line (Modus, the language provider, a build program), and
+// `src/driver` turns `argv` into one call. The notes of `std:command_line` on the records give the command line: the
+// flags, their groups, their help and the completion (src/md/features/command_line.md).
+
+#import "base:target"
+#import "std:command_line"
+#import "std:lang/parser"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
+#import "std:sys/windows"
+#import "../backend"
+#import "../backend/amd64"
+#import "../backend/arm64"
+#import "../backend/wasm"
+#import "../checker"
+#import "../trace"
+
+// ============================================================================
+// The streams of a command
+// ============================================================================
+
+// What a command records into and writes to: the trace of its work, which the sinks read (src/sinks,
+// src/md/infrastructure/trace.md), and the colors of the standard streams for what is no record: the help, the errors
+// of a flag, the output of a tool.
+Streams :: struct {
+	trace:        ^trace.Trace, // nil, as in the bootstrap seed: the text of a failure goes to the standard error
+	output_color: bool,         // the standard output takes colors
+	error_color:  bool,         // the standard error takes colors
+}
+
+// ============================================================================
+// The global flags
+// ============================================================================
+
+Color_Mode :: enum u8 {
+	Auto,
+	Always,
+	Never,
+}
+
+Output_Format :: enum u8 {
+	Text,
+	Json,
+}
+
+// The flags of each command, before or after its name. The command line turns them into the sinks of the trace and the threads
+// of a command.
+Global_Options :: struct {
+	@(command_line.Flag{help = "Colors of the output"})
+	color: Color_Mode,
+	@(command_line.Flag{help = "For people or for tools"})
+	format: Output_Format,
+	@(command_line.Flag{value_name = "N", help = "Worker threads", default_text = "all cores"})
+	threads: int,
+	@(command_line.Flag{short = 'q'})
+	quiet: bool,
+	@(command_line.Flag{short = 'v'})
+	verbose: bool,
+}
+
+// The program, for the help and the completion.
+PROGRAM :: command_line.Program{
+	name    = "formula",
+	version = FORMULA_BUILD_VERSION,
+	summary = "a data-oriented language and its compiler",
+}
+
+// ============================================================================
+// The options that several commands share
+// ============================================================================
+
+// The level of the instructions of the processor.
+Cpu_Level :: enum u8 {
+	Baseline,
+	X86_64_V3,
+	X86_64_V4,
+	Native, // the level of the processor that runs the compiler
+}
+
+// The processor of the program. A command that builds for the system that runs the compiler (`run`, `test`, `ir`)
+// takes it alone; `build`, `check`, `code` and `measure` take it with the system, in `Target_Options`.
+Processor_Options :: struct {
+	@(command_line.Flag{group = "Target", value_name = "level", help = "The instructions of the processor"})
+	cpu: Cpu_Level,
+}
+
+// The target of a program on the command line: a system, or a system and an architecture (src/md/infrastructure/
+// backends.md, "The values of `--target`"). `std:command_line` writes `Linux_Arm64` as `linux-arm64`. A system alone
+// takes the architecture of the host when the system has it, else its only one.
+Target :: enum u8 {
+	Linux,
+	Windows,
+	Modus,
+	Linux_Amd64,
+	Linux_Arm64,
+	Windows_Amd64,
+	Modus_Amd64,
+	Freestanding_Wasm64p32,
+}
+
+// The system and the architecture of `value`.
+target_resolve :: proc "contextless" (value: Target) -> (system: backend.Target_OS, architecture: backend.Architecture) {
+	switch value {
+	case .Linux:
+		return .Linux, host_architecture()
+	case .Linux_Amd64:
+		return .Linux, .amd64
+	case .Linux_Arm64:
+		return .Linux, .arm64
+	case .Windows, .Windows_Amd64:
+		return .Windows, .amd64
+	case .Modus, .Modus_Amd64:
+		return .Modus, .amd64
+	case .Freestanding_Wasm64p32:
+		return .Wasm64p32, .wasm64p32
+	}
+	return .Linux, .amd64
+}
+
+// The architecture of the processor that runs the compiler.
+host_architecture :: proc "contextless" () -> backend.Architecture {
+	#if target.ARCH == .arm64 {
+		return .arm64
+	} else {
+		return .amd64
+	}
+}
+
+// The name of an architecture in `base:target` and in the tags of file names.
+architecture_name :: proc "contextless" (architecture: backend.Architecture) -> string {
+	switch architecture {
+	case .amd64:
+		return "amd64"
+	case .arm64:
+		return "arm64"
+	case .wasm64p32:
+		return "wasm64p32"
+	}
+	return "amd64"
+}
+
+// A build for an architecture with no selection of instructions (arm64) stops after the stages that it has, with this
+// exit code (src/md/infrastructure/backends.md, "The stub"). 1 is an error of the program, 2 of the command line.
+EXIT_CODE_NOT_IMPLEMENTED :: 3
+
+// Writes the error of a command that generates code for a target with no selection of instructions, and gives its exit
+// code (src/md/infrastructure/backends.md, "The stub").
+selection_refused :: proc(streams: Streams) -> int {
+	write_error_prefix(streams)
+	checker.sys_write_fd(STDERR_FD, SELECTION_MISSING)
+	checker.sys_write_fd(STDERR_FD, "\n")
+	return EXIT_CODE_NOT_IMPLEMENTED
+}
+// The error of a build that reaches the selection of an architecture that has none.
+SELECTION_MISSING :: "the instruction selection of `arm64` is not implemented"
+
+// True when the architecture of settings has no selection of instructions.
+selection_missing :: proc "contextless" (settings: ^Compile_Settings) -> bool {
+	return settings.architecture == .arm64
+}
+// The system and the processor of the program, and the oldest release of the system that it supports.
+Target_Options :: struct {
+	@(command_line.Flag{group = "Target", value_name = "target", default_text = "host", help = "The system and the architecture"})
+	target:     Target,
+	@(command_line.Flag{group = "Target", value_name = "version", default_text = "the oldest supported", help = "The oldest system it runs on"})
+	os_minimum: string,
+	processor:  Processor_Options,
+}
+
+// The vector instructions of the code.
+Vector_Options :: struct {
+	@(command_line.Flag{group = "Optimization", help = "No vector instructions"})
+	no_simd: bool,
+}
+
+// The mode of the code.
+Optimization_Options :: struct {
+	@(command_line.Flag{short = 'O', group = "Optimization", help = "Inlining, SROA, vectorization"})
+	release: bool,
+	vectors: Vector_Options,
+}
+
+// The modes of the code that `formula test` runs each file in.
+Test_Mode :: enum u8 {
+	Both,
+	Debug,
+	Release,
+}
+
+// The values of `#config` and the folders of the collections.
+Module_Options :: struct {
+	@(command_line.Flag{short = 'D', group = "Modules", value_name = "NAME=value", help = "Set a #config value"})
+	define: []command_line.Pair,
+	@(command_line.Flag{group = "Modules", value_name = "name=dir", help = "Map an import collection"})
+	collection: []command_line.Pair,
+}
+
+// The threads of the compiler and the schedule of their work. The global flag `--threads` sets `threads`; the other
+// two flags serve the tests of the compiler.
+Schedule_Options :: struct {
+	@(command_line.Skip)
+	threads: int,
+	@(command_line.Flag{hidden = true, value_name = "N", help = "Shuffle the queues of the workers"})
+	schedule_seed: u64,
+	@(command_line.Flag{hidden = true, value_name = "N", help = "Limit the code of each worker"})
+	worker_code_bytes: u32,
+	@(command_line.Flag{hidden = true, help = "Stop the lowering of each procedure at each of its values first"})
+	lowering_sweep: bool,
+	@(command_line.Flag{hidden = true, help = "Walk each nest with its list from the first level"})
+	list_walks: bool,
+}
+
+// ============================================================================
+// The records of the commands
+// ============================================================================
+
+// What a build writes.
+Emit :: enum u8 {
+	Exe,    // an executable of the target; on Modus, the module
+	Obj,    // a relocatable object file (Linux and Windows)
+	Module, // a Modus module (--target modus)
+	Ir,     // the IR of each procedure, as text
+}
+
+// What a warning does to `build` and `check` (src/md/features/diagnostics.md, "Warnings").
+Warnings_Mode :: enum u8 {
+	Show,  // the command shows each warning and succeeds
+	Error, // each warning fails the command; a build still writes its output
+}
+
+// When a build reads and writes the cache of outputs.
+Cache_Mode :: enum u8 {
+	Auto,   // with -o
+	Always,
+	Never,
+	Verify, // build again and compare with the cache
+}
+
+// The identity of the program, which a Windows executable and object show (src/md/features/program_identity.md):
+// each flag replaces its field of the constant of the root module marked `@(identity)`.
+Identity_Options :: struct {
+	@(command_line.Flag{group = "Identity", value_name = "file", help = "An icon image: PNG or .ico"})
+	icon:        []string,
+	@(command_line.Flag{group = "Identity", value_name = "a.b.c.d", help = "The version of the program"})
+	version:     string,
+	@(command_line.Flag{group = "Identity", value_name = "text", help = "The product name"})
+	product:     string,
+	@(command_line.Flag{group = "Identity", value_name = "text", help = "What the program does"})
+	description: string,
+	@(command_line.Flag{group = "Identity", value_name = "text", help = "Who publishes the program"})
+	publisher:   string,
+	@(command_line.Flag{group = "Identity", value_name = "text", help = "The copyright notice"})
+	copyright:   string,
+}
+
+Build_Options :: struct {
+	@(command_line.Argument{value_name = "root", help = "A .fm file, a module folder, or a build.fm program"})
+	root: string,
+	@(command_line.Flag{short = 'o', group = "Output", value_name = "path", help = "Output file", default_text = "from <root>"})
+	out: string,
+	@(command_line.Flag{group = "Output", value_name = "kind", help = "What the build writes"})
+	emit: Emit,
+	@(command_line.Flag{short = 'g', group = "Output", help = "DWARF, CodeView or Modus lines"})
+	debug_info: bool,
+	@(command_line.Flag{group = "Output", value_name = "mode", help = "Reuse an output built before"})
+	cache: Cache_Mode,
+	@(command_line.Flag{hidden = true, help = "Build the tests of the root as the program"})
+	test: bool,
+	@(command_line.Flag{group = "Output", value_name = "mode", help = "What a warning does: error fails the build"})
+	warnings: Warnings_Mode,
+	target:       Target_Options,
+	optimization: Optimization_Options,
+	modules:      Module_Options,
+	@(command_line.Flag{group = "Modules", help = "Run #run code as native code"})
+	impure: bool,
+	identity:     Identity_Options,
+	schedule:     Schedule_Options,
+}
+
+Check_Options :: struct {
+	@(command_line.Argument{value_name = "root", help = "A .fm file, a module folder, or a build.fm program"})
+	root: string,
+	@(command_line.Flag{group = "Output", value_name = "mode", help = "What a warning does: error fails the check"})
+	warnings: Warnings_Mode,
+	target:       Target_Options,
+	optimization: Optimization_Options,
+	modules:      Module_Options,
+	@(command_line.Flag{group = "Modules", help = "Run #run code as native code"})
+	impure: bool,
+	schedule:     Schedule_Options,
+}
+
+Run_Options :: struct {
+	@(command_line.Argument{value_name = "file", help = "A .fm file or a module folder"})
+	file: string,
+	@(command_line.Argument{value_name = "procedure", optional = true, help = "The procedure to run; main by default"})
+	procedure: string,
+	@(command_line.Argument{value_name = "arguments", help = "The arguments of main, or the values of the procedure"})
+	arguments: []string,
+	processor:    Processor_Options,
+	optimization: Optimization_Options,
+	modules:      Module_Options,
+	schedule:     Schedule_Options,
+}
+
+Test_Options :: struct {
+	@(command_line.Argument{value_name = "path", help = "A test file, or a folder of test files"})
+	root: string,
+	@(command_line.Flag{group = "Tests", help = "Write the current IR into the patterns of each file"})
+	write_ir: bool,
+	processor: Processor_Options,
+	@(command_line.Flag{group = "Optimization", value_name = "mode", help = "The modes that each file runs in"})
+	mode:      Test_Mode,
+	vectors:   Vector_Options,
+	modules:   Module_Options,
+	schedule:  Schedule_Options,
+}
+
+Ir_Options :: struct {
+	@(command_line.Argument{value_name = "file", help = "A .fm file or a module folder"})
+	file: string,
+	@(command_line.Argument{value_name = "procedure", optional = true, help = "The procedure to print; each one by default"})
+	procedure: string,
+	processor:    Processor_Options,
+	optimization: Optimization_Options,
+	modules:      Module_Options,
+	schedule:     Schedule_Options,
+}
+
+Measure_Options :: struct {
+	@(command_line.Argument{value_name = "root", help = "A .fm file or a module folder"})
+	root: string,
+	@(command_line.Flag{group = "Output", value_name = "path", help = "Write a Perfetto trace of the phases"})
+	trace: string,
+	target:       Target_Options,
+	optimization: Optimization_Options,
+	modules:      Module_Options,
+	schedule:     Schedule_Options,
+}
+
+Find_Options :: struct {
+	@(command_line.Argument{value_name = "query", help = "Words to match against symbol names, modules, signatures and doc comments"})
+	query:   []string,
+	@(command_line.Flag{help = "Limit search to std or project"})
+	scope:   Find_Scope,
+	@(command_line.Flag{value_name = "folder", help = "Search a specific project folder"})
+	path:    string,
+	@(command_line.Flag{help = "Include private declarations"})
+	all:     bool,
+	@(command_line.Flag{value_name = "N", help = "Maximum number of results to print; 0 prints all"})
+	limit:   int,
+	modules: Module_Options,
+}
+
+Docs_Options :: struct {
+	@(command_line.Argument{value_name = "root", help = "A .fm file, a module folder, or a base: module"})
+	root: string,
+	@(command_line.Flag{group = "Output", help = "Include the private declarations"})
+	private: bool,
+	modules:  Module_Options,
+	schedule: Schedule_Options,
+}
+
+Fmt_Options :: struct {
+	@(command_line.Argument{value_name = "path", help = "The files and folders to format"})
+	paths: []string,
+	@(command_line.Flag{group = "Output", help = "Fail when a file is not formatted; change nothing"})
+	check: bool,
+	@(command_line.Flag{short = 'w', group = "Output", help = "Write each file in place"})
+	write: bool,
+}
+
+Upgrade_Options :: struct {
+	@(command_line.Flag{group = "Release", help = "Find the newest release; change nothing"})
+	check: bool,
+	@(command_line.Flag{group = "Release", value_name = "X.Y.Z", help = "Install this version", default_text = "the newest"})
+	version: string,
+	@(command_line.Flag{group = "Release", help = "Install the version that runs again"})
+	force: bool,
+	@(command_line.Flag{group = "Source", value_name = "url", help = "The address of the releases"})
+	url: string,
+	@(command_line.Flag{group = "Source", value_name = "archive", help = "Install a signed archive on disk"})
+	from_file: string,
+	@(command_line.Flag{group = "Source", value_name = "path", help = "The signature of the archive on disk"})
+	signature: string,
+	@(command_line.Flag{group = "Source", value_name = "key", help = "A Minisign 2 public key, or its file"})
+	public_key: string,
+	@(command_line.Flag{group = "Source", value_name = "folder", help = "The folder of the installation", default_text = "of formula"})
+	install_folder: string,
+}
+
+Completion_Options :: struct {
+	@(command_line.Argument{value_name = "shell", help = "bash, zsh, fish or powershell"})
+	shell: command_line.Shell,
+}
+
+Report_Options :: struct {
+	@(command_line.Argument{value_name = "root", help = "The program of the internal error: a .fm file or a module folder"})
+	root: string,
+	@(command_line.Flag{short = 'o', group = "Output", value_name = "path", default_text = "<name>.report.fm", help = "The file of the case"})
+	out:          string,
+	target:       Target_Options,
+	optimization: Optimization_Options,
+	modules:      Module_Options,
+	schedule:     Schedule_Options,
+}
+
+Code_Options :: struct {
+	@(command_line.Argument{value_name = "root", help = "A .fm file or a module folder"})
+	root: string,
+	target:       Target_Options,
+	optimization: Optimization_Options,
+	modules:      Module_Options,
+	schedule:     Schedule_Options,
+}
+
+Tokens_Options :: struct {
+	@(command_line.Argument{value_name = "file", help = "A .fm file"})
+	file: string,
+}
+
+Vendor_Action :: enum u8 {
+	Add,    // add an input to lexicon.lex, fetch into vendor/, and pin in pins.lex
+	Update, // move pinned inputs to the newest commit of their reference
+	Sync,   // restore vendor/ copies to match pins.lex
+	Check,  // verify lexicon.lex, pins.lex, vendor/ hashes, and imports
+	List,   // print the table of vendored inputs and their state
+	Hash,   // print the MODTREEC v3 hash of a folder
+	Remove, // remove an input from lexicon.lex, pins.lex, and vendor/
+}
+
+Vendor_Options :: struct {
+	@(command_line.Argument{value_name = "action", help = "add, update, sync, check, list, hash or remove"})
+	action: Vendor_Action,
+	@(command_line.Argument{value_name = "target", optional = true, help = "An input name, a folder to hash, or a project folder"})
+	target: string,
+	@(command_line.Argument{value_name = "source", optional = true, help = "Source specification for `add` (github:owner/repo[/path][@ref], git:https://..., or https://...)"})
+	source: string,
+}
+
+Lpf_Options :: struct {
+	@(command_line.Flag{value_name = "N", help = "The shared memory of the editor"})
+	descriptor: int,
+	@(command_line.Flag{value_name = "bytes", help = "The size of the shared memory"})
+	size: u64,
+}
+
+// The commands of formula, in the order of the help. The name of a field is the name of its command.
+Commands :: struct {
+	@(command_line.Command{group = "Build", summary = "Compile a program, an object file or a Modus module", examples = "formula build examples/hello/src/hello.fm\nformula build src/driver -O -o build/formula"})
+	build: Build_Options,
+	@(command_line.Command{group = "Build", summary = "Build a program and run one of its procedures", examples = "formula run examples/hello/src\nformula run tests/arithmetic.fm divide 7 2"})
+	run: Run_Options,
+	@(command_line.Command{group = "Build", summary = "Type-check without generating code", examples = "formula check src/driver"})
+	check: Check_Options,
+	@(command_line.Command{group = "Test", summary = "Run the tests of a file or of a folder", examples = "formula test tests/arithmetic.fm\nformula test tests/ --mode release"})
+	test: Test_Options,
+	@(command_line.Command{group = "Inspect", summary = "Print the SSA IR of a procedure", examples = "formula ir tests/arithmetic.fm divide -O"})
+	ir: Ir_Options,
+	@(command_line.Command{group = "Inspect", summary = "Time each phase of a build", examples = "formula measure src/driver --threads 1"})
+	measure: Measure_Options,
+	@(command_line.Command{group = "Inspect", summary = "Write the API documentation as JSON", examples = "formula docs library/strings"})
+	docs: Docs_Options,
+	@(command_line.Command{group = "Inspect", summary = "Search procedures, types and constants across std: and the project", examples = "formula find utf8 valid\nformula find --scope std json writer"})
+	find: Find_Options,
+	@(command_line.Command{group = "Tools", summary = "Format source files", examples = "formula fmt -w src/driver"})
+	fmt: Fmt_Options,
+	@(command_line.Command{group = "Tools", summary = "Install a signed release", examples = "formula upgrade\nformula upgrade --check"})
+	upgrade: Upgrade_Options,
+	@(command_line.Command{group = "Tools", summary = "Print the completion script of a shell", examples = "source <(formula completion bash)\nformula completion fish | source"})
+	completion: Completion_Options,
+	@(command_line.Command{group = "Tools", summary = "Write a reduced case of an internal error", examples = "formula report long_fill.fm\nformula report src/net -O -o net.report"})
+	report: Report_Options,
+	@(command_line.Command{group = "Tools", summary = "Manage vendored project inputs", examples = "formula vendor check\nformula vendor list\nformula vendor hash vendor/raylib"})
+	vendor: Vendor_Options,
+	@(command_line.Command{hidden = true, summary = "Print the machine code of each procedure"})
+	code: Code_Options,
+	@(command_line.Command{hidden = true, summary = "Write the token spans of a file as JSON"})
+	tokens: Tokens_Options,
+	@(command_line.Command{hidden = true, summary = "Run the language provider over shared memory"})
+	lpf: Lpf_Options,
+}
+
+// ============================================================================
+// The results
+// ============================================================================
+
+// The result of a command: `exit_code` is the code that the process returns, 0 for a success. Step 3 of
+// command_line.md adds the facts of each command.
+Build_Result :: struct {
+	exit_code: int,
+}
+
+Check_Result :: struct {
+	exit_code: int,
+}
+
+Run_Result :: struct {
+	exit_code: int, // the code of the program that ran, or the failure of its build
+}
+
+Test_Result :: struct {
+	exit_code: int,
+	files:     int, // the test files that ran
+	passed:    int, // the files that passed
+}
+
+Ir_Result :: struct {
+	exit_code: int,
+}
+
+Measure_Result :: struct {
+	exit_code: int,
+}
+
+Docs_Result :: struct {
+	exit_code: int,
+}
+
+Find_Result :: struct {
+	exit_code: int,
+}
+
+Fmt_Result :: struct {
+	exit_code: int,
+}
+
+Upgrade_Result :: struct {
+	exit_code: int,
+}
+
+Report_Result :: struct {
+	exit_code: int,
+	output:    string, // the file or the folder of the case
+	lines:     int,    // the lines of the case
+}
+
+Completion_Result :: struct {
+	exit_code: int,
+}
+
+Code_Result :: struct {
+	exit_code: int,
+}
+
+Tokens_Result :: struct {
+	exit_code: int,
+}
+
+Vendor_Result :: struct {
+	exit_code: int,
+}
+
+Lpf_Result :: struct {
+	exit_code: int,
+}
+
+// ============================================================================
+// The settings of a compile
+// ============================================================================
+
+// The facts of one compile that are not its sources: the options of its command, the library of the compiler and the
+// threads.
+Compile_Settings :: struct {
+	library:           string, // the folder of std:
+	source:            string, // the folder of formula:, the source of the compiler; "" when the installation has none
+	collections:       []Cli_Pair,
+	defines:           []Cli_Pair,
+	target:            backend.Target_OS,
+	// The architecture of `--target`, which picks the machine (`settings_machine`).
+	architecture:      backend.Architecture,
+	// The value of `--os-minimum` as `target.Os_Version` encodes it; 0 for the default of the system.
+	os_minimum:        u64,
+	release:           bool,
+	no_simd:           bool,
+	// The machine of amd64 at the level of `--cpu`, and the machines of arm64 and of WASM; `settings_machine` picks one
+	// by the architecture.
+	amd64_machine:     backend.Machine,
+	arm64_machine:     backend.Machine,
+	wasm_machine:      backend.Machine,
+	threads:           u32,
+	schedule_seed:     u64,
+	worker_code_bytes: u32,
+	lowering_sweep:    bool,
+	list_walks:        bool,
+	color_errors:      bool,
+}
+
+// The options that chose the amd64 machine, as a command line writes them.
+@(private = "file")
+cpu_choice :: proc(cpu: Cpu_Level, no_simd: bool) -> string {
+	if no_simd {
+		switch cpu {
+		case .Baseline:  return "--cpu baseline --no-simd"
+		case .X86_64_V3: return "--cpu x86-64-v3 --no-simd"
+		case .X86_64_V4: return "--cpu x86-64-v4 --no-simd"
+		case .Native:    return "--cpu native --no-simd"
+		}
+	}
+	switch cpu {
+	case .Baseline:  return "--cpu baseline"
+	case .X86_64_V3: return "--cpu x86-64-v3"
+	case .X86_64_V4: return "--cpu x86-64-v4"
+	case .Native:    return "--cpu native"
+	}
+	return ""
+}
+
+// The systems whose oldest release `--os-minimum` names.
+Os_Minimum_System :: enum u8 {
+	None,
+	Windows,
+	Linux,
+}
+
+// The system of `--os-minimum`: that of `--target`, or `defined_os` when it is not "", the value of `-D TARGET_OS`
+// that a build program reads.
+os_minimum_system :: proc "contextless" (target: backend.Target_OS, defined_os: string) -> Os_Minimum_System {
+	if len(defined_os) > 0 {
+		if defined_os == "Windows" do return .Windows
+		if defined_os == "Linux" do return .Linux
+		return .None
+	}
+	if target == .Windows do return .Windows
+	if target == .Linux do return .Linux
+	return .None
+}
+
+// Reads `--os-minimum`: a version `10.0.<build>` of Windows, at least its floor (`windows.WINDOWS_FLOOR`), or a version
+// `<major>.<minor>` of Linux, at least its floor (`linux.KERNEL_FLOOR`); 0 when the flag is absent, for the default of
+// the system (`checker.program_os_minimum`). The other systems have no minimum
+// (src/md/features/windows_availability.md). Writes the error of a wrong value.
+@(private = "file")
+os_minimum_read :: proc(target: Target_Options, modules: Module_Options, streams: Streams) -> (minimum: u64, ok: bool) {
+	if len(target.os_minimum) == 0 do return 0, true
+	defined_os := ""
+	for pair in modules.define {
+		if pair.name == "TARGET_OS" do defined_os = pair.value
+	}
+	target_system, _ := target_resolve(target.target)
+	system := os_minimum_system(target_system, defined_os)
+	if system == .None {
+		write_error_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, "--os-minimum names the oldest Windows or the oldest Linux, and this program is for neither\n")
+		write_help_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, "add --target windows or --target linux, or remove --os-minimum\n")
+		return 0, false
+	}
+	if system == .Linux {
+		version, parsed := linux.version_parse(target.os_minimum)
+		if !parsed {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, target.os_minimum)
+			checker.sys_write_fd(STDERR_FD, " is no version of --os-minimum\n")
+			write_help_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, "write the version of Linux as <major>.<minor>, as 6.12 for Linux 6.12\n")
+			return 0, false
+		}
+		if version < linux.KERNEL_FLOOR {
+			floor_buffer: [linux.VERSION_TEXT_MOST]u8
+			floor := linux.version_text(&floor_buffer, linux.KERNEL_FLOOR)
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, target.os_minimum)
+			checker.sys_write_fd(STDERR_FD, " is older than ")
+			checker.sys_write_fd(STDERR_FD, floor)
+			checker.sys_write_fd(STDERR_FD, ", the oldest Linux that formula supports\n")
+			write_help_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, "write --os-minimum ")
+			checker.sys_write_fd(STDERR_FD, floor)
+			checker.sys_write_fd(STDERR_FD, " or a later version, or remove it\n")
+			return 0, false
+		}
+		return version, true
+	}
+	version, parsed := windows.version_parse(target.os_minimum)
+	if !parsed {
+		write_error_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, target.os_minimum)
+		checker.sys_write_fd(STDERR_FD, " is no version of --os-minimum\n")
+		write_help_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, "write the version of Windows as 10.0.<build>, as 10.0.22000 for Windows 11 21H2\n")
+		return 0, false
+	}
+	if version < windows.WINDOWS_FLOOR {
+		floor_buffer: [windows.VERSION_TEXT_MOST]u8
+		floor := windows.version_text(&floor_buffer, windows.WINDOWS_FLOOR)
+		write_error_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, target.os_minimum)
+		checker.sys_write_fd(STDERR_FD, " is older than ")
+		checker.sys_write_fd(STDERR_FD, floor)
+		checker.sys_write_fd(STDERR_FD, " (")
+		checker.sys_write_fd(STDERR_FD, windows.release_name(windows.WINDOWS_FLOOR))
+		checker.sys_write_fd(STDERR_FD, "), the oldest Windows that formula supports\n")
+		write_help_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, "write --os-minimum ")
+		checker.sys_write_fd(STDERR_FD, floor)
+		checker.sys_write_fd(STDERR_FD, " or a later version, or remove it\n")
+		return 0, false
+	}
+	return version, true
+}
+
+// Returns the settings of a compile from the options of its command. False when an option is wrong; the error is then
+// written.
+settings_make :: proc(arena: ^memory.Arena, target: Target_Options, optimization: Optimization_Options, modules: Module_Options, schedule: Schedule_Options, streams: Streams) -> (settings: Compile_Settings, ok: bool) {
+	settings.library = resolve_formula_library_path(arena)
+	settings.source = resolve_formula_source_path(arena, settings.library)
+	settings.target, settings.architecture = target_resolve(target.target)
+	minimum, minimum_ok := os_minimum_read(target, modules, streams)
+	if !minimum_ok do return settings, false
+	settings.os_minimum = minimum
+	settings.release = optimization.release
+	settings.no_simd = optimization.vectors.no_simd
+	// `--no-simd` forbids the vector instructions of each level, so it keeps the baseline.
+	level := amd64.Level.X86_64
+	if !optimization.vectors.no_simd {
+		switch target.processor.cpu {
+		case .Baseline:
+		case .X86_64_V3:
+			level = .X86_64_V3
+		case .X86_64_V4:
+			level = .X86_64_V4
+		case .Native:
+			if detect_host_x86_64_v3() do level = .X86_64_V3
+		}
+	}
+	settings.amd64_machine = amd64.machine_make(level)
+	settings.amd64_machine.choice = cpu_choice(target.processor.cpu, optimization.vectors.no_simd)
+	settings.arm64_machine = arm64.machine_make()
+	settings.wasm_machine = wasm.machine_make()
+	settings.wasm_machine.choice = "--target freestanding-wasm64p32"
+	collections, collections_err := memory.make_slice(Cli_Pair, len(modules.collection), memory.arena_allocator(arena))
+	defines, defines_err := memory.make_slice(Cli_Pair, len(modules.define), memory.arena_allocator(arena))
+	if collections_err != .None || defines_err != .None do return settings, false
+	for pair, index in modules.collection {
+		if len(pair.name) == 0 || len(pair.value) == 0 {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, "--collection takes name=folder: ")
+			checker.sys_write_fd(STDERR_FD, pair.name)
+			checker.sys_write_fd(STDERR_FD, "\n")
+			return settings, false
+		}
+		collections[index] = Cli_Pair{name = pair.name, value = pair.value}
+	}
+	for pair, index in modules.define {
+		// `-D NAME` sets NAME to true, as `#config` reads a switch.
+		defines[index] = Cli_Pair{name = pair.name, value = pair.value if len(pair.value) > 0 else "true"}
+	}
+	settings.collections = collections
+	settings.defines = defines
+	if schedule.threads <= 0 {
+		settings.threads = checker.default_thread_count()
+	} else if u64(schedule.threads) > u64(checker.MAX_COMPILER_THREADS) {
+		settings.threads = checker.MAX_COMPILER_THREADS
+	} else {
+		settings.threads = u32(schedule.threads)
+	}
+	settings.schedule_seed = schedule.schedule_seed
+	settings.worker_code_bytes = schedule.worker_code_bytes
+	settings.lowering_sweep = schedule.lowering_sweep
+	settings.list_walks = schedule.list_walks
+	// The parser reads it as it starts each parse, so it is set once, before any parse.
+	if schedule.list_walks do parser.list_walks_from_first_level()
+	settings.color_errors = streams.error_color
+	return settings, true
+}
+
+// Returns the settings of a compile for the system that runs the compiler.
+host_settings_make :: proc(arena: ^memory.Arena, processor: Processor_Options, optimization: Optimization_Options, modules: Module_Options, schedule: Schedule_Options, streams: Streams) -> (settings: Compile_Settings, ok: bool) {
+	return settings_make(arena, Target_Options{target = default_target(), processor = processor}, optimization, modules, schedule, streams)
+}
+
+// Returns the machine of the architecture of settings. A program points at it, so settings outlive the program.
+settings_machine :: proc "contextless" (settings: ^Compile_Settings) -> ^backend.Machine {
+	switch settings.architecture {
+	case .arm64:
+		return &settings.arm64_machine
+	case .wasm64p32:
+		return &settings.wasm_machine
+	case .amd64:
+	}
+	return &settings.amd64_machine
+}
+
+@(private)
+arena_failed :: proc(streams: Streams) -> int {
+	write_error_prefix(streams)
+	checker.sys_write_fd(STDERR_FD, "failed to reserve the compiler arena\n")
+	return 1
+}
+
+// ============================================================================
+// The commands
+// ============================================================================
+
+// Compiles a program, an object file, a Modus module or the IR of a program; runs a build program.
+build :: proc(options: Build_Options, streams: Streams) -> Build_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := settings_make(&arena, options.target, options.optimization, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	plan := Build_Plan{
+		root       = options.root,
+		output     = options.out,
+		emit       = options.emit,
+		debug_info = options.debug_info,
+		cache      = options.cache,
+		test       = options.test,
+		impure     = options.impure,
+		warnings   = options.warnings,
+		identity   = options.identity,
+	}
+	return {exit_code = command_build_or_check(&arena, &plan, &settings, streams)}
+}
+
+// Type-checks a program and writes its errors.
+check :: proc(options: Check_Options, streams: Streams) -> Check_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := settings_make(&arena, options.target, options.optimization, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	plan := Build_Plan{root = options.root, check_only = true, impure = options.impure, warnings = options.warnings}
+	return {exit_code = command_build_or_check(&arena, &plan, &settings, streams)}
+}
+
+// Builds a program for the system that runs the compiler and runs it: its main with arguments, or one of its
+// procedures with values.
+run :: proc(options: Run_Options, streams: Streams) -> Run_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := host_settings_make(&arena, options.processor, options.optimization, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	return {exit_code = command_run(&arena, options.file, options.procedure, options.arguments, &settings, streams)}
+}
+
+// Runs the tests of a test file, or of each test file of a folder.
+test :: proc(options: Test_Options, streams: Streams) -> Test_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := host_settings_make(&arena, options.processor, Optimization_Options{vectors = options.vectors}, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	run_state := Test_Run{settings = settings, streams = streams, write_ir = options.write_ir, mode = options.mode}
+	return command_test(&arena, options.root, &run_state)
+}
+
+// Prints the parameters, the locals and the IR of each procedure of a program, or of one.
+ir :: proc(options: Ir_Options, streams: Streams) -> Ir_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := host_settings_make(&arena, options.processor, options.optimization, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	return {exit_code = command_ir(&arena, options.file, options.procedure, &settings, streams)}
+}
+
+// Times each phase of a build.
+measure :: proc(options: Measure_Options, streams: Streams) -> Measure_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := settings_make(&arena, options.target, options.optimization, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	if selection_missing(&settings) do return {exit_code = selection_refused(streams)}
+	return {exit_code = command_measure(&arena, options.root, &settings, streams)}
+}
+
+// Writes the documentation facts of a module as JSON.
+docs :: proc(options: Docs_Options, streams: Streams) -> Docs_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := host_settings_make(&arena, {}, {}, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	return {exit_code = command_docs(&arena, options.root, options.private, &settings)}
+}
+
+// Searches declarations across std:, collections, and the current project.
+find :: proc(options: Find_Options, streams: Streams) -> Find_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := host_settings_make(&arena, {}, {}, options.modules, {}, streams)
+	if !settings_ok do return {exit_code = 2}
+	return {exit_code = command_find(&arena, options, &settings, streams)}
+}
+
+// Formats source files: to the standard output, in place, or as a check.
+fmt :: proc(options: Fmt_Options, streams: Streams) -> Fmt_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	return {exit_code = command_fmt(&arena, options.paths, options.check, options.write, streams)}
+}
+
+// Installs a signed release of formula and its library.
+upgrade :: proc(options: Upgrade_Options, streams: Streams) -> Upgrade_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	return {exit_code = command_upgrade(&arena, options, streams)}
+}
+
+// Writes the completion script of a shell for the command line of formula.
+// Reduces a program that the code generator refuses to a small case that still gives the same refusal, and writes it.
+report :: proc(options: Report_Options, streams: Streams) -> Report_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := settings_make(&arena, options.target, options.optimization, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	if selection_missing(&settings) do return {exit_code = selection_refused(streams)}
+	return command_report(&arena, options.root, options.out, &settings, streams)
+}
+
+completion :: proc(options: Completion_Options, streams: Streams) -> Completion_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	allocator := memory.arena_allocator(&arena)
+	globals: Global_Options
+	commands: Commands
+	builder := strings.builder_make(0, allocator)
+	if command_line.write_completion(&globals, &commands, PROGRAM, options.shell, strings.builder_to_writer(&builder), allocator) != .None {
+		write_error_prefix(streams)
+		checker.sys_write_fd(STDERR_FD, "the completion script does not fit in memory\n")
+		return {exit_code = 1}
+	}
+	checker.sys_write_fd(STDOUT_FD, strings.to_string(&builder))
+	return {}
+}
+
+// Prints the machine code of each procedure of a program as bytes.
+code :: proc(options: Code_Options, streams: Streams) -> Code_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := settings_make(&arena, options.target, options.optimization, options.modules, options.schedule, streams)
+	if !settings_ok do return {exit_code = 2}
+	if selection_missing(&settings) do return {exit_code = selection_refused(streams)}
+	return {exit_code = command_code(&arena, options.root, &settings)}
+}
+
+// Writes the token spans of a file as JSON.
+tokens :: proc(options: Tokens_Options, streams: Streams) -> Tokens_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	return {exit_code = command_tokens(&arena, options.file)}
+}
+
+// Manages vendored project inputs (add, update, sync, check, list, hash, remove).
+vendor_cmd :: proc(options: Vendor_Options, streams: Streams) -> Vendor_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	return {exit_code = command_vendor(&arena, options.action, options.target, options.source, streams)}
+}
+
+// Runs the language provider over the shared memory that an editor gives.
+lpf :: proc(options: Lpf_Options, streams: Streams) -> Lpf_Result {
+	arena, arena_ok := command_arena_reserve()
+	if !arena_ok do return {exit_code = arena_failed(streams)}
+	defer command_arena_release(&arena)
+	settings, settings_ok := host_settings_make(&arena, {}, {}, {}, {}, streams)
+	if !settings_ok do return {exit_code = 2}
+	return {exit_code = command_lpf(&arena, i32(options.descriptor), options.size, &settings)}
+}
+
+// Runs the command number `index` of the record of commands, with its options. The command line calls it once it has
+// parsed `argv`.
+execute :: proc(commands: ^Commands, index: int, streams: Streams) -> int {
+	#for c in #fields(Commands) {
+		if c.index == index do return execute_options(commands.(c), streams).exit_code
+	}
+	return 2
+}
+
+// Runs the command whose record of options is options.
+execute_options :: proc{build, check, run, test, ir, measure, docs, find, fmt, upgrade, completion, report, vendor_cmd, code, tokens, lpf}

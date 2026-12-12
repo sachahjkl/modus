@@ -1,0 +1,394 @@
+#module amd64
+
+// Data-driven calling convention helpers for the x86-64 backend.
+// All ABI descriptor types and canonical interned tables live in `checker`,
+// so typechecking, call lowering, prologue/epilogue emission, inline assembly
+// marshaling, register allocation, and Modus export thunks share one source of truth.
+
+encoder :: #import "std:arch/amd64"
+#import "../../backend"
+#import "../../checker"
+
+// The alignment of the stack at a call, and the shadow space that a caller of Win64 reserves above the return address.
+STACK_ALIGNMENT    :: 16
+WIN64_SHADOW_SPACE :: 32
+
+MAX_ARGUMENT_REGISTERS  :: checker.MAX_ARGUMENT_REGISTERS
+MAX_RETURN_REGISTERS    :: checker.MAX_RETURN_REGISTERS
+
+Architecture            :: checker.Architecture
+Abi_Register            :: checker.Abi_Register
+Abi_Register_Set        :: checker.Abi_Register_Set
+Slot_Pairing            :: checker.Slot_Pairing
+Aggregate_Rule          :: checker.Aggregate_Rule
+Indirect_Return_Mode    :: checker.Indirect_Return_Mode
+Context_Mode            :: checker.Context_Mode
+Variadic_Arguments_Rule :: checker.Variadic_Arguments_Rule
+Return_Kind             :: checker.Return_Kind
+Abi_Descriptor          :: checker.Abi_Descriptor
+
+ABI_PRESERVED_WIN64     :: checker.ABI_PRESERVED_WIN64
+
+// Returns the 0..15 hardware encoding for a general-purpose or XMM register.
+register_hardware_index :: proc(register: Abi_Register) -> u8 {
+	raw := u8(register)
+	if raw >= u8(Abi_Register.Xmm0) do return raw - u8(Abi_Register.Xmm0)
+	return raw
+}
+
+// Resolves a front-end calling convention and target operating system to its concrete ABI descriptor.
+abi_descriptor_for :: proc(convention: checker.Calling_Convention, target: backend.Target_OS) -> Abi_Descriptor {
+	if target == .Windows do return checker.abi_descriptor_for_target(convention, "Windows")
+	if target == .Modus do return checker.abi_descriptor_for_target(convention, "Modus")
+	return checker.abi_descriptor_for_target(convention, "Linux")
+}
+
+abi_descriptor_for_proc_type :: proc(cg: ^backend.Codegen, procedure_type: checker.Type_Id) -> Abi_Descriptor {
+	proc_type := cg.program.types[procedure_type]
+	if u32(proc_type.abi_id) < cg.program.abi_descriptor_count {
+		return cg.program.abi_descriptors[proc_type.abi_id]
+	}
+	return abi_descriptor_for(proc_type.calling_convention, cg.target)
+}
+
+abi_uses_register_arguments :: proc(descriptor: ^Abi_Descriptor) -> bool {
+	return descriptor.integer_argument_count > 0 || descriptor.float_argument_count > 0
+}
+
+SYSV_COUNT_MEMORY :: u8(0xFF)
+
+Sysv_Class :: enum u8 {
+	No_Class = 0,
+	Integer  = 1,
+	Sse      = 2,
+	Memory   = 3,
+}
+
+Sysv_Aggregate_Info :: struct {
+	classes: [2]Sysv_Class,
+	sizes:   [2]u8,
+	count:   u8, // 0 = empty, 1..2 = register eightbytes, SYSV_COUNT_MEMORY = memory
+}
+
+sysv_merge_class :: proc(left: Sysv_Class, right: Sysv_Class) -> Sysv_Class {
+	if left == right do return left
+	if left == .No_Class do return right
+	if right == .No_Class do return left
+	if left == .Memory || right == .Memory do return .Memory
+	if left == .Integer || right == .Integer do return .Integer
+	return .Sse
+}
+
+sysv_classify_fields :: proc(program: ^checker.Program, type_id: checker.Type_Id, byte_offset: u32, classes: ^[2]Sysv_Class, memory: ^bool) {
+	if memory^ do return
+	resolved := checker.type_unwrap_distinct(program, type_id)
+	info := program.types[resolved]
+	switch info.kind {
+	case .Bool, .Int, .Enum, .Bit_Set, .Bit_Field:
+		size := info.size
+		if size == 16 {
+			if byte_offset != 0 {
+				memory^ = true
+			} else {
+				classes[0] = sysv_merge_class(classes[0], .Integer)
+				classes[1] = sysv_merge_class(classes[1], .Integer)
+			}
+		} else if size > 0 {
+			if (byte_offset % size) != 0 || byte_offset + size > 16 {
+				memory^ = true
+			} else {
+				classes[byte_offset / 8] = sysv_merge_class(classes[byte_offset / 8], .Integer)
+			}
+		}
+	case .Pointer, .Rawptr, .Proc, .Cstring, .Typeid:
+		if (byte_offset % 8) != 0 || byte_offset + 8 > 16 {
+			memory^ = true
+		} else {
+			classes[byte_offset / 8] = sysv_merge_class(classes[byte_offset / 8], .Integer)
+		}
+	case .Rel_Pointer, .Rel_Slice:
+		size := info.size
+		if size > 0 {
+			if (byte_offset % info.align) != 0 || byte_offset + size > 16 {
+				memory^ = true
+			} else {
+				classes[byte_offset / 8] = sysv_merge_class(classes[byte_offset / 8], .Integer)
+				if (byte_offset + size - 1) / 8 != byte_offset / 8 {
+					classes[(byte_offset + size - 1) / 8] = sysv_merge_class(classes[(byte_offset + size - 1) / 8], .Integer)
+				}
+			}
+		}
+	case .Float:
+		size := info.size
+		if size > 0 {
+			if (byte_offset % size) != 0 || byte_offset + size > 16 {
+				memory^ = true
+			} else {
+				classes[byte_offset / 8] = sysv_merge_class(classes[byte_offset / 8], .Sse)
+			}
+		}
+	case .Struct, .Tuple:
+		for field_index in u32(0) ..< info.field_count {
+			if memory^ do break
+			field := program.fields[info.first_field + field_index]
+			sysv_classify_fields(program, field.type_id, byte_offset + field.offset, classes, memory)
+		}
+	case .Array:
+		element_size := program.types[info.element_type].size
+		for element_index in u32(0) ..< info.array_length {
+			if memory^ do break
+			sysv_classify_fields(program, info.element_type, byte_offset + element_index * element_size, classes, memory)
+		}
+	case .Slice, .String, .Any, .Closure:
+		if byte_offset != 0 {
+			memory^ = true
+		} else {
+			classes[0] = sysv_merge_class(classes[0], .Integer)
+			classes[1] = sysv_merge_class(classes[1], .Integer)
+		}
+	case .Union:
+		for variant_index in u32(0) ..< info.field_count {
+			if memory^ do break
+			variant := program.fields[info.first_field + variant_index]
+			sysv_classify_fields(program, variant.type_id, byte_offset, classes, memory)
+		}
+		if !memory^ && info.tag_size > 0 {
+			tag_offset := byte_offset + info.tag_offset
+			if (tag_offset % info.tag_size) != 0 || tag_offset + info.tag_size > 16 {
+				memory^ = true
+			} else {
+				classes[tag_offset / 8] = sysv_merge_class(classes[tag_offset / 8], .Integer)
+			}
+		}
+	case:
+		memory^ = true
+	}
+}
+
+// Classifies an aggregate type into AMD64 System V eightbytes (INTEGER/SSE) or MEMORY.
+sysv_classify_type :: proc(program: ^checker.Program, type_id: checker.Type_Id) -> Sysv_Aggregate_Info {
+	result: Sysv_Aggregate_Info
+	size := backend.type_size_safe(program, type_id)
+	if size == 0 {
+		result.count = 0
+		return result
+	}
+	if size > 16 {
+		result.classes[0] = .Memory
+		result.count = SYSV_COUNT_MEMORY
+		return result
+	}
+	classes := [2]Sysv_Class{.No_Class, .No_Class}
+	memory := false
+	sysv_classify_fields(program, type_id, 0, &classes, &memory)
+	if memory || classes[0] == .Memory || classes[1] == .Memory {
+		result.classes[0] = .Memory
+		result.count = SYSV_COUNT_MEMORY
+		return result
+	}
+	eightbyte_count := u8(2) if size > 8 else u8(1)
+	if eightbyte_count == 2 && classes[1] == .No_Class {
+		eightbyte_count = 1
+	}
+	if classes[0] == .No_Class {
+		if eightbyte_count == 1 {
+			result.count = 0
+			return result
+		}
+		result.classes[0] = .Memory
+		result.count = SYSV_COUNT_MEMORY
+		return result
+	}
+	result.classes[0] = classes[0]
+	result.classes[1] = classes[1] if eightbyte_count == 2 else .No_Class
+	result.sizes[0] = u8(8) if size > 8 else u8(size)
+	result.sizes[1] = u8(size - 8) if eightbyte_count == 2 else u8(0)
+	result.count = eightbyte_count
+	return result
+}
+
+sysv_aggregate_fits_in_registers :: proc(info: Sysv_Aggregate_Info, int_used: u32, max_int: u32, flt_used: u32, max_flt: u32) -> bool {
+	if info.count != 1 && info.count != 2 do return false
+	needed_int := u32(0)
+	needed_flt := u32(0)
+	for index in u8(0) ..< info.count {
+		if info.classes[index] == .Sse {
+			needed_flt += 1
+		} else {
+			needed_int += 1
+		}
+	}
+	return int_used + needed_int <= max_int && flt_used + needed_flt <= max_flt
+}
+
+abi_returns_sysv_aggregate_in_registers :: proc(program: ^checker.Program, descriptor: ^Abi_Descriptor, procedure_type: checker.Type_Id) -> bool {
+	if descriptor.aggregate_rule != .SysV_Eightbyte do return false
+	proc_type := program.types[procedure_type]
+	if proc_type.return_type == checker.TYPE_VOID || proc_type.return_count != 1 do return false
+	if backend.is_scalar_type(program, proc_type.return_type) do return false
+	info := sysv_classify_type(program, proc_type.return_type)
+	return sysv_aggregate_fits_in_registers(info, 0, u32(descriptor.integer_return_count), 0, u32(descriptor.float_return_count))
+}
+
+abi_power_of_two_in_register :: proc(program: ^checker.Program, type_id: checker.Type_Id) -> bool {
+	size := backend.type_size_safe(program, type_id)
+	return size == 1 || size == 2 || size == 4 || size == 8
+}
+
+abi_passes_shared_param_by_value :: proc(program: ^checker.Program, descriptor: ^Abi_Descriptor, type_id: checker.Type_Id) -> bool {
+	if backend.is_scalar_type(program, type_id) do return true
+	return descriptor.aggregate_rule == .Power_Of_Two_Or_Indirect && abi_power_of_two_in_register(program, type_id)
+}
+
+abi_returns_power_of_two_aggregate_in_register :: proc(program: ^checker.Program, descriptor: ^Abi_Descriptor, procedure_type: checker.Type_Id) -> bool {
+	if descriptor.aggregate_rule != .Power_Of_Two_Or_Indirect do return false
+	if descriptor.integer_return_count == 0 do return false
+	proc_type := program.types[procedure_type]
+	if proc_type.return_type == checker.TYPE_VOID || proc_type.return_count != 1 do return false
+	if backend.is_scalar_type(program, proc_type.return_type) do return false
+	return abi_power_of_two_in_register(program, proc_type.return_type)
+}
+
+// Reports whether `procedure_type` returns through a caller-supplied indirect return buffer.
+abi_uses_indirect_return :: proc(program: ^checker.Program, descriptor: ^Abi_Descriptor, procedure_type: checker.Type_Id) -> bool {
+	proc_type := program.types[procedure_type]
+	if proc_type.return_type == checker.TYPE_VOID do return false
+	switch descriptor.indirect_return_mode {
+	case .None:
+		return false
+	case .Dedicated_Register:
+		return true
+	case .Hidden_First_Integer_Argument:
+		if proc_type.return_count > 1 do return true
+		if backend.is_scalar_type(program, proc_type.return_type) do return false
+		if descriptor.aggregate_rule == .SysV_Eightbyte {
+			info := sysv_classify_type(program, proc_type.return_type)
+			if info.count == 0 do return false
+			return !abi_returns_sysv_aggregate_in_registers(program, descriptor, procedure_type)
+		}
+		if descriptor.aggregate_rule == .Power_Of_Two_Or_Indirect {
+			return !abi_returns_power_of_two_aggregate_in_register(program, descriptor, procedure_type)
+		}
+		return true
+	}
+	return false
+}
+
+// The one aggregate result of `procedure_type` in registers, as SysV eightbytes: the SysV rule classifies it, and the
+// rule of powers of two puts a result of 1, 2, 4 or 8 bytes in the first integer return register. A count of 0 means
+// that no register holds it: the result has no bytes, or the convention returns it neither in registers nor in memory.
+abi_aggregate_return_registers :: proc(program: ^checker.Program, descriptor: ^Abi_Descriptor, procedure_type: checker.Type_Id) -> Sysv_Aggregate_Info {
+	if abi_returns_sysv_aggregate_in_registers(program, descriptor, procedure_type) {
+		return sysv_classify_type(program, program.types[procedure_type].return_type)
+	}
+	if abi_returns_power_of_two_aggregate_in_register(program, descriptor, procedure_type) {
+		size := backend.type_size_safe(program, program.types[procedure_type].return_type)
+		return Sysv_Aggregate_Info{classes = {.Integer, .No_Class}, sizes = {u8(size), 0}, count = 1}
+	}
+	return Sysv_Aggregate_Info{}
+}
+
+// The registers of `set` as hardware bit masks: general-purpose registers, then XMM registers. The bits from 32 name
+// the registers of arm64, which no descriptor of amd64 holds.
+abi_register_masks :: proc(set: Abi_Register_Set) -> (gprs: u32, xmms: u32) {
+	bits := u32(transmute(u64)set)
+	return bits & 0xFFFF, bits >> 16
+}
+
+// The registers that hold the result of `procedure_type` when it returns, as hardware bit masks.
+abi_result_registers :: proc(program: ^checker.Program, descriptor: ^Abi_Descriptor, procedure_type: checker.Type_Id) -> (gprs: u32, xmms: u32) {
+	proc_type := &program.types[procedure_type]
+	if proc_type.return_type == checker.TYPE_VOID do return 0, 0
+	if abi_uses_indirect_return(program, descriptor, procedure_type) {
+		if descriptor.indirect_return_in_return_register && descriptor.integer_return_count > 0 {
+			gprs = u32(1) << register_hardware_index(descriptor.integer_returns[0])
+		}
+		return gprs, 0
+	}
+	if proc_type.return_count == 1 && backend.is_scalar_type(program, proc_type.return_type) {
+		if checker.type_is_float(program, proc_type.return_type) {
+			return 0, u32(1) << register_hardware_index(descriptor.float_returns[0])
+		}
+		return u32(1) << register_hardware_index(descriptor.integer_returns[0]), 0
+	}
+	info := abi_aggregate_return_registers(program, descriptor, procedure_type)
+	integer_index := 0
+	float_index := 0
+	for eightbyte in 0 ..< int(info.count) {
+		if info.classes[eightbyte] == .Sse {
+			xmms |= u32(1) << register_hardware_index(descriptor.float_returns[float_index])
+			float_index += 1
+		} else {
+			gprs |= u32(1) << register_hardware_index(descriptor.integer_returns[integer_index])
+			integer_index += 1
+		}
+	}
+	return gprs, xmms
+}
+
+// The register that holds the target of an indirect call: one that no argument of the convention uses, and not rax
+// when rax counts the vector registers of a C variadic call.
+abi_indirect_call_register :: proc(descriptor: ^Abi_Descriptor) -> u8 {
+	return abi_pick_indirect_call_reg(descriptor, u32(descriptor.integer_argument_count), descriptor.variadic_arguments_rule == .SysV_Al_Xmm_Count)
+}
+
+// The registers that a call destroys, as hardware bit masks: each register that the callee does not preserve, and each
+// register that the selection of the call writes: rax and rcx, the argument and result registers, the target of an
+// indirect call, and xmm0 and xmm1. Without slot pairing, the call can copy an aggregate argument with rsi and rdi.
+abi_call_clobbers :: proc(descriptor: ^Abi_Descriptor, is_indirect: bool) -> (gprs: u32, xmms: u32) {
+	preserved_gprs, preserved_xmms := abi_register_masks(descriptor.preserved_registers)
+	gprs = (u32(0xFFFF) &~ preserved_gprs) | (u32(1) << encoder.RAX) | (u32(1) << encoder.RCX)
+	xmms = (u32(0xFFFF) &~ preserved_xmms) | u32(0b11)
+	for slot in u32(0) ..< u32(descriptor.integer_argument_count) {
+		gprs |= u32(1) << abi_integer_argument_register(descriptor, slot)
+	}
+	for slot in u32(0) ..< u32(descriptor.float_argument_count) {
+		xmms |= u32(1) << abi_float_argument_register(descriptor, slot)
+	}
+	for index in 0 ..< int(descriptor.integer_return_count) {
+		gprs |= u32(1) << register_hardware_index(descriptor.integer_returns[index])
+	}
+	for index in 0 ..< int(descriptor.float_return_count) {
+		xmms |= u32(1) << register_hardware_index(descriptor.float_returns[index])
+	}
+	if !abi_uses_register_arguments(descriptor) || descriptor.slot_pairing != .Shared {
+		gprs |= (u32(1) << encoder.RSI) | (u32(1) << encoder.RDI)
+	}
+	if !abi_uses_register_arguments(descriptor) && descriptor.indirect_return_mode == .Dedicated_Register {
+		gprs |= u32(1) << register_hardware_index(descriptor.indirect_return_register)
+	}
+	if is_indirect {
+		gprs |= u32(1) << abi_indirect_call_register(descriptor)
+	}
+	return gprs, xmms
+}
+
+abi_integer_argument_register :: proc(descriptor: ^Abi_Descriptor, slot: u32) -> u8 {
+	return register_hardware_index(descriptor.integer_arguments[slot])
+}
+
+abi_float_argument_register :: proc(descriptor: ^Abi_Descriptor, slot: u32) -> u8 {
+	return register_hardware_index(descriptor.float_arguments[slot])
+}
+
+abi_preserves_gpr :: proc(descriptor: ^Abi_Descriptor, register_encoding: u8) -> bool {
+	if register_encoding >= u8(Abi_Register.Xmm0) do return false
+	return Abi_Register(register_encoding) in descriptor.preserved_registers
+}
+
+// Picks a scratch GPR for an indirect `call reg` that does not collide with argument registers or SysV `al`.
+abi_pick_indirect_call_reg :: proc(descriptor: ^Abi_Descriptor, int_slots_used: u32, avoid_rax: bool) -> u8 {
+	candidates := [9]u8{encoder.R10, encoder.R11, encoder.RAX, encoder.RCX, encoder.RDX, encoder.RSI, encoder.RDI, encoder.R8, encoder.R9}
+	for cand in candidates {
+		if avoid_rax && cand == encoder.RAX do continue
+		conflict := false
+		for slot in u32(0) ..< int_slots_used {
+			if slot < u32(descriptor.integer_argument_count) && abi_integer_argument_register(descriptor, slot) == cand {
+				conflict = true
+				break
+			}
+		}
+		if !conflict do return cand
+	}
+	return encoder.R10
+}

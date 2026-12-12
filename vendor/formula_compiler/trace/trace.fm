@@ -1,0 +1,414 @@
+#module trace
+
+// The trace of the compiler (src/md/infrastructure/trace.md): the kinds of its spans and of its events, and their
+// fields. A record holds facts, never text written for one reader: each sink of src/sinks writes them its own way, and
+// `text.fm` gives the plain text of a diagnostic for the sinks, the bootstrap seed and the tests. The records and their
+// procedures are those of `std:trace`, under the same names here, so a command imports one module of trace. The
+// bootstrap seed compiles this module: it holds data and plain procedures only.
+
+#import "std:os"
+#import "std:trace"
+
+Tick :: trace.Tick
+Record :: trace.Record
+Record_Phase :: trace.Phase
+Sink :: trace.Sink
+Trace :: trace.Trace
+
+// The kinds of the spans and of the events of the compiler.
+Kind :: enum u8 {
+	Build          = 0,  // span: a build, a check or a measure; begins with Build, ends with Build_Result
+	Phase          = 1,  // span: a phase of a build; begins with Phase_Begin, ends with Phase_Result
+	Counter        = 2,  // event: the counts of a phase that its workers raise while it runs; fields Counter
+	Lines          = 3,  // event: the lines of the sources of the program; fields Lines
+	Check_Pass     = 4,  // span, complete: a pass of the check; fields Check_Pass
+	Procedure      = 5,  // span, complete: the generation of a procedure; fields Procedure
+	Procedure_Part = 6,  // span, complete: a part of the generation of a procedure; fields Procedure_Part
+	Diagnostic     = 7,  // event: fields Diagnostic
+	Internal_Error = 8,  // event: fields Internal_Error
+	Test_Run       = 9,  // span: begins with Test_Run, ends with Test_Run_Result
+	Test_File      = 10, // span: begins with Test_File_Begin, ends with Test_File
+	Reduction      = 11, // span: begins with Reduction, ends with Reduction_Result
+	Reduction_Try  = 12, // event: fields Reduction_Try
+}
+
+// The bit of a kind in the kinds that a sink reads.
+kind_bit :: proc(kind: Kind) -> u64 {
+	return u64(1) << u64(kind)
+}
+
+// True when a sink of the trace reads kind: the compiler gathers a kind that costs it work only then.
+reads :: proc(log: ^Trace, kind: Kind) -> bool {
+	return trace.trace_reads(log, u8(kind))
+}
+
+// The monotonic clock of the system, as the clock of the trace of the compiler.
+monotonic_clock :: proc() -> Tick {
+	return Tick(os.monotonic_nanoseconds())
+}
+
+// A trace of the compiler with no sink, on the monotonic clock.
+trace_make :: proc() -> Trace {
+	return trace.trace_make(monotonic_clock)
+}
+
+add_sink :: proc(log: ^Trace, sink: Sink) -> bool {
+	return trace.trace_add_sink(log, sink)
+}
+
+now :: proc(log: ^Trace) -> Tick {
+	if log == nil do return monotonic_clock()
+	return trace.trace_now(log)
+}
+
+// Records the start of a span of kind, with the facts known then, and returns its time, which its end takes.
+begin :: proc(log: ^Trace, kind: Kind, fields: rawptr) -> Tick {
+	return trace.trace_begin(log, u8(kind), fields)
+}
+
+// Records the end of the span of kind that started at start, with what it gave.
+end :: proc(log: ^Trace, kind: Kind, start: Tick, fields: rawptr) {
+	trace.trace_end(log, u8(kind), start, fields)
+}
+
+// Records a whole span of kind, on thread, after it ended.
+complete :: proc(log: ^Trace, kind: Kind, start: Tick, duration: Tick, fields: rawptr, thread: u32 = 0) {
+	trace.trace_complete(log, u8(kind), start, duration, fields, thread)
+}
+
+// Records an event of kind now.
+event :: proc(log: ^Trace, kind: Kind, fields: rawptr) {
+	trace.trace_instant(log, u8(kind), fields)
+}
+
+// ============================================================================
+// Builds and phases
+// ============================================================================
+
+// A phase of a build.
+Phase :: enum u8 {
+	Load     = 0,
+	Check    = 1,
+	Generate = 2,
+	Init     = 3, // the tables of the program, before the load: only `formula measure` records it
+}
+
+// The phases that a build shows.
+PHASE_COUNT :: 3
+
+// A build, a check or a measure starts.
+Build :: struct {
+	root:       string,
+	mode:       string, // "debug" or "release"
+	target:     string, // the system and the processor: "linux-amd64"
+	threads:    int,
+	check_only: bool,
+	measure:    bool, // `formula measure`: its sink sums the spans into a table
+}
+
+// A build ends: what it wrote, or the phase that failed.
+Build_Result :: struct {
+	succeeded:    bool,
+	check_only:   bool,
+	cached:       bool, // the output came from the cache, with no phase
+	root:         string,
+	output:       string, // the file that the build wrote; "" for a check
+	output_bytes: i64,
+	errors:          int,
+	warnings:        int,
+	internal_errors: int,
+	// `--warnings error` failed a build or a check that had warnings and no error; the build wrote its output.
+	warnings_failed: bool,
+	stopped:         Phase, // the phase that failed
+	procedures:      int,   // the procedures that the check checked
+}
+
+// A phase starts.
+Phase_Begin :: struct {
+	phase: Phase,
+	total: int, // the count that the phase reaches; 0 when it is not known before the phase
+}
+
+// A phase ends.
+Phase_Result :: struct {
+	phase: Phase,
+	count: int, // files for load, procedures for check and generate
+}
+
+// The counts of a phase that its workers raise while it runs, with relaxed adds; a sink reads them with relaxed
+// loads when it draws, until the phase ends.
+Counter :: struct {
+	phase: Phase,
+	done:  ^Atomic(u32), // the files read, or the procedures checked or generated
+	known: ^Atomic(u32), // the files, or the procedures, that the phase knows so far; nil when its total is known
+}
+
+// The lines of the sources of the program.
+Lines :: struct {
+	lines: int,
+}
+
+// A pass of the check, after the check.
+Check_Pass :: struct {
+	name: string,
+}
+
+// The generation of one procedure.
+Procedure :: struct {
+	name:     string,
+	assembly: bool, // an `#asm` body, which has no part
+}
+
+// A part of the generation of one procedure.
+Part :: enum u8 {
+	Lower    = 0,
+	Optimize = 1,
+	Allocate = 2,
+	Select   = 3,
+}
+
+Procedure_Part :: struct {
+	part: Part,
+}
+
+// ============================================================================
+// Diagnostics
+// ============================================================================
+
+// How grave a diagnostic is. The checker gives errors; the warnings come with step 6 of command_line.md.
+Severity :: enum u8 {
+	Error   = 0,
+	Warning = 1,
+}
+
+// The kind of a note of a diagnostic (src/md/features/diagnostics.md, "The form").
+Note_Kind :: enum u8 {
+	Help     = 0, // proposes a change
+	Note     = 1, // gives a fact
+	Expected = 2, // the type that the place wants
+}
+
+// A note of a diagnostic, as facts. Its message writes a name between backticks, as Markdown.
+Note :: struct {
+	kind:          Note_Kind,
+	message:       string,
+	replace:       string, // the text that replaces the span of the diagnostic, for a help that proposes a name; "" for none
+	declared_path: string, // the file of the declaration that the note names, when it is not the file of the diagnostic
+	declared_line: int,    // the line of that declaration; 0 for none
+}
+
+// One diagnostic of the checker, as facts: its place and its span, its message, its notes and the text of its file.
+Diagnostic :: struct {
+	severity: Severity,
+	path:     string, // its file; "" for none
+	line:     int,    // 0 for an error about a whole file; else from 1
+	column:   int,
+	offset:   int,    // the first byte of its span in source
+	length:   int,    // the bytes of its span; 0 for no span
+	message:  string, // a name between backticks, as Markdown
+	source:   string, // the text of its file; "" for none
+	notes:    []Note,
+}
+
+// A procedure that the code generator refused: a fault of formula, not of the program.
+// The refusal of a procedure by the IR path: by its lowering, which names a construct, or by its legalization, which
+// names an operation and the machine (src/md/features/diagnostics.md, "Internal errors").
+Internal_Error :: struct {
+	command:        string, // the command that writes a reduced case: `formula report <root>` and the flags of the compile
+	procedure:      string,
+	// The place in the program: the construct, the operation, or the declaration of the procedure when the refusal
+	// names neither. `line` is 0 when no place is known; then `path` is the file of the procedure.
+	path:           string,
+	line:           int,
+	column:         int,
+	offset:         int,    // the token of the place in `source`, the text of its file
+	length:         int,
+	source:         string,
+	construct:      string, // the kind of the node that the lowering refused; "" for a legalization
+	construct_name: string, // the name that it calls or reads, as the program writes it (`intrinsics.refuse_lowering`); "" for none
+	conversion:     bool,   // the construct is a call that converts to the type that it names: `Action(seven)`
+	excerpt:        string, // its line of source, from its first character
+	operation:      string, // the operation that the legalization refused, a noun (`division`); "" for none
+	operation_type: string, // the type of its vectors as the program writes it (`#simd[4]i32`)
+	machine:        string, // the processors of a legalization (`x86-64`, `wasm64p32`); "" for a lowering
+	machine_choice: string, // the options that chose them (`--cpu baseline`); "" when no command chose them
+	compiler_file:  string, // the line of the compiler that refused it
+	compiler_line:  int,
+	local_name:     string, // a local whose type has no form in the IR; "" for none
+	local_type:     string,
+	// The fault that the verifier of an allocation found, for the developers of formula (`v12 and v9 hold the general
+	// register 9 at one point`); "" for none.
+	allocation:     string,
+}
+
+
+// ============================================================================
+// Tests
+// ============================================================================
+
+// A run of tests starts.
+Test_Run :: struct {
+	root:       string,
+	mode:       string, // "debug + release", "debug" or "release"
+	threads:    int,
+	files:      int,
+	name_width: int, // the columns of the longest name of a file, so the lines of the files line up
+}
+
+// A run of tests ends, with each file.
+Test_Run_Result :: struct {
+	root:  string,
+	files: []Test_File,
+}
+
+// A test file starts.
+Test_File_Begin :: struct {
+	name:  string, // its path from the root
+	index: int,
+}
+
+// What one test file gave.
+Test_Status :: enum u8 {
+	Passed      = 0,
+	Failed      = 1,
+	Known_Fault = 2, // it passes with a fault that its annotations or its tests name
+	Skipped     = 3, // its build tags exclude this system
+}
+
+// A mode of the code: a test file runs in each mode that `formula test` asks.
+Mode :: enum u8 {
+	Debug   = 0,
+	Release = 1,
+}
+
+MODE_COUNT :: 2
+
+// What one mode of a test file gave.
+Mode_Result :: struct {
+	ran:         bool,
+	status:      Test_Status,
+	failed:      int,    // the checks that failed
+	nanoseconds: i64,
+	output:      string, // what the runner and the test program wrote: a failure in full, or a note of `--write-ir`
+}
+
+// A test file ends, after each mode.
+Test_File :: struct {
+	index:       int,    // its place in the folder, from 0
+	path:        string,
+	name:        string, // its path from the root
+	status:      Test_Status, // failed when a mode failed; else a known fault when a mode names one; skipped when each mode skipped
+	checks:      int,    // its @(test) procedures, its annotations and its IR patterns
+	failed:      int,    // the most checks that failed in one mode
+	nanoseconds: i64,    // of each mode
+	reasons:     string, // a known fault: its reasons, one a line
+	runs:        [MODE_COUNT]Mode_Result, // by `Mode`
+}
+
+// ============================================================================
+// Reductions
+// ============================================================================
+
+// `formula report` starts to reduce a program.
+Reduction :: struct {
+	root:  string,
+	lines: int, // the lines of the files of its root module
+}
+
+// A try of the reduction ended.
+Reduction_Try :: struct {
+	lines: int, // the lines of the case now
+	tries: int,
+}
+
+// `formula report` ends: the case that it wrote and the refusal that the case keeps.
+Reduction_Result :: struct {
+	succeeded:      bool,
+	root:           string,
+	output:         string, // the file or the folder of the case
+	lines:          int,
+	original_lines: int,
+	tries:          int,
+	procedure:      string,
+	construct:      string, // of a lowering; "" for a legalization
+	construct_name: string, // the name that it calls or reads
+	conversion:     bool,   // the construct is a call that converts to a type
+	operation:      string, // of a legalization; "" for a lowering or a machine with no legalization
+	operation_type: string,
+	machine:        string, // of a legalization
+	machine_choice: string,
+	local_name:     string, // of a lowering that refused a local
+	local_type:     string,
+	compiler_file:  string,
+	compiler_line:  int,
+}
+
+// ============================================================================
+// Names
+// ============================================================================
+
+// The name of a phase in the lines of a sink and in JSON.
+phase_name :: proc(phase: Phase) -> string {
+	switch phase {
+	case .Load:
+		return "load"
+	case .Check:
+		return "check"
+	case .Generate:
+		return "generate"
+	case .Init:
+		return "init"
+	}
+	return ""
+}
+
+// What the count of a phase counts.
+phase_unit :: proc(phase: Phase) -> string {
+	return "files" if phase == .Load else "procedures"
+}
+
+part_name :: proc(part: Part) -> string {
+	switch part {
+	case .Lower:
+		return "lower"
+	case .Optimize:
+		return "optimize"
+	case .Allocate:
+		return "allocate"
+	case .Select:
+		return "select"
+	}
+	return ""
+}
+
+mode_name :: proc(mode: Mode) -> string {
+	return "release" if mode == .Release else "debug"
+}
+
+severity_name :: proc(severity: Severity) -> string {
+	return "warning" if severity == .Warning else "error"
+}
+
+// The label of a note, as the text and JSON write it.
+note_kind_name :: proc(kind: Note_Kind) -> string {
+	switch kind {
+	case .Help:     return "help"
+	case .Note:     return "note"
+	case .Expected: return "expected"
+	}
+	return "note"
+}
+
+status_name :: proc(status: Test_Status) -> string {
+	switch status {
+	case .Passed:
+		return "passed"
+	case .Failed:
+		return "failed"
+	case .Known_Fault:
+		return "known_fault"
+	case .Skipped:
+		return "skipped"
+	}
+	return ""
+}

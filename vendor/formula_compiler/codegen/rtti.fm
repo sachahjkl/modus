@@ -1,0 +1,523 @@
+#module codegen
+
+// Demand-driven read-only runtime type descriptors (`std:reflect.Type_Info`).
+//
+// Emits static `.rodata` descriptors ONLY when `reflect.__compiler_type_infos` is
+// reachable in the compiled program, collecting only `Type_Id`s referenced by
+// `typeid_of(...)` / `typeid` expressions and their transitive field/element/base
+// types in deterministic `Type_Id` order. Programs that do not use reflection
+// pay zero binary size and zero startup cost.
+
+#import "std:memory"
+#import "std:lang/parser"
+encoder :: #import "std:arch/amd64"
+#import "../backend"
+#import "../checker"
+
+
+@(private)
+Rtti_Layout :: struct {
+	ti_size:       u32,
+	ti_align:      u32,
+	ti_off_size:   u32,
+	ti_off_align:  u32,
+	ti_off_id:     u32,
+	ti_off_var:    u32,
+	var_tag_off:   u32,
+	var_tag_size:  u32,
+
+	tag_named:     u32,
+	tag_integer:   u32,
+	tag_float:     u32,
+	tag_boolean:   u32,
+	tag_string:    u32,
+	tag_enum:      u32,
+	tag_array:     u32,
+	tag_slice:     u32,
+	tag_struct:    u32,
+	tag_pointer:   u32,
+	tag_union:     u32,
+	tag_bit_set:   u32,
+
+	named_off_name:     u32,
+	named_off_base:     u32,
+	int_off_signed:     u32,
+	str_off_is_cstring: u32,
+	enum_off_base:      u32,
+	enum_off_names:     u32,
+	enum_off_values:    u32,
+	arr_off_elem:       u32,
+	arr_off_elem_size:  u32,
+	arr_off_count:      u32,
+	slice_off_elem:     u32,
+	slice_off_esize:    u32,
+	struct_off_types:   u32,
+	struct_off_names:   u32,
+	struct_off_offsets: u32,
+	struct_off_tags:    u32,
+	struct_off_count:   u32,
+	ptr_off_elem:       u32,
+	union_off_variants: u32,
+	union_off_tag_off:  u32,
+	union_off_tag_type: u32,
+	bs_off_elem:        u32,
+	bs_off_underlying:  u32,
+	bs_off_lower:       u32,
+	bs_off_upper:       u32,
+}
+
+@(private)
+rtti_field_offset :: proc(p: ^checker.Program, struct_tid: checker.Type_Id, name: string) -> (off: u32, ok: bool) {
+	fid, found := checker.lookup_struct_field(p, struct_tid, name)
+	if !found do return 0, false
+	return p.fields[fid].offset, true
+}
+
+@(private)
+rtti_variant_type_and_tag :: proc(p: ^checker.Program, reflect_mod: checker.Module_Id, var_tid: checker.Type_Id, name: string) -> (vtid: checker.Type_Id, tag: u32, ok: bool) {
+	sym := checker.lookup_module_symbol(p, reflect_mod, name)
+	if sym == 0 || p.symbols[sym].kind != .Type do return checker.TYPE_INVALID, 0, false
+	tid := checker.resolve_type_symbol(p, sym)
+	if tid == checker.TYPE_INVALID do return checker.TYPE_INVALID, 0, false
+	checker.ensure_type_layout(p, tid)
+	vidx, _, found := checker.union_find_variant(p, var_tid, tid)
+	if !found do return checker.TYPE_INVALID, 0, false
+	return tid, checker.union_variant_tag(p, var_tid, vidx), true
+}
+
+@(private)
+rtti_resolve_layout :: proc(p: ^checker.Program, reflect_mod: checker.Module_Id) -> (layout: Rtti_Layout, ok: bool) {
+	ti_sym := checker.lookup_module_symbol(p, reflect_mod, "Type_Info")
+	if ti_sym == 0 || p.symbols[ti_sym].kind != .Type do return {}, false
+	ti_tid := checker.resolve_type_symbol(p, ti_sym)
+	if ti_tid == checker.TYPE_INVALID do return {}, false
+	checker.ensure_type_layout(p, ti_tid)
+
+	ti_t := p.types[ti_tid]
+	layout.ti_size = ti_t.size
+	layout.ti_align = ti_t.align if ti_t.align >= 1 else 8
+
+	ok1, ok2, ok3, ok4: bool
+	layout.ti_off_size, ok1 = rtti_field_offset(p, ti_tid, "size")
+	layout.ti_off_align, ok2 = rtti_field_offset(p, ti_tid, "align")
+	layout.ti_off_id, ok3 = rtti_field_offset(p, ti_tid, "id")
+	var_fid, ok4_fid := checker.lookup_struct_field(p, ti_tid, "variant")
+	ok4 = ok4_fid
+	if !ok1 || !ok2 || !ok3 || !ok4 do return {}, false
+	layout.ti_off_var = p.fields[var_fid].offset
+
+	var_tid := p.fields[var_fid].type_id
+	checker.ensure_type_layout(p, var_tid)
+	var_t := p.types[var_tid]
+	if var_t.kind != .Union || var_t.tag_size == 0 do return {}, false
+	layout.var_tag_off = var_t.tag_offset
+	layout.var_tag_size = var_t.tag_size
+
+	t_named, tag_named, ok_n := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Named")
+	t_int, tag_int, ok_i := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Integer")
+	_, tag_flt, ok_f := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Float")
+	_, tag_bool, ok_b := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Boolean")
+	t_str, tag_str, ok_s := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_String")
+	t_enum, tag_enum, ok_e := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Enum")
+	t_arr, tag_arr, ok_a := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Array")
+	t_slice, tag_slice, ok_sl := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Slice")
+	t_struct, tag_struct, ok_st := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Struct")
+	t_ptr, tag_ptr, ok_p := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Pointer")
+	t_union, tag_union, ok_u := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Union")
+	t_bs, tag_bs, ok_bs := rtti_variant_type_and_tag(p, reflect_mod, var_tid, "Type_Info_Bit_Set")
+	if !ok_n || !ok_i || !ok_f || !ok_b || !ok_s || !ok_e || !ok_a || !ok_sl || !ok_st || !ok_p || !ok_u || !ok_bs {
+		return {}, false
+	}
+
+	layout.tag_named = tag_named
+	layout.tag_integer = tag_int
+	layout.tag_float = tag_flt
+	layout.tag_boolean = tag_bool
+	layout.tag_string = tag_str
+	layout.tag_enum = tag_enum
+	layout.tag_array = tag_arr
+	layout.tag_slice = tag_slice
+	layout.tag_struct = tag_struct
+	layout.tag_pointer = tag_ptr
+	layout.tag_union = tag_union
+	layout.tag_bit_set = tag_bs
+
+	layout.named_off_name, _ = rtti_field_offset(p, t_named, "name")
+	layout.named_off_base, _ = rtti_field_offset(p, t_named, "base")
+	layout.int_off_signed, _ = rtti_field_offset(p, t_int, "signed")
+	layout.str_off_is_cstring, _ = rtti_field_offset(p, t_str, "is_cstring")
+	layout.enum_off_base, _ = rtti_field_offset(p, t_enum, "base")
+	layout.enum_off_names, _ = rtti_field_offset(p, t_enum, "names")
+	layout.enum_off_values, _ = rtti_field_offset(p, t_enum, "values")
+	layout.arr_off_elem, _ = rtti_field_offset(p, t_arr, "elem")
+	layout.arr_off_elem_size, _ = rtti_field_offset(p, t_arr, "elem_size")
+	layout.arr_off_count, _ = rtti_field_offset(p, t_arr, "count")
+	layout.slice_off_elem, _ = rtti_field_offset(p, t_slice, "elem")
+	layout.slice_off_esize, _ = rtti_field_offset(p, t_slice, "elem_size")
+	layout.struct_off_types, _ = rtti_field_offset(p, t_struct, "types")
+	layout.struct_off_names, _ = rtti_field_offset(p, t_struct, "names")
+	layout.struct_off_offsets, _ = rtti_field_offset(p, t_struct, "offsets")
+	layout.struct_off_tags, _ = rtti_field_offset(p, t_struct, "tags")
+	layout.struct_off_count, _ = rtti_field_offset(p, t_struct, "field_count")
+	layout.ptr_off_elem, _ = rtti_field_offset(p, t_ptr, "elem")
+	layout.union_off_variants, _ = rtti_field_offset(p, t_union, "variants")
+	layout.union_off_tag_off, _ = rtti_field_offset(p, t_union, "tag_offset")
+	layout.union_off_tag_type, _ = rtti_field_offset(p, t_union, "tag_type")
+	layout.bs_off_elem, _ = rtti_field_offset(p, t_bs, "elem")
+	layout.bs_off_underlying, _ = rtti_field_offset(p, t_bs, "underlying")
+	layout.bs_off_lower, _ = rtti_field_offset(p, t_bs, "lower")
+	layout.bs_off_upper, _ = rtti_field_offset(p, t_bs, "upper")
+	return layout, true
+}
+
+@(private)
+rtti_rodata_alloc_zero :: proc(cg: ^backend.Codegen, size: u32, align: u32) -> u32 {
+	al := align if align >= 1 else 1
+	for (cg.rodata.length % al) != 0 do encoder.emit_u8(&cg.rodata, 0)
+	off := cg.rodata.length
+	for _ in u32(0) ..< size do encoder.emit_u8(&cg.rodata, 0)
+	return off
+}
+
+@(private)
+rtti_patch_string :: proc(cg: ^backend.Codegen, base_off: u32, s: string) {
+	if len(s) == 0 do return
+	s_off := backend.rodata_add_string(cg, s)
+	backend.add_rodata_patch(cg, .Absolute_64, .Rodata, base_off, s_off)
+	encoder.patch_u64(&cg.rodata, base_off + 8, u64(len(s)))
+}
+
+@(private)
+rtti_type_is_named_wrapper :: proc(t: checker.Type_Info) -> bool {
+	if len(t.name) == 0 do return false
+	if t.kind == .Struct && !t.is_anonymous do return true
+	if t.kind == .Union && !t.is_anonymous do return true
+	if t.kind == .Enum do return true
+	if t.kind == .Bit_Set || t.kind == .Bit_Field do return true
+	return false
+}
+
+@(private)
+rtti_mark_tid :: proc(marked: []bool, p: ^checker.Program, tid: checker.Type_Id) -> bool {
+	if tid == checker.TYPE_INVALID || u32(tid) >= p.type_count do return false
+	k := p.types[tid].kind
+	if k == .Invalid || k == .Void || k == .Untyped_Int || k == .Untyped_Float || k == .Untyped_Bool || k == .Untyped_String || k == .Nil || k == .Tuple || k == .Code || k == .Scope {
+		return false
+	}
+	if marked[tid] do return false
+	marked[tid] = true
+	return true
+}
+
+// Emits `.rodata` `reflect.Type_Info` descriptors and pointer table when `reflect.__compiler_type_infos` is reachable.
+emit_compiler_rtti :: proc(cg: ^backend.Codegen) {
+	p := cg.program
+	rtti_sym := u32(0)
+	reflect_mod := checker.NO_MODULE
+	for sid := u32(1); sid < p.symbol_count; sid += 1 {
+		if int(sid) >= len(cg.reachable) || !cg.reachable[sid] do continue
+		s := p.symbols[sid]
+		if s.kind == .Global && s.name == "__compiler_type_infos" && p.modules[s.module_index].name == "reflect" {
+			rtti_sym = sid
+			reflect_mod = s.module_index
+			break
+		}
+	}
+	if rtti_sym == 0 do return
+
+	layout, lok := rtti_resolve_layout(p, reflect_mod)
+	if !lok do return
+
+	tc := int(p.type_count)
+	if tc <= 1 do return
+	mark_bytes, ok_m := memory.arena_allocate_bytes(cg.arena, tc, 1)
+	outer_bytes, ok_o := memory.arena_allocate_bytes(cg.arena, tc * size_of(u32), align_of(u32))
+	inner_bytes, ok_in := memory.arena_allocate_bytes(cg.arena, tc * size_of(u32), align_of(u32))
+	if !ok_m || !ok_o || !ok_in do return
+	marked := ([^]bool)(raw_data(mark_bytes))[:tc]
+	outer_off := ([^]u32)(raw_data(outer_bytes))[:tc]
+	inner_off := ([^]u32)(raw_data(inner_bytes))[:tc]
+	for i in 0 ..< tc {
+		marked[i] = false
+		outer_off[i] = 0
+		inner_off[i] = 0
+	}
+
+	// Collect root Type_Ids from constant aggregate tables, `any` coercions, typeid_of(...) expressions, bare type values, constants, and #run values.
+	for ri := u32(0); ri < cg.rtti_root_count; ri += 1 {
+		_ = rtti_mark_tid(marked, p, checker.Type_Id(cg.rtti_root_tids[ri]))
+	}
+	for tid := u32(1); tid < p.type_count; tid += 1 {
+		if p.types[tid].used_in_any {
+			_ = rtti_mark_tid(marked, p, checker.Type_Id(tid))
+		}
+	}
+	for fi := u32(0); fi < p.file_count; fi += 1 {
+		f := &p.files[fi]
+		for ni := u32(1); ni < f.ast.node_count; ni += 1 {
+			n := f.ast.nodes[ni]
+			if f.node_types[ni] == checker.TYPE_TYPEID {
+				ns := f.node_symbols[ni]
+				if n.kind == .Expr_Call && ns == checker.BUILTIN_SYMBOL_BASE + checker.BUILTIN_TYPEID_OF && n.b != parser.NO_NODE && n.b < f.ast.node_count {
+					_ = rtti_mark_tid(marked, p, f.node_types[n.b])
+				} else if checker.node_sym_is_type(ns) {
+					_ = rtti_mark_tid(marked, p, checker.node_sym_type_id(ns))
+				}
+			} else if n.kind == .Expr_Call && n.a != parser.NO_NODE && n.b != parser.NO_NODE && n.a < f.ast.node_count && n.b < f.ast.node_count && f.ast.nodes[n.a].kind == .Expr_Ident && f.ast.nodes[n.a].token < u32(len(f.ast.tokens)) {
+				if checker.node_tok_text(p, checker.File_Id(fi), f.ast.nodes[n.a].token) == "typeid_of" {
+					if f.node_types[n.b] != checker.TYPE_INVALID {
+						_ = rtti_mark_tid(marked, p, f.node_types[n.b])
+					} else {
+						saved_sup := checker.suppress_begin(p)
+						saved_err := p.error_count
+						tv, tok := checker.eval_const_int(p, checker.File_Id(fi), ni)
+						checker.suppress_end(p, saved_sup)
+						p.error_count = saved_err
+						if tok && tv > 0 && u64(tv) < u64(p.type_count) {
+							_ = rtti_mark_tid(marked, p, checker.Type_Id(tv))
+						}
+					}
+				}
+			}
+		}
+	}
+	for sid := u32(1); sid < p.symbol_count; sid += 1 {
+		s := p.symbols[sid]
+		if s.kind == .Const && s.const_evaluated && s.type_id == checker.TYPE_TYPEID && s.const_value > 0 && u64(s.const_value) < u64(p.type_count) {
+			_ = rtti_mark_tid(marked, p, checker.Type_Id(s.const_value))
+		}
+	}
+	for cid := u32(1); cid < p.comptime_value_count; cid += 1 {
+		cv := p.comptime_values[cid]
+		if cv.kind == .Int && cv.type_id == checker.TYPE_TYPEID && cv.int_val > 0 && u64(cv.int_val) < u64(p.type_count) {
+			_ = rtti_mark_tid(marked, p, checker.Type_Id(cv.int_val))
+		}
+	}
+	for idx in u32(0) ..< p.constant_typeid_count {
+		tid := p.constant_typeids[idx]
+		if tid != checker.TYPE_INVALID && u32(tid) < p.type_count {
+			_ = rtti_mark_tid(marked, p, tid)
+		}
+	}
+
+	// Compute transitive closure over referenced field, element, underlying, and variant types.
+	for {
+		added := false
+		for tid := u32(1); tid < p.type_count; tid += 1 {
+			if !marked[tid] do continue
+			checker.ensure_type_layout(p, checker.Type_Id(tid))
+			t := p.types[tid]
+			if t.kind == .Pointer || t.kind == .Rel_Pointer || t.kind == .Slice || t.kind == .Rel_Slice || t.kind == .Array || t.kind == .Simd || t.kind == .Distinct || t.kind == .Atomic {
+				if rtti_mark_tid(marked, p, t.element_type) do added = true
+			} else if t.kind == .Enum {
+				backing := t.element_type if t.element_type != checker.TYPE_INVALID else checker.TYPE_INT
+				if rtti_mark_tid(marked, p, backing) do added = true
+			} else if t.kind == .Struct {
+				for fi := u32(0); fi < t.field_count; fi += 1 {
+					if rtti_mark_tid(marked, p, p.fields[t.first_field + fi].type_id) do added = true
+				}
+			} else if t.kind == .Union {
+				for vi := u32(0); vi < t.field_count; vi += 1 {
+					if rtti_mark_tid(marked, p, p.fields[t.first_field + vi].type_id) do added = true
+				}
+				if t.tag_size == 1 {
+					if rtti_mark_tid(marked, p, checker.TYPE_U8) do added = true
+				} else if t.tag_size == 2 {
+					if rtti_mark_tid(marked, p, checker.TYPE_U16) do added = true
+				} else if t.tag_size == 4 {
+					if rtti_mark_tid(marked, p, checker.TYPE_U32) do added = true
+				} else if t.tag_size == 8 {
+					if rtti_mark_tid(marked, p, checker.TYPE_U64) do added = true
+				}
+			} else if t.kind == .Bit_Field {
+				if rtti_mark_tid(marked, p, t.element_type) do added = true
+			} else if t.kind == .Bit_Set {
+				if rtti_mark_tid(marked, p, t.element_type) do added = true
+				if rtti_mark_tid(marked, p, t.bit_set_backing) do added = true
+			}
+		}
+		if !added do break
+	}
+
+	// Pass A: reserve aligned `.rodata` storage for every marked `Type_Info` (and inner base descriptor for named types)
+	// so cyclic pointer graphs (`Node -> ^Node -> Node`) resolve cleanly in Pass B.
+	count := u32(0)
+	for tid := u32(1); tid < p.type_count; tid += 1 {
+		if !marked[tid] do continue
+		t := p.types[tid]
+		outer_off[tid] = rtti_rodata_alloc_zero(cg, layout.ti_size, layout.ti_align)
+		if rtti_type_is_named_wrapper(t) {
+			inner_off[tid] = rtti_rodata_alloc_zero(cg, layout.ti_size, layout.ti_align)
+		}
+		count += 1
+	}
+	if count == 0 do return
+
+	// Pass B: populate every descriptor and its static sub-arrays in `.rodata`.
+	for tid := u32(1); tid < p.type_count; tid += 1 {
+		if !marked[tid] do continue
+		t := p.types[tid]
+		align_val := u64(t.align if t.align >= 1 else 1)
+
+		// Header for outer descriptor.
+		out := outer_off[tid]
+		encoder.patch_u64(&cg.rodata, out + layout.ti_off_size, u64(t.size))
+		encoder.patch_u64(&cg.rodata, out + layout.ti_off_align, align_val)
+		encoder.patch_u64(&cg.rodata, out + layout.ti_off_id, u64(tid))
+
+		if t.kind == .Distinct || t.kind == .Atomic {
+			vbase := out + layout.ti_off_var
+			dname := t.name if len(t.name) > 0 else "Atomic"
+			rtti_patch_string(cg, vbase + layout.named_off_name, dname)
+			if t.element_type != 0 && marked[t.element_type] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.named_off_base, outer_off[t.element_type])
+			}
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_named))
+			continue
+		}
+
+		// Target descriptor for the structural/primitive payload (inner_off for named structs/enums/unions/bit_sets, else outer_off).
+		dst := out
+		if rtti_type_is_named_wrapper(t) {
+			vbase := out + layout.ti_off_var
+			rtti_patch_string(cg, vbase + layout.named_off_name, t.name)
+			backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.named_off_base, inner_off[tid])
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_named))
+
+			dst = inner_off[tid]
+			encoder.patch_u64(&cg.rodata, dst + layout.ti_off_size, u64(t.size))
+			encoder.patch_u64(&cg.rodata, dst + layout.ti_off_align, align_val)
+			encoder.patch_u64(&cg.rodata, dst + layout.ti_off_id, u64(tid))
+		}
+
+		vbase := dst + layout.ti_off_var
+		if t.kind == .Int {
+			backend.rodata_patch_scalar(cg, vbase + layout.int_off_signed, 1, 1 if t.is_signed else 0)
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_integer))
+		} else if t.kind == .Float {
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_float))
+		} else if t.kind == .Bool {
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_boolean))
+		} else if t.kind == .String || t.kind == .Cstring {
+			backend.rodata_patch_scalar(cg, vbase + layout.str_off_is_cstring, 1, 1 if t.kind == .Cstring else 0)
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_string))
+		} else if t.kind == .Rawptr {
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_pointer))
+		} else if t.kind == .Pointer || t.kind == .Rel_Pointer {
+			if t.element_type != 0 && marked[t.element_type] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.ptr_off_elem, outer_off[t.element_type])
+			}
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_pointer))
+		} else if t.kind == .Slice || t.kind == .Rel_Slice {
+			if t.element_type != 0 && marked[t.element_type] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.slice_off_elem, outer_off[t.element_type])
+				encoder.patch_u64(&cg.rodata, vbase + layout.slice_off_esize, u64(p.types[t.element_type].size))
+			}
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_slice))
+		} else if t.kind == .Array || t.kind == .Simd {
+			if t.element_type != 0 && marked[t.element_type] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.arr_off_elem, outer_off[t.element_type])
+				encoder.patch_u64(&cg.rodata, vbase + layout.arr_off_elem_size, u64(p.types[t.element_type].size))
+			}
+			encoder.patch_u64(&cg.rodata, vbase + layout.arr_off_count, u64(t.array_length))
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_array))
+		} else if t.kind == .Enum {
+			backing := t.element_type if t.element_type != checker.TYPE_INVALID else checker.TYPE_INT
+			if backing != 0 && marked[backing] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.enum_off_base, outer_off[backing])
+			}
+			mc := t.field_count
+			if mc > 0 {
+				names_arr := rtti_rodata_alloc_zero(cg, mc * 16, 8)
+				vals_arr := rtti_rodata_alloc_zero(cg, mc * 8, 8)
+				for ei := u32(0); ei < mc; ei += 1 {
+					ev := p.enum_values[t.first_field + ei]
+					rtti_patch_string(cg, names_arr + ei * 16, ev.name)
+					encoder.patch_u64(&cg.rodata, vals_arr + ei * 8, u64(ev.value))
+				}
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.enum_off_names, names_arr)
+				encoder.patch_u64(&cg.rodata, vbase + layout.enum_off_names + 8, u64(mc))
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.enum_off_values, vals_arr)
+				encoder.patch_u64(&cg.rodata, vbase + layout.enum_off_values + 8, u64(mc))
+			}
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_enum))
+		} else if t.kind == .Struct {
+			fc := t.field_count
+			if fc > 0 {
+				types_arr := rtti_rodata_alloc_zero(cg, fc * 8, 8)
+				names_arr := rtti_rodata_alloc_zero(cg, fc * 16, 8)
+				offs_arr := rtti_rodata_alloc_zero(cg, fc * 8, 8)
+				tags_arr := rtti_rodata_alloc_zero(cg, fc * 16, 8)
+				for fi := u32(0); fi < fc; fi += 1 {
+					fld := p.fields[t.first_field + fi]
+					if fld.type_id != 0 && marked[fld.type_id] {
+						backend.add_rodata_patch(cg, .Absolute_64, .Rodata, types_arr + fi * 8, outer_off[fld.type_id])
+					}
+					rtti_patch_string(cg, names_arr + fi * 16, fld.name)
+					encoder.patch_u64(&cg.rodata, offs_arr + fi * 8, u64(fld.offset))
+					rtti_patch_string(cg, tags_arr + fi * 16, fld.tag)
+				}
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.struct_off_types, types_arr)
+				encoder.patch_u64(&cg.rodata, vbase + layout.struct_off_types + 8, u64(fc))
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.struct_off_names, names_arr)
+				encoder.patch_u64(&cg.rodata, vbase + layout.struct_off_names + 8, u64(fc))
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.struct_off_offsets, offs_arr)
+				encoder.patch_u64(&cg.rodata, vbase + layout.struct_off_offsets + 8, u64(fc))
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.struct_off_tags, tags_arr)
+				encoder.patch_u64(&cg.rodata, vbase + layout.struct_off_tags + 8, u64(fc))
+			}
+			encoder.patch_u32(&cg.rodata, vbase + layout.struct_off_count, fc)
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_struct))
+		} else if t.kind == .Union {
+			vc := t.field_count
+			if vc > 0 {
+				vars_arr := rtti_rodata_alloc_zero(cg, vc * 8, 8)
+				for vi := u32(0); vi < vc; vi += 1 {
+					vtid := p.fields[t.first_field + vi].type_id
+					if vtid != 0 && marked[vtid] {
+						backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vars_arr + vi * 8, outer_off[vtid])
+					}
+				}
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.union_off_variants, vars_arr)
+				encoder.patch_u64(&cg.rodata, vbase + layout.union_off_variants + 8, u64(vc))
+			}
+			encoder.patch_u64(&cg.rodata, vbase + layout.union_off_tag_off, u64(t.tag_offset))
+			tag_tid := checker.TYPE_INVALID
+			if t.tag_size == 1 do tag_tid = checker.TYPE_U8
+			else if t.tag_size == 2 do tag_tid = checker.TYPE_U16
+			else if t.tag_size == 4 do tag_tid = checker.TYPE_U32
+			else if t.tag_size == 8 do tag_tid = checker.TYPE_U64
+			if tag_tid != checker.TYPE_INVALID && marked[tag_tid] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.union_off_tag_type, outer_off[tag_tid])
+			}
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_union))
+		} else if t.kind == .Bit_Field {
+			backend.rodata_patch_scalar(cg, vbase + layout.int_off_signed, 1, 1 if t.is_signed else 0)
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_integer))
+		} else if t.kind == .Bit_Set {
+			if t.element_type != 0 && marked[t.element_type] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.bs_off_elem, outer_off[t.element_type])
+			}
+			if t.bit_set_backing != 0 && marked[t.bit_set_backing] {
+				backend.add_rodata_patch(cg, .Absolute_64, .Rodata, vbase + layout.bs_off_underlying, outer_off[t.bit_set_backing])
+			}
+			encoder.patch_u64(&cg.rodata, vbase + layout.bs_off_lower, u64(t.bit_set_low))
+			upper := t.bit_set_low + i64(t.array_length) - 1 if t.array_length > 0 else t.bit_set_low
+			encoder.patch_u64(&cg.rodata, vbase + layout.bs_off_upper, u64(upper))
+			backend.rodata_patch_scalar(cg, vbase + layout.var_tag_off, layout.var_tag_size, u64(layout.tag_bit_set))
+		}
+	}
+
+	// Emit the master `[]^Type_Info` pointer table in `.rodata`.
+	table_off := rtti_rodata_alloc_zero(cg, count * 8, 8)
+	idx := u32(0)
+	for tid := u32(1); tid < p.type_count; tid += 1 {
+		if !marked[tid] do continue
+		backend.add_rodata_patch(cg, .Absolute_64, .Rodata, table_off + idx * 8, outer_off[tid])
+		idx += 1
+	}
+
+	cg.rtti_table_sym = rtti_sym
+	cg.rtti_table_ro_off = table_off
+	cg.rtti_table_count = count
+}

@@ -1,0 +1,200 @@
+#module checker
+
+// The scope rule of the x86 intrinsics and of `#asm` procedures (src/md/infrastructure/backends.md, "x86 intrinsics
+// need a scope that only amd64 builds"). Each one stands where only amd64 builds the code, and each amd64 build checks
+// it from the syntax alone: the tags of the file, or the `#if` around the code. The portable intrinsics (the cycle
+// counter, `cpu_relax`, the fences and the atomics) need no scope.
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/build_tags"
+#import "std:lang/parser"
+
+// The name of an x86 intrinsic for a message: the name at the call, or the name of the builtin when the call goes
+// through a constant of another name.
+@(cold)
+x86_intrinsic_name :: proc(builtin: u32, called: string) -> string {
+	if strings.has_prefix(called, "x86_") do return called
+	if builtin == BUILTIN_X86_CPUID do return "x86_cpuid"
+	if builtin == BUILTIN_X86_RDRAND do return "x86_rdrand"
+	if builtin == BUILTIN_X86_RDSEED do return "x86_rdseed"
+	if builtin == BUILTIN_X86_XGETBV do return "x86_xgetbv"
+	if builtin == BUILTIN_X86_REP_MOVSB do return "x86_rep_movsb"
+	if builtin == BUILTIN_X86_DIV do return "x86_div"
+	return called
+}
+
+// Reports the error of x86 code at `token` outside an amd64 scope: `prefix` and `name` say what the code is.
+@(cold)
+x86_scope_error :: proc(p: ^Program, file_index: File_Id, token: u32, prefix: string, name: string) {
+	if p.parallel_mode || p.suppress_errors {
+		// No message is written: the serial check gives it.
+		program_error(p, file_index, token, "")
+		return
+	}
+	b := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&b, prefix)
+	_, _ = strings.builder_write_string(&b, name)
+	_, _ = strings.builder_write_string(&b, " needs a scope that only amd64 builds: put it under #if target.ARCH == .amd64")
+	program_error(p, file_index, token, strings.to_string(&b))
+}
+
+// Checks the call of an x86 intrinsic whose name is at `token` of the body of `bc`.
+check_x86_scope :: proc(bc: ^Body_Checker, token: u32, builtin: u32) {
+	if bc.amd64_scope_depth > 0 do return
+	p := bc.program
+	if amd64_scope_proven(p, bc.file_index, token) do return
+	x86_scope_error(p, bc.file_index, token, "", x86_intrinsic_name(builtin, node_tok_text(p, bc.file_index, token)))
+}
+
+// Reports whether the code at `token` of `file_index` builds only for amd64, by the syntax around it: the tags of its
+// file, an `#if` around its declaration, or a statement `#if` around it in its declaration. The last one matters for
+// a procedure literal, which the checker checks apart from the body around it, and for an instance of a polymorphic
+// procedure. The statement `#if` around the body being checked are counted by the body checker; this walk runs only
+// when that count proves nothing.
+@(cold)
+amd64_scope_proven :: proc(p: ^Program, file_index: File_Id, token: u32) -> bool {
+	f := &p.files[file_index]
+	origin := f.origin_file
+	if file_proves_amd64(p, origin) do return true
+	o := &p.files[origin]
+	// An instance or an `#expand` clones the nodes of its file and keeps its tokens.
+	if raw_data(f.ast.source) == raw_data(o.ast.source) {
+		if int(token) >= len(o.ast.tokens) do return false
+		return declarations_prove_amd64(p, origin, o.ast.nodes[o.ast.root].a, o.ast.tokens[token].start, token)
+	}
+	// The text of an `#insert` has its own tokens and no place in the file: its own `#if`, then the place of the
+	// directive that wrote it.
+	found, proven := node_finds_token(p, file_index, f.ast.root, token, false)
+	if found && proven do return true
+	if f.insert_file == NO_FILE || u32(f.insert_file) >= p.file_count do return false
+	return amd64_scope_proven(p, f.insert_file, f.insert_token)
+}
+
+// Reports whether the tags of a file say that only amd64 builds it: the architecture tag of its name, or a `#+build`
+// line with the term `amd64` in each clause.
+file_proves_amd64 :: proc(p: ^Program, file_index: File_Id) -> bool {
+	f := &p.files[file_index]
+	tags := build_tags.name_tags(f.path[path_last_sep(f.path) + 1:])
+	if tags.fault == .None && tags.architecture == "amd64" do return true
+	return build_tags.lines_read(build_target_of(p), f.ast.source).amd64_only
+}
+
+// Reports whether the branch of an `#if` with `condition` builds only for amd64: the true branch of
+// `target.ARCH == .amd64`, alone or as a term of `&&`, or the else branch of `target.ARCH != .amd64`. `target` must
+// be the import of `base:target`. Any other condition proves nothing.
+condition_proves_amd64 :: proc(p: ^Program, file_index: File_Id, condition: u32, true_branch: bool) -> bool {
+	if condition == parser.NO_NODE do return false
+	f := &p.files[file_index]
+	n := f.ast.nodes[condition]
+	if n.kind != .Expr_Binary || n.a == parser.NO_NODE || n.b == parser.NO_NODE do return false
+	operator := node_tok_text(p, file_index, n.token)
+	if true_branch && operator == "&&" {
+		return condition_proves_amd64(p, file_index, n.a, true) || condition_proves_amd64(p, file_index, n.b, true)
+	}
+	if operator != ("==" if true_branch else "!=") do return false
+	left := f.ast.nodes[n.a]
+	right := f.ast.nodes[n.b]
+	if left.kind != .Expr_Selector || left.a == parser.NO_NODE || node_tok_text(p, file_index, left.token) != "ARCH" do return false
+	if right.kind != .Expr_Selector || right.a != parser.NO_NODE || node_tok_text(p, file_index, right.token) != "amd64" do return false
+	base := f.ast.nodes[left.a]
+	if base.kind != .Expr_Ident do return false
+	module, found := lookup_import(p, file_index, node_tok_text(p, file_index, base.token))
+	return found && p.modules[module].path == "base:target"
+}
+
+// Walks a list of declarations to the one whose span holds `offset`. A declaration `#if` on the way whose branch
+// holds it proves the scope; in the declaration, a statement `#if` around `token` does.
+@(private = "file")
+declarations_prove_amd64 :: proc(p: ^Program, file_index: File_Id, head: u32, offset: u32, token: u32) -> bool {
+	f := &p.files[file_index]
+	declaration := head
+	for declaration != parser.NO_NODE {
+		n := f.ast.nodes[declaration]
+		if offset >= n.span_start && offset < n.span_end {
+			if n.kind == .Decl_When do return when_declaration_proves_amd64(p, file_index, declaration, offset, token)
+			found, proven := node_finds_token(p, file_index, declaration, token, false)
+			return found && proven
+		}
+		declaration = n.next
+	}
+	return false
+}
+
+// An `#if` of declarations around `offset`. Its declarations have spans; an `else #if` has none, so its branches tell
+// whether it holds the offset.
+@(private = "file")
+when_declaration_proves_amd64 :: proc(p: ^Program, file_index: File_Id, node: u32, offset: u32, token: u32) -> bool {
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if declarations_hold_offset(p, file_index, n.b, offset) {
+		if condition_proves_amd64(p, file_index, n.a, true) do return true
+		return declarations_prove_amd64(p, file_index, n.b, offset, token)
+	}
+	if n.c == parser.NO_NODE do return false
+	else_if := f.ast.nodes[n.c].kind == .Decl_When
+	if else_if && !when_declaration_holds_offset(p, file_index, n.c, offset) do return false
+	if !else_if && !declarations_hold_offset(p, file_index, n.c, offset) do return false
+	if condition_proves_amd64(p, file_index, n.a, false) do return true
+	if else_if do return when_declaration_proves_amd64(p, file_index, n.c, offset, token)
+	return declarations_prove_amd64(p, file_index, n.c, offset, token)
+}
+
+@(private = "file")
+declarations_hold_offset :: proc(p: ^Program, file_index: File_Id, head: u32, offset: u32) -> bool {
+	f := &p.files[file_index]
+	declaration := head
+	for declaration != parser.NO_NODE {
+		n := f.ast.nodes[declaration]
+		if offset >= n.span_start && offset < n.span_end do return true
+		declaration = n.next
+	}
+	return false
+}
+
+@(private = "file")
+when_declaration_holds_offset :: proc(p: ^Program, file_index: File_Id, node: u32, offset: u32) -> bool {
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if declarations_hold_offset(p, file_index, n.b, offset) do return true
+	if n.c == parser.NO_NODE do return false
+	if f.ast.nodes[n.c].kind == .Decl_When do return when_declaration_holds_offset(p, file_index, n.c, offset)
+	return declarations_hold_offset(p, file_index, n.c, offset)
+}
+
+// Searches the subtree of `node` for a node at `token`. `proven` tells whether an `#if` on the way builds its branch
+// only for amd64; the result tells it at the token.
+@(private = "file")
+node_finds_token :: proc(p: ^Program, file_index: File_Id, node: u32, token: u32, proven: bool) -> (found: bool, scope: bool) {
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if n.token == token do return true, proven
+	if n.kind == .Stmt_When || n.kind == .Decl_When {
+		in_condition, condition_scope := list_finds_token(p, file_index, n.a, token, proven)
+		if in_condition do return true, condition_scope
+		in_then, then_scope := list_finds_token(p, file_index, n.b, token, proven || condition_proves_amd64(p, file_index, n.a, true))
+		if in_then do return true, then_scope
+		return list_finds_token(p, file_index, n.c, token, proven || condition_proves_amd64(p, file_index, n.a, false))
+	}
+	mask := parser.node_child_mask(n.kind)
+	children := [5]u32{n.a, n.b, n.c, n.d, n.modify_block}
+	child_bits := [5]u8{parser.AST_CHILD_A, parser.AST_CHILD_B, parser.AST_CHILD_C, parser.AST_CHILD_D, parser.AST_CHILD_MODIFY}
+	for index in 0 ..< 5 {
+		if (mask & child_bits[index]) == 0 do continue
+		in_child, child_scope := list_finds_token(p, file_index, children[index], token, proven)
+		if in_child do return true, child_scope
+	}
+	return false, false
+}
+
+@(private = "file")
+list_finds_token :: proc(p: ^Program, file_index: File_Id, head: u32, token: u32, proven: bool) -> (found: bool, scope: bool) {
+	f := &p.files[file_index]
+	node := head
+	for node != parser.NO_NODE {
+		in_node, node_scope := node_finds_token(p, file_index, node, token, proven)
+		if in_node do return true, node_scope
+		node = f.ast.nodes[node].next
+	}
+	return false, false
+}

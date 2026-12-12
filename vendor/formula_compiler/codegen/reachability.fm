@@ -1,0 +1,726 @@
+#module codegen
+
+// The procedures, globals and constant arrays that the roots of an output reach. Each writer lays out and emits only
+// these, so an output carries no code that it cannot run. The walk reads the typed AST: the lowering of a procedure
+// runs after this choice, on the reachable procedures only.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:lang/parser"
+#import "../backend"
+#import "../checker"
+
+dce_mark_sym :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32, sym: u32) #no_bounds_check {
+	if sym == 0 || sym >= p.symbol_count || sym >= u32(len(reachable)) do return
+	if reachable[sym] do return
+	target := sym
+	s := &p.symbols[target]
+	if s.kind != .Proc && s.kind != .Global && !(s.kind == .Const && s.const_is_array) {
+		// A constant of a procedure type stands for its procedure (`checker.constant_procedure`), which is a procedure. The
+		// symbol is read here, with no call, and off the path of a procedure or a global: a `dce_mark_sym` that calls is no
+		// longer inlined into the walk, which cost 9 million instructions in a debug build of `src/driver`.
+		if s.kind != .Const || !s.const_is_procedure do return
+		target = u32(s.const_value)
+		if reachable[target] do return
+	}
+	reachable[target] = true
+	if int(qtail^) < len(queue) {
+		queue[qtail^] = target
+		qtail^ += 1
+	}
+}
+
+// A check that the lowering reports through `trap_failed` of the prelude: a division, an assertion on a union, an
+// `unreachable`. A division by a positive literal marks nothing (`dce_literal_divisor`); a division by another
+// constant marks it, as the walk evaluates no name.
+dce_mark_trap_report :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32) {
+	if p.trap_failed_symbol > 0 do dce_mark_sym(p, reachable, queue, qtail, p.trap_failed_symbol)
+}
+
+// A check in the procedure that the walk reads. A check calls no handler only where no context is in force in a program
+// that sets no default handler: the lowering writes a bare `Trap` there, also where inlining moves it
+// (`lower_trap_report`), so it reaches no `trap_failed` (src/md/features/context.md, "A check with no context").
+dce_walk_trap_report :: proc(walk: ^Dce_Walk) {
+	if !walk.no_report do dce_mark_trap_report(walk.program, walk.reachable, walk.queue, walk.qtail)
+}
+
+// A divisor that is a positive integer literal: the lowering writes no check for it (`ir.lower_checked_division`). Before
+// 2026-12-11 the walk marked `trap_failed` for each division, so the `% 10` of `bounds_number` of the prelude brought it
+// into each program of Linux with a bounds check, once the handler of the system made its checks report.
+dce_literal_divisor :: proc(p: ^checker.Program, fi: checker.File_Id, node: u32) -> bool {
+	if node == parser.NO_NODE || p.files[fi].ast.nodes[node].kind != .Expr_Int do return false
+	value, constant := checker.eval_const_int(p, fi, node)
+	return constant && value > 0
+}
+
+// A construct that can call the handler of the context keeps the handler of the system, which a program with no check
+// and no read of the context does not carry (src/md/features/context.md, "The handler of the system"): a procedure that
+// reads the context or pushes one (`uses_context`, `has_push_context`), an `assert`, a `panic`, `context_default()`,
+// or a procedure of `base:compiler`, which a program calls only to fail (`lower_host_builtin`). The procedures of the
+// prelude read the context, so each check that reports keeps it. The walk asks it once for each procedure and for each
+// call of a builtin: a test of each node cost 3 million instructions in a debug build of `src/driver` (+0.06 %).
+dce_mark_handler :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32) {
+	handler := p.context_system_handler
+	if handler != 0 && int(handler) < len(reachable) && !reachable[handler] do dce_mark_sym(p, reachable, queue, qtail, handler)
+}
+
+// A child of the walk of reachability that waits on its list.
+Dce_Item :: struct {
+	file:            checker.File_Id,
+	node:            u32,
+	statement:       bool,
+	no_bounds_check: bool,
+}
+
+// The state of a walk of reachability.
+Dce_Walk :: struct {
+	program:     ^checker.Program,
+	reachable:   []bool,
+	queue:       []u32,
+	qtail:       ^u32,
+	depth:       u32,
+	// The depth of each item that the walk takes from its list: 0, or `DCE_RECURSION_DEPTH` for `list_walks`.
+	first_depth: u32,
+	pending:     collections.Stack(Dce_Item),
+	// The walk is under `#no_bounds_check`, where the lowering checks no index: an index there needs no
+	// `bounds_failed`.
+	no_bounds_check: bool,
+	// No check of the procedure that the walk reads calls a handler: it has no context, no `push_context`, and the
+	// program sets no default handler (`dce_walk_trap_report`).
+	no_report:       bool,
+}
+
+// The walk recurses this deep, then puts the children on its list: the native stack of the walk has a bound, and the
+// depth of an expression or of a nest of blocks is bounded by memory (src/md/infrastructure/compiler_architecture.md,
+// "The job system"). What the walk marks does not depend on the order of its visits.
+DCE_RECURSION_DEPTH :: u32(64)
+DCE_ITEMS_INLINE :: 32
+
+dce_walk_expr :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32, fi: checker.File_Id, node: u32) {
+	dce_walk(p, reachable, queue, qtail, Dce_Item{file = fi, node = node})
+}
+
+dce_walk_stmt :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32, fi: checker.File_Id, node: u32, no_bounds_check := false, no_report := false) {
+	dce_walk(p, reachable, queue, qtail, Dce_Item{file = fi, node = node, statement = true, no_bounds_check = no_bounds_check}, no_report)
+}
+
+// Marks what the tree under `root` reaches.
+dce_walk :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32, root: Dce_Item, no_report := false) {
+	inline_items: [DCE_ITEMS_INLINE]Dce_Item = ---
+	first_depth := DCE_RECURSION_DEPTH if p.list_walks else 0
+	walk := Dce_Walk{program = p, reachable = reachable, queue = queue, qtail = qtail, depth = first_depth, first_depth = first_depth, no_report = no_report}
+	walk.pending = checker.walk_stack_make(inline_items[:])
+	walk.no_bounds_check = root.no_bounds_check
+	dce_child(&walk, root.statement, root.file, root.node)
+	// Each item of the list is visited here, not through `dce_child`, so the walk goes on when it starts at its limit.
+	for walk.pending.count > 0 {
+		walk.pending.count -= 1
+		item := walk.pending.items[walk.pending.count]
+		walk.depth = walk.first_depth
+		walk.no_bounds_check = item.no_bounds_check
+		if item.statement {
+			dce_visit_stmt(&walk, item.file, item.node)
+		} else {
+			dce_visit_expr(&walk, item.file, item.node)
+		}
+	}
+	collections.stack_release(&walk.pending)
+}
+
+// A child of the walk: a call while the walk is shallow, else an item on its list.
+dce_child :: proc(walk: ^Dce_Walk, statement: bool, fi: checker.File_Id, node: u32) {
+	if node == parser.NO_NODE do return
+	if walk.depth >= DCE_RECURSION_DEPTH {
+		dce_defer(walk, statement, fi, node)
+		return
+	}
+	walk.depth += 1
+	if statement {
+		dce_visit_stmt(walk, fi, node)
+	} else {
+		dce_visit_expr(walk, fi, node)
+	}
+	walk.depth -= 1
+}
+
+// Out of the path of `dce_child`, which each child of the walk takes.
+@(cold)
+dce_defer :: proc(walk: ^Dce_Walk, statement: bool, fi: checker.File_Id, node: u32) {
+	checker.walk_push(&walk.pending, Dce_Item{file = fi, node = node, statement = statement, no_bounds_check = walk.no_bounds_check})
+}
+
+// The work of an expression, and its children through `dce_child`.
+dce_visit_expr :: proc(walk: ^Dce_Walk, fi: checker.File_Id, node: u32) #no_bounds_check {
+	p, reachable, queue, qtail := walk.program, walk.reachable, walk.queue, walk.qtail
+	if node == parser.NO_NODE do return
+	f := &p.files[fi]
+	n := &f.ast.nodes[node]
+	#partial switch n.kind {
+	case .Expr_Ident:
+		sym := f.node_symbols[node]
+		if sym == 0 {
+			sym = checker.lookup_module_symbol_in_file(p, f.module_index, fi, checker.node_tok_text(p, fi, n.token))
+		}
+		if sym > 0 && sym < checker.COMPTIME_SYMBOL_BASE {
+			dce_mark_sym(p, reachable, queue, qtail, sym)
+		}
+	case .Expr_Selector:
+		if n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident && f.node_types[n.a] == checker.TYPE_INVALID {
+			sym := f.node_symbols[node]
+			if sym == 0 {
+				tmod, is_imp := checker.lookup_import(p, fi, checker.node_tok_text(p, fi, f.ast.nodes[n.a].token))
+				if is_imp {
+					sym = checker.lookup_module_symbol(p, tmod, checker.node_tok_text(p, fi, n.token))
+				}
+			}
+			if sym > 0 && sym < checker.COMPTIME_SYMBOL_BASE {
+				dce_mark_sym(p, reachable, queue, qtail, sym)
+			}
+			return
+		}
+		dce_child(walk, false, fi, n.a)
+	case .Expr_Binary:
+		tk := f.ast.tokens[n.token].kind
+		if (tk == .Slash || tk == .Percent || tk == .Percent_Percent) && !dce_literal_divisor(p, fi, n.b) do dce_walk_trap_report(walk)
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, false, fi, n.b)
+	case .Expr_Index:
+		if p.bounds_failed_symbol > 0 && !walk.no_bounds_check {
+			dce_mark_sym(p, reachable, queue, qtail, p.bounds_failed_symbol)
+		}
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, false, fi, n.b)
+	case .Expr_Or_Else, .Expr_Is, .Switch_Range:
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, false, fi, n.b)
+	case .Expr_Or_Block:
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, true, fi, n.b)
+	case .Expr_Call:
+		sym := f.node_symbols[node]
+		if sym >= checker.EXPAND_SYMBOL_BASE && sym < checker.BUILTIN_SYMBOL_BASE {
+			inst := &p.expand_instances[sym - checker.EXPAND_SYMBOL_BASE]
+			for ai in u32(0) ..< inst.arg_count {
+				ab := p.expand_args[inst.first_arg + ai]
+				if ab.arg_node != parser.NO_NODE {
+					dce_child(walk, false, ab.arg_file, ab.arg_node)
+				}
+			}
+			dce_child(walk, true, inst.body_file, inst.body_node)
+			return
+		}
+		is_conv := checker.node_sym_is_type(sym)
+		is_builtin := sym >= checker.BUILTIN_SYMBOL_BASE && sym < checker.LOCAL_SYMBOL_BASE
+		if sym > 0 && sym < checker.COMPTIME_SYMBOL_BASE {
+			dce_mark_sym(p, reachable, queue, qtail, sym)
+		}
+		if !is_conv && !is_builtin {
+			dce_child(walk, false, fi, n.a)
+		} else if is_builtin {
+			bi := sym - checker.BUILTIN_SYMBOL_BASE
+			if bi == checker.BUILTIN_TRAP do dce_walk_trap_report(walk)
+			if bi == checker.BUILTIN_ASSERT || bi == checker.BUILTIN_PANIC || bi == checker.BUILTIN_CONTEXT_DEFAULT || checker.is_host_builtin(bi) do dce_mark_handler(p, reachable, queue, qtail)
+			if bi >= checker.BUILTIN_ATOMIC_LOAD && bi <= checker.BUILTIN_ATOMIC_CAS {
+				dce_child(walk, false, fi, f.ast.nodes[n.a].a)
+			}
+		}
+		cur := n.b
+		for cur != parser.NO_NODE {
+			an := &f.ast.nodes[cur]
+			if an.kind == .Field_Init {
+				dce_child(walk, false, fi, an.a)
+			} else {
+				dce_child(walk, false, fi, cur)
+			}
+			cur = an.next
+		}
+	case .Expr_Unary, .Expr_Deref, .Expr_Or_Return, .Expr_Or_Break, .Expr_Or_Continue, .Expr_Branch_Hint:
+		dce_child(walk, false, fi, n.a)
+	case .Expr_Type_Assert, .Expr_Maybe_Unwrap:
+		dce_walk_trap_report(walk)
+		dce_child(walk, false, fi, n.a)
+	case .Expr_Cast, .Expr_Transmute:
+		dce_child(walk, false, fi, n.b)
+	case .Expr_Slice:
+		// A slice checks its bounds as an index does, with the same report.
+		if p.bounds_failed_symbol > 0 && !walk.no_bounds_check {
+			dce_mark_sym(p, reachable, queue, qtail, p.bounds_failed_symbol)
+		}
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, false, fi, n.b)
+		dce_child(walk, false, fi, n.c)
+	case .Expr_Ternary:
+		if (n.flags & parser.NODE_FLAG_WHEN) != 0 {
+			wv, _ := checker.eval_const_int(p, fi, n.a)
+			if wv != 0 do dce_child(walk, false, fi, n.b)
+			else do dce_child(walk, false, fi, n.c)
+			return
+		}
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, false, fi, n.b)
+		dce_child(walk, false, fi, n.c)
+	case .Expr_Switch:
+		if n.c != parser.NO_NODE do dce_child(walk, true, fi, n.c)
+		if n.a != parser.NO_NODE do dce_child(walk, false, fi, n.a)
+		for c := n.b; c != parser.NO_NODE; c = f.ast.nodes[c].next {
+			cn := &f.ast.nodes[c]
+			if (n.flags & parser.NODE_FLAG_TYPE_SWITCH) == 0 || (n.flags & parser.NODE_FLAG_PATTERN_SWITCH) != 0 {
+				for m := cn.a; m != parser.NO_NODE; m = f.ast.nodes[m].next {
+					mn := &f.ast.nodes[m]
+					if mn.kind == .Switch_Range {
+						dce_child(walk, false, fi, mn.a)
+						dce_child(walk, false, fi, mn.b)
+					} else {
+						dce_child(walk, false, fi, m)
+					}
+				}
+			}
+			if cn.c != parser.NO_NODE do dce_child(walk, false, fi, cn.c)
+			if cn.b != parser.NO_NODE {
+				dce_child(walk, f.ast.nodes[cn.b].kind < .Expr_Ident, fi, cn.b)
+			}
+		}
+	case .Expr_Compound:
+		cur := n.b
+		for cur != parser.NO_NODE {
+			en := &f.ast.nodes[cur]
+			if en.kind == .Field_Init {
+				if (en.flags & parser.NODE_FLAG_KEYED_INIT) != 0 && en.b != parser.NO_NODE {
+					dce_child(walk, false, fi, en.b)
+				}
+				dce_child(walk, false, fi, en.a)
+			} else {
+				dce_child(walk, false, fi, cur)
+			}
+			cur = en.next
+		}
+	case .Expr_Proc_Lit, .Expr_Bake_Arguments:
+		sym := f.node_symbols[node]
+		if sym > 0 && sym < checker.COMPTIME_SYMBOL_BASE {
+			dce_mark_sym(p, reachable, queue, qtail, sym)
+		}
+	case .Expr_Insert:
+		sym := f.node_symbols[node]
+		if sym > 0 {
+			gen_fi := checker.File_Id(sym - 1)
+			gen_expr := p.files[gen_fi].ast.nodes[p.files[gen_fi].ast.root].a
+			dce_child(walk, false, gen_fi, gen_expr)
+		}
+	}
+}
+
+// The work of a statement, and its children through `dce_child`.
+dce_visit_stmt :: proc(walk: ^Dce_Walk, fi: checker.File_Id, node: u32) #no_bounds_check {
+	p := walk.program
+	if node == parser.NO_NODE do return
+	f := &p.files[fi]
+	n := &f.ast.nodes[node]
+	// The children of a statement under `#no_bounds_check` are under it too, also those that wait on the list.
+	no_bounds_check := walk.no_bounds_check
+	if (n.flags & parser.NODE_FLAG_NO_BOUNDS_CHECK) != 0 do walk.no_bounds_check = true
+	defer walk.no_bounds_check = no_bounds_check
+	#partial switch n.kind {
+	case .Stmt_Block:
+		cur := n.a
+		for cur != parser.NO_NODE {
+			dce_child(walk, true, fi, cur)
+			cur = f.ast.nodes[cur].next
+		}
+	case .Stmt_Expr:
+		dce_child(walk, false, fi, n.a)
+	case .Stmt_Var_Decl:
+		cur := n.c
+		for cur != parser.NO_NODE {
+			dce_child(walk, false, fi, cur)
+			cur = f.ast.nodes[cur].next
+		}
+	case .Stmt_Assign:
+		tk := f.ast.tokens[n.token].kind
+		if (tk == .Slash_Assign || tk == .Percent_Assign || tk == .Percent_Percent_Assign) && !dce_literal_divisor(p, fi, n.b) do dce_walk_trap_report(walk)
+		cur := n.a
+		for cur != parser.NO_NODE {
+			dce_child(walk, false, fi, cur)
+			cur = f.ast.nodes[cur].next
+		}
+		rcur := n.b
+		for rcur != parser.NO_NODE {
+			dce_child(walk, false, fi, rcur)
+			rcur = f.ast.nodes[rcur].next
+		}
+	case .Stmt_Return:
+		cur := n.a
+		for cur != parser.NO_NODE {
+			dce_child(walk, false, fi, cur)
+			cur = f.ast.nodes[cur].next
+		}
+	case .Stmt_If, .If_Clause:
+		if n.d != parser.NO_NODE do dce_child(walk, true, fi, n.d)
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, true, fi, n.b)
+		// The `else if` clauses and the last `else`, a list.
+		if n.kind == .Stmt_If {
+			for rest := n.c; rest != parser.NO_NODE; rest = f.ast.nodes[rest].next do dce_child(walk, true, fi, rest)
+		}
+	case .Stmt_For:
+		if n.a != parser.NO_NODE do dce_child(walk, true, fi, n.a)
+		if n.b != parser.NO_NODE do dce_child(walk, false, fi, n.b)
+		dce_child(walk, true, fi, n.d)
+		if n.c != parser.NO_NODE do dce_child(walk, true, fi, n.c)
+	case .Stmt_For_Range:
+		dce_child(walk, false, fi, n.a)
+		dce_child(walk, false, fi, n.b)
+		dce_child(walk, true, fi, n.c)
+	case .Stmt_For_In:
+		dce_child(walk, false, fi, n.b)
+		dce_child(walk, true, fi, n.c)
+	case .Stmt_For_Zip:
+		icur := n.b
+		for icur != parser.NO_NODE {
+			dce_child(walk, false, fi, icur)
+			icur = f.ast.nodes[icur].next
+		}
+		dce_child(walk, true, fi, n.c)
+	case .Stmt_Switch:
+		if n.c != parser.NO_NODE do dce_child(walk, true, fi, n.c)
+		if n.a != parser.NO_NODE {
+			dce_child(walk, false, fi, n.a)
+		}
+		c := n.b
+		for c != parser.NO_NODE {
+			cn := &f.ast.nodes[c]
+			if (n.flags & parser.NODE_FLAG_TYPE_SWITCH) == 0 || (n.flags & parser.NODE_FLAG_PATTERN_SWITCH) != 0 {
+				m := cn.a
+				for m != parser.NO_NODE {
+					mn := &f.ast.nodes[m]
+					if mn.kind == .Switch_Range {
+						dce_child(walk, false, fi, mn.a)
+						dce_child(walk, false, fi, mn.b)
+					} else {
+						dce_child(walk, false, fi, m)
+					}
+					m = mn.next
+				}
+			}
+			if cn.c != parser.NO_NODE do dce_child(walk, false, fi, cn.c)
+			s := cn.b
+			for s != parser.NO_NODE {
+				dce_child(walk, true, fi, s)
+				s = f.ast.nodes[s].next
+			}
+			c = cn.next
+		}
+	case .Stmt_Defer, .Stmt_Labeled:
+		dce_child(walk, true, fi, n.a)
+	case .Stmt_When:
+		if f.node_symbols[node] == 1 {
+			dce_child(walk, true, fi, n.b)
+		} else if f.node_symbols[node] == 2 && n.c != parser.NO_NODE {
+			dce_child(walk, true, fi, n.c)
+		}
+	case .Stmt_Const_Decl:
+		if n.b != parser.NO_NODE && f.ast.nodes[n.b].kind == .Expr_Proc_Lit {
+			dce_child(walk, false, fi, n.b)
+		}
+	case .Stmt_Insert, .Stmt_Comptime_For:
+		enc := f.node_symbols[node]
+		if enc > 0 {
+			gen_fi := checker.File_Id(enc - 1)
+			cur := p.files[gen_fi].ast.nodes[p.files[gen_fi].ast.root].a
+			for cur != parser.NO_NODE {
+				dce_child(walk, true, gen_fi, cur)
+				cur = p.files[gen_fi].ast.nodes[cur].next
+			}
+		}
+	case .Stmt_Push_Context:
+		if (n.flags & parser.NODE_FLAG_KEYED_INIT) != 0 {
+			cur := n.a
+			for cur != parser.NO_NODE {
+				fn := &f.ast.nodes[cur]
+				dce_child(walk, false, fi, fn.a)
+				cur = fn.next
+			}
+		} else if n.a != parser.NO_NODE {
+			dce_child(walk, false, fi, n.a)
+		}
+		dce_child(walk, true, fi, n.b)
+	case .Stmt_Continue_Switch, .Stmt_Using:
+		dce_child(walk, false, fi, n.a)
+	}
+}
+
+// Iteratively marks every procedure and global symbol reachable from `value` via `Constant_Object` relocations
+// (zero recursion; terminates on cyclic constant object graphs using `visited_objects`).
+dce_mark_value_procedures :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32, visited_objects: []u8, type_id: checker.Type_Id, value: checker.Comptime_Value) {
+	if value.kind == .Int {
+		if type_id != checker.TYPE_INVALID && p.types[checker.type_unwrap_distinct(p, checker.type_default_concrete(p, type_id))].kind == .Proc {
+			if value.int_val > 0 && u64(value.int_val) < u64(p.symbol_count) {
+				dce_mark_sym(p, reachable, queue, qtail, checker.resolve_symbol_alias(p, u32(value.int_val)))
+			}
+		}
+		return
+	}
+	if value.kind != .Object || value.object_id == 0 || value.object_id >= p.constant_object_count do return
+	if int(value.object_id) < len(visited_objects) && visited_objects[value.object_id] != 0 do return
+	if p.constant_objects[value.object_id].reloc_count == 0 {
+		if int(value.object_id) < len(visited_objects) do visited_objects[value.object_id] = 1
+		return
+	}
+	work_inline: [64]u32
+	work := work_inline[:]
+	w_head := 0
+	w_tail := 1
+	work[0] = value.object_id
+	if int(value.object_id) < len(visited_objects) do visited_objects[value.object_id] = 1
+	for w_head < w_tail {
+		oid := work[w_head]
+		w_head += 1
+		obj := &p.constant_objects[oid]
+		for ri in u32(0) ..< obj.reloc_count {
+			rel := obj.relocs[ri]
+			switch rel.kind {
+			case .Procedure:
+				if rel.target > 0 && rel.target < p.symbol_count {
+					dce_mark_sym(p, reachable, queue, qtail, checker.resolve_symbol_alias(p, rel.target))
+				}
+			case .Global:
+				if rel.target > 0 && rel.target < p.symbol_count {
+					dce_mark_sym(p, reachable, queue, qtail, rel.target)
+				}
+			case .Object:
+				if rel.target == 0 || rel.target >= p.constant_object_count do continue
+				if int(rel.target) < len(visited_objects) && visited_objects[rel.target] != 0 do continue
+				if int(rel.target) < len(visited_objects) do visited_objects[rel.target] = 1
+				if p.constant_objects[rel.target].reloc_count == 0 do continue
+				if w_tail >= len(work) {
+					nc := len(work) * 2
+					raw, ok := memory.arena_allocate_bytes_uninitialized(p.arena, nc * size_of(u32), align_of(u32))
+					if !ok do return
+					grown := ([^]u32)(raw_data(raw))[:nc]
+					for wi in w_head ..< w_tail do grown[wi - w_head] = work[wi]
+					w_tail -= w_head
+					w_head = 0
+					work = grown
+				}
+				work[w_tail] = rel.target
+				w_tail += 1
+			}
+		}
+	}
+}
+
+// Marks the procedures of the values of `#run` whose owner is `owner` (`checker.run_value_record`): `chains` links the
+// values of each owner, from `chains.first[owner]`.
+dce_mark_run_values :: proc(p: ^checker.Program, reachable: []bool, queue: []u32, qtail: ^u32, holds: []u8, chains: ^Dce_Run_Chains, owner: u32) {
+	for index := chains.first[owner]; index != 0; index = chains.next[index - 1] {
+		value := p.run_values[index - 1]
+		// The constant that the lowering copies (`checker.run_value_data_add`).
+		if value.data != 0 do dce_mark_sym(p, reachable, queue, qtail, value.data)
+		dce_mark_value_procedures(p, reachable, queue, qtail, holds, value.type_id, p.comptime_values[value.comptime_id])
+	}
+}
+
+// The values of `#run` of each owner, as lists: `first[owner]` is the index plus one of its first value in
+// `Program.run_values`, and `next` the index plus one of the next value of the same owner, 0 at the end.
+Dce_Run_Chains :: struct {
+	first: []u32,
+	next:  []u32,
+}
+
+// What an image is for, which decides the roots of its reachability, so each output lowers the same procedures
+// (src/md/infrastructure/backends.md, "Step 5: the writers as planned"). Before, each writer chose its roots in its
+// own loop, and a Windows executable took those of the image of a build program: it lowered each procedure of the
+// root module, also one that only `#run` calls, which hid a fault of the lowering from the Linux CI (2026-12-10).
+Image_Purpose :: enum u8 {
+	Executable, // `main`, each `@(init)`, and the start of the system
+	Object,     // and each `@(export)`; with no `main`, a library, whose interface is its root module
+	// The image of a build program, and the tools that read a procedure by its name (`formula code`, the assembly
+	// patterns of the tests): each procedure and global of the root module, since a build program names its entry and
+	// its symbols after the compile (`pe.write_windows(workspace, "entry", ...)`), and a pattern a procedure that
+	// nothing calls.
+	Workspace,
+	Module, // a module of modus: its exports (`module_exports`)
+}
+
+// The exports of a module of modus, in the order of their symbols: each `@(export)` procedure of the root module, else
+// `entry`, else `main`, which the module exports as `entry`. Returns their count, written into `exports`, which holds
+// `symbol_count + 1` items; 0 when the module has none.
+module_exports :: proc(program: ^checker.Program, exports: []u32) -> int {
+	count := 0
+	for sid := u32(1); sid < program.symbol_count; sid += 1 {
+		s := program.symbols[sid]
+		if s.module_index == 0 && s.kind == .Proc && s.checked && !s.is_polymorphic && s.is_export {
+			exports[count] = sid
+			count += 1
+		}
+	}
+	if count > 0 do return count
+	fallback := checker.lookup_module_symbol(program, 0, "entry")
+	if fallback == 0 do fallback = program.entry_symbol
+	if fallback == 0 || !program.symbols[fallback].checked do return 0
+	exports[0] = fallback
+	return 1
+}
+
+// The name of the export `symbol` of a module of modus: its name, or `entry` for the entry that stands for a module
+// with no `@(export)`.
+module_export_name :: proc(program: ^checker.Program, symbol: u32) -> string {
+	s := program.symbols[symbol]
+	return s.name if s.is_export else "entry"
+}
+
+// Writes the roots of an image for `purpose` into `roots`, which holds `symbol_count + 1` items, and returns their
+// count.
+image_roots :: proc(program: ^checker.Program, purpose: Image_Purpose, roots: []u32) -> int {
+	if purpose == .Module do return module_exports(program, roots)
+	count := 0
+	has_entry := program.entry_symbol != 0
+	if has_entry {
+		roots[count] = program.entry_symbol
+		count += 1
+	}
+	whole_root_module := purpose == .Workspace || (purpose == .Object && !has_entry)
+	for sid := u32(1); sid < program.symbol_count; sid += 1 {
+		s := program.symbols[sid]
+		if s.removed || s.is_polymorphic || s.alias_target != 0 do continue
+		if s.kind == .Proc && !s.is_foreign {
+			if s.is_init || (s.is_export && purpose != .Executable) || (whole_root_module && s.module_index == 0) {
+				roots[count] = sid
+				count += 1
+			}
+		} else if s.kind == .Global && whole_root_module && s.module_index == 0 {
+			roots[count] = sid
+			count += 1
+		}
+	}
+	// Each image of a Windows program holds `start.startup`, which the entry stub calls before the entry; an object
+	// is linked with the start of its linker.
+	if purpose != .Object {
+		if startup := checker.windows_startup_symbol(program); startup != 0 {
+			roots[count] = startup
+			count += 1
+		}
+	}
+	return count
+}
+
+compute_reachable_procs :: proc(cg: ^backend.Codegen, roots: []u32, reachable: []bool) {
+	p := cg.program
+	q_bytes, ok := memory.arena_allocate_bytes(cg.arena, int(p.symbol_count + 1) * size_of(u32), align_of(u32))
+	if !ok {
+		for sid := u32(1); sid < p.symbol_count; sid += 1 {
+			reachable[sid] = true
+		}
+		return
+	}
+	queue := ([^]u32)(raw_data(q_bytes))[:p.symbol_count + 1]
+	qhead := u32(0)
+	qtail := u32(0)
+	// The values of `#run` that a body, a note or an initializer holds, and the procedures that they hold
+	// (`checker.run_value_record`). Made only when the program has such a value: the walk of the bodies does not look for
+	// them, as each test in it costs millions of instructions in a debug build of `src/driver`.
+	holds, holds_ok := memory.arena_allocate_bytes(cg.arena, int(max(p.constant_object_count, 1)), 1)
+	if !holds_ok {
+		for sid := u32(1); sid < p.symbol_count; sid += 1 {
+			reachable[sid] = true
+		}
+		return
+	}
+	chains: Dce_Run_Chains
+	if p.run_value_count > 0 {
+		first_bytes, first_ok := memory.arena_allocate_bytes(cg.arena, int(p.symbol_count + 1) * size_of(u32), align_of(u32))
+		next_bytes, next_ok := memory.arena_allocate_bytes(cg.arena, int(p.run_value_count) * size_of(u32), align_of(u32))
+		if first_ok && next_ok {
+			chains.first = ([^]u32)(raw_data(first_bytes))[:p.symbol_count + 1]
+			chains.next = ([^]u32)(raw_data(next_bytes))[:p.run_value_count]
+			// Built from the last value down, so each list keeps the order of the check.
+			for index := p.run_value_count; index > 0; index -= 1 {
+				owner := p.run_values[index - 1].owner
+				if owner > p.symbol_count do continue
+				chains.next[index - 1] = chains.first[owner]
+				chains.first[owner] = index
+			}
+		}
+	}
+	if len(chains.first) > 0 do dce_mark_run_values(p, reachable, queue, &qtail, holds, &chains, 0)
+	for root in roots {
+		dce_mark_sym(p, reachable, queue, &qtail, root)
+	}
+	for ci_i in u32(0) ..< p.closure_count {
+		ci := p.closures[ci_i]
+		if ci.is_thunk {
+			dce_mark_sym(p, reachable, queue, &qtail, ci.proc_sym)
+			if ci.thunk_target_sym != 0 {
+				dce_mark_sym(p, reachable, queue, &qtail, ci.thunk_target_sym)
+			}
+		}
+	}
+	// Debug checks that a relative store fits its width, and reports a failure through `trap_failed`. Release has no
+	// such check, so it keeps its outputs.
+	if !cg.release {
+		for type_index in u32(checker.TYPE_FIRST_USER) ..< p.type_count {
+			kind := p.types[type_index].kind
+			if kind == .Rel_Pointer || kind == .Rel_Slice {
+				dce_mark_trap_report(p, reachable, queue, &qtail)
+				break
+			}
+		}
+	}
+	// The handler of the system, when the program gives none of its own (`dce_mark_handler`). Resolved here, when each name
+	// is declared: a workspace builds its context before it declares the names of the modules that the loader added.
+	p.context_system_handler = 0
+	for ci in 0 ..< int(p.context_default_count) {
+		if p.context_defaults[ci].system do p.context_system_handler = checker.context_default_procedure(p, p.context_defaults[ci])
+	}
+	if p.has_context_use {
+		for ci in 0 ..< int(p.context_default_count) {
+			cd := p.context_defaults[ci]
+			// The default of the system enters where something calls the handler (`dce_mark_handler`).
+			if cd.value_node != parser.NO_NODE && !cd.system {
+				dce_walk_expr(p, reachable, queue, &qtail, cd.file_index, cd.value_node)
+			}
+		}
+	}
+	for qhead < qtail {
+		sid := queue[qhead]
+		qhead += 1
+		s := p.symbols[sid]
+		if s.kind == .Global {
+			decl := p.files[s.file_index].ast.nodes[s.decl_node]
+			init_expr := decl.c if s.is_static_local else decl.b
+			if init_expr != parser.NO_NODE {
+				dce_walk_expr(p, reachable, queue, &qtail, s.file_index, init_expr)
+			}
+			continue
+		}
+		if s.kind == .Const && s.const_is_array {
+			decl := p.files[s.file_index].ast.nodes[s.decl_node]
+			if decl.b != parser.NO_NODE {
+				dce_walk_expr(p, reachable, queue, &qtail, s.file_index, decl.b)
+			}
+			if s.const_comptime_id != 0 do dce_mark_value_procedures(p, reachable, queue, &qtail, holds, s.type_id, p.comptime_values[s.const_comptime_id])
+			continue
+		}
+		if s.kind != .Proc || !s.checked do continue
+		if len(chains.first) > 0 && chains.first[sid] != 0 do dce_mark_run_values(p, reachable, queue, &qtail, holds, &chains, sid)
+		for li in u32(0) ..< s.local_count {
+			loc := p.locals[s.first_local + li]
+			if loc.static_symbol != 0 {
+				dce_mark_sym(p, reachable, queue, &qtail, loc.static_symbol)
+			}
+		}
+		if s.uses_context || s.has_push_context do dce_mark_handler(p, reachable, queue, &qtail)
+		pt := p.types[s.type_id]
+		for pi in 0 ..< pt.field_count {
+			pf := p.fields[pt.first_field + pi]
+			if pf.has_default && pf.default_node != parser.NO_NODE {
+				dce_walk_expr(p, reachable, queue, &qtail, pf.default_file, pf.default_node)
+			}
+			// Debug checks on entry that a `#no_alias` slice overlaps no other slice parameter.
+			if pf.is_no_alias && !cg.release do dce_mark_trap_report(p, reachable, queue, &qtail)
+		}
+		if s.decl_node == parser.NO_NODE do continue
+		decl := p.files[s.file_index].ast.nodes[s.decl_node]
+		no_report := pt.calling_convention != .Formula && !s.has_push_context && !p.context_default_handler
+		dce_walk_stmt(p, reachable, queue, &qtail, s.file_index, decl.c, (decl.flags & parser.NODE_FLAG_NO_BOUNDS_CHECK) != 0, no_report)
+	}
+}

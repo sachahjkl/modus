@@ -1,0 +1,109 @@
+#module ir
+
+// The last step of the schedule of release: each comparison next to the select that reads it.
+
+#import "std:strings"
+
+// The most instructions between a select and the comparison that is its condition, which `opt_compares_sink` moves the
+// comparison across. Measured on 2026-12-10 over the release builds of `src/driver` and of the 32 programs of
+// `benchmarks/`: of the 3,978 selects of `src/driver` whose condition is a comparison of their block that no other
+// instruction reads before them, 3,975 (99.92%) stand at most 8 instructions after it (2,145 at 1, 1,321 at 2, 355 at
+// 3, 134 at 4, 20 at 5 to 7), and 3 at 17 to 20; each of the 336 of the benchmarks stands at most 4 after it. A
+// linear form with no bound (one walk over each block that holds a select, with the place of each value and of its
+// first two readers) moved those 3 too, changed no byte of the benchmarks, and cost 0.073% of a release build of
+// `src/driver`, where this form costs 0.035%: its walk reads the operands of each instruction of the blocks of the
+// selects, which if-conversion makes long.
+COMPARE_SINK_DISTANCE :: u32(8)
+
+// Moves each comparison that a select of its block reads to just before the select, when no instruction between the
+// two reads it. A machine with flags then tests the operands at the select (`cmp` and `cmov`), and keeps no one-bit
+// value in a register; the operands of the comparison live up to the select instead. A bitwise and just before the
+// comparison, which only the comparison reads, moves with it, so the two stay one `test`, and so does a shift to the
+// right just before that and, which only the and reads, so the three stay one `bt`. None has an effect, and their
+// operands come before their old places, so the move keeps the meaning of the block.
+//
+// The lowering already puts the comparison of a branch just before it: the same move for branches changed no byte of
+// `src/driver` and cost 0.04% of its release build. The selects are found with a search of bytes in the array of
+// operations, not a walk over each instruction of each block, which cost 0.07%.
+opt_compares_sink :: proc(function: ^Ir_Function) #no_bounds_check {
+	operation_bytes := transmute(string)(([^]u8)(function.ops)[:function.value_count])
+	at := 0
+	for at < len(operation_bytes) {
+		found := strings.index_byte(operation_bytes[at:], u8(Ir_Op.Select))
+		if found < 0 do break
+		v := Value_Id(at + found)
+		at += found + 1
+		block := function.blocks[v]
+		if u32(block) >= function.block_count do continue
+		list := &function.block_instructions[block]
+		for k in u32(1) ..< list.count {
+			if list.items[k] == v {
+				opt_compare_sink_before(function, list, k)
+				break
+			}
+		}
+	}
+}
+
+// Moves the comparison that the select at `k` of `list` reads as its condition to just before it, with the bitwise
+// and that only the comparison reads just before it, and the shift to the right that only the and reads just before
+// the and (`opt_compares_sink`).
+@(private = "file")
+opt_compare_sink_before :: proc(function: ^Ir_Function, list: ^Value_List, k: u32) #no_bounds_check {
+	condition := ir_operand(function, Value_Id(function.operand_a[list.items[k]]))
+	if list.items[k - 1] == condition do return
+	#partial switch function.ops[condition] {
+	case .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal:
+	case:
+		return
+	}
+	position := k
+	for j := k - 1; j + COMPARE_SINK_DISTANCE >= k; j -= 1 {
+		if list.items[j] == condition {
+			position = j
+			break
+		}
+		if j == 0 do break
+	}
+	if position == k do return
+	// The bitwise and just before the comparison, when it is an operand of the comparison, and the shift to the right
+	// just before the and, when it is an operand of the and.
+	and := NO_VALUE
+	shift := NO_VALUE
+	if position > 0 && function.ops[list.items[position - 1]] == .Bit_And {
+		before := list.items[position - 1]
+		if ir_operand(function, Value_Id(function.operand_a[condition])) == before || ir_operand(function, Value_Id(function.operand_b[condition])) == before {
+			and = before
+		}
+	}
+	if and != NO_VALUE && position > 1 && function.ops[list.items[position - 2]] == .Shift_Right {
+		before := list.items[position - 2]
+		if ir_operand(function, Value_Id(function.operand_a[and])) == before || ir_operand(function, Value_Id(function.operand_b[and])) == before {
+			shift = before
+		}
+	}
+	operand_storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &operand_storage)
+	defer ir_operand_buffer_end(function)
+	for j in position + 1 ..< k {
+		// The operands come resolved: a replaced value is a `Nop`.
+		operand_count := ir_value_operands(function, list.items[j], operands)
+		for o in u32(0) ..< operand_count {
+			if operands[o] == condition do return
+			if operands[o] == and do and = NO_VALUE
+			if operands[o] == shift do shift = NO_VALUE
+		}
+	}
+	// The values that move end at `position`: the comparison, then the and, then the shift, each only with the one
+	// after it.
+	moved := u32(1)
+	if and != NO_VALUE {
+		moved += 1
+		if shift != NO_VALUE do moved += 1
+	}
+	start := position + 1 - moved
+	group: [3]Value_Id = ---
+	for g in u32(0) ..< moved do group[g] = list.items[start + g]
+	for j in start ..< k - moved do list.items[j] = list.items[j + moved]
+	for g in u32(0) ..< moved do list.items[k - moved + g] = group[g]
+}

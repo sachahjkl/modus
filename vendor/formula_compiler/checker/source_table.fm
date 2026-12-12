@@ -1,0 +1,76 @@
+#module checker
+
+#import "std:memory"
+#import "std:strings"
+
+// A table with no entries is a closed input too. Only nil selects the host.
+Source_Table :: struct {
+	files: []Source_Override,
+}
+
+source_table_bind :: proc(p: ^Program, table: ^Source_Table) -> bool {
+	if p == nil || table == nil || p.file_count != 0 || p.loaded_file_count != 0 do return false
+	previous := ""
+	for file in table.files {
+		if memory.bytes_compare(transmute([]u8)previous, transmute([]u8)file.path) >= 0 do return false
+		if file.path == "." || path_normalize(p.arena, file.path) != file.path do return false
+		previous = file.path
+	}
+	p.source_table = table
+	return true
+}
+
+source_lower_bound :: proc(files: []Source_Override, path: string) -> int {
+	low := 0
+	high := len(files)
+	for low < high {
+		middle := low + (high - low) / 2
+		if memory.bytes_compare(transmute([]u8)files[middle].path, transmute([]u8)path) < 0 {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low
+}
+
+source_read :: proc(p: ^Program, arena: ^memory.Arena, path: string) -> ([]u8, bool) {
+	if p.source_table == nil do return sys_read_file(arena, path)
+	files := p.source_table.files
+	index := source_lower_bound(files, path)
+	if index == len(files) || files[index].path != path do return nil, false
+	return transmute([]u8)files[index].source, true
+}
+
+source_names :: proc(p: ^Program, folder: string) -> ([]string, bool) {
+	if p.source_table == nil do return sys_list_fm_files(p.arena, folder)
+	files := p.source_table.files
+	prefix := ""
+	if folder != "." {
+		prefix = folder
+		if !strings.has_suffix(folder, "/") {
+			joined, err := strings.concatenate({folder, "/"}, memory.arena_allocator(p.arena))
+			if err != .None do return nil, false
+			prefix = joined
+		}
+	}
+	start := source_lower_bound(files, prefix)
+	end := start
+	count := 0
+	for end < len(files) && strings.has_prefix(files[end].path, prefix) {
+		path := files[end].path
+		if path_folder(path) == folder && strings.has_suffix(path, ".fm") do count += 1
+		end += 1
+	}
+	if count == 0 do return nil, true
+	raw, ok := memory.arena_allocate_bytes(p.arena, count * size_of(string), align_of(string))
+	if !ok do return nil, false
+	names := ([^]string)(raw_data(raw))[:count]
+	index := 0
+	for file in files[start:end] {
+		if path_folder(file.path) != folder || !strings.has_suffix(file.path, ".fm") do continue
+		names[index] = file.path[len(prefix):]
+		index += 1
+	}
+	return names, true
+}

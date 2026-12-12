@@ -9,8 +9,9 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
+- **Native builds on a Lex cache miss.** Run the pinned Formula compiler on the inputs of a module recipe. Compare its output with the host build before publishing a signed realisation. [Design](src/md/features/module_descriptions.md)
+
 - **Boot images as recipes over the module recipes.** Each boot image is a recipe over the module recipes that its placement selects, described in `images.lex` in place of the table of the tool, so an image is named by what it holds and rebuilt only when one of its modules changes. [Design](src/md/features/module_descriptions.md)
-- **Explicit compiler inputs for module recipes.** Pin the Formula compiler and its library by source and tree hash. Each recipe names its compiler and direct inputs. [Design](src/md/features/lexicon_inputs.md)
 - **Development modules from the catalog.** `development = { modules = [modus.catalog.modules.host.module] }` gives `lexicons.enter` the module that the entry of a recipe names, which the service `recipes` realises first. [Design](src/md/features/lexicon_inputs.md)
 - **Signed realisations of each module of a release.** Each release puts one signed realisation for each module of its release boot image on `cache.modus.systems`, and the running system holds the realisations of its own modules, so a machine takes one module by substitution with no network to its own release, and a change of one module re-signs only that module and its importers. [Design](src/md/features/module_descriptions.md)
 - **A search over the lexicons of a catalog.** `lexicons.search(lexpkgs, "image")` and `lexpkgs search image` list the outputs whose name, subjects, keywords or about sentence match the words, best first, so a user finds a program without knowing its name. [Design](src/md/features/lexicon_metadata.md)

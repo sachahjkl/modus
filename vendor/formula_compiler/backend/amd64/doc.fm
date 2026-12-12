@@ -1,0 +1,7 @@
+#module amd64
+
+/*
+x86-64 (`amd64`) machine table, IR legalization, instruction selection, and ABI emission.
+
+Part of the `formula:` collection (changes between releases). Supplies the `Machine` table for baseline SSE2, x86-64-v3 (AVX2/FMA/BMI2), and x86-64-v4 (AVX-512), legalizes unsupported vector widths and operations, and selects allocated SSA IR to machine bytes via `std:arch/amd64`.
+*/

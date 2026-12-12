@@ -1,0 +1,1518 @@
+#module ir
+
+// Loop optimizations: multi-entry loop preheader insertion, induction-variable
+// strength reduction (IVSR), tail-recursion elimination, bounds-check elimination
+// (BCE), and loop unrolling.
+
+PREHEADER_MAX_PREDS :: 64
+IVSR_MAX_IVS        :: 8
+IVSR_MAX_EMITTED    :: 16
+TREC_MAX_ADD_DEPTH  :: u32(4)
+TREC_MAX_PARAMS     :: 4
+
+// Inserts a dedicated single-entry preheader block before any natural loop whose
+// header has 2 or more outside predecessors, enabling LICM, BCE, IVSR, SIMD
+// auto-vectorization, and unrolling on loops entered from diamonds/branches.
+opt_insert_loop_preheaders :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg) -> bool #no_bounds_check {
+	if cfg.loop_count == 0 do return false
+	changed := false
+
+	for loop_idx in u32(0) ..< cfg.loop_count {
+		if cfg.loop_outside_count[loop_idx] < 2 do continue
+		header := cfg.loop_headers[loop_idx]
+		if header == 0 || u32(header) >= cfg.block_count do continue
+
+		preds := &function.block_predecessors[header]
+		if preds.count < 3 || preds.count > PREHEADER_MAX_PREDS do continue
+
+		outside_preds: [PREHEADER_MAX_PREDS]Block_Id
+		outside_indices: [PREHEADER_MAX_PREDS]u32
+		outside_count := u32(0)
+		back_preds: [PREHEADER_MAX_PREDS]Block_Id
+		back_indices: [PREHEADER_MAX_PREDS]u32
+		back_count := u32(0)
+		valid := true
+
+		for pi in u32(0) ..< preds.count {
+			pred := preds.items[pi]
+			if u32(pred) >= cfg.block_count || cfg.rpo[pred] == u32(NO_BLOCK) {
+				valid = false
+				break
+			}
+			if ir_cfg_dominates(cfg, header, pred) {
+				back_preds[back_count] = pred
+				back_indices[back_count] = pi
+				back_count += 1
+			} else {
+				// Reject duplicate outside predecessors.
+				for oi in u32(0) ..< outside_count {
+					if outside_preds[oi] == pred {
+						valid = false
+						break
+					}
+				}
+				if !valid do break
+				// Only redirect clean Jump and Branch terminators (skip Switch / threaded switch).
+				term := ir_terminator(function, pred)
+				if term == NO_VALUE {
+					valid = false
+					break
+				}
+				top := function.ops[term]
+				if top == .Jump {
+					if Block_Id(function.operand_a[term]) != header {
+						valid = false
+						break
+					}
+				} else if top == .Branch {
+					tb := Block_Id(function.operand_b[term])
+					fb := Block_Id(function.operand_c[term])
+					if tb == fb || (tb != header && fb != header) {
+						valid = false
+						break
+					}
+				} else {
+					valid = false
+					break
+				}
+				outside_preds[outside_count] = pred
+				outside_indices[outside_count] = pi
+				outside_count += 1
+			}
+		}
+		if !valid || outside_count < 2 || back_count == 0 do continue
+
+		// Validate every Phi in `header` before mutating the CFG.
+		orig_pred_count := preds.count
+		hlist := &function.block_instructions[header]
+		for k in u32(0) ..< hlist.count {
+			v := hlist.items[k]
+			if function.ops[v] != .Phi do continue
+			plist := function.operand_c[v]
+			if plist == u32(NO_VALUE) || function.extra.items[plist] != orig_pred_count {
+				valid = false
+				break
+			}
+		}
+		if !valid do continue
+
+		preheader := ir_block_add(function)
+		if preheader == 0 do continue
+
+		// Populate `preheader` predecessors and redirect outside terminators to `preheader`.
+		for oi in u32(0) ..< outside_count {
+			pred := outside_preds[oi]
+			block_list_push(function.arena, &function.block_predecessors[preheader], pred)
+			term := ir_terminator(function, pred)
+			if function.ops[term] == .Jump {
+				function.operand_a[term] = u32(preheader)
+			} else {
+				if Block_Id(function.operand_b[term]) == header {
+					function.operand_b[term] = u32(preheader)
+				}
+				if Block_Id(function.operand_c[term]) == header {
+					function.operand_c[term] = u32(preheader)
+				}
+			}
+		}
+
+		// Split each Phi in `header`: merge identical outside values or hoist an outside Phi to `preheader`.
+		header_inst_count := function.block_instructions[header].count
+		for k in u32(0) ..< header_inst_count {
+			phi := function.block_instructions[header].items[k]
+			if function.ops[phi] != .Phi do continue
+			old_plist := function.operand_c[phi]
+			outside_vals: [PREHEADER_MAX_PREDS]Value_Id
+			back_vals: [PREHEADER_MAX_PREDS]Value_Id
+			for oi in u32(0) ..< outside_count {
+				outside_vals[oi] = ir_operand(function, Value_Id(function.extra.items[old_plist + 1 + outside_indices[oi]]))
+			}
+			for bi in u32(0) ..< back_count {
+				back_vals[bi] = ir_operand(function, Value_Id(function.extra.items[old_plist + 1 + back_indices[bi]]))
+			}
+			all_same := true
+			for oi in u32(1) ..< outside_count {
+				if outside_vals[oi] != outside_vals[0] {
+					all_same = false
+					break
+				}
+			}
+			pre_val := outside_vals[0]
+			if !all_same {
+				pre_phi := ir_value_new(function, .Phi, function.types[phi], preheader)
+				pre_plist := ir_list_add(function, outside_count)
+				function.operand_c[pre_phi] = pre_plist
+				for oi in u32(0) ..< outside_count {
+					function.extra.items[pre_plist + 1 + oi] = u32(outside_vals[oi])
+				}
+				ir_block_append(function, preheader, pre_phi)
+				pre_val = pre_phi
+			}
+			new_plist := ir_list_add(function, 1 + back_count)
+			function.extra.items[new_plist + 1] = u32(pre_val)
+			for bi in u32(0) ..< back_count {
+				function.extra.items[new_plist + 2 + bi] = u32(back_vals[bi])
+			}
+			function.operand_c[phi] = new_plist
+		}
+
+		// Emit `Jump(header)` terminator in `preheader`.
+		jmp := ir_value_new(function, .Jump, .Void, preheader)
+		function.operand_a[jmp] = u32(header)
+		ir_block_append(function, preheader, jmp)
+
+		// Rebuild `header`'s predecessor list as `[preheader, back_preds...]`.
+		new_hpreds := Block_List{}
+		block_list_push(function.arena, &new_hpreds, preheader)
+		for bi in u32(0) ..< back_count {
+			block_list_push(function.arena, &new_hpreds, back_preds[bi])
+		}
+		function.block_predecessors[header] = new_hpreds
+		changed = true
+	}
+
+	return changed
+}
+
+opt_ivs_strength_reduce :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg) -> bool #no_bounds_check {
+	if cfg.loop_count == 0 do return false
+	changed := false
+
+	for loop_idx in u32(0) ..< cfg.loop_count {
+		if cfg.loop_outside_count[loop_idx] != 1 do continue
+		header := cfg.loop_headers[loop_idx]
+		preheader := cfg.loop_outside[loop_idx]
+		if preheader == NO_BLOCK do continue
+		pre_term := ir_terminator(function, preheader)
+		if pre_term == NO_VALUE || function.ops[pre_term] != .Jump || Block_Id(function.operand_a[pre_term]) != header do continue
+		preds := &function.block_predecessors[header]
+		if preds.count != 2 do continue
+		pre_pred_idx := u32(0) if preds.items[0] == preheader else u32(1)
+		back_pred_idx := 1 - pre_pred_idx
+		back_block := preds.items[back_pred_idx]
+
+		// Find basic induction variable phis in `header`: `iv = Phi(start, iv + const_step)`.
+		hlist := &function.block_instructions[header]
+		iv_count := u32(0)
+		iv_phis: [IVSR_MAX_IVS]Value_Id
+		iv_starts: [IVSR_MAX_IVS]Value_Id
+		iv_steps: [IVSR_MAX_IVS]i64
+		for k in u32(0) ..< hlist.count {
+			phi := hlist.items[k]
+			if function.ops[phi] != .Phi || function.types[phi] != .Integer_64 do continue
+			plist := function.operand_c[phi]
+			if plist == u32(NO_VALUE) || function.extra.items[plist] < 2 do continue
+			start_v := ir_operand(function, Value_Id(function.extra.items[plist + 1 + pre_pred_idx]))
+			next_v := ir_operand(function, Value_Id(function.extra.items[plist + 1 + back_pred_idx]))
+			if u32(next_v) >= function.value_count || function.ops[next_v] != .Add do continue
+			na := ir_operand(function, Value_Id(function.operand_a[next_v]))
+			nb := ir_operand(function, Value_Id(function.operand_b[next_v]))
+			if na == phi && ir_is_constant(function, nb) && iv_count < IVSR_MAX_IVS {
+				iv_phis[iv_count] = phi
+				iv_starts[iv_count] = start_v
+				iv_steps[iv_count] = function.constants[nb]
+				iv_count += 1
+			}
+		}
+		if iv_count == 0 do continue
+
+		// Scan loop blocks for `iv * C` where C is a non-SIB constant (not 1, 2, 4, 8), deduplicating `(iv, C)`.
+		emitted_mul_iv:     [IVSR_MAX_EMITTED]u32
+		emitted_mul_stride: [IVSR_MAX_EMITTED]i64
+		emitted_mul_phi:    [IVSR_MAX_EMITTED]Value_Id
+		emitted_mul_count := u32(0)
+		for r in u32(0) ..< cfg.reachable_count {
+			blk := cfg.order[r]
+			if !ir_cfg_in_loop(cfg, loop_idx, blk) do continue
+			list := &function.block_instructions[blk]
+			for k in u32(0) ..< list.count {
+				v := list.items[k]
+				if function.ops[v] != .Multiply || function.types[v] != .Integer_64 do continue
+				a := ir_operand(function, Value_Id(function.operand_a[v]))
+				b := ir_operand(function, Value_Id(function.operand_b[v]))
+				if !ir_is_constant(function, b) do continue
+				stride := function.constants[b]
+				if stride == 0 || stride == 1 || stride == 2 || stride == 4 || stride == 8 do continue
+				matched_iv := IR_NO_INDEX
+				for ii in u32(0) ..< iv_count {
+					if iv_phis[ii] == a {
+						matched_iv = ii
+						break
+					}
+				}
+				if matched_iv == IR_NO_INDEX do continue
+
+				// Reuse existing strength-reduced phi for `(matched_iv, stride)` if already created!
+				existing := NO_VALUE
+				for ei in u32(0) ..< emitted_mul_count {
+					if emitted_mul_iv[ei] == matched_iv && emitted_mul_stride[ei] == stride {
+						existing = emitted_mul_phi[ei]
+						break
+					}
+				}
+				if existing != NO_VALUE {
+					ir_replace_with(function, v, existing)
+					changed = true
+					continue
+				}
+
+				init_val: Value_Id
+				if ir_is_constant(function, iv_starts[matched_iv]) {
+					init_val = ir_constant_new(function, .Integer_64, function.constants[iv_starts[matched_iv]] * stride)
+				} else {
+					stride_c := ir_constant_new(function, .Integer_64, stride)
+					mul_init := ir_value_new(function, .Multiply, .Integer_64, preheader)
+					function.operand_a[mul_init] = u32(iv_starts[matched_iv])
+					function.operand_b[mul_init] = u32(stride_c)
+					ir_insert_before(function, preheader, function.block_instructions[preheader].count - 1, mul_init)
+					init_val = mul_init
+				}
+
+				sr_phi := ir_value_new(function, .Phi, .Integer_64, header)
+				sr_list := ir_list_add(function, 2)
+				function.operand_c[sr_phi] = sr_list
+
+				sr_step_c := ir_constant_new(function, .Integer_64, iv_steps[matched_iv] * stride)
+				sr_next := ir_value_new(function, .Add, .Integer_64, back_block)
+				function.operand_a[sr_next] = u32(sr_phi)
+				function.operand_b[sr_next] = u32(sr_step_c)
+				ir_insert_before(function, back_block, function.block_instructions[back_block].count - 1, sr_next)
+
+				function.extra.items[sr_list + 1 + pre_pred_idx] = u32(init_val)
+				function.extra.items[sr_list + 1 + back_pred_idx] = u32(sr_next)
+				ir_insert_before(function, header, 0, sr_phi)
+
+				if emitted_mul_count < IVSR_MAX_EMITTED {
+					emitted_mul_iv[emitted_mul_count] = matched_iv
+					emitted_mul_stride[emitted_mul_count] = stride
+					emitted_mul_phi[emitted_mul_count] = sr_phi
+					emitted_mul_count += 1
+				}
+				ir_replace_with(function, v, sr_phi)
+				changed = true
+			}
+		}
+
+		// Second pass: fuse `Add(invariant_base, sr_phi)` into ONE deduplicated pointer phi `Phi(base + init, ptr + step)`!
+		ir_resolve_operands(function)
+		hlist = &function.block_instructions[header]
+		sr_count := u32(0)
+		sr_phis: [IVSR_MAX_IVS]Value_Id
+		sr_starts: [IVSR_MAX_IVS]Value_Id
+		sr_steps: [IVSR_MAX_IVS]i64
+		for k in u32(0) ..< hlist.count {
+			phi := hlist.items[k]
+			if function.ops[phi] != .Phi || function.types[phi] != .Integer_64 do continue
+			plist := function.operand_c[phi]
+			if plist == u32(NO_VALUE) || function.extra.items[plist] < 2 do continue
+			start_v := ir_operand(function, Value_Id(function.extra.items[plist + 1 + pre_pred_idx]))
+			next_v := ir_operand(function, Value_Id(function.extra.items[plist + 1 + back_pred_idx]))
+			if u32(next_v) >= function.value_count || function.ops[next_v] != .Add do continue
+			na := ir_operand(function, Value_Id(function.operand_a[next_v]))
+			nb := ir_operand(function, Value_Id(function.operand_b[next_v]))
+			if na == phi && ir_is_constant(function, nb) && function.constants[nb] > 8 && sr_count < IVSR_MAX_IVS {
+				sr_phis[sr_count] = phi
+				sr_starts[sr_count] = start_v
+				sr_steps[sr_count] = function.constants[nb]
+				sr_count += 1
+			}
+		}
+		emitted_ptr_base: [IVSR_MAX_EMITTED]Value_Id
+		emitted_ptr_sr:   [IVSR_MAX_EMITTED]u32
+		emitted_ptr_phi:  [IVSR_MAX_EMITTED]Value_Id
+		emitted_ptr_count := u32(0)
+		for r in u32(0) ..< cfg.reachable_count {
+			blk := cfg.order[r]
+			if !ir_cfg_in_loop(cfg, loop_idx, blk) do continue
+			list := &function.block_instructions[blk]
+			for k in u32(0) ..< list.count {
+				v := list.items[k]
+				if function.ops[v] != .Add || function.types[v] != .Integer_64 do continue
+				a := ir_operand(function, Value_Id(function.operand_a[v]))
+				b := ir_operand(function, Value_Id(function.operand_b[v]))
+				base := NO_VALUE
+				matched_sr := IR_NO_INDEX
+				for si in u32(0) ..< sr_count {
+					if a == sr_phis[si] && opt_defined_outside_loop(function, cfg, loop_idx, b) {
+						base = b
+						matched_sr = si
+						break
+					}
+					if b == sr_phis[si] && opt_defined_outside_loop(function, cfg, loop_idx, a) {
+						base = a
+						matched_sr = si
+						break
+					}
+				}
+				if matched_sr == IR_NO_INDEX || ir_is_constant(function, base) do continue
+
+				existing := NO_VALUE
+				for ei in u32(0) ..< emitted_ptr_count {
+					if emitted_ptr_base[ei] == base && emitted_ptr_sr[ei] == matched_sr {
+						existing = emitted_ptr_phi[ei]
+						break
+					}
+				}
+				if existing != NO_VALUE {
+					ir_replace_with(function, v, existing)
+					changed = true
+					continue
+				}
+
+				init_ptr := ir_value_new(function, .Add, .Integer_64, preheader)
+				function.operand_a[init_ptr] = u32(base)
+				function.operand_b[init_ptr] = u32(sr_starts[matched_sr])
+				ir_insert_before(function, preheader, function.block_instructions[preheader].count - 1, init_ptr)
+
+				ptr_phi := ir_value_new(function, .Phi, .Integer_64, header)
+				ptr_list := ir_list_add(function, 2)
+				function.operand_c[ptr_phi] = ptr_list
+
+				ptr_step := ir_constant_new(function, .Integer_64, sr_steps[matched_sr])
+				ptr_next := ir_value_new(function, .Add, .Integer_64, back_block)
+				function.operand_a[ptr_next] = u32(ptr_phi)
+				function.operand_b[ptr_next] = u32(ptr_step)
+				ir_insert_before(function, back_block, function.block_instructions[back_block].count - 1, ptr_next)
+
+				function.extra.items[ptr_list + 1 + pre_pred_idx] = u32(init_ptr)
+				function.extra.items[ptr_list + 1 + back_pred_idx] = u32(ptr_next)
+				ir_insert_before(function, header, 0, ptr_phi)
+
+				if emitted_ptr_count < IVSR_MAX_EMITTED {
+					emitted_ptr_base[emitted_ptr_count] = base
+					emitted_ptr_sr[emitted_ptr_count] = matched_sr
+					emitted_ptr_phi[emitted_ptr_count] = ptr_phi
+					emitted_ptr_count += 1
+				}
+				ir_replace_with(function, v, ptr_phi)
+				changed = true
+			}
+		}
+	}
+	if changed do ir_resolve_operands(function)
+	return changed
+}
+
+// ============================================================================
+// 9b. Tail-Recursion & Associative-Add Accumulator Recursion Elimination
+// ============================================================================
+
+// Checks if `val` is an integer `Add` expression containing `call_v` exactly once,
+// returning the additive delta (sum of all other terms) by replacing `call_v` with 0.
+trec_extract_add_delta :: proc(function: ^Ir_Function, blk: Block_Id, val: Value_Id, call_v: Value_Id, depth: u32 = 0) -> (delta: Value_Id, found: bool) #no_bounds_check {
+	v := ir_operand(function, val)
+	if v == call_v do return NO_VALUE, true
+	if depth >= TREC_MAX_ADD_DEPTH || u32(v) >= function.value_count || function.blocks[v] != blk || function.ops[v] != .Add do return NO_VALUE, false
+	a := ir_operand(function, Value_Id(function.operand_a[v]))
+	b := ir_operand(function, Value_Id(function.operand_b[v]))
+	if a == call_v do return b, true
+	if b == call_v do return a, true
+	if da, oka := trec_extract_add_delta(function, blk, a, call_v, depth + 1); oka {
+		if da == NO_VALUE do return b, true
+		s := ir_value_new(function, .Add, function.types[v], blk)
+		function.operand_a[s] = u32(da)
+		function.operand_b[s] = u32(b)
+		return s, true
+	}
+	if db, okb := trec_extract_add_delta(function, blk, b, call_v, depth + 1); okb {
+		if db == NO_VALUE do return a, true
+		s := ir_value_new(function, .Add, function.types[v], blk)
+		function.operand_a[s] = u32(a)
+		function.operand_b[s] = u32(db)
+		return s, true
+	}
+	return NO_VALUE, false
+}
+
+// Eliminates self-recursive tail calls and additive-accumulator self-recursion (such as `tree_check`:
+// `count += tree_check(node.left) + tree_check(node.right)`) by looping back to a new loop header.
+opt_tail_recursion :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	if function.block_count == 0 || function.return_slot != NO_VALUE do return false
+	// Reject functions with any local Slots (stack address could escape into recursive call).
+	for v in u32(0) ..< function.value_count {
+		if function.ops[v] == .Slot do return false
+	}
+	// Collect scalar parameters in block 0.
+	param_vals: [TREC_MAX_PARAMS]Value_Id
+	param_count := u32(0)
+	b0 := &function.block_instructions[0]
+	for k in u32(0) ..< b0.count {
+		v := b0.items[k]
+		if function.ops[v] != .Parameter do continue
+		if (function.flags[v] & (FLAG_PARAM_IN_MEMORY | FLAG_PARAM_SRET)) != 0 do return false
+		pi := function.operand_a[v]
+		if pi >= TREC_MAX_PARAMS do return false
+		param_vals[pi] = v
+		if pi + 1 > param_count do param_count = pi + 1
+	}
+	if param_count == 0 do return false
+	for pi in u32(0) ..< param_count {
+		if param_vals[pi] == 0 && (function.value_count == 0 || function.ops[0] != .Parameter) do return false
+	}
+
+	// Find a candidate self-recursive block feeding either a direct `Return` or a single-exit `Phi; Return(phi)` block.
+	cand_blk := NO_BLOCK
+	cand_call := NO_VALUE
+	cand_ret_val := NO_VALUE
+	cand_join := NO_BLOCK
+	cand_pred_idx := u32(0)
+	ret_kind := Ir_Type.Void
+
+	for blk_i in u32(0) ..< function.block_count {
+		blk := Block_Id(blk_i)
+		list := &function.block_instructions[blk]
+		if list.count < 2 do continue
+		term := list.items[list.count - 1]
+		top := function.ops[term]
+		if top == .Return {
+			rv := Value_Id(function.operand_a[term])
+			if rv == NO_VALUE do continue
+			rv = ir_operand(function, rv)
+			// Find last self-call in `blk` with no side-effecting instructions after it.
+			call_k := int(-1)
+			for k := int(list.count) - 2; k >= 0; k -= 1 {
+				iv := list.items[k]
+				if function.ops[iv] == .Call && function.flags[iv] == 0 && function.operand_a[iv] == function.symbol_id {
+					call_k = k
+					break
+				}
+				if ir_has_effect(function, iv) do break
+			}
+			if call_k < 0 do continue
+			cv := list.items[call_k]
+			if ir_type_is_float(function.types[rv]) do continue
+			if rv == cv {
+				cand_blk = blk; cand_call = cv; cand_ret_val = rv; ret_kind = function.types[rv]; break
+			}
+			if function.ops[rv] == .Add {
+				if _, ok := trec_extract_add_delta(function, blk, rv, cv); ok {
+					cand_blk = blk; cand_call = cv; cand_ret_val = rv; ret_kind = function.types[rv]; break
+				}
+			}
+		} else if top == .Jump {
+			join := Block_Id(function.operand_a[term])
+			if u32(join) >= function.block_count || join == blk do continue
+			jlist := &function.block_instructions[join]
+			if jlist.count != 2 do continue
+			jphi := jlist.items[0]
+			jret := jlist.items[1]
+			if function.ops[jphi] != .Phi || function.ops[jret] != .Return do continue
+			if ir_operand(function, Value_Id(function.operand_a[jret])) != jphi do continue
+			if ir_type_is_float(function.types[jphi]) do continue
+			jpreds := &function.block_predecessors[join]
+			pidx := IR_NO_INDEX
+			for pi in u32(0) ..< jpreds.count {
+				if jpreds.items[pi] == blk { pidx = pi; break }
+			}
+			if pidx == IR_NO_INDEX do continue
+			plist := function.operand_c[jphi]
+			rv := ir_operand(function, Value_Id(function.extra.items[plist + 1 + pidx]))
+			call_k := int(-1)
+			for k := int(list.count) - 2; k >= 0; k -= 1 {
+				iv := list.items[k]
+				if function.ops[iv] == .Call && function.flags[iv] == 0 && function.operand_a[iv] == function.symbol_id {
+					call_k = k
+					break
+				}
+				if ir_has_effect(function, iv) do break
+			}
+			if call_k < 0 do continue
+			cv := list.items[call_k]
+			if rv == cv {
+				cand_blk = blk; cand_call = cv; cand_ret_val = rv; cand_join = join; cand_pred_idx = pidx; ret_kind = function.types[jphi]; break
+			}
+			if function.ops[rv] == .Add {
+				if _, ok := trec_extract_add_delta(function, blk, rv, cv); ok {
+					cand_blk = blk; cand_call = cv; cand_ret_val = rv; cand_join = join; cand_pred_idx = pidx; ret_kind = function.types[jphi]; break
+				}
+			}
+		}
+	}
+	if cand_blk == NO_BLOCK do return false
+
+	// Verify the self-call has matching argument count.
+	call_args := function.operand_c[cand_call]
+	if call_args == u32(NO_VALUE) || function.extra.items[call_args] != param_count do return false
+	needs_acc := cand_ret_val != cand_call
+
+	// Split block 0 into entry (keeps Parameters + Jump(loop_hdr)) and `loop_hdr` (gets body of block 0).
+	orig_succs: [IR_MAX_SUCCESSORS]Block_Id = ---
+	orig_sc := ir_block_successors(function, Block_Id(0), &orig_succs)
+	loop_hdr := ir_block_add(function)
+	if cand_blk == 0 do cand_blk = loop_hdr
+
+	// Move non-Parameter instructions from block 0 to `loop_hdr`.
+	keep_count := u32(0)
+	orig_b0_count := function.block_instructions[0].count
+	for k in u32(0) ..< orig_b0_count {
+		iv := function.block_instructions[0].items[k]
+		if function.ops[iv] == .Parameter {
+			function.block_instructions[0].items[keep_count] = iv
+			keep_count += 1
+		} else {
+			ir_block_append(function, loop_hdr, iv)
+		}
+	}
+	function.block_instructions[0].count = keep_count
+	// Redirect block 0's original successors' preds from 0 -> loop_hdr.
+	for si in u32(0) ..< orig_sc {
+		s := orig_succs[si]
+		if u32(s) < function.block_count {
+			preds := &function.block_predecessors[s]
+			for pi in u32(0) ..< preds.count {
+				if preds.items[pi] == 0 do preds.items[pi] = loop_hdr
+			}
+		}
+	}
+	// Emit `Jump(loop_hdr)` at end of block 0.
+	j0 := ir_value_new(function, .Jump, .Void, Block_Id(0))
+	function.operand_a[j0] = u32(loop_hdr)
+	ir_block_append(function, Block_Id(0), j0)
+	block_list_push(function.arena, &function.block_predecessors[loop_hdr], Block_Id(0))
+	block_list_push(function.arena, &function.block_predecessors[loop_hdr], cand_blk)
+
+	// Create parameter Phis (and optional `acc_phi`) at front of `loop_hdr`.
+	param_phis: [TREC_MAX_PARAMS]Value_Id
+	for pi in u32(0) ..< param_count {
+		pphi := ir_value_new(function, .Phi, function.types[param_vals[pi]], loop_hdr)
+		pl := ir_list_add(function, 2)
+		function.operand_c[pphi] = pl
+		function.extra.items[pl + 1] = u32(param_vals[pi])
+		function.extra.items[pl + 2] = u32(ir_operand(function, Value_Id(function.extra.items[call_args + 1 + pi])))
+		ir_insert_before(function, loop_hdr, 0, pphi)
+		param_phis[pi] = pphi
+	}
+	acc_phi := NO_VALUE
+	if needs_acc {
+		acc_phi = ir_value_new(function, .Phi, ret_kind, loop_hdr)
+		apl := ir_list_add(function, 2)
+		function.operand_c[acc_phi] = apl
+		function.extra.items[apl + 1] = u32(ir_constant_new(function, ret_kind, 0))
+		function.extra.items[apl + 2] = u32(NO_VALUE) // filled below
+		ir_insert_before(function, loop_hdr, 0, acc_phi)
+	}
+
+	// Rewrite every use of `param_vals[pi]` outside block 0 and outside `param_phis` to `param_phis[pi]`.
+	for blk in u32(1) ..< function.block_count {
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			iv := list.items[k]
+			is_pphi := false
+			for pi in u32(0) ..< param_count {
+				if iv == param_phis[pi] do is_pphi = true
+			}
+			if is_pphi do continue
+			info := ir_op_info(function.ops[iv])
+			for pi in u32(0) ..< param_count {
+				pv := u32(param_vals[pi])
+				pp := u32(param_phis[pi])
+				if info.field_a == .Value && function.operand_a[iv] == pv do function.operand_a[iv] = pp
+				if info.field_b == .Value && function.operand_b[iv] == pv do function.operand_b[iv] = pp
+				if info.field_c == .Value && function.operand_c[iv] == pv do function.operand_c[iv] = pp
+				if info.field_c == .List && function.operand_c[iv] != u32(NO_VALUE) {
+					la := function.operand_c[iv]
+					ll := function.extra.items[la]
+					for li in u32(0) ..< ll {
+						if function.extra.items[la + 1 + li] == pv do function.extra.items[la + 1 + li] = pp
+					}
+				}
+			}
+		}
+	}
+	// Also update `param_phis[pi]` backedge argument in case it referenced a parameter directly.
+	for pi in u32(0) ..< param_count {
+		pl := function.operand_c[param_phis[pi]]
+		back := Value_Id(function.extra.items[pl + 2])
+		for pj in u32(0) ..< param_count {
+			if back == param_vals[pj] {
+				function.extra.items[pl + 2] = u32(param_phis[pj])
+				break
+			}
+		}
+	}
+
+	// Transform `cand_blk`: compute `next_acc = Add(acc_phi, delta)`, kill `cand_call`, jump to `loop_hdr`.
+	if needs_acc {
+		delta, _ := trec_extract_add_delta(function, cand_blk, cand_ret_val, cand_call)
+		ins_pos := function.block_instructions[cand_blk].count - 1
+		if delta != NO_VALUE && function.blocks[delta] == cand_blk {
+			// Insert newly created delta helper instruction if not yet in `cand_blk`.
+			in_blk := false
+			clist := &function.block_instructions[cand_blk]
+			for k in u32(0) ..< clist.count {
+				if clist.items[k] == delta { in_blk = true; break }
+			}
+			if !in_blk {
+				ir_insert_before(function, cand_blk, ins_pos, delta)
+				ins_pos += 1
+			}
+		}
+		next_acc := acc_phi
+		if delta != NO_VALUE {
+			next_acc = ir_value_new(function, .Add, ret_kind, cand_blk)
+			function.operand_a[next_acc] = u32(acc_phi)
+			function.operand_b[next_acc] = u32(delta)
+			ir_insert_before(function, cand_blk, ins_pos, next_acc)
+		}
+		apl := function.operand_c[acc_phi]
+		function.extra.items[apl + 2] = u32(next_acc)
+	}
+	// Kill `cand_call` (it has been turned into the backedge jump!).
+	ir_nop(function, cand_call)
+	// Disconnect `cand_blk` from `cand_join` if it jumped there, and replace terminator with `Jump(loop_hdr)`.
+	if cand_join != NO_BLOCK {
+		opt_remove_pred_at(function, cand_join, cand_pred_idx)
+	}
+	cterm := function.block_instructions[cand_blk].items[function.block_instructions[cand_blk].count - 1]
+	function.ops[cterm] = .Jump
+	function.operand_a[cterm] = u32(loop_hdr)
+	function.operand_b[cterm] = u32(NO_VALUE)
+	function.operand_c[cterm] = u32(NO_VALUE)
+
+	// Add `acc_phi` to every remaining `Return(rv)` in the function.
+	if needs_acc {
+		for blk_i in u32(0) ..< function.block_count {
+			blk := Block_Id(blk_i)
+			list := &function.block_instructions[blk]
+			if list.count == 0 do continue
+			ret_v := list.items[list.count - 1]
+			if function.ops[ret_v] != .Return || Value_Id(function.operand_a[ret_v]) == NO_VALUE do continue
+			rv := ir_operand(function, Value_Id(function.operand_a[ret_v]))
+			sum := ir_value_new(function, .Add, ret_kind, blk)
+			function.operand_a[sum] = u32(acc_phi)
+			function.operand_b[sum] = u32(rv)
+			ir_insert_before(function, blk, list.count - 1, sum)
+			function.operand_a[ret_v] = u32(sum)
+		}
+	}
+
+	ir_nops_remove(function)
+	return true
+}
+
+// ============================================================================
+// 9c. Loop & Dominator Bounds-Check Elimination (BCE)
+// ============================================================================
+
+BCE_MAX_LOOPS        :: 32
+BCE_MAX_BOUNDS       :: 64
+BCE_NONNEG_MAX_DEPTH :: u32(4)
+BCE_DOM_WALK_LIMIT   :: 8
+BCE_GUARD_WALK_LIMIT :: 12
+BCE_MAX_CONST_OFFSET :: i64(1024)
+U8_VALUE_COUNT       :: u64(256)
+U16_VALUE_COUNT      :: u64(65536)
+
+Bce_Loop_Iv :: struct {
+	loop_idx:   u32,
+	body_entry: Block_Id,
+	phi:        Value_Id,
+	limit:      Value_Id,
+	off:        i64,
+	is_le:      bool,
+	is_signed:  bool,
+}
+
+Bce_Seen_Bound :: struct {
+	idx:    Value_Id,
+	length: Value_Id,
+	block:  Block_Id,
+}
+
+bce_norm_guard :: proc(function: ^Ir_Function, cmp_in: Value_Id, is_true: bool) -> (lhs: Value_Id, rhs: Value_Id, is_le: bool, is_signed: bool, ok: bool) #no_bounds_check {
+	cmp := ir_operand(function, cmp_in)
+	if cmp == NO_VALUE || u32(cmp) >= function.value_count do return NO_VALUE, NO_VALUE, false, false, false
+	op := function.ops[cmp]
+	if op != .Less && op != .Less_Equal && op != .Greater && op != .Greater_Equal do return NO_VALUE, NO_VALUE, false, false, false
+	a := ir_operand(function, Value_Id(function.operand_a[cmp]))
+	b := ir_operand(function, Value_Id(function.operand_b[cmp]))
+	if u32(a) >= function.value_count || u32(b) >= function.value_count do return NO_VALUE, NO_VALUE, false, false, false
+	if function.types[a] != .Integer_64 || function.types[b] != .Integer_64 do return NO_VALUE, NO_VALUE, false, false, false
+	sgn := (function.flags[cmp] & FLAG_SIGNED) != 0
+	if is_true {
+		switch op {
+		case .Less:          return a, b, false, sgn, true
+		case .Less_Equal:    return a, b, true,  sgn, true
+		case .Greater:       return b, a, false, sgn, true
+		case .Greater_Equal: return b, a, true,  sgn, true
+		case:                return NO_VALUE, NO_VALUE, false, false, false
+		}
+	}
+	switch op {
+	case .Greater_Equal: return a, b, false, sgn, true
+	case .Greater:       return a, b, true,  sgn, true
+	case .Less_Equal:    return b, a, false, sgn, true
+	case .Less:          return b, a, true,  sgn, true
+	case:                return NO_VALUE, NO_VALUE, false, false, false
+	}
+}
+
+bce_peel_add_const :: proc(function: ^Ir_Function, v_in: Value_Id) -> (base: Value_Id, offset: i64) #no_bounds_check {
+	v := ir_operand(function, v_in)
+	if u32(v) < function.value_count && function.ops[v] == .Add {
+		a := ir_operand(function, Value_Id(function.operand_a[v]))
+		b := ir_operand(function, Value_Id(function.operand_b[v]))
+		if ir_is_constant(function, b) do return a, function.constants[b]
+		if ir_is_constant(function, a) do return b, function.constants[a]
+	}
+	return v, 0
+}
+
+bce_is_nonneg :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, blk: Block_Id, v_in: Value_Id, depth: u32) -> bool #no_bounds_check {
+	v := ir_operand(function, v_in)
+	if depth >= BCE_NONNEG_MAX_DEPTH || v == NO_VALUE || u32(v) >= function.value_count do return false
+	if ir_is_constant(function, v) do return function.constants[v] >= 0
+	op := function.ops[v]
+	if op == .Convert {
+		src := ir_operand(function, Value_Id(function.operand_a[v]))
+		if u32(src) < function.value_count {
+			st := function.types[src]
+			if st == .Unsigned_8 || st == .Unsigned_16 || st == .Unsigned_32 do return true
+		}
+	} else if op == .Bit_And {
+		a := ir_operand(function, Value_Id(function.operand_a[v]))
+		b := ir_operand(function, Value_Id(function.operand_b[v]))
+		if (ir_is_constant(function, b) && function.constants[b] >= 0) || (ir_is_constant(function, a) && function.constants[a] >= 0) {
+			return true
+		}
+	} else if op == .Shift_Right && (function.flags[v] & FLAG_SIGNED) == 0 {
+		b := ir_operand(function, Value_Id(function.operand_b[v]))
+		if ir_is_constant(function, b) && function.constants[b] >= 1 do return true
+	}
+	// Check dominating branch guards `0 <= v` / `-1 < v` / `nonneg <= v`.
+	cur := blk
+	for _ in 0 ..< BCE_DOM_WALK_LIMIT {
+		if cur == 0 || u32(cur) >= cfg.block_count do break
+		pred := cfg.idom[cur]
+		if pred == NO_BLOCK || pred == cur || u32(pred) >= cfg.block_count do break
+		if function.block_predecessors[cur].count == 1 {
+			term := ir_terminator(function, pred)
+			if term != NO_VALUE && function.ops[term] == .Branch {
+				tb := Block_Id(function.operand_b[term])
+				fb := Block_Id(function.operand_c[term])
+				if tb != fb && (cur == tb || cur == fb) {
+					lhs, rhs, is_le, is_signed, ok := bce_norm_guard(function, Value_Id(function.operand_a[term]), cur == tb)
+					if ok && is_signed && rhs == v {
+						if ir_is_constant(function, lhs) {
+							if is_le && function.constants[lhs] >= 0 do return true
+							if !is_le && function.constants[lhs] >= -1 do return true
+						} else if bce_is_nonneg(function, cfg, pred, lhs, depth + 1) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		cur = pred
+	}
+	return false
+}
+
+// Proves `lim <= bound_len` at `blk` (assuming `0 <= idx < lim` when `is_signed`).
+bce_bound_le :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, blk: Block_Id, lim_in: Value_Id, bound_len_in: Value_Id, is_signed: bool) -> bool #no_bounds_check {
+	lim := ir_operand(function, lim_in)
+	bound_len := ir_operand(function, bound_len_in)
+	if lim == bound_len do return true
+	if ir_is_constant(function, lim) && ir_is_constant(function, bound_len) {
+		if is_signed {
+			return function.constants[lim] >= 0 && function.constants[lim] <= function.constants[bound_len]
+		}
+		return u64(function.constants[lim]) <= u64(function.constants[bound_len])
+	}
+	// `lim == min(x, y)` via Select where one arm is `bound_len`.
+	if u32(lim) < function.value_count && function.ops[lim] == .Select {
+		cond := ir_operand(function, Value_Id(function.operand_a[lim]))
+		tv := ir_operand(function, Value_Id(function.operand_b[lim]))
+		fv := ir_operand(function, Value_Id(function.operand_c[lim]))
+		if tv == bound_len || fv == bound_len {
+			gl, gr, _, gs, gok := bce_norm_guard(function, cond, true)
+			if gok && gs == is_signed && gl == tv && gr == fv do return true
+			gl2, gr2, _, gs2, gok2 := bce_norm_guard(function, cond, false)
+			if gok2 && gs2 == is_signed && gl2 == fv && gr2 == tv do return true
+		}
+	}
+	// `lim == bound_len - c` (`Add(bound_len, -c)` with `c > 0`).
+	if is_signed {
+		lb, lo := bce_peel_add_const(function, lim)
+		if lb == bound_len && lo < 0 && lo >= -BCE_MAX_CONST_OFFSET {
+			if lo == -1 do return true
+			if bce_is_nonneg(function, cfg, blk, bound_len, 0) do return true
+		}
+	}
+	// Dominating branch `lim < bound_len` or `lim <= bound_len`.
+	cur := blk
+	for _ in 0 ..< BCE_DOM_WALK_LIMIT {
+		if cur == 0 || u32(cur) >= cfg.block_count do break
+		pred := cfg.idom[cur]
+		if pred == NO_BLOCK || pred == cur || u32(pred) >= cfg.block_count do break
+		if function.block_predecessors[cur].count == 1 {
+			term := ir_terminator(function, pred)
+			if term != NO_VALUE && function.ops[term] == .Branch {
+				tb := Block_Id(function.operand_b[term])
+				fb := Block_Id(function.operand_c[term])
+				if tb != fb && (cur == tb || cur == fb) {
+					gl, gr, _, gs, gok := bce_norm_guard(function, Value_Id(function.operand_a[term]), cur == tb)
+					if gok && gs == is_signed && gl == lim && gr == bound_len {
+						return true
+					}
+				}
+			}
+		}
+		cur = pred
+	}
+	return false
+}
+
+opt_bounds_eliminate :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg) -> bool #no_bounds_check {
+	// Fast exit when the function contains no `.Bounds` instructions.
+	has_bounds := false
+	for v in u32(0) ..< function.value_count {
+		if function.ops[v] == .Bounds {
+			has_bounds = true
+			break
+		}
+	}
+	if !has_bounds do return false
+
+	// Collect proven-safe counted loop induction variables.
+	loop_ivs: [BCE_MAX_LOOPS]Bce_Loop_Iv
+	iv_count := u32(0)
+	for li in u32(0) ..< cfg.loop_count {
+		if iv_count >= BCE_MAX_LOOPS do break
+		if cfg.loop_outside_count[li] != 1 do continue
+		header := cfg.loop_headers[li]
+		preheader := cfg.loop_outside[li]
+		if preheader == NO_BLOCK do continue
+		preds := &function.block_predecessors[header]
+		if preds.count != 2 do continue
+		pre_idx := u32(0) if preds.items[0] == preheader else u32(1)
+		back_idx := 1 - pre_idx
+		back_blk := preds.items[back_idx]
+		if !ir_cfg_in_loop(cfg, li, back_blk) do continue
+
+		hterm := ir_terminator(function, header)
+		if hterm == NO_VALUE || function.ops[hterm] != .Branch do continue
+		tb := Block_Id(function.operand_b[hterm])
+		fb := Block_Id(function.operand_c[hterm])
+		if tb == fb do continue
+		t_in := ir_cfg_in_loop(cfg, li, tb)
+		f_in := ir_cfg_in_loop(cfg, li, fb)
+		if t_in == f_in do continue
+		body_entry := tb if t_in else fb
+		if function.block_predecessors[body_entry].count != 1 do continue
+
+		gl, gr, is_le, is_signed, gok := bce_norm_guard(function, Value_Id(function.operand_a[hterm]), t_in)
+		if !gok do continue
+		g_base, g_off := bce_peel_add_const(function, gl)
+		if g_off < 0 || g_off > BCE_MAX_CONST_OFFSET do continue
+
+		// Match `g_base` against a counted Phi in `header`.
+		hlist := &function.block_instructions[header]
+		for k in u32(0) ..< hlist.count {
+			phi := hlist.items[k]
+			if phi != g_base || function.ops[phi] != .Phi || function.types[phi] != .Integer_64 do continue
+			plist := function.operand_c[phi]
+			if plist == u32(NO_VALUE) || function.extra.items[plist] < 2 do continue
+			start_v := ir_operand(function, Value_Id(function.extra.items[plist + 1 + pre_idx]))
+			next_v := ir_operand(function, Value_Id(function.extra.items[plist + 1 + back_idx]))
+			nb, step := bce_peel_add_const(function, next_v)
+			if nb != phi || step <= 0 || step > BCE_MAX_CONST_OFFSET do continue
+
+			// Verify non-negativity of start and no-wrap induction under header guard.
+			if is_signed {
+				if !bce_is_nonneg(function, cfg, preheader, start_v, 0) do continue
+				no_wrap := false
+				if !is_le {
+					if step == 1 && g_off == 0 {
+						no_wrap = true
+					} else if ir_is_constant(function, gr) && function.constants[gr] >= 0 && function.constants[gr] <= I64_MAX_VAL - step - g_off {
+						no_wrap = true
+					}
+				} else {
+					if ir_is_constant(function, gr) && function.constants[gr] >= 0 && function.constants[gr] <= I64_MAX_VAL - step - g_off {
+						no_wrap = true
+					} else if step == 1 && g_off == 0 {
+						rb, ro := bce_peel_add_const(function, gr)
+						if ro == -1 && bce_is_nonneg(function, cfg, preheader, rb, 0) {
+							no_wrap = true
+						}
+					}
+				}
+				if !no_wrap do continue
+			} else {
+				no_wrap := false
+				if !is_le {
+					if step == 1 && g_off == 0 {
+						no_wrap = true
+					} else if ir_is_constant(function, gr) && u64(function.constants[gr]) <= U64_MAX_VAL - u64(step) - u64(g_off) {
+						no_wrap = true
+					}
+				} else {
+					if ir_is_constant(function, gr) && u64(function.constants[gr]) < U64_MAX_VAL - u64(step) - u64(g_off) {
+						no_wrap = true
+					}
+				}
+				if !no_wrap do continue
+			}
+
+			loop_ivs[iv_count] = Bce_Loop_Iv{
+				loop_idx   = li,
+				body_entry = body_entry,
+				phi        = phi,
+				limit      = gr,
+				off        = g_off,
+				is_le      = is_le,
+				is_signed  = is_signed,
+			}
+			iv_count += 1
+			break
+		}
+	}
+
+	seen: [BCE_MAX_BOUNDS]Bce_Seen_Bound
+	seen_count := u32(0)
+	changed := false
+
+	for r in u32(0) ..< cfg.reachable_count {
+		blk := cfg.order[r]
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			if function.ops[v] != .Bounds do continue
+			idx := ir_operand(function, Value_Id(function.operand_a[v]))
+			blen := ir_operand(function, Value_Id(function.operand_b[v]))
+			elim := false
+
+			// 1. Constant-in-bounds: `u64(const_k) < u64(const_len)`.
+			if ir_is_constant(function, idx) && ir_is_constant(function, blen) {
+				if u64(function.constants[idx]) < u64(function.constants[blen]) {
+					elim = true
+				}
+			}
+
+			// 2. Bitmask or narrow-unsigned index into constant-length array/slice.
+			if !elim && ir_is_constant(function, blen) && function.constants[blen] > 0 && u32(idx) < function.value_count {
+				blen_u := u64(function.constants[blen])
+				iop := function.ops[idx]
+				if iop == .Bit_And {
+					a := ir_operand(function, Value_Id(function.operand_a[idx]))
+					b := ir_operand(function, Value_Id(function.operand_b[idx]))
+					if ir_is_constant(function, b) && function.constants[b] >= 0 && u64(function.constants[b]) < blen_u {
+						elim = true
+					} else if ir_is_constant(function, a) && function.constants[a] >= 0 && u64(function.constants[a]) < blen_u {
+						elim = true
+					}
+				} else if iop == .Convert {
+					src := ir_operand(function, Value_Id(function.operand_a[idx]))
+					if u32(src) < function.value_count {
+						st := function.types[src]
+						if (st == .Unsigned_8 && blen_u >= U8_VALUE_COUNT) || (st == .Unsigned_16 && blen_u >= U16_VALUE_COUNT) {
+							elim = true
+						}
+					}
+				}
+			}
+
+			// 3. Dominating duplicate `.Bounds(idx, len2)` with `len2 == blen` (or `const len2 <= const blen`).
+			if !elim {
+				for si in u32(0) ..< seen_count {
+					e := seen[si]
+					if e.idx == idx && ir_cfg_dominates(cfg, e.block, blk) {
+						if e.length == blen {
+							elim = true
+							break
+						}
+						if ir_is_constant(function, e.length) && ir_is_constant(function, blen) && u64(function.constants[e.length]) <= u64(function.constants[blen]) {
+							elim = true
+							break
+						}
+					}
+				}
+			}
+
+			// 4. Counted loop IV bounds check elimination.
+			if !elim && iv_count > 0 {
+				idx_base, idx_off := bce_peel_add_const(function, idx)
+				if idx_off >= 0 && idx_off <= BCE_MAX_CONST_OFFSET {
+					for ii in u32(0) ..< iv_count {
+						iv := loop_ivs[ii]
+						if iv.phi != idx_base || !ir_cfg_dominates(cfg, iv.body_entry, blk) do continue
+						extra := idx_off - iv.off
+						if !iv.is_le {
+							if extra <= 0 {
+								if bce_bound_le(function, cfg, blk, iv.limit, blen, iv.is_signed) {
+									elim = true
+									break
+								}
+							} else {
+								if ir_is_constant(function, iv.limit) && ir_is_constant(function, blen) {
+									if iv.is_signed {
+										if function.constants[iv.limit] >= 0 && function.constants[iv.limit] + extra <= function.constants[blen] {
+											elim = true
+											break
+										}
+									} else if u64(function.constants[iv.limit]) <= u64(function.constants[blen]) && u64(extra) <= u64(function.constants[blen]) - u64(function.constants[iv.limit]) {
+										elim = true
+										break
+									}
+								} else if iv.is_signed {
+									lb, lo := bce_peel_add_const(function, iv.limit)
+									if lb == blen && lo <= -extra && lo >= -BCE_MAX_CONST_OFFSET {
+										if lo == -1 || bce_is_nonneg(function, cfg, blk, blen, 0) {
+											elim = true
+											break
+										}
+									}
+								}
+							}
+						} else {
+							if ir_is_constant(function, iv.limit) && ir_is_constant(function, blen) {
+								if iv.is_signed {
+									if function.constants[iv.limit] >= 0 && function.constants[iv.limit] + extra < function.constants[blen] {
+										elim = true
+										break
+									}
+								} else if u64(function.constants[iv.limit]) < u64(function.constants[blen]) && u64(extra) < u64(function.constants[blen]) - u64(function.constants[iv.limit]) {
+									elim = true
+									break
+								}
+							} else if iv.is_signed {
+								lb, lo := bce_peel_add_const(function, iv.limit)
+								if lb == blen && lo <= -(extra + 1) && lo >= -BCE_MAX_CONST_OFFSET {
+									if (extra == 0 && lo == -1) || bce_is_nonneg(function, cfg, blk, blen, 0) {
+										elim = true
+										break
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+
+			// 5. Dominating branch guard `idx < blen` (or `idx <= blen - 1` when `idx >= 0`).
+			if !elim {
+				cur := blk
+				for _ in 0 ..< BCE_GUARD_WALK_LIMIT {
+					if cur == 0 || u32(cur) >= cfg.block_count do break
+					pred := cfg.idom[cur]
+					if pred == NO_BLOCK || pred == cur || u32(pred) >= cfg.block_count do break
+					if function.block_predecessors[cur].count == 1 {
+						term := ir_terminator(function, pred)
+						if term != NO_VALUE && function.ops[term] == .Branch {
+							tb := Block_Id(function.operand_b[term])
+							fb := Block_Id(function.operand_c[term])
+							if tb != fb && (cur == tb || cur == fb) {
+								gl, gr, is_le, is_signed, gok := bce_norm_guard(function, Value_Id(function.operand_a[term]), cur == tb)
+								if gok && gl == idx {
+									if !is_signed {
+										if !is_le && bce_bound_le(function, cfg, blk, gr, blen, false) {
+											elim = true
+											break
+										}
+										if is_le && ir_is_constant(function, gr) && ir_is_constant(function, blen) && u64(function.constants[gr]) < u64(function.constants[blen]) {
+											elim = true
+											break
+										}
+									} else if bce_is_nonneg(function, cfg, blk, idx, 0) {
+										if !is_le && bce_bound_le(function, cfg, blk, gr, blen, true) {
+											elim = true
+											break
+										}
+										if is_le {
+											rb, ro := bce_peel_add_const(function, gr)
+											if rb == blen && ro == -1 {
+												elim = true
+												break
+											}
+											if ir_is_constant(function, gr) && ir_is_constant(function, blen) && function.constants[gr] >= 0 && function.constants[gr] < function.constants[blen] {
+												elim = true
+												break
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+					cur = pred
+				}
+			}
+
+			if elim {
+				ir_nop(function, v)
+				changed = true
+			} else if seen_count < BCE_MAX_BOUNDS {
+				seen[seen_count] = Bce_Seen_Bound{idx = idx, length = blen, block = blk}
+				seen_count += 1
+			}
+		}
+	}
+
+	if changed do ir_nops_remove(function)
+	return changed
+}
+
+// ============================================================================
+// 9d. Scalar Inner Loop Unrolling (Full, Divisible 2x/4x/8x, Runtime 2x/4x)
+// ============================================================================
+
+UNROLL_MAX_PHIS       :: 24
+UNROLL_MAX_BODY       :: 72
+UNROLL_FULL_MAX_TRIPS :: u64(16)
+UNROLL_FULL_MAX_OPS   :: u64(96)
+UNROLL_DIV_MAX_PHIS   :: u32(5)
+UNROLL_DIV4_MIN_TRIPS :: u64(8)
+UNROLL_DIV4_MAX_BODY  :: u32(44)
+UNROLL_DIV4_MAX_PHIS  :: u32(4)
+UNROLL_DIV2_MIN_TRIPS :: u64(4)
+UNROLL_DIV2_MAX_BODY  :: u32(64)
+UNROLL_RT_MAX_BODY    :: u32(16)
+UNROLL_RT_MAX_PHIS    :: u32(3)
+UNROLL_RT_MIN_TRIPS   :: u64(8)
+UNROLL_RT4_MAX_BODY   :: u32(18)
+
+opt_unroll_map_val :: proc(
+	val_in: Value_Id,
+	orig_body: ^[UNROLL_MAX_BODY]Value_Id,
+	orig_body_count: u32,
+	vmap: ^[UNROLL_MAX_BODY]Value_Id,
+	phis: ^[UNROLL_MAX_PHIS]Value_Id,
+	cur_phi_vals: ^[UNROLL_MAX_PHIS]Value_Id,
+	phi_count: u32,
+) -> Value_Id #no_bounds_check {
+	if val_in == NO_VALUE do return NO_VALUE
+	for p in u32(0) ..< phi_count {
+		if val_in == phis[p] do return cur_phi_vals[p]
+	}
+	for j in u32(0) ..< orig_body_count {
+		if val_in == orig_body[j] do return vmap[j]
+	}
+	return val_in
+}
+
+opt_unroll_clone_body :: proc(
+	function: ^Ir_Function,
+	dst_blk: Block_Id,
+	insert_before_term: bool,
+	orig_body: ^[UNROLL_MAX_BODY]Value_Id,
+	orig_body_count: u32,
+	phis: ^[UNROLL_MAX_PHIS]Value_Id,
+	orig_back_vals: ^[UNROLL_MAX_PHIS]Value_Id,
+	cur_phi_vals: ^[UNROLL_MAX_PHIS]Value_Id,
+	phi_count: u32,
+) #no_bounds_check {
+	vmap: [UNROLL_MAX_BODY]Value_Id
+	for j in u32(0) ..< orig_body_count {
+		old_v := orig_body[j]
+		op := function.ops[old_v]
+		kind := function.types[old_v]
+		nv := ir_value_new(function, op, kind, dst_blk)
+		function.flags[nv] = function.flags[old_v]
+		function.constants[nv] = function.constants[old_v]
+		info := ir_op_info(op)
+		if info.field_a == .Value && Value_Id(function.operand_a[old_v]) != NO_VALUE {
+			oa := ir_operand(function, Value_Id(function.operand_a[old_v]))
+			function.operand_a[nv] = u32(opt_unroll_map_val(oa, orig_body, orig_body_count, &vmap, phis, cur_phi_vals, phi_count))
+		} else if info.field_a == .Imm || info.field_a == .Block {
+			function.operand_a[nv] = function.operand_a[old_v]
+		}
+		if info.field_b == .Value && Value_Id(function.operand_b[old_v]) != NO_VALUE {
+			ob := ir_operand(function, Value_Id(function.operand_b[old_v]))
+			function.operand_b[nv] = u32(opt_unroll_map_val(ob, orig_body, orig_body_count, &vmap, phis, cur_phi_vals, phi_count))
+		} else if info.field_b == .Imm || info.field_b == .Block {
+			function.operand_b[nv] = function.operand_b[old_v]
+		}
+		if info.field_c == .Value && Value_Id(function.operand_c[old_v]) != NO_VALUE {
+			oc := ir_operand(function, Value_Id(function.operand_c[old_v]))
+			function.operand_c[nv] = u32(opt_unroll_map_val(oc, orig_body, orig_body_count, &vmap, phis, cur_phi_vals, phi_count))
+		} else if info.field_c == .Imm || info.field_c == .Block {
+			function.operand_c[nv] = function.operand_c[old_v]
+		}
+		vmap[j] = nv
+		if insert_before_term {
+			pos := function.block_instructions[dst_blk].count - 1
+			ir_insert_before(function, dst_blk, pos, nv)
+		} else {
+			ir_block_append(function, dst_blk, nv)
+		}
+	}
+	next_phi_vals: [UNROLL_MAX_PHIS]Value_Id
+	for p in u32(0) ..< phi_count {
+		next_phi_vals[p] = opt_unroll_map_val(orig_back_vals[p], orig_body, orig_body_count, &vmap, phis, cur_phi_vals, phi_count)
+	}
+	for p in u32(0) ..< phi_count {
+		cur_phi_vals[p] = next_phi_vals[p]
+	}
+}
+
+opt_loops_unroll :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	orig_blocks := function.block_count
+	if orig_blocks < 3 do return false
+	changed := false
+
+	// Structural 2-block innermost counted loop scan (zero CFG computation required!).
+	for header_i in u32(1) ..< orig_blocks {
+		header := Block_Id(header_i)
+		if function.block_instructions[header].count < 3 do continue
+		if function.block_predecessors[header].count != 2 do continue
+		hterm := ir_terminator(function, header)
+		if hterm == NO_VALUE || function.ops[hterm] != .Branch do continue
+		body := Block_Id(function.operand_b[hterm])
+		exit_blk := Block_Id(function.operand_c[hterm])
+		if body == header || u32(body) >= orig_blocks || exit_blk == header || exit_blk == body || u32(exit_blk) >= orig_blocks do continue
+		if function.block_predecessors[body].count != 1 || function.block_predecessors[body].items[0] != header do continue
+		bterm := ir_terminator(function, body)
+		if bterm == NO_VALUE || function.ops[bterm] != .Jump || Block_Id(function.operand_a[bterm]) != header do continue
+
+		preds := &function.block_predecessors[header]
+		pre_idx := IR_NO_INDEX
+		if preds.items[0] == body && preds.items[1] != body {
+			pre_idx = 1
+		} else if preds.items[1] == body && preds.items[0] != body {
+			pre_idx = 0
+		}
+		if pre_idx == IR_NO_INDEX do continue
+		back_idx := 1 - pre_idx
+		preheader := preds.items[pre_idx]
+		if preheader == header || u32(preheader) >= orig_blocks do continue
+		pre_term := ir_terminator(function, preheader)
+		if pre_term == NO_VALUE || function.ops[pre_term] != .Jump || Block_Id(function.operand_a[pre_term]) != header do continue
+
+		cmp := ir_operand(function, Value_Id(function.operand_a[hterm]))
+		if u32(cmp) >= function.value_count || function.ops[cmp] != .Less do continue
+
+		phis: [UNROLL_MAX_PHIS]Value_Id
+		phi_count := u32(0)
+		header_ok := true
+		hlist := &function.block_instructions[header]
+		for k in u32(0) ..< hlist.count {
+			v := hlist.items[k]
+			op := function.ops[v]
+			if op == .Nop do continue
+			if op == .Phi {
+				if phi_count >= UNROLL_MAX_PHIS { header_ok = false; break }
+				phis[phi_count] = v
+				phi_count += 1
+			} else if v != cmp && v != hterm {
+				header_ok = false
+				break
+			}
+		}
+		if !header_ok || phi_count == 0 do continue
+
+		iv := ir_operand(function, Value_Id(function.operand_a[cmp]))
+		limit := ir_operand(function, Value_Id(function.operand_b[cmp]))
+		if u32(iv) >= function.value_count || function.types[iv] != .Integer_64 do continue
+		if u32(limit) < function.value_count && (function.blocks[limit] == header || function.blocks[limit] == body) do continue
+
+		iv_phi_slot := IR_NO_INDEX
+		orig_init_vals: [UNROLL_MAX_PHIS]Value_Id
+		orig_back_vals: [UNROLL_MAX_PHIS]Value_Id
+		for p in u32(0) ..< phi_count {
+			pv := phis[p]
+			plist := function.operand_c[pv]
+			if plist == u32(NO_VALUE) || function.extra.items[plist] != 2 { header_ok = false; break }
+			orig_init_vals[p] = ir_operand(function, Value_Id(function.extra.items[plist + 1 + pre_idx]))
+			orig_back_vals[p] = ir_operand(function, Value_Id(function.extra.items[plist + 1 + back_idx]))
+			if pv == iv do iv_phi_slot = p
+		}
+		if !header_ok || iv_phi_slot == IR_NO_INDEX do continue
+		iv_start := orig_init_vals[iv_phi_slot]
+		if u32(iv_start) < function.value_count && (function.blocks[iv_start] == header || function.blocks[iv_start] == body) do continue
+		iv_nb, iv_step := bce_peel_add_const(function, orig_back_vals[iv_phi_slot])
+		if iv_nb != iv || iv_step != 1 do continue
+
+		// Snapshot and validate body instructions (no calls, branches, vector ops, or bulk ops).
+		orig_body: [UNROLL_MAX_BODY]Value_Id
+		orig_body_count := u32(0)
+		body_ok := true
+		blist := &function.block_instructions[body]
+		for k in u32(0) ..< blist.count {
+			v := blist.items[k]
+			op := function.ops[v]
+			if op == .Nop || v == bterm do continue
+			if ir_op_is_call(op) || ir_is_terminator(op) || op == .Phi || op == .Slot ||
+				op == .Vector_Load || op == .Vector_Store || op == .Vector_Value || op == .Vector_Broadcast || op == .Vector_Pair || op == .Vector_Extract ||
+				op == .Fma || op == .And_Not ||
+				op == .Copy || op == .Zero || op == .Move_Memory || op == .Fill_Zero {
+				body_ok = false
+				break
+			}
+			// Reject ops with extra lists (none of the allowed scalar ops have .List, safety check).
+			if ir_op_info(op).field_c == .List || ir_op_info(op).field_c == .Block_List {
+				body_ok = false
+				break
+			}
+			if orig_body_count >= UNROLL_MAX_BODY {
+				body_ok = false
+				break
+			}
+			orig_body[orig_body_count] = v
+			orig_body_count += 1
+		}
+		if !body_ok || orig_body_count < 2 do continue
+
+		cmp_signed := (function.flags[cmp] & FLAG_SIGNED) != 0
+		is_const_trip := ir_is_constant(function, iv_start) && ir_is_constant(function, limit)
+		trip_count := u64(0)
+		if is_const_trip {
+			if cmp_signed {
+				if function.constants[limit] <= function.constants[iv_start] do continue
+				trip_count = u64(function.constants[limit] - function.constants[iv_start])
+			} else {
+				if u64(function.constants[limit]) <= u64(function.constants[iv_start]) do continue
+				trip_count = u64(function.constants[limit]) - u64(function.constants[iv_start])
+			}
+			if trip_count <= 1 do continue
+		}
+
+		// Mode 1a: Full unroll of small constant-trip-count loops (2..16 trips, total <= 96 ops).
+		if is_const_trip && trip_count <= UNROLL_FULL_MAX_TRIPS && trip_count * u64(orig_body_count) <= UNROLL_FULL_MAX_OPS {
+			// Ensure `exit_blk` does not already list `preheader` as a predecessor.
+			epreds := &function.block_predecessors[exit_blk]
+			pre_in_exit := false
+			hdr_in_exit := IR_NO_INDEX
+			for pi in u32(0) ..< epreds.count {
+				if epreds.items[pi] == preheader do pre_in_exit = true
+				if epreds.items[pi] == header do hdr_in_exit = pi
+			}
+			if !pre_in_exit && hdr_in_exit != IR_NO_INDEX {
+				cur_phi_vals: [UNROLL_MAX_PHIS]Value_Id
+				for p in u32(0) ..< phi_count do cur_phi_vals[p] = orig_init_vals[p]
+				for _ in u64(0) ..< trip_count {
+					opt_unroll_clone_body(function, preheader, true, &orig_body, orig_body_count, &phis, &orig_back_vals, &cur_phi_vals, phi_count)
+				}
+				for p in u32(0) ..< phi_count {
+					ir_replace_with(function, phis[p], cur_phi_vals[p])
+				}
+				function.operand_a[pre_term] = u32(exit_blk)
+				function.block_predecessors[exit_blk].items[hdr_in_exit] = preheader
+				function.block_instructions[header].count = 0
+				function.block_predecessors[header].count = 0
+				function.block_instructions[body].count = 0
+				function.block_predecessors[body].count = 0
+				changed = true
+				continue
+			}
+		}
+
+		// Mode 1b: Divisible constant-trip-count partial unroll (zero epilogue, zero new blocks!).
+		// Cap `phi_count` so linear-scan RA does not double live-out Phi register pressure.
+		if is_const_trip && phi_count <= UNROLL_DIV_MAX_PHIS {
+			factor := u32(0)
+			if (trip_count & 3) == 0 && trip_count >= UNROLL_DIV4_MIN_TRIPS && orig_body_count <= UNROLL_DIV4_MAX_BODY && phi_count <= UNROLL_DIV4_MAX_PHIS {
+				factor = 4
+			} else if (trip_count & 1) == 0 && trip_count >= UNROLL_DIV2_MIN_TRIPS && orig_body_count <= UNROLL_DIV2_MAX_BODY {
+				factor = 2
+			}
+			if factor >= 2 {
+				cur_phi_vals: [UNROLL_MAX_PHIS]Value_Id
+				for p in u32(0) ..< phi_count do cur_phi_vals[p] = orig_back_vals[p]
+				for _ in u32(1) ..< factor {
+					opt_unroll_clone_body(function, body, true, &orig_body, orig_body_count, &phis, &orig_back_vals, &cur_phi_vals, phi_count)
+				}
+				for p in u32(0) ..< phi_count {
+					plist := function.operand_c[phis[p]]
+					function.extra.items[plist + 1 + back_idx] = u32(cur_phi_vals[p])
+				}
+				changed = true
+				continue
+			}
+		}
+
+		// Mode 2: Runtime-trip-count tight inner loop unrolling (2x or 4x) with Select-guarded main loop + original epilogue.
+		if orig_body_count <= UNROLL_RT_MAX_BODY && phi_count <= UNROLL_RT_MAX_PHIS && (!is_const_trip || trip_count >= UNROLL_RT_MIN_TRIPS) {
+			factor := u32(4) if orig_body_count <= UNROLL_RT4_MAX_BODY else u32(2)
+			// Emit `main_end = (iv_start < limit) ? (iv_start + ((limit - iv_start) & -factor)) : iv_start` in `preheader`.
+			pre_pos := function.block_instructions[preheader].count - 1
+			ok_v := ir_value_new(function, .Less, .Unsigned_8, preheader)
+			function.operand_a[ok_v] = u32(iv_start)
+			function.operand_b[ok_v] = u32(limit)
+			function.flags[ok_v] = function.flags[cmp]
+			ir_insert_before(function, preheader, pre_pos, ok_v)
+			pre_pos += 1
+
+			rem_v := ir_value_new(function, .Subtract, .Integer_64, preheader)
+			function.operand_a[rem_v] = u32(limit)
+			function.operand_b[rem_v] = u32(iv_start)
+			ir_insert_before(function, preheader, pre_pos, rem_v)
+			pre_pos += 1
+
+			mask_c := ir_constant_new(function, .Integer_64, -i64(factor))
+			trips_v := ir_value_new(function, .Bit_And, .Integer_64, preheader)
+			function.operand_a[trips_v] = u32(rem_v)
+			function.operand_b[trips_v] = u32(mask_c)
+			ir_insert_before(function, preheader, pre_pos, trips_v)
+			pre_pos += 1
+
+			mlim_v := ir_value_new(function, .Add, .Integer_64, preheader)
+			function.operand_a[mlim_v] = u32(iv_start)
+			function.operand_b[mlim_v] = u32(trips_v)
+			ir_insert_before(function, preheader, pre_pos, mlim_v)
+			pre_pos += 1
+
+			mend_v := ir_value_new(function, .Select, .Integer_64, preheader)
+			function.operand_a[mend_v] = u32(ok_v)
+			function.operand_b[mend_v] = u32(mlim_v)
+			function.operand_c[mend_v] = u32(iv_start)
+			ir_insert_before(function, preheader, pre_pos, mend_v)
+
+			// Create `main_header` and `main_body`.
+			main_header := ir_block_add(function)
+			main_body := ir_block_add(function)
+			block_list_push(function.arena, &function.block_predecessors[main_header], preheader)
+			block_list_push(function.arena, &function.block_predecessors[main_header], main_body)
+			block_list_push(function.arena, &function.block_predecessors[main_body], main_header)
+
+			// Redirect `preheader` -> `main_header`, and original `header`'s preheader edge -> `main_header`.
+			function.operand_a[pre_term] = u32(main_header)
+			function.block_predecessors[header].items[pre_idx] = main_header
+
+			// Emit main header Phis and loop branch.
+			m_phis: [UNROLL_MAX_PHIS]Value_Id
+			cur_phi_vals: [UNROLL_MAX_PHIS]Value_Id
+			for p in u32(0) ..< phi_count {
+				mp := ir_value_new(function, .Phi, function.types[phis[p]], main_header)
+				mpl := ir_list_add(function, 2)
+				function.operand_c[mp] = mpl
+				function.extra.items[mpl + 1] = u32(orig_init_vals[p])
+				function.extra.items[mpl + 2] = u32(NO_VALUE) // filled after cloning `main_body`
+				ir_block_append(function, main_header, mp)
+				m_phis[p] = mp
+				cur_phi_vals[p] = mp
+				// Wire original `header` Phi's preheader input from `m_phis[p]`.
+				hpl := function.operand_c[phis[p]]
+				function.extra.items[hpl + 1 + pre_idx] = u32(mp)
+			}
+
+			more_v := ir_value_new(function, .Not_Equal, .Unsigned_8, main_header)
+			function.operand_a[more_v] = u32(m_phis[iv_phi_slot])
+			function.operand_b[more_v] = u32(mend_v)
+			ir_block_append(function, main_header, more_v)
+
+			mbr := ir_value_new(function, .Branch, .Void, main_header)
+			function.operand_a[mbr] = u32(more_v)
+			function.operand_b[mbr] = u32(main_body)
+			function.operand_c[mbr] = u32(header)
+			ir_block_append(function, main_header, mbr)
+
+			// Clone `factor` copies of `orig_body` into `main_body` and wire backedge Phis.
+			for _ in u32(0) ..< factor {
+				opt_unroll_clone_body(function, main_body, false, &orig_body, orig_body_count, &phis, &orig_back_vals, &cur_phi_vals, phi_count)
+			}
+			mj := ir_value_new(function, .Jump, .Void, main_body)
+			function.operand_a[mj] = u32(main_header)
+			ir_block_append(function, main_body, mj)
+
+			for p in u32(0) ..< phi_count {
+				mpl := function.operand_c[m_phis[p]]
+				function.extra.items[mpl + 2] = u32(cur_phi_vals[p])
+			}
+			changed = true
+		}
+	}
+
+	if changed do ir_resolve_operands(function)
+	return changed
+}

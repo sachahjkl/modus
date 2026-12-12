@@ -1,0 +1,93 @@
+#module arm64
+
+// The machine of arm64 (src/md/infrastructure/backends.md, "Step 6: the target and the arm64 stub as planned"). No
+// selection exists for it: the table is the second user of `Machine`, which keeps the shared stages free of the facts of
+// amd64, and the reach of `formulatool test` runs each stage before the selection with it.
+
+#import "../../backend"
+#import "../../ir"
+
+// The registers of arm64 by their numbers in the encoding: x0 to x30, then 31 for the stack pointer; v0 to v31.
+X0  :: 0
+X8  :: 8
+X16 :: 16
+X17 :: 17
+X18 :: 18
+X19 :: 19
+X28 :: 28
+X29 :: 29
+X30 :: 30
+SP  :: 31
+V0  :: 0
+V30 :: 30
+V31 :: 31
+
+// The registers of arm64 for the allocator, by the convention of AAPCS64: x0 to x7 pass the arguments and x0 the
+// result, x8 the address of an indirect result, x9 to x15 are temporaries, x19 to x28 a callee keeps, and x28 passes the
+// context of formula, as r15 does on amd64. x16 and x17 are the scratch of the selection (IP0 and IP1), x18 the register
+// of the platform, x29 the frame, x30 the link and 31 the stack: the allocation gives none of them. v30 and v31 are the
+// float scratch; a callee keeps the low 8 bytes of v8 to v15. A copy or a fill of more than 64 bytes calls a loop that
+// takes x0 to x2.
+registers_make :: proc "contextless" () -> backend.Registers {
+	registers := backend.Registers{
+		context_register           = X28,
+		general_all                = 0x7FFF_FFFF,
+		float_all                  = 0xFFFF_FFFF,
+		general_scratch            = (u32(1) << X16) | (u32(1) << X17),
+		float_scratch              = (u32(1) << V30) | (u32(1) << V31),
+		general_frame              = (u32(1) << X18) | (u32(1) << X29) | (u32(1) << X30) | (u32(1) << SP),
+		general_block              = (u32(1) << 0) | (u32(1) << 1) | (u32(1) << 2),
+		block_inline_bytes         = 64,
+		general_return             = u32(1) << X0,
+		float_return               = u32(1) << V0,
+		float_call_preserved_bytes = 8,
+	}
+	// The order of the allocator: the temporaries, the arguments and x8, then the registers that a callee keeps, the
+	// context last; or the registers that a callee keeps first. A prologue saves x19 to x28 first.
+	unsaved := [?]u8{9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28}
+	saved := [?]u8{19, 20, 21, 22, 23, 24, 25, 26, 27, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 28}
+	saves := [?]u8{19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+	for register, index in unsaved do registers.general_unsaved[index] = register
+	for register, index in saved do registers.general_saved[index] = register
+	for register, index in saves do registers.save_order[index] = register
+	registers.general_count = u8(len(unsaved))
+	registers.save_count = u8(len(saves))
+	for register in u8(0) ..< 30 do registers.float_order[register] = register
+	registers.float_count = 30
+	for register in u8(X19) ..= X29 do registers.general_call_preserved |= u32(1) << register
+	return registers
+}
+
+LANES_INTEGER :: backend.Lanes{.Signed_8, .Unsigned_8, .Signed_16, .Unsigned_16, .Signed_32, .Unsigned_32, .Integer_64}
+LANES_FLOAT :: backend.Lanes{.Float_32, .Float_64}
+
+// The machine of ARMv8.0-A with NEON: vectors of 16 bytes, where one instruction adds, subtracts and compares the lanes
+// of each integer type, multiplies the integer lanes up to 32 bits, and computes the four float operations; `cnt`,
+// `fmadd` and `bic` give the scalar count of ones, the fused multiply-add and the and-not.
+machine_make :: proc "contextless" () -> backend.Machine {
+	machine := backend.Machine{
+		architecture = .arm64,
+		level        = 1,
+		vector_bytes = 16,
+		features     = "fp neon",
+		operations   = backend.Operations{.Count_Ones, .Fused_Multiply_Add, .And_Not},
+		registers    = registers_make(),
+		choice       = "--target linux-arm64",
+	}
+	machine.vector_operations[0][int(ir.Vector_Op.Add)] = LANES_INTEGER | LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Subtract)] = LANES_INTEGER | LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Multiply)] = backend.Lanes{.Signed_8, .Unsigned_8, .Signed_16, .Unsigned_16, .Signed_32, .Unsigned_32} | LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Divide)] = LANES_FLOAT
+	machine.vector_operations[0][int(ir.Vector_Op.Bit_And)] = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.Bit_Or)] = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.Bit_Xor)] = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.And_Not)] = LANES_INTEGER
+	machine.vector_operations[0][int(ir.Vector_Op.Equal)] = LANES_INTEGER
+	machine.vectorizer_lanes = LANES_FLOAT | backend.Lanes{.Signed_32, .Unsigned_32, .Integer_64}
+	return machine
+}
+
+// The legalization of arm64: the lane form of each `Vector_Value` that the table lacks, as on amd64.
+legalize :: proc(function: ^ir.Ir_Function, machine: ^backend.Machine) -> backend.Legalization_Refusal {
+	return backend.legalize_lanes(function, machine)
+}

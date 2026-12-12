@@ -1,0 +1,408 @@
+#module commands
+
+// `formula test <file|folder>`: each file is a test as code (`test_code.fm`, src/md/infrastructure/tests_as_code.md).
+// This file runs the files of a folder as parallel jobs, one file in one mode each, builds the harness of a file and
+// runs it with its output in a file, gives the test programs the compiler in FORMULA_TEST_BIN, and records the run and
+// each file as spans of the trace (src/trace).
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:temporal"
+#import "std:threads"
+#import "../checker"
+#import "../trace"
+
+// The longest run of the executable of one test file. It only ends a hang: a test file that runs other builds (a
+// folder of tests, the language provider) takes several seconds on a loaded machine, and a tight bound failed it there.
+TEST_EXEC_TIMEOUT_SECS :: u64(120)
+
+// The facts of one run of `formula test` that each job reads, and what the job that runs gives: each worker has its own
+// copy, whose settings name the mode of its job.
+Test_Run :: struct {
+	settings:          Compile_Settings,
+	compiler_variable: string, // FORMULA_TEST_BIN=<this compiler>, for the test programs
+	streams:          Streams,
+	write_ir:          bool, // write the current IR into the patterns of each file
+	mode:              Test_Mode,
+	// The file that runs: what the runner and its program write about it in this mode, its reasons of a known fault
+	// in each mode, its checks, and whether a run of the file checked its IR patterns (each pattern names its mode).
+	output:            strings.Builder,
+	reasons:           strings.Builder,
+	checks:            int,
+	failed:            int,
+	patterns_done:     bool,
+}
+
+// Writes text about the file that runs: its failure in full, or a note of `--write-ir`.
+test_write :: proc(run: ^Test_Run, text: string) {
+	_, _ = strings.builder_write_string(&run.output, text)
+}
+
+test_write_int :: proc(run: ^Test_Run, value: i64) {
+	_, _ = strings.builder_write_i64(&run.output, value)
+}
+
+// Adds a reason of a known fault of the file that runs; a reason that it has already is not added again.
+test_add_reason :: proc(run: ^Test_Run, reason: string) {
+	reasons_add(&run.reasons, reason)
+}
+
+// Adds reason as a line of reasons unless a line of it is reason already.
+reasons_add :: proc(reasons: ^strings.Builder, reason: string) {
+	known := strings.to_string(reasons)
+	position := 0
+	for position < len(known) {
+		end := position
+		for end < len(known) && known[end] != '\n' do end += 1
+		if known[position:end] == reason do return
+		position = end + 1
+	}
+	_, _ = strings.builder_write_string(reasons, reason)
+	_ = strings.builder_write_byte(reasons, '\n')
+}
+
+// Runs one test file: reads it, then runs it as a test as code.
+run_single_test_file :: proc(arena: ^memory.Arena, file_path: string, run: ^Test_Run, seq: int) -> trace.Test_Status {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	source_bytes, read_ok := checker.sys_read_file(arena, file_path)
+	if !read_ok {
+		test_write(run, file_path)
+		test_write(run, ": cannot read file\n")
+		run.failed = 1
+		return .Failed
+	}
+	return code_test_file_status(arena, file_path, transmute(string)source_bytes, run, seq)
+}
+
+// Checks, builds and runs one harness of `file_path`, whose entry is `entry_name`. `ok` is false when the harness does
+// not build or does not run; then the failure is already written. `output` is what the program wrote.
+run_test_harness :: proc(arena: ^memory.Arena, file_path: string, harness_src: string, run: ^Test_Run, seq: int, entry_name: string) -> (exit_code: int, output: string, ok: bool) {
+	prog2, ok2 := checker.program_create(arena)
+	if !ok2 do return 0, "", false
+	defer checker.program_destroy(&prog2)
+	apply_cli_options(&prog2, &run.settings)
+	prog2.color_errors = false
+	// The harness checks and builds what its entry reaches, as a build does: with every body of every imported module
+	// it touched 1.3 GB and spent most of the time of a test file.
+	prog2.demand_driven = true
+	if !checker.load_program(&prog2, file_path, harness_src) || !checker.check_program(&prog2) {
+		test_write(run, file_path)
+		test_write(run, ": the harness does not check\n")
+		test_write(run, checker.program_error_text(&prog2, false))
+		test_write(run, harness_src)
+		return 0, "", false
+	}
+	entry_sym := checker.lookup_module_symbol(&prog2, 0, entry_name)
+	if entry_sym == 0 do return 0, "", false
+	prog2.entry_symbol = entry_sym
+
+	tmp_path := make_temp_bin_path(arena, "test", seq)
+	if !emit_host_executable(arena, &prog2, tmp_path, run.settings.release, run.settings.no_simd) {
+		test_write(run, file_path)
+		test_write(run, ": the code generation failed\n")
+		test_write(run, checker.program_error_text(&prog2, false))
+		return 0, "", false
+	}
+	code, text, ran := run_test_executable(arena, tmp_path, run, seq)
+	if !ran {
+		test_write(run, file_path)
+		test_write(run, ": cannot run the harness\n")
+		return 0, "", false
+	}
+	return code, text, true
+}
+
+// Runs the test executable at path, with its standard output and its standard error in one file so that no program
+// writes into the live region, within the bound of TEST_EXEC_TIMEOUT_SECS; then deletes it. Returns its exit code and
+// what it wrote.
+run_test_executable :: proc(arena: ^memory.Arena, path: string, run: ^Test_Run, seq: int) -> (exit_code: int, output: string, ok: bool) {
+	defer _ = os.remove(path)
+	capture_path := make_temp_bin_path(arena, "test_output", seq)
+	capture, create_error := os.create(capture_path)
+	if create_error != .None do return 0, "", false
+	defer _ = os.remove(capture_path)
+	command := [1]string{path}
+	variables := [1]string{run.compiler_variable}
+	description := os.Process_Desc{command = command[:], stdout = capture, stderr = capture}
+	if len(run.compiler_variable) > 0 do description.env = variables[:]
+	process, start_error := os.process_start(description)
+	if start_error != .None {
+		_ = os.close(capture)
+		return 0, "", false
+	}
+	state, wait_error := os.process_wait(&process, temporal.Duration(TEST_EXEC_TIMEOUT_SECS) * temporal.Second)
+	exit_code = state.exit_code
+	if wait_error != .None || !state.exited {
+		_ = os.process_kill(&process)
+		_, _ = os.process_wait(&process)
+		exit_code = EXIT_CODE_TIMEOUT
+	}
+	_ = os.process_close(&process)
+	_ = os.close(capture)
+	bytes, _ := checker.sys_read_file(arena, capture_path)
+	return exit_code, transmute(string)bytes, true
+}
+
+// The variable that gives a test program the path of the compiler that runs the tests: a test of the compiler itself
+// (`formula fmt`, a build for another CPU, the language provider) then runs this compiler, not a build of another tree
+// that happens to lie in build/. "" when the path is not known.
+test_compiler_variable :: proc(arena: ^memory.Arena) -> string {
+	compiler_path, path_error := os.executable_path(memory.arena_allocator(arena))
+	if path_error != .None || len(compiler_path) == 0 do return ""
+	text := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&text, "FORMULA_TEST_BIN=")
+	_, _ = strings.builder_write_string(&text, compiler_path)
+	return strings.to_string(&text)
+}
+
+// One job of a run: one file in one mode, and what it gave.
+@(private = "file")
+Test_Job :: struct {
+	file:     int,
+	mode:     trace.Mode,
+	patterns: bool, // whether this job checks the IR patterns of its file: the job of the first mode, as each names its mode
+	result:   trace.Mode_Result,
+	checks:   int,
+	reasons:  string, // of a known fault, one a line
+}
+
+// The jobs of a run and what the workers post: a worker takes the next job, and posts the index of each job that
+// starts (2 * job) and ends (2 * job + 1), in the order that they happen. Only the main thread records into the trace.
+@(private = "file")
+Test_Pool :: struct {
+	run:    ^Test_Run,
+	paths:  []string,
+	jobs:   []Test_Job,
+	next:   Atomic(int),
+	lock:   sync.Mutex,
+	events: []int,
+	posted: int,
+	signal: sync.Sema,
+}
+
+@(private = "file")
+Test_Worker :: struct {
+	pool:   ^Test_Pool,
+	thread: threads.Thread,
+}
+
+@(private = "file")
+test_pool_post :: proc(pool: ^Test_Pool, event: int) {
+	sync.mutex_lock(&pool.lock)
+	pool.events[pool.posted] = event
+	pool.posted += 1
+	sync.mutex_unlock(&pool.lock)
+	sync.sema_post(&pool.signal)
+}
+
+// Runs jobs until none is left, with an arena and a record of the run of its own. After each job the arena is reset and
+// gives its pages back, so the next job gets zero pages for what it touches instead of zeroing what the last one used.
+@(private = "file")
+test_worker_run :: proc(pool: ^Test_Pool) {
+	arena, reserved := os.arena_reserve(COMMAND_ARENA_RESERVE)
+	run := pool.run^
+	run.output = strings.builder_make(0, context.allocator)
+	run.reasons = strings.builder_make(0, context.allocator)
+	run.settings.threads = 1
+	for {
+		index := pool.next.add(1, .Relaxed)
+		if index >= len(pool.jobs) do break
+		job := &pool.jobs[index]
+		test_pool_post(pool, 2 * index)
+		if reserved {
+			test_job_run(&arena, &run, pool.paths[job.file], job, index)
+			arena = os.arena_discard(arena)
+		} else {
+			job.result = trace.Mode_Result{ran = true, status = .Failed, failed = 1, output = "the arena of a test job cannot be reserved\n"}
+		}
+		test_pool_post(pool, 2 * index + 1)
+	}
+	strings.destroy(&run.output)
+	strings.destroy(&run.reasons)
+	if reserved do os.arena_release(arena)
+}
+
+// Each worker owns the arena of its `context.temp_allocator`, which it releases when it ends. Until 2026-12-11 an
+// executable gave its threads one copy of each `@(thread_local)` variable (src/md/features/thread_local.md), so the
+// arena of `os.temp_allocator` was one for all workers, and the messages of two jobs wrote over each other.
+@(private = "file")
+test_worker_entry :: proc "contextless" (raw: rawptr) {
+	push_context() {
+		temp_arena := memory.growing_arena_make(os.page_allocator())
+		push_context(allocator = os.heap_allocator(), temp_allocator = memory.growing_arena_allocator(&temp_arena)) {
+			test_worker_run((^Test_Worker)(raw).pool)
+		}
+		memory.growing_arena_destroy(&temp_arena)
+	}
+}
+
+// Runs one file in the mode of job, with the record run of the worker; what the record holds after it goes to the job.
+@(private = "file")
+test_job_run :: proc(arena: ^memory.Arena, run: ^Test_Run, path: string, job: ^Test_Job, sequence: int) {
+	run.settings.release = job.mode == .Release
+	strings.clear(&run.output)
+	strings.clear(&run.reasons)
+	run.checks = 0
+	run.failed = 0
+	run.patterns_done = !job.patterns
+	started := os.monotonic_nanoseconds()
+	status := run_single_test_file(arena, path, run, sequence)
+	job.result = trace.Mode_Result{ran = true, status = status, failed = run.failed, nanoseconds = os.monotonic_nanoseconds() - started}
+	job.result.output, _ = strings.clone(strings.to_string(&run.output), context.allocator)
+	job.checks = run.checks
+	job.reasons, _ = strings.clone(strings.to_string(&run.reasons), context.allocator)
+}
+
+// The record of a file from its jobs, in the order of the modes: the reasons of a known fault once each.
+@(private = "file")
+test_file_of_jobs :: proc(index: int, path: string, name: string, jobs: []Test_Job) -> trace.Test_File {
+	file := trace.Test_File{index = index}
+	file.path, _ = strings.clone(path, context.allocator)
+	file.name, _ = strings.clone(name, context.allocator)
+	reasons := strings.builder_make(0, context.allocator)
+	defer strings.destroy(&reasons)
+	skipped := true
+	for &job in jobs {
+		result := job.result
+		file.runs[job.mode] = result
+		file.checks = max(file.checks, job.checks)
+		file.failed = max(file.failed, result.failed)
+		file.nanoseconds += result.nanoseconds
+		if result.status == .Failed do file.status = .Failed
+		if result.status == .Known_Fault && file.status != .Failed do file.status = .Known_Fault
+		if result.status != .Skipped do skipped = false
+		for rest := job.reasons; len(rest) > 0; {
+			end := strings.index_byte(rest, '\n')
+			if end < 0 do end = len(rest)
+			if end > 0 do reasons_add(&reasons, rest[:end])
+			rest = rest[min(end + 1, len(rest)):]
+		}
+	}
+	if skipped do file.status = .Skipped
+	file.reasons, _ = strings.clone(strings.trim_right(strings.to_string(&reasons), "\n"), context.allocator)
+	return file
+}
+// Runs `formula test <file|dir>`: the files as parallel jobs, one file in one mode each, on a pool of `--threads`
+// workers. It records the start, each file as its last job ends, and the end with every file in the order of the
+// folder, so the sinks write the summary, the failures, the known faults and the slowest files.
+command_test :: proc(arena: ^memory.Arena, named_path: string, run: ^Test_Run) -> Test_Result {
+	// The path as the loader names the file in its diagnostics (`path_normalize`), once: the annotations of a file
+	// compare with its errors by that path, which `./tests/a.fm` or `tests\a.fm` would not match.
+	root_path := checker.path_normalize(arena, named_path)
+	streams := run.streams
+	run.compiler_variable = test_compiler_variable(arena)
+	has_tests_col := false
+	for collection in run.settings.collections {
+		if collection.name == "tests" do has_tests_col = true
+	}
+	if !has_tests_col {
+		collections, err := memory.make_slice(Cli_Pair, len(run.settings.collections) + 1, memory.arena_allocator(arena))
+		if err == .None {
+			for collection, index in run.settings.collections do collections[index] = collection
+			tdir := checker.path_folder(root_path) if strings.has_suffix(root_path, ".fm") else root_path
+			collections[len(run.settings.collections)] = Cli_Pair{name = "tests", value = tdir}
+			run.settings.collections = collections
+		}
+	}
+
+	result: Test_Result
+	names: []string
+	single: [1]string
+	if strings.has_suffix(root_path, ".fm") {
+		single[0] = path_basename(root_path)
+		names = single[:]
+	} else {
+		fm_names, list_ok := checker.sys_list_fm_files(arena, root_path)
+		if !list_ok || len(fm_names) == 0 {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, "cannot list test directory or no .fm files found\n")
+			result.exit_code = 1
+			return result
+		}
+		names = fm_names
+	}
+	name_width := 0
+	for name in names do name_width = max(name_width, len(name))
+	// The records of the files outlive the arena of each file: the end of the run reports them all.
+	files, files_error := memory.make_slice(trace.Test_File, len(names), context.allocator)
+	if files_error != .None {
+		result.exit_code = arena_failed(streams)
+		return result
+	}
+	modes: [trace.MODE_COUNT]trace.Mode
+	mode_count := 0
+	if run.mode != .Release {
+		modes[mode_count] = .Debug
+		mode_count += 1
+	}
+	if run.mode != .Debug {
+		modes[mode_count] = .Release
+		mode_count += 1
+	}
+	paths, paths_error := memory.make_slice(string, len(names), memory.arena_allocator(arena))
+	jobs, jobs_error := memory.make_slice(Test_Job, len(names) * mode_count, context.allocator)
+	events, events_error := memory.make_slice(int, 2 * len(jobs), context.allocator)
+	jobs_left, left_error := memory.make_slice(int, len(names), memory.arena_allocator(arena))
+	file_started, started_error := memory.make_slice(trace.Tick, len(names), memory.arena_allocator(arena))
+	if paths_error != .None || jobs_error != .None || events_error != .None || left_error != .None || started_error != .None {
+		result.exit_code = arena_failed(streams)
+		return result
+	}
+	defer memory.free_slice(jobs, context.allocator)
+	defer memory.free_slice(events, context.allocator)
+	for name, index in names {
+		paths[index] = root_path if len(names) == 1 && strings.has_suffix(root_path, ".fm") else checker.path_join(arena, root_path, name)
+		jobs_left[index] = mode_count
+		for mode, order in modes[:mode_count] {
+			jobs[index * mode_count + order] = Test_Job{file = index, mode = mode, patterns = order == 0}
+		}
+	}
+	pool := Test_Pool{run = run, paths = paths, jobs = jobs, events = events}
+
+	mode_text := "debug + release" if mode_count == 2 else trace.mode_name(modes[0])
+	worker_count := min(threads_of(&run.settings), len(jobs))
+	test_run := trace.Test_Run{root = root_path, mode = mode_text, threads = worker_count, files = len(names), name_width = name_width}
+	started := trace.begin(streams.trace, .Test_Run, &test_run)
+	workers, workers_error := memory.make_slice(Test_Worker, worker_count, memory.arena_allocator(arena))
+	spawned := 0
+	if workers_error == .None {
+		for &worker in workers {
+			worker.pool = &pool
+			thread, ok := threads.thread_spawn(test_worker_entry, rawptr(&worker))
+			if !ok do break
+			worker.thread = thread
+			spawned += 1
+		}
+	}
+	// With no worker, the main thread runs the jobs, then records them.
+	if spawned == 0 do test_worker_run(&pool)
+	for handled in 0 ..< len(events) {
+		sync.sema_wait(&pool.signal)
+		sync.mutex_lock(&pool.lock)
+		event := pool.events[handled]
+		sync.mutex_unlock(&pool.lock)
+		job := &jobs[event / 2]
+		index := job.file
+		if event % 2 == 0 {
+			if jobs_left[index] == mode_count && file_started[index] == 0 {
+				file_begin := trace.Test_File_Begin{name = names[index], index = index}
+				file_started[index] = trace.begin(streams.trace, .Test_File, &file_begin)
+			}
+			continue
+		}
+		jobs_left[index] -= 1
+		if jobs_left[index] > 0 do continue
+		files[index] = test_file_of_jobs(index, paths[index], names[index], jobs[index * mode_count:(index + 1) * mode_count])
+		trace.end(streams.trace, .Test_File, file_started[index], &files[index])
+		if files[index].status != .Failed do result.passed += 1
+	}
+	for &worker in workers[:spawned] do _ = threads.thread_join(&worker.thread)
+	result.files = len(names)
+	result_of_run := trace.Test_Run_Result{root = root_path, files = files}
+	trace.end(streams.trace, .Test_Run, started, &result_of_run)
+	result.exit_code = 0 if result.passed == result.files else 1
+	return result
+}

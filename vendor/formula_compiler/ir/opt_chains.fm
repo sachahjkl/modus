@@ -1,0 +1,518 @@
+#module ir
+
+// The chains of comparisons of one value with constants, which `||` and `&&` lower into blocks, as one test: a set of
+// values that the chain sends to one block, written as an interval, a pair, or the bits of a word.
+
+#import "base:intrinsics"
+#import "std:memory"
+
+// A set of values of one integer. `points` holds `base + i` for each bit `i` of `mask`: the bits of a word are 64, so
+// a set of points spans at most 64 values. An interval holds the values from `low` to `high` in the order of `signed`.
+// Values are the bits of their canonical 64-bit form.
+@(private = "file")
+Chain_Set :: struct {
+	points:  bool,
+	signed:  bool,
+	base:    u64,
+	mask:    u64,
+	low:     u64,
+	high:    u64,
+}
+
+// The test of one block, or of the chain that it heads: `value` in `set` goes to `match`, out of it to `other`.
+// `lowest` and `highest` are the bounds of the type of `value`.
+@(private = "file")
+Chain_Link :: struct {
+	value:     Value_Id,
+	compare:   Value_Id,
+	set:       Chain_Set,
+	match:     Block_Id,
+	other:     Block_Id,
+	lowest:    u64,
+	highest:   u64,
+	links:     u32, // the comparisons that the chain holds
+	valid:     bool,
+}
+
+// The order of `signed` as the order of signed integers: an unsigned value flips its top bit.
+@(private = "file")
+chain_key :: proc(value: u64, signed: bool) -> i64 {
+	return i64(value) if signed else i64(value ~ (u64(1) << 63))
+}
+
+// The bounds of the canonical values of `kind` in the order of `signed`.
+@(private = "file")
+chain_bounds :: proc(kind: Ir_Type, signed: bool) -> (lowest: u64, highest: u64) {
+	#partial switch kind {
+	case .Signed_8:    return u64(i64(-128)), 127
+	case .Unsigned_8:  return 0, 255
+	case .Signed_16:   return u64(i64(-32768)), 32767
+	case .Unsigned_16: return 0, 65535
+	case .Signed_32:   return u64(i64(min(i32))), u64(max(i32))
+	case .Unsigned_32: return 0, u64(max(u32))
+	}
+	if signed do return u64(min(i64)), u64(max(i64))
+	return 0, max(u64)
+}
+
+// The test of the terminator of `block`, a branch on a comparison of an integer with a constant, or an invalid link.
+@(private = "file")
+chain_link_of :: proc(function: ^Ir_Function, block: Block_Id) -> Chain_Link #no_bounds_check {
+	term := ir_terminator(function, block)
+	if term == NO_VALUE || function.ops[term] != .Branch do return {}
+	compare := ir_operand(function, Value_Id(function.operand_a[term]))
+	if u32(compare) >= function.value_count do return {}
+	op := function.ops[compare]
+	if op < .Equal || op > .Greater_Equal do return {}
+	value := ir_operand(function, Value_Id(function.operand_a[compare]))
+	constant := ir_operand(function, Value_Id(function.operand_b[compare]))
+	if ir_is_constant(function, value) {
+		value, constant = constant, value
+		#partial switch op {
+		case .Less:          op = .Greater
+		case .Less_Equal:    op = .Greater_Equal
+		case .Greater:       op = .Less
+		case .Greater_Equal: op = .Less_Equal
+		}
+	}
+	if !ir_is_constant(function, constant) || ir_is_constant(function, value) do return {}
+	kind := function.types[value]
+	if kind < .Signed_8 || kind > .Integer_64 do return {}
+	signed := (function.flags[compare] & FLAG_SIGNED) != 0
+	link := Chain_Link{value = value, compare = compare, match = Block_Id(function.operand_b[term]), other = Block_Id(function.operand_c[term]), links = 1, valid = true}
+	link.lowest, link.highest = chain_bounds(kind, signed)
+	k := u64(function.constants[constant])
+	set := Chain_Set{signed = signed}
+	#partial switch op {
+	case .Equal, .Not_Equal:
+		set.points = true
+		set.base = k
+		set.mask = 1
+		if op == .Not_Equal do link.match, link.other = link.other, link.match
+	case .Less:
+		if k == link.lowest do return {}
+		set.low, set.high = link.lowest, k - 1
+	case .Less_Equal:
+		set.low, set.high = link.lowest, k
+	case .Greater:
+		if k == link.highest do return {}
+		set.low, set.high = k + 1, link.highest
+	case .Greater_Equal:
+		set.low, set.high = k, link.highest
+	}
+	link.set = set
+	return link
+}
+
+// The points of the interval `set`, when it spans at most 64 values.
+@(private = "file")
+chain_as_points :: proc(set: Chain_Set) -> (points: Chain_Set, ok: bool) {
+	if set.points do return set, true
+	span := set.high - set.low
+	if span > 63 do return {}, false
+	mask := max(u64) if span == 63 else (u64(1) << (span + 1)) - 1
+	return Chain_Set{points = true, signed = set.signed, base = set.low, mask = mask}, true
+}
+
+// The union of two sets of points of one word.
+@(private = "file")
+chain_points_union :: proc(a: Chain_Set, b: Chain_Set) -> (union_set: Chain_Set, ok: bool) {
+	low, high := a, b
+	if b.base - a.base > 63 {
+		low, high = b, a
+		if a.base - b.base > 63 do return {}, false
+	}
+	shift := high.base - low.base
+	highest_bit := u64(63) - u64(intrinsics.count_leading_zeros(high.mask))
+	if highest_bit + shift > 63 do return {}, false
+	return Chain_Set{points = true, signed = low.signed, base = low.base, mask = low.mask | (high.mask << shift)}, true
+}
+
+// The union of the sets of two links, or false when it has no form here.
+@(private = "file")
+chain_union :: proc(a: Chain_Set, b: Chain_Set) -> (union_set: Chain_Set, ok: bool) {
+	if a.points || b.points {
+		pa, oka := chain_as_points(a)
+		pb, okb := chain_as_points(b)
+		if !oka || !okb do return {}, false
+		return chain_points_union(pa, pb)
+	}
+	if a.signed != b.signed do return {}, false
+	first, second := a, b
+	if chain_key(b.low, b.signed) < chain_key(a.low, a.signed) do first, second = b, a
+	// Two intervals that meet or touch are one. Two with a gap are the values out of the gap when one starts at the
+	// lowest value and the other ends at the highest, a set that only two comparisons make, which stay
+	// (`chain_write`).
+	if chain_key(second.low, a.signed) <= chain_key(first.high, a.signed) || second.low == first.high + 1 {
+		high := first.high if chain_key(first.high, a.signed) > chain_key(second.high, a.signed) else second.high
+		return Chain_Set{signed = a.signed, low = first.low, high = high}, true
+	}
+	return {}, false
+}
+
+// The intersection of the sets of two links, two intervals, or false.
+@(private = "file")
+chain_intersection :: proc(a: Chain_Set, b: Chain_Set) -> (intersection: Chain_Set, ok: bool) {
+	if a.points || b.points || a.signed != b.signed do return {}, false
+	low := a.low if chain_key(a.low, a.signed) > chain_key(b.low, a.signed) else b.low
+	high := a.high if chain_key(a.high, a.signed) < chain_key(b.high, a.signed) else b.high
+	if chain_key(low, a.signed) > chain_key(high, a.signed) do return {}, false
+	return Chain_Set{signed = a.signed, low = low, high = high}, true
+}
+
+// The value that `compare` compares with a constant, or `NO_VALUE`.
+@(private = "file")
+chain_compared_value :: proc(function: ^Ir_Function, compare: Value_Id) -> Value_Id #no_bounds_check {
+	if u32(compare) >= function.value_count do return NO_VALUE
+	op := function.ops[compare]
+	if op < .Equal || op > .Greater_Equal do return NO_VALUE
+	a := ir_operand(function, Value_Id(function.operand_a[compare]))
+	b := ir_operand(function, Value_Id(function.operand_b[compare]))
+	if ir_is_constant(function, b) && !ir_is_constant(function, a) do return a
+	if ir_is_constant(function, a) && !ir_is_constant(function, b) do return b
+	return NO_VALUE
+}
+
+@(private = "file")
+chain_has_phi :: proc(function: ^Ir_Function, block: Block_Id) -> bool #no_bounds_check {
+	list := &function.block_instructions[block]
+	for k in u32(0) ..< list.count {
+		op := function.ops[list.items[k]]
+		if op == .Phi do return true
+		if op != .Nop do return false
+	}
+	return false
+}
+
+// True when `block` has one predecessor and holds only a comparison and a branch: the shape of a link, which reads
+// no operand.
+@(private = "file")
+chain_shape :: proc(function: ^Ir_Function, block: Block_Id) -> bool #no_bounds_check {
+	if u32(block) >= function.block_count || function.block_predecessors[block].count != 1 do return false
+	list := &function.block_instructions[block]
+	if list.count != 2 do return false
+	op := function.ops[list.items[0]]
+	return op >= .Equal && op <= .Greater_Equal && function.ops[list.items[1]] == .Branch
+}
+
+// True when `block` can be a link of a chain on `value`: it has one predecessor and holds only a comparison of
+// `value` with a constant and the branch on it.
+@(private = "file")
+chain_member :: proc(function: ^Ir_Function, block: Block_Id, value: Value_Id) -> bool #no_bounds_check {
+	if !chain_shape(function, block) do return false
+	list := &function.block_instructions[block]
+	return ir_operand(function, Value_Id(function.operand_a[list.items[1]])) == list.items[0] && chain_compared_value(function, list.items[0]) == value
+}
+
+// The work of `opt_compare_chains`, made at the first head of a procedure: for each block, its link, and the block
+// that took it into its chain, plus one (0 for none).
+@(private = "file")
+Chain_Work :: struct {
+	links: []Chain_Link,
+	owner: []u32,
+	stack: []u32,
+	tree:  []Block_Id,
+}
+
+// Merges each chain of tests of one value with constants into one test at the head of the chain (`Chain_Link`). The
+// blocks of the chain hold only their comparison and their branch, have one predecessor in the chain, and the targets
+// of the chain hold no phi. The left blocks have no predecessor, and the cleanup of the control flow removes them; their
+// comparisons move to the head, which dominates each block that they dominated, so another use of one stays valid,
+// and the dead values go.
+// The forms of the one test, each never longer than the chain:
+// - an interval from the lowest or to the highest value of the type: one comparison;
+// - two points that differ in one bit: the value with that bit set, compared with one constant;
+// - from 3 comparisons, another interval: the value less its low end, compared without sign with its span, in 64 bits;
+// - from 3 comparisons, a set of points in a word: the value less the lowest point, compared with the span, then the
+//   bit of a mask at that place, 6 instructions where the chain has 2 for each comparison.
+// Two other comparisons stay (`chain_write`).
+// A block with a phi takes no part: its values from each block of the chain would have to agree.
+//
+// One reading of the blocks finds the heads: a block that tests a value whose successor is a link on that value, and
+// whose predecessor does not test it. The links under a head form a tree, each with one predecessor; a walk of that
+// tree alone, with an explicit stack, merges each link into its parent after its own links. A walk in depth of the whole
+// control flow cost 0.45% more of a release build of `src/driver` (instructions, one thread).
+//
+// The pass runs once on each lowered body, in the first round of its first folding (`merge_chains` of
+// `opt_fold_and_cfg`): phase A of a procedure, and the base form of a callee, whose chains the inliner then copies. In
+// the same build, a run at each call of `opt_fold_and_cfg` cost 0.47% more for 0.06% less code; a run in the folding
+// after phase C, where the forwarding of loads joins the values of more chains, cost 0.12% more, and the compiler that
+// it built was 0.07% slower than the one without it.
+opt_compare_chains :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	if function.block_count < 3 do return false
+	block_count := function.block_count
+	work: Chain_Work
+	changed := false
+	for block_index in u32(0) ..< block_count {
+		head := Block_Id(block_index)
+		list := &function.block_instructions[head]
+		if list.count == 0 do continue
+		term := list.items[list.count - 1]
+		if function.ops[term] != .Branch do continue
+		// The shapes of the targets first: most branches have no link after them, and the shape reads no operand.
+		if !chain_shape(function, Block_Id(function.operand_b[term])) && !chain_shape(function, Block_Id(function.operand_c[term])) do continue
+		value := chain_compared_value(function, ir_operand(function, Value_Id(function.operand_a[term])))
+		if value == NO_VALUE do continue
+		if !chain_member(function, Block_Id(function.operand_b[term]), value) && !chain_member(function, Block_Id(function.operand_c[term]), value) do continue
+		// A link of the chain of its predecessor is merged with that chain.
+		if function.block_predecessors[head].count == 1 && chain_member(function, head, value) {
+			parent_term := ir_terminator(function, function.block_predecessors[head].items[0])
+			if parent_term != NO_VALUE && function.ops[parent_term] == .Branch && chain_compared_value(function, ir_operand(function, Value_Id(function.operand_a[parent_term]))) == value do continue
+		}
+		// The work stays in the arena of the function, as the work of `opt_cfg_cleanup` does: the writes of the chains
+		// add values, blocks and lists after it, so a reset would free them.
+		if work.links == nil && !chain_work_make(function, &work) do return changed
+		if chain_tree_write(function, head, value, &work) do changed = true
+	}
+	return changed
+}
+
+@(private = "file")
+chain_work_make :: proc(function: ^Ir_Function, work: ^Chain_Work) -> bool {
+	count := int(function.block_count)
+	raw_links, ok1 := memory.arena_allocate_bytes(function.arena, count * size_of(Chain_Link), align_of(Chain_Link))
+	raw_owner, ok2 := memory.arena_allocate_bytes(function.arena, count * 4, 4)
+	raw_stack, ok3 := memory.arena_allocate_bytes_uninitialized(function.arena, count * 8, 4)
+	raw_tree, ok4 := memory.arena_allocate_bytes_uninitialized(function.arena, count * 4, 4)
+	if !ok1 || !ok2 || !ok3 || !ok4 do return false
+	work.links = ([^]Chain_Link)(raw_data(raw_links))[:count]
+	work.owner = ([^]u32)(raw_data(raw_owner))[:count]
+	work.stack = ([^]u32)(raw_data(raw_stack))[:count * 2]
+	work.tree = ([^]Block_Id)(raw_data(raw_tree))[:count]
+	return true
+}
+
+// Merges the links of the tree under `head` and writes each chain that merged, the chain of `head` and the chains of
+// the links that their parents could not take.
+@(private = "file")
+chain_tree_write :: proc(function: ^Ir_Function, head: Block_Id, value: Value_Id, work: ^Chain_Work) -> bool #no_bounds_check {
+	// The links of the tree after their own links: each frame of the stack is a block and whether its links are pushed.
+	tree_count := u32(0)
+	top := u32(1)
+	work.stack[0] = u32(head)
+	work.stack[1] = 0
+	for top > 0 {
+		frame := (top - 1) * 2
+		block := Block_Id(work.stack[frame])
+		if work.stack[frame + 1] == 0 {
+			work.stack[frame + 1] = 1
+			term := ir_terminator(function, block)
+			targets := [2]Block_Id{Block_Id(function.operand_b[term]), Block_Id(function.operand_c[term])}
+			for target in targets {
+				if target != head && chain_member(function, target, value) && function.block_predecessors[target].items[0] == block {
+					work.stack[top * 2] = u32(target)
+					work.stack[top * 2 + 1] = 0
+					top += 1
+				}
+			}
+			continue
+		}
+		top -= 1
+		work.tree[tree_count] = block
+		tree_count += 1
+		work.links[block] = chain_link_merged(function, block, work)
+	}
+	changed := false
+	for index in u32(0) ..< tree_count {
+		block := work.tree[index]
+		if work.owner[block] != 0 || work.links[block].links < 2 do continue
+		if chain_write(function, block, work.links[block]) {
+			changed = true
+		} else {
+			work.links[block].valid = false
+		}
+	}
+	if !changed do return false
+	// The comparisons of the links that a written chain took move to its head.
+	for index in u32(0) ..< tree_count {
+		block := work.tree[index]
+		if work.owner[block] == 0 do continue
+		root := chain_root(work.owner, block)
+		if work.owner[root] != 0 || work.links[root].links < 2 || !work.links[root].valid do continue
+		list := &function.block_instructions[block]
+		compare := list.items[0]
+		list.items[0] = list.items[1]
+		list.count = 1
+		root_list := &function.block_instructions[root]
+		ir_insert_before(function, root, root_list.count - 1, compare)
+	}
+	return true
+}
+
+// The link of `block` with the links of its tree that it can take: each one tests the same value, has its one
+// predecessor in the chain, and joins it as a union (it is the target out of the set and sends its set to the same
+// block) or an intersection (it is the target in the set and sends the rest to the same block).
+@(private = "file")
+chain_link_merged :: proc(function: ^Ir_Function, block: Block_Id, work: ^Chain_Work) -> Chain_Link #no_bounds_check {
+	link := chain_link_of(function, block)
+	if !link.valid do return link
+	block_count := function.block_count
+	for {
+		next := link.other
+		union_form := true
+		candidate := work.links[link.other] if u32(link.other) < block_count else Chain_Link{}
+		if !candidate.valid || candidate.match != link.match {
+			next = link.match
+			union_form = false
+			candidate = work.links[link.match] if u32(link.match) < block_count else Chain_Link{}
+			if !candidate.valid || candidate.other != link.other do break
+		}
+		if next == block || work.owner[next] != 0 || candidate.value != link.value do break
+		predecessors := &function.block_predecessors[next]
+		if predecessors.count != 1 || chain_root(work.owner, predecessors.items[0]) != block do break
+		if union_form {
+			set, ok := chain_union(link.set, candidate.set)
+			if !ok do break
+			link.set = set
+			link.other = candidate.other
+		} else {
+			set, ok := chain_intersection(link.set, candidate.set)
+			if !ok do break
+			link.set = set
+			link.match = candidate.match
+		}
+		link.links += candidate.links
+		work.owner[next] = u32(block) + 1
+	}
+	return link
+}
+
+// The head of the chain that holds `block`: the owners lead to it, each step one block nearer, and the walk points
+// each block it passes at the head.
+@(private = "file")
+chain_root :: proc(owner: []u32, block: Block_Id) -> Block_Id #no_bounds_check {
+	root := block
+	for owner[root] != 0 do root = Block_Id(owner[root] - 1)
+	at := block
+	for owner[at] != 0 {
+		next := Block_Id(owner[at] - 1)
+		owner[at] = u32(root) + 1
+		at = next
+	}
+	return root
+}
+
+// Writes the one test of the chain that `head` heads, before its branch, and points the branch at the targets of the
+// chain. False when the set has no shorter form, or a target holds a phi.
+@(private = "file")
+chain_write :: proc(function: ^Ir_Function, head: Block_Id, link: Chain_Link) -> bool #no_bounds_check {
+	match, other := link.match, link.other
+	if match == other || match == head || other == head do return false
+	if chain_has_phi(function, match) || chain_has_phi(function, other) do return false
+	set := link.set
+	// An interval from the order of comparisons can start at the lowest value or end at the highest; points come from
+	// equalities, whose sign says nothing of the order.
+	ordered := !set.points
+	if set.points {
+		// Points next to each other are an interval.
+		trailing := u64(intrinsics.count_trailing_zeros(set.mask))
+		set.base += trailing
+		set.mask >>= trailing
+		if set.mask & (set.mask + 1) == 0 {
+			length := u64(intrinsics.count_ones(set.mask))
+			set = Chain_Set{signed = set.signed, low = set.base, high = set.base + length - 1}
+		}
+	}
+	term := ir_terminator(function, head)
+	kind := function.types[link.value]
+	condition := NO_VALUE
+	bit_test := false
+	if set.points {
+		count := intrinsics.count_ones(set.mask)
+		if count == 2 {
+			second := set.base + (u64(63) - u64(intrinsics.count_leading_zeros(set.mask)))
+			difference := set.base ~ second
+			if difference & (difference - 1) != 0 do return false
+			// The two points differ in the one bit `difference`: with it set, both are the point that has it.
+			bit := ir_constant_new(function, kind, i64(difference))
+			joined := chain_value(function, head, .Bit_Or, kind, link.value, bit)
+			condition = chain_value(function, head, .Equal, .Unsigned_8, joined, ir_constant_new(function, kind, i64(set.base | difference)))
+		} else {
+			bit_test = true
+		}
+	} else if ordered && set.low == link.lowest {
+		condition = chain_value(function, head, .Less_Equal, .Unsigned_8, link.value, ir_constant_new(function, kind, i64(set.high)))
+		if set.signed do function.flags[condition] |= FLAG_SIGNED
+	} else if ordered && set.high == link.highest {
+		condition = chain_value(function, head, .Greater_Equal, .Unsigned_8, link.value, ir_constant_new(function, kind, i64(set.low)))
+		if set.signed do function.flags[condition] |= FLAG_SIGNED
+	}
+	// Two comparisons stay two, unless one comparison or the pair replaces them. The subtraction runs as many
+	// instructions where both comparisons run (the test of a mask more: 6 where they run 4), and its branch waits for one
+	// more operation, which each wrong prediction pays. Measured on 2026-12-10, the least of 20 runs on one core:
+	// `words` ran 3.3% more cycles with the subtraction (571 M to 590 M: its test of a letter is mispredicted at the end
+	// of each word, 6.3 M times), and `json_scan` 0.5% more; the pair saves `json_scan` 1.6% of its cycles.
+	if condition == NO_VALUE && link.links < 3 do return false
+	base := set.base if set.points else set.low
+	span := set.high - set.low
+	if set.points do span = u64(63) - u64(intrinsics.count_leading_zeros(set.mask))
+	if condition == NO_VALUE {
+		// The value less the low end, in 64 bits, compared without sign with the span: a value under the low end wraps
+		// past it. The forms are those that the folding keeps (an addition of the negated constant), so its next round
+		// finds nothing to change: a subtraction cost a round more in each procedure with a chain, 0.4% of a release
+		// build of `src/driver`.
+		wide := link.value
+		if kind != .Integer_64 {
+			wide = chain_value(function, head, .Convert, .Integer_64, link.value, NO_VALUE)
+			if kind == .Signed_8 || kind == .Signed_16 || kind == .Signed_32 do function.flags[wide] |= FLAG_SIGNED
+		}
+		offset := wide
+		if base != 0 do offset = chain_value(function, head, .Add, .Integer_64, wide, ir_constant_new(function, .Integer_64, -i64(base)))
+		condition = chain_value(function, head, .Less_Equal, .Unsigned_8, offset, ir_constant_new(function, .Integer_64, i64(span)))
+		if bit_test {
+			// In the span, the bit of the mask at the offset.
+			test := ir_block_add(function)
+			mask := ir_constant_new(function, .Integer_64, i64(set.mask))
+			shifted := ir_value_new(function, .Shift_Right, .Integer_64, test)
+			function.operand_a[shifted] = u32(mask)
+			function.operand_b[shifted] = u32(offset)
+			function.operand_c[shifted] = 64
+			function.flags[shifted] = FLAG_SHIFT_IN_RANGE
+			ir_block_append(function, test, shifted)
+			low_bit := ir_value_new(function, .Bit_And, .Integer_64, test)
+			function.operand_a[low_bit] = u32(shifted)
+			function.operand_b[low_bit] = u32(ir_constant_new(function, .Integer_64, 1))
+			ir_block_append(function, test, low_bit)
+			taken := ir_value_new(function, .Not_Equal, .Unsigned_8, test)
+			function.operand_a[taken] = u32(low_bit)
+			function.operand_b[taken] = u32(ir_constant_new(function, .Integer_64, 0))
+			ir_block_append(function, test, taken)
+			branch := ir_value_new(function, .Branch, .Void, test)
+			function.operand_a[branch] = u32(taken)
+			function.operand_b[branch] = u32(match)
+			function.operand_c[branch] = u32(other)
+			ir_block_append(function, test, branch)
+			block_list_push(function.arena, &function.block_predecessors[match], test)
+			block_list_push(function.arena, &function.block_predecessors[other], test)
+			match = test
+		}
+	}
+	// The head leaves its old targets for the targets of the chain.
+	old := [2]Block_Id{Block_Id(function.operand_b[term]), Block_Id(function.operand_c[term])}
+	for target in old {
+		predecessors := &function.block_predecessors[target]
+		for index in u32(0) ..< predecessors.count {
+			if predecessors.items[index] == head {
+				opt_remove_pred_at(function, target, index)
+				break
+			}
+		}
+	}
+	function.operand_a[term] = u32(condition)
+	function.operand_b[term] = u32(match)
+	function.operand_c[term] = u32(other)
+	block_list_push(function.arena, &function.block_predecessors[match], head)
+	block_list_push(function.arena, &function.block_predecessors[other], head)
+	return true
+}
+
+// A new value of `op` in `block`, just before its terminator.
+@(private = "file")
+chain_value :: proc(function: ^Ir_Function, block: Block_Id, op: Ir_Op, kind: Ir_Type, a: Value_Id, b: Value_Id) -> Value_Id #no_bounds_check {
+	v := ir_value_new(function, op, kind, block)
+	function.operand_a[v] = u32(a)
+	if b != NO_VALUE do function.operand_b[v] = u32(b)
+	list := &function.block_instructions[block]
+	ir_insert_before(function, block, list.count - 1, v)
+	return v
+}

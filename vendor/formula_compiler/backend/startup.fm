@@ -1,0 +1,58 @@
+#module backend
+
+// The parts of the generation of a procedure that each machine runs before its selection.
+
+#import "std:memory"
+#import "../checker"
+#import "../ir"
+#import "amd64"
+
+// Reserves the arena of the work of one procedure, once for each `Codegen`. False when the system gives no room.
+procedure_arena_reserve :: proc(cg: ^Codegen) -> bool {
+	if raw_data(cg.ssa_arena.buffer) != nil do return true
+	reserved, ok := checker.scratch_reserve(cg.program, amd64.SSA_ARENA_SIZE)
+	if !ok do return false
+	cg.ssa_arena = reserved
+	return true
+}
+
+// The startup of the entry procedure: each reachable global with an initializer, then each reachable `@(init)`
+// procedure. The modules go in reverse order, so an imported module comes before its importers.
+startup_plan :: proc(cg: ^Codegen) -> (startup: ir.Lower_Startup, ok: bool) #no_bounds_check {
+	p := cg.program
+	global_count := 0
+	init_count := 0
+	for sid := u32(1); sid < p.symbol_count; sid += 1 {
+		if int(sid) < len(cg.reachable) && !cg.reachable[sid] do continue
+		s := &p.symbols[sid]
+		if s.kind == .Global && !s.is_polymorphic do global_count += 1
+		if s.kind == .Proc && s.is_init && !s.is_polymorphic && !s.is_foreign do init_count += 1
+	}
+	raw_globals, gok := memory.arena_allocate_bytes(&cg.ssa_arena, (global_count + 1) * 4, 4)
+	raw_inits, iok := memory.arena_allocate_bytes(&cg.ssa_arena, (init_count + 1) * 4, 4)
+	if !gok || !iok do return startup, false
+	globals := ([^]u32)(raw_data(raw_globals))
+	inits := ([^]u32)(raw_data(raw_inits))
+	global_count = 0
+	init_count = 0
+	for mi := int(p.module_count) - 1; mi >= 0; mi -= 1 {
+		for sid := u32(1); sid < p.symbol_count; sid += 1 {
+			if int(sid) < len(cg.reachable) && !cg.reachable[sid] do continue
+			s := &p.symbols[sid]
+			if s.module_index != checker.Module_Id(mi) || s.is_polymorphic do continue
+			if s.kind == .Global {
+				globals[global_count] = sid
+				global_count += 1
+			} else if s.kind == .Proc && s.is_init && !s.is_foreign {
+				inits[init_count] = sid
+				init_count += 1
+			}
+		}
+	}
+	startup.globals = globals[:global_count]
+	startup.init_procedures = inits[:init_count]
+	startup.context_defaults = cg.has_ctx_runtime
+	handler := p.context_system_handler
+	startup.system_default = handler != 0 && (int(handler) >= len(cg.reachable) || cg.reachable[handler])
+	return startup, true
+}

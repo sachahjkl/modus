@@ -159,10 +159,12 @@ let module_recipe = (description, folder) => linux_build({
 
 ### The module build before the toolchain seed
 
-The toolchain seed has no archive yet, and the guest image has no Odin compiler ([guest_build_image.md](guest_build_image.md), "State"), so no machine runs `linux_build` for a module. The layer of the module recipes gives each module its recipe now, with the builder that names the build of the tool:
+The native comparison builds a fixed set of outputs. It does not register a general builder with the recipe service. Each module has a recipe with explicit inputs:
 
 ```
 module_build({
+  compiler = subtree(here(), "vendor/formula_compiler"),
+  standard_library = subtree(here(), "vendor/std"),
   module  = subtree(here(), "src/modules/system/console"),
   library = subtree(here(), "src/library"),
   runtime = subtree(here(), "src/runtime"),
@@ -174,7 +176,7 @@ module_build({
 
 - **`module_build` is a name of the evaluation.** It gives a recipe whose builder is `module_builder_hash()`, the BLAKE3 key of the context `"modus builder module v1"`, as `inputs_tree_builder_hash()` names the builder of the inputs tree. Its first-level trees and output entries are its inputs; the other fields are its arguments.
 - **A machine takes a module recipe by substitution only.** The service `recipes` holds no builder of that hash: a realisation of the local store or of a cache gives the output, and a recipe with neither is refused with `Builder_Absent`. The host build writes the realisations of the build ("The host build").
-- **The seed comes as an input.** When the toolchain seed exists, `module_build` adds the input `toolchain` and runs `modustool module-build` in the guest builder; each module recipe changes its hash once. Until then the hash of a module recipe does not cover the compiler: a realisation of the host build states the output of the compiler of the flake.
+- **The compiler is an input.** The trees `compiler` and `standard_library` hold the pinned Formula sources and library. A change to either tree changes each module recipe. The native comparison uses those same trees. The recipe identifies the sources, not a proof of the bootstrap seed.
 - **Why not `linux_build` with no seed.** A guest recipe names its kernel and its initial archive by their hashes, which only the seed gives. A recipe that names no kernel is not a guest recipe.
 - **The imports are first-level inputs** named `import_<name>`, and the children `child_<name>`, each the entry `module` of the recipe of that module; the outside source is the input `outside_source`, the tree of `src/outside/<name>`.
 - **The index of the names.** `lexicon.lex` lists the folders of each group with `entries`, reads each `module.lex` with `import`, and makes the record `modules` with `from_entries`. A name of an import that no description has is refused by `field` with `Field_Unknown` and the name, and a cycle of imports stops with `Cycle_Detected`: the recipe of a module forces the recipe of each import. The tool refuses both before a build with `Unknown_Import` and `Import_Cycle`, with the folder and the chain; the evaluation of the lexicon of modus refuses them again, so a lexicon on a tree that the tool never read cannot hold either.

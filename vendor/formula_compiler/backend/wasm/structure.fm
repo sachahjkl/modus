@@ -1,0 +1,539 @@
+#module wasm
+
+// Structured WebAssembly control flow from an arbitrary SSA IR CFG (`src/md/infrastructure/one_ir.md`, Step 6).
+// Uses Ramsey's dominator-tree stackifier ("Beyond Relooper", ICFP 2022) for reducible CFGs (producing idiomatic
+// `block`/`loop`/`if`/`br`/`br_table` with zero dispatch loop overhead), with an automatic `loop + br_table` state
+// machine fallback for any irreducible multi-entry loop.
+
+#import "std:memory"
+#import "../../ir"
+
+Wasm_Cfg :: struct {
+	block_count:    u32,
+	rpo:            []u32,   // RPO index -> Block_Id
+	rpo_pos:        []u32,   // Block_Id -> RPO index (WASM_NO_IDX if unreachable)
+	rpo_count:      u32,
+	idom:           []u32,   // Block_Id -> immediate dominator Block_Id (WASM_NO_IDX for entry/unreachable)
+	is_loop_header: []bool,  // Block_Id -> true if any predecessor has rpo_pos >= rpo_pos[b]
+	is_merge:       []bool,  // Block_Id -> true if >= 2 forward predecessors (rpo_pos < rpo_pos[b])
+	// Dominator tree children grouped as linked lists: `dom_first[b]`, `dom_next[c]`.
+	dom_first:      []u32,
+	dom_next:       []u32,
+	reducible:      bool,
+}
+
+Wasm_Label :: struct {
+	target:  u32,  // Block_Id
+	is_loop: bool, // true for `loop` (continue), false for `block` (break forward)
+}
+
+wasm_cfg_dominates :: proc(idom: []u32, rpo_pos: []u32, a: u32, b: u32) -> bool {
+	if a == b do return true
+	if rpo_pos[a] == WASM_NO_IDX || rpo_pos[b] == WASM_NO_IDX do return false
+	cur := b
+	for cur != WASM_NO_IDX && rpo_pos[cur] > rpo_pos[a] {
+		cur = idom[cur]
+	}
+	return cur == a
+}
+
+wasm_cfg_intersect :: proc(idom: []u32, rpo_pos: []u32, b1_in: u32, b2_in: u32) -> u32 {
+	b1 := b1_in
+	b2 := b2_in
+	for b1 != b2 {
+		for rpo_pos[b1] > rpo_pos[b2] {
+			b1 = idom[b1]
+		}
+		for rpo_pos[b2] > rpo_pos[b1] {
+			b2 = idom[b2]
+		}
+	}
+	return b1
+}
+
+wasm_cfg_block_succs :: proc(fn: ^ir.Ir_Function, b: u32, out: ^[]u32, scratch: []u32) -> u32 {
+	list := &fn.block_instructions[b]
+	if list.count == 0 do return 0
+	term := list.items[list.count - 1]
+	#partial switch fn.ops[term] {
+	case .Jump:
+		scratch[0] = fn.operand_a[term]
+		out^ = scratch[:1]
+		return 1
+	case .Branch:
+		scratch[0] = fn.operand_b[term]
+		scratch[1] = fn.operand_c[term]
+		out^ = scratch[:2]
+		return 2
+	case .Switch:
+		targets := fn.operand_c[term]
+		if targets == ir.IR_NO_INDEX || targets >= fn.extra.count {
+			scratch[0] = fn.operand_b[term]
+			out^ = scratch[:1]
+			return 1
+		}
+		count := fn.extra.items[targets]
+		n := u32(0)
+		if int(count + 1) <= len(scratch) {
+			for i in u32(0) ..< count {
+				scratch[n] = fn.extra.items[targets + 1 + i]
+				n += 1
+			}
+			scratch[n] = fn.operand_b[term]
+			n += 1
+			out^ = scratch[:n]
+			return n
+		}
+		// Large switch: caller uses fn.extra directly; return 0 here and handle in DFS.
+		return 0
+	}
+	return 0
+}
+
+wasm_cfg_build :: proc(arena: ^memory.Arena, fn: ^ir.Ir_Function) -> Wasm_Cfg {
+	n := fn.block_count
+	rpo_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)) * 4, 4)
+	rpos_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)) * 4, 4)
+	idom_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)) * 4, 4)
+	lh_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)), 1)
+	mg_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)), 1)
+	df_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)) * 4, 4)
+	dn_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)) * 4, 4)
+
+	cfg := Wasm_Cfg{
+		block_count    = n,
+		rpo            = ([^]u32)(raw_data(rpo_raw))[:n],
+		rpo_pos        = ([^]u32)(raw_data(rpos_raw))[:n],
+		idom           = ([^]u32)(raw_data(idom_raw))[:n],
+		is_loop_header = ([^]bool)(raw_data(lh_raw))[:n],
+		is_merge       = ([^]bool)(raw_data(mg_raw))[:n],
+		dom_first      = ([^]u32)(raw_data(df_raw))[:n],
+		dom_next       = ([^]u32)(raw_data(dn_raw))[:n],
+		reducible      = true,
+	}
+	for i in u32(0) ..< n {
+		cfg.rpo_pos[i] = WASM_NO_IDX
+		cfg.idom[i] = WASM_NO_IDX
+		cfg.dom_first[i] = WASM_NO_IDX
+		cfg.dom_next[i] = WASM_NO_IDX
+	}
+	if n == 0 do return cfg
+
+	// Iterative DFS post-order from block 0 to build RPO without native stack recursion.
+	vis_raw, _ := memory.arena_allocate_bytes(arena, int(n), 1)
+	visited := ([^]bool)(raw_data(vis_raw))[:n]
+	stk_b_raw, _ := memory.arena_allocate_bytes(arena, int(n) * 4, 4)
+	stk_i_raw, _ := memory.arena_allocate_bytes(arena, int(n) * 4, 4)
+	po_raw, _ := memory.arena_allocate_bytes(arena, int(n) * 4, 4)
+	stk_b := ([^]u32)(raw_data(stk_b_raw))[:n]
+	stk_i := ([^]u32)(raw_data(stk_i_raw))[:n]
+	postorder := ([^]u32)(raw_data(po_raw))[:n]
+
+	top := u32(0)
+	po_count := u32(0)
+	visited[0] = true
+	stk_b[0] = 0
+	stk_i[0] = 0
+	top = 1
+
+	for top > 0 {
+		b := stk_b[top - 1]
+		idx := stk_i[top - 1]
+		list := &fn.block_instructions[b]
+		succ := WASM_NO_IDX
+		if list.count > 0 {
+			term := list.items[list.count - 1]
+			#partial switch fn.ops[term] {
+			case .Jump:
+				if idx == 0 do succ = fn.operand_a[term]
+			case .Branch:
+				if idx == 0 do succ = fn.operand_b[term]
+				else if idx == 1 do succ = fn.operand_c[term]
+			case .Switch:
+				targets := fn.operand_c[term]
+				if targets != ir.IR_NO_INDEX && targets < fn.extra.count {
+					cnt := fn.extra.items[targets]
+					if idx < cnt do succ = fn.extra.items[targets + 1 + idx]
+					else if idx == cnt do succ = fn.operand_b[term]
+				} else if idx == 0 {
+					succ = fn.operand_b[term]
+				}
+			}
+		}
+		if succ == WASM_NO_IDX {
+			top -= 1
+			postorder[po_count] = b
+			po_count += 1
+		} else {
+			stk_i[top - 1] = idx + 1
+			if succ < n && !visited[succ] {
+				visited[succ] = true
+				stk_b[top] = succ
+				stk_i[top] = 0
+				top += 1
+			}
+		}
+	}
+
+	cfg.rpo_count = po_count
+	for i in u32(0) ..< po_count {
+		b := postorder[po_count - 1 - i]
+		cfg.rpo[i] = b
+		cfg.rpo_pos[b] = i
+	}
+
+	// Cooper-Harvey-Kennedy iterative immediate dominators.
+	cfg.idom[0] = 0
+	changed := true
+	for changed {
+		changed = false
+		for i in u32(1) ..< po_count {
+			b := cfg.rpo[i]
+			preds := &fn.block_predecessors[b]
+			new_idom := WASM_NO_IDX
+			for pi in u32(0) ..< preds.count {
+				p := u32(preds.items[pi])
+				if p >= n || cfg.rpo_pos[p] == WASM_NO_IDX || cfg.idom[p] == WASM_NO_IDX do continue
+				if new_idom == WASM_NO_IDX {
+					new_idom = p
+				} else {
+					new_idom = wasm_cfg_intersect(cfg.idom, cfg.rpo_pos, p, new_idom)
+				}
+			}
+			if new_idom != WASM_NO_IDX && cfg.idom[b] != new_idom {
+				cfg.idom[b] = new_idom
+				changed = true
+			}
+		}
+	}
+	cfg.idom[0] = WASM_NO_IDX
+
+	// Count forward edges and classify loop headers / reducibility by walking each reachable block's terminator.
+	fp_raw, _ := memory.arena_allocate_bytes(arena, int(max(n, 1)) * 4, 4)
+	fwd_counts := ([^]u32)(raw_data(fp_raw))[:n]
+	for i in u32(0) ..< po_count {
+		u := cfg.rpo[i]
+		list := &fn.block_instructions[u]
+		if list.count == 0 do continue
+		term := list.items[list.count - 1]
+		#partial switch fn.ops[term] {
+		case .Jump:
+			t := fn.operand_a[term]
+			if t < n && cfg.rpo_pos[t] != WASM_NO_IDX {
+				if cfg.rpo_pos[u] >= cfg.rpo_pos[t] {
+					cfg.is_loop_header[t] = true
+					if !wasm_cfg_dominates(cfg.idom, cfg.rpo_pos, t, u) do cfg.reducible = false
+				} else {
+					fwd_counts[t] += 1
+				}
+			}
+		case .Branch:
+			for k in 0 ..< 2 {
+				t := fn.operand_b[term] if k == 0 else fn.operand_c[term]
+				if t < n && cfg.rpo_pos[t] != WASM_NO_IDX {
+					if cfg.rpo_pos[u] >= cfg.rpo_pos[t] {
+						cfg.is_loop_header[t] = true
+						if !wasm_cfg_dominates(cfg.idom, cfg.rpo_pos, t, u) do cfg.reducible = false
+					} else {
+						fwd_counts[t] += 1
+					}
+				}
+			}
+		case .Switch:
+			targets := fn.operand_c[term]
+			cnt := fn.extra.items[targets] if (targets != ir.IR_NO_INDEX && targets < fn.extra.count) else u32(0)
+			for k in u32(0) ..< cnt + 1 {
+				t := fn.extra.items[targets + 1 + k] if k < cnt else fn.operand_b[term]
+				if t < n && cfg.rpo_pos[t] != WASM_NO_IDX {
+					if cfg.rpo_pos[u] >= cfg.rpo_pos[t] {
+						cfg.is_loop_header[t] = true
+						if !wasm_cfg_dominates(cfg.idom, cfg.rpo_pos, t, u) do cfg.reducible = false
+					} else {
+						fwd_counts[t] += 1
+					}
+				}
+			}
+		}
+	}
+	for i in u32(0) ..< po_count {
+		b := cfg.rpo[i]
+		if fwd_counts[b] >= 2 do cfg.is_merge[b] = true
+	}
+
+	// Build dominator tree children lists in reverse RPO order so `dom_first` iterates ascending RPO!
+	for rev := int(po_count) - 1; rev >= 1; rev -= 1 {
+		b := cfg.rpo[rev]
+		parent := cfg.idom[b]
+		if parent != WASM_NO_IDX {
+			cfg.dom_next[b] = cfg.dom_first[parent]
+			cfg.dom_first[parent] = b
+		}
+	}
+
+	return cfg
+}
+
+// Emits a structured CFG using Ramsey's stackifier (when reducible) or a `loop + br_table` dispatcher (when irreducible).
+wasm_emit_structured_cfg :: proc(ctx: ^Wasm_Ir_Ctx) {
+	fn := ctx.fn
+	if fn.block_count == 0 do return
+	if fn.block_count == 1 {
+		wasm_emit_block_instructions(ctx, 0)
+		wasm_emit_block_terminator_single(ctx, 0)
+		return
+	}
+	cfg := wasm_cfg_build(ctx.mod.arena, fn)
+	if !cfg.reducible {
+		wasm_emit_irreducible_cfg(ctx, &cfg)
+		return
+	}
+	// Label stack tracks enclosing `block`/`loop` frames for relative `br` depth computation.
+	max_labels := int(cfg.rpo_count) * 2 + 8
+	lbl_raw, _ := memory.arena_allocate_bytes(ctx.mod.arena, max_labels * size_of(Wasm_Label), align_of(Wasm_Label))
+	ctx.labels = ([^]Wasm_Label)(raw_data(lbl_raw))[:max_labels]
+	ctx.label_count = 0
+	wasm_do_tree(ctx, &cfg, 0)
+}
+
+// Ramsey's `do_tree(b)`: wraps merge children of `b` in nested `block`s (descending RPO so the innermost `block`
+// closes first, letting us emit merge children in ascending RPO), wraps loop header `b` in `loop`, emits `b`, and
+// emits each merge child after its closing `end`.
+wasm_do_tree :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
+	// Collect merge children of `b` (already in ascending RPO order via `dom_first`/`dom_next`).
+	merge_count := u32(0)
+	for c := cfg.dom_first[b]; c != WASM_NO_IDX; c = cfg.dom_next[c] {
+		if cfg.is_merge[c] do merge_count += 1
+	}
+	merges: []u32
+	if merge_count > 0 {
+		mraw, _ := memory.arena_allocate_bytes(ctx.mod.arena, int(merge_count) * 4, 4)
+		merges = ([^]u32)(raw_data(mraw))[:merge_count]
+		mi := u32(0)
+		for c := cfg.dom_first[b]; c != WASM_NO_IDX; c = cfg.dom_next[c] {
+			if cfg.is_merge[c] {
+				merges[mi] = c
+				mi += 1
+			}
+		}
+		// Open blocks in reverse order (last merge child outermost, first merge child innermost).
+		for rev := int(merge_count) - 1; rev >= 0; rev -= 1 {
+			m := merges[rev]
+			wasm_block(&ctx.code)
+			ctx.labels[ctx.label_count] = Wasm_Label{target = m, is_loop = false}
+			ctx.label_count += 1
+		}
+	}
+
+	// Open `loop` if `b` is a loop header.
+	if cfg.is_loop_header[b] {
+		wasm_loop(&ctx.code)
+		ctx.labels[ctx.label_count] = Wasm_Label{target = b, is_loop = true}
+		ctx.label_count += 1
+	}
+
+	// Emit instructions and terminator of `b`.
+	wasm_emit_block_instructions(ctx, b)
+	wasm_emit_terminator(ctx, cfg, b)
+
+	// Close `loop`.
+	if cfg.is_loop_header[b] {
+		wasm_end(&ctx.code)
+		ctx.label_count -= 1
+	}
+
+	// Close each merge child's `block` and emit that merge child's subtree in ascending RPO order!
+	for i in u32(0) ..< merge_count {
+		wasm_end(&ctx.code)
+		ctx.label_count -= 1
+		wasm_do_tree(ctx, cfg, merges[i])
+	}
+}
+
+wasm_find_label_depth :: proc(ctx: ^Wasm_Ir_Ctx, target: u32) -> (depth: u32, found: bool) {
+	for i := int(ctx.label_count) - 1; i >= 0; i -= 1 {
+		if ctx.labels[i].target == target {
+			return u32(int(ctx.label_count) - 1 - i), true
+		}
+	}
+	return 0, false
+}
+
+// Emits an edge `from -> target`: phi copies first, then either inlines `do_tree(target)` (when `target` is a
+// single-predecessor dominator child of `from`) or emits `br depth`.
+wasm_emit_branch_edge :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, from: u32, target: u32) {
+	wasm_emit_phi_copies(ctx, from, target)
+	if cfg.idom[target] == from && !cfg.is_merge[target] && cfg.rpo_pos[target] > cfg.rpo_pos[from] {
+		wasm_do_tree(ctx, cfg, target)
+		return
+	}
+	if depth, ok := wasm_find_label_depth(ctx, target); ok {
+		wasm_br(&ctx.code, depth)
+	} else {
+		wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+	}
+}
+
+wasm_emit_terminator :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg, b: u32) {
+	fn := ctx.fn
+	list := &fn.block_instructions[b]
+	if list.count == 0 {
+		wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+		return
+	}
+	term := list.items[list.count - 1]
+	#partial switch fn.ops[term] {
+	case .Return:
+		wasm_emit_return_inst(ctx, term)
+	case .Trap:
+		wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+	case .Jump:
+		wasm_emit_branch_edge(ctx, cfg, b, fn.operand_a[term])
+	case .Branch:
+		cond := ir.ir_operand(fn, ir.Value_Id(fn.operand_a[term]))
+		wasm_push_cond_i32(ctx, cond)
+		wasm_if(&ctx.code)
+		ctx.labels[ctx.label_count] = Wasm_Label{target = WASM_NO_IDX, is_loop = false}
+		ctx.label_count += 1
+		wasm_emit_branch_edge(ctx, cfg, b, fn.operand_b[term])
+		wasm_else(&ctx.code)
+		wasm_emit_branch_edge(ctx, cfg, b, fn.operand_c[term])
+		wasm_end(&ctx.code)
+		ctx.label_count -= 1
+	case .Switch:
+		scrut := ir.ir_operand(fn, ir.Value_Id(fn.operand_a[term]))
+		def_blk := fn.operand_b[term]
+		targets := fn.operand_c[term]
+		if targets == ir.IR_NO_INDEX || targets >= fn.extra.count {
+			wasm_emit_branch_edge(ctx, cfg, b, def_blk)
+			return
+		}
+		cnt := fn.extra.items[targets]
+		// Emit `block` for each arm (0..cnt-1 plus default arm at index cnt), then `br_table`!
+		arm_count := cnt + 1
+		for _ in u32(0) ..< arm_count {
+			wasm_block(&ctx.code)
+			ctx.labels[ctx.label_count] = Wasm_Label{target = WASM_NO_IDX, is_loop = false}
+			ctx.label_count += 1
+		}
+		// Compute i32 index for `br_table` (clamping >= cnt to default arm index `cnt`).
+		wasm_push_val(ctx, scrut)
+		if fn.types[scrut] == .Integer_64 {
+			// If u64(scrut) >= u64(cnt), clamp to cnt so i32.wrap_i64 cannot wrap a large 64-bit value into 0..cnt-1!
+			tmp64 := wasm_alloc_local(ctx, WASM_VAL_I64)
+			wasm_local_tee(&ctx.code, tmp64)
+			wasm_i64_const(&ctx.code, i64(cnt))
+			wasm_op(&ctx.code, WASM_OP_I64_GE_U)
+			wasm_if(&ctx.code, WASM_VAL_I32)
+			wasm_i32_const(&ctx.code, i32(cnt))
+			wasm_else(&ctx.code)
+			wasm_local_get(&ctx.code, tmp64)
+			wasm_op(&ctx.code, WASM_OP_I32_WRAP_I64)
+			wasm_end(&ctx.code)
+		}
+		wasm_put_u8(&ctx.code, WASM_OP_BR_TABLE)
+		wasm_put_u32_leb(&ctx.code, cnt)
+		for i in u32(0) ..< cnt do wasm_put_u32_leb(&ctx.code, i)
+		wasm_put_u32_leb(&ctx.code, cnt) // default depth
+		for i in u32(0) ..< arm_count {
+			wasm_end(&ctx.code)
+			ctx.label_count -= 1
+			target := fn.extra.items[targets + 1 + i] if i < cnt else def_blk
+			wasm_emit_branch_edge(ctx, cfg, b, target)
+		}
+	case:
+		wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+	}
+}
+
+// Irreducible CFG fallback: a single `loop` dispatching over all reachable blocks via `br_table $__pc`.
+wasm_emit_irreducible_cfg :: proc(ctx: ^Wasm_Ir_Ctx, cfg: ^Wasm_Cfg) {
+	fn := ctx.fn
+	pc_local := wasm_alloc_local(ctx, WASM_VAL_I32)
+	wasm_i32_const(&ctx.code, 0)
+	wasm_local_set(&ctx.code, pc_local)
+	wasm_loop(&ctx.code) // depth `cfg.rpo_count` from inside `br_table`
+	for _ in u32(0) ..< cfg.rpo_count {
+		wasm_block(&ctx.code)
+	}
+	wasm_local_get(&ctx.code, pc_local)
+	wasm_put_u8(&ctx.code, WASM_OP_BR_TABLE)
+	wasm_put_u32_leb(&ctx.code, cfg.rpo_count)
+	for i in u32(0) ..< cfg.rpo_count do wasm_put_u32_leb(&ctx.code, i)
+	wasm_put_u32_leb(&ctx.code, 0)
+	for i in u32(0) ..< cfg.rpo_count {
+		wasm_end(&ctx.code)
+		b := cfg.rpo[i]
+		loop_depth := cfg.rpo_count - 1 - i
+		wasm_emit_block_instructions(ctx, b)
+		list := &fn.block_instructions[b]
+		if list.count == 0 {
+			wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+			continue
+		}
+		term := list.items[list.count - 1]
+		#partial switch fn.ops[term] {
+		case .Return:
+			wasm_emit_return_inst(ctx, term)
+		case .Trap:
+			wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+		case .Jump:
+			t := fn.operand_a[term]
+			wasm_emit_phi_copies(ctx, b, t)
+			wasm_i32_const(&ctx.code, i32(cfg.rpo_pos[t]))
+			wasm_local_set(&ctx.code, pc_local)
+			wasm_br(&ctx.code, loop_depth)
+		case .Branch:
+			cond := ir.ir_operand(fn, ir.Value_Id(fn.operand_a[term]))
+			wasm_push_cond_i32(ctx, cond)
+			wasm_if(&ctx.code)
+			t1 := fn.operand_b[term]
+			wasm_emit_phi_copies(ctx, b, t1)
+			wasm_i32_const(&ctx.code, i32(cfg.rpo_pos[t1]))
+			wasm_local_set(&ctx.code, pc_local)
+			wasm_br(&ctx.code, loop_depth + 1)
+			wasm_else(&ctx.code)
+			t2 := fn.operand_c[term]
+			wasm_emit_phi_copies(ctx, b, t2)
+			wasm_i32_const(&ctx.code, i32(cfg.rpo_pos[t2]))
+			wasm_local_set(&ctx.code, pc_local)
+			wasm_br(&ctx.code, loop_depth + 1)
+			wasm_end(&ctx.code)
+		case .Switch:
+			scrut := ir.ir_operand(fn, ir.Value_Id(fn.operand_a[term]))
+			def_blk := fn.operand_b[term]
+			targets := fn.operand_c[term]
+			cnt := fn.extra.items[targets] if (targets != ir.IR_NO_INDEX && targets < fn.extra.count) else u32(0)
+			// Linear check or br_table to set pc_local.
+			arm_count := cnt + 1
+			for _ in u32(0) ..< arm_count do wasm_block(&ctx.code)
+			wasm_push_val(ctx, scrut)
+			if fn.types[scrut] == .Integer_64 {
+				tmp64 := wasm_alloc_local(ctx, WASM_VAL_I64)
+				wasm_local_tee(&ctx.code, tmp64)
+				wasm_i64_const(&ctx.code, i64(cnt))
+				wasm_op(&ctx.code, WASM_OP_I64_GE_U)
+				wasm_if(&ctx.code, WASM_VAL_I32)
+				wasm_i32_const(&ctx.code, i32(cnt))
+				wasm_else(&ctx.code)
+				wasm_local_get(&ctx.code, tmp64)
+				wasm_op(&ctx.code, WASM_OP_I32_WRAP_I64)
+				wasm_end(&ctx.code)
+			}
+			wasm_put_u8(&ctx.code, WASM_OP_BR_TABLE)
+			wasm_put_u32_leb(&ctx.code, cnt)
+			for k in u32(0) ..< cnt do wasm_put_u32_leb(&ctx.code, k)
+			wasm_put_u32_leb(&ctx.code, cnt)
+			for k in u32(0) ..< arm_count {
+				wasm_end(&ctx.code)
+				t := fn.extra.items[targets + 1 + k] if k < cnt else def_blk
+				wasm_emit_phi_copies(ctx, b, t)
+				wasm_i32_const(&ctx.code, i32(cfg.rpo_pos[t]))
+				wasm_local_set(&ctx.code, pc_local)
+				wasm_br(&ctx.code, loop_depth + (arm_count - 1 - k))
+			}
+		case:
+			wasm_op(&ctx.code, WASM_OP_UNREACHABLE)
+		}
+	}
+	wasm_end(&ctx.code)
+}

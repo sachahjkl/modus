@@ -5,7 +5,7 @@
 // module"; src/md/features/lexicon_inputs.md, "The catalog of modus is an
 // output of the lexicon of modus").
 let
-  // The kernel, then the module groups (tools/modustool/foundation/source_folders.odin).
+  // A folder contributes a module only when it has a description.
   groups = [
     "src/modules/system",
     "src/modules/applications",
@@ -39,6 +39,8 @@ let
   let description = item.description in
   module_build(from_entries(flat_map([
     [
+      { name = "compiler", value = subtree(here(), "vendor/formula_compiler") },
+      { name = "standard_library", value = subtree(here(), "vendor/std") },
       { name = "module", value = subtree(here(), item.folder) },
       { name = "library", value = subtree(here(), "src/library") },
       { name = "runtime", value = subtree(here(), "src/runtime") },
@@ -68,8 +70,9 @@ lexicon {
   keywords      = ["capability", "reproducible", "desktop"],
   source        = here(),
   inputs        = {
+    formula_compiler = github("sachahjkl/formula", path = "src", commit = "44090b64dbd76ccd2d7f384183acb2a43dc21b51"),
     lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
-    std = github("sachahjkl/formula", path = "library", commit = "360f725e3d452bae2a7e954c8803da14d82ab254"),
+    std = github("sachahjkl/formula", path = "library", commit = "44090b64dbd76ccd2d7f384183acb2a43dc21b51"),
     trame = github("sachahjkl/trame", path = "src", commit = "c4e04ff3f9de0747287b746a7c758f1e60737310"),
   },
   outputs       = {

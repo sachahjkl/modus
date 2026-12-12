@@ -1,0 +1,401 @@
+#module sinks
+
+// The forms of a run of tests: scene 6 of src/md/features/recordings.md.
+
+#import "std:io"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:temporal"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../trace"
+
+// The columns of the bar of a run of tests.
+@(private)
+TESTS_BAR_WIDTH :: 42
+// The least columns of the name of a file in its line, its padding included.
+@(private)
+TEST_NAME_COLUMNS :: 27
+// The files that the line of the slowest names.
+@(private)
+SLOWEST_FILES :: 3
+
+// The columns of the name of a file in its line.
+@(private)
+test_name_columns :: proc(display: ^Display) -> int {
+	return max(TEST_NAME_COLUMNS, display.tests.name_width + 2)
+}
+
+@(private)
+tests_start :: proc(display: ^Display, start: trace.Test_Run) {
+	tests_files_make(display, start)
+	if !display.quiet {
+		// Testing tests/  ·  debug  ·  16 threads
+		capabilities := text_capabilities(display)
+		output := line_begin(display)
+		style.output_write(&output, " ")
+		style.output_span(&output, display.theme.strong, "Testing", capabilities)
+		style.output_write(&output, " ")
+		style.output_write(&output, start.root)
+		details: Number_Text
+		number_add(&details, widgets.SEPARATOR)
+		number_add(&details, start.mode)
+		number_add(&details, widgets.SEPARATOR)
+		counted_text(&details, start.threads, "thread")
+		style.output_span(&output, display.theme.muted, number_string(&details), capabilities)
+		style.output_write(&output, "\n")
+		line_emit(display, .Output)
+	}
+	region_begin(display, tests_render)
+}
+
+// The files of a run of tests that starts, in each form.
+@(private)
+tests_files_make :: proc(display: ^Display, start: trace.Test_Run) {
+	tests_files_free(display)
+	names, names_error := memory.make_slice(string, start.files, os.heap_allocator())
+	running, running_error := memory.make_slice(bool, start.files, os.heap_allocator())
+	pending, pending_error := memory.make_slice(^trace.Test_File, start.files, os.heap_allocator())
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	display.tests = start
+	display.tests_done = 0
+	if names_error == .None && running_error == .None && pending_error == .None {
+		display.test_names = names
+		display.test_running = running
+		display.test_pending = pending
+	}
+	display.tests_running = 0
+	display.test_oldest = 0
+	display.test_last = -1
+	display.test_written = 0
+}
+
+// Frees the files of the last run of tests.
+@(private)
+tests_files_free :: proc(display: ^Display) {
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	if display.test_names != nil do memory.free_slice(display.test_names, os.heap_allocator())
+	if display.test_running != nil do memory.free_slice(display.test_running, os.heap_allocator())
+	if display.test_pending != nil do memory.free_slice(display.test_pending, os.heap_allocator())
+	display.test_names = nil
+	display.test_running = nil
+	display.test_pending = nil
+}
+
+@(private)
+test_file_start :: proc(display: ^Display, start: trace.Test_File_Begin) {
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	if start.index < 0 || start.index >= len(display.test_running) do return
+	display.test_names[start.index] = start.name
+	display.test_running[start.index] = true
+	if display.tests_running == 0 || start.index < display.test_oldest do display.test_oldest = start.index
+	display.tests_running += 1
+	display.test_last = start.index
+}
+
+// A file ended: the region no longer names it. The terminal writes it now, above the region; the plain and the JSON
+// forms write it when each file above it is written, so their output is the same in each run.
+@(private)
+test_file_ended :: proc(display: ^Display, file: ^trace.Test_File) {
+	sync.mutex_lock(&display.lock)
+	index := file.index
+	known := index >= 0 && index < len(display.test_running)
+	if known && display.test_running[index] {
+		display.test_running[index] = false
+		display.tests_running -= 1
+		if index == display.test_oldest {
+			for display.test_oldest < len(display.test_running) && !display.test_running[display.test_oldest] do display.test_oldest += 1
+		}
+	}
+	sync.mutex_unlock(&display.lock)
+	if display.form == .Terminal || !known {
+		test_file_write(display, file)
+		return
+	}
+	display.test_pending[index] = file
+	for display.test_written < len(display.test_pending) && display.test_pending[display.test_written] != nil {
+		test_file_write(display, display.test_pending[display.test_written])
+		display.test_written += 1
+	}
+}
+
+// Writes the line of a file in the form of display.
+@(private)
+test_file_write :: proc(display: ^Display, file: ^trace.Test_File) {
+	if display.form != .Json {
+		test_file_end(display, file^)
+		return
+	}
+	record := trace.Record{phase = .End, kind = u8(trace.Kind.Test_File), fields = file}
+	json_receive(display, &record)
+}
+
+// The live region of a run of tests: the bar with the count, the time spent and the time left, then the file that
+// runs with its spinner.
+@(private)
+tests_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: style.Capabilities, writer: io.Writer) {
+	display := (^Display)(data)
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	theme := display.theme
+	output := style.Output{writer = writer}
+	done := display.tests_done
+	total := max(display.tests.files, 1)
+	style.output_write(&output, " ")
+	widgets.output_bar(&output, i64(done), i64(total), TESTS_BAR_WIDTH, .Line, theme.accent, theme, capabilities)
+	style.output_write(&output, "  ")
+	count: Number_Text
+	count_text(&count, done)
+	style.output_span(&output, theme.number, number_string(&count), capabilities)
+	times: Number_Text
+	number_add(&times, "/")
+	count_text(&times, display.tests.files)
+	number_add(&times, widgets.SEPARATOR)
+	clock_text(&times, i64(elapsed))
+	if done > 0 {
+		number_add(&times, widgets.SEPARATOR)
+		number_add(&times, "about ")
+		clock_text(&times, i64(elapsed) / i64(done) * i64(total - done))
+		number_add(&times, " left")
+	}
+	style.output_span(&output, theme.muted, number_string(&times), capabilities)
+	// The oldest file that runs, and how many run; while none runs, the last one that started.
+	shown := display.test_oldest if display.tests_running > 0 else display.test_last
+	if shown >= 0 && shown < len(display.test_names) {
+		style.output_write(&output, "\n   ")
+		style.output_span(&output, theme.accent, widgets.spinner_frame(widgets.SPINNER_BRAILLE_SIX, elapsed), capabilities)
+		style.output_write(&output, " ")
+		running: Number_Text
+		number_add(&running, display.test_names[shown])
+		if display.tests_running > 1 {
+			number_add(&running, widgets.SEPARATOR)
+			count_text(&running, display.tests_running)
+			number_add(&running, " running")
+		}
+		style.output_span(&output, theme.muted, number_string(&running), capabilities)
+	}
+}
+
+// The line of a file that ended: `✓` with its checks and its time, `✗` with the checks that failed.
+@(private)
+test_file_end :: proc(display: ^Display, file: trace.Test_File) {
+	sync.mutex_lock(&display.lock)
+	display.tests_done += 1
+	sync.mutex_unlock(&display.lock)
+	if display.quiet && file.status != .Failed do return
+	capabilities := text_capabilities(display)
+	theme := display.theme
+	output := line_begin(display)
+	style.output_write(&output, "   ")
+	switch file.status {
+	case .Passed, .Known_Fault:
+		style.output_span(&output, theme.warning if file.status == .Known_Fault else theme.success, "✓", capabilities)
+		style.output_write(&output, " ")
+		output_padded(&output, file.name, test_name_columns(display))
+		facts: Number_Text
+		count: Number_Text
+		count_text(&count, file.checks)
+		number_add(&facts, "   "[:max(3 - count.length, 0)])
+		number_add(&facts, number_string(&count))
+		number_add(&facts, " check" if file.checks == 1 else " checks")
+		number_add(&facts, "  ")
+		seconds_text(&facts, file.nanoseconds)
+		style.output_span(&output, theme.muted, number_string(&facts), capabilities)
+		if file.status == .Known_Fault {
+			style.output_write(&output, "  ")
+			style.output_span(&output, style.Style{foreground = theme.warning.foreground}, "known fault", capabilities)
+		}
+	case .Failed:
+		style.output_span(&output, theme.error, "✗", capabilities)
+		style.output_write(&output, " ")
+		output_padded(&output, file.name, test_name_columns(display))
+		failed: Number_Text
+		count_text(&failed, file.failed)
+		number_add(&failed, " of ")
+		count_text(&failed, max(file.checks, file.failed))
+		number_add(&failed, " failed")
+		style.output_span(&output, theme.error, number_string(&failed), capabilities)
+	case .Skipped:
+		style.output_span(&output, theme.muted, "·", capabilities)
+		style.output_write(&output, " ")
+		output_padded(&output, file.name, test_name_columns(display))
+		style.output_span(&output, theme.muted, "not on this system", capabilities)
+	}
+	style.output_write(&output, "\n")
+	// A note of `--write-ir` under a file that passed, from the run that wrote it.
+	if file.status != .Failed {
+		for run in file.runs {
+			if run.ran && len(run.output) > 0 {
+				output_indented(&output, run.output, theme, capabilities)
+				break
+			}
+		}
+	}
+	line_emit(display, .Output)
+}
+
+// The end of a run: the counts and the time, each failure in full, each known fault with its reasons, the slowest files.
+@(private)
+tests_end :: proc(display: ^Display, end: trace.Test_Run_Result, nanoseconds: i64) {
+	region_end(display)
+	failed := 0
+	passed := 0
+	known := 0
+	for file in end.files {
+		switch file.status {
+		case .Failed:
+			failed += 1
+		case .Known_Fault:
+			known += 1
+		case .Passed, .Skipped:
+			passed += 1
+		}
+	}
+	if display.quiet && failed == 0 do return
+	capabilities := text_capabilities(display)
+	theme := display.theme
+	output := line_begin(display)
+	// ✗ 1 failed  ·  403 passed  ·  2 known faults  ·  406 files in 0:27
+	style.output_write(&output, "\n ")
+	style.output_span(&output, theme.error if failed > 0 else theme.success, "✗" if failed > 0 else "✓", capabilities)
+	style.output_write(&output, " ")
+	first := true
+	if failed > 0 {
+		part: Number_Text
+		count_text(&part, failed)
+		number_add(&part, " failed")
+		style.output_span(&output, theme.error, number_string(&part), capabilities)
+		first = false
+	}
+	if !first do style.output_span(&output, theme.muted, widgets.SEPARATOR, capabilities)
+	passed_text: Number_Text
+	count_text(&passed_text, passed)
+	number_add(&passed_text, " passed")
+	style.output_span(&output, theme.success, number_string(&passed_text), capabilities)
+	if known > 0 {
+		style.output_span(&output, theme.muted, widgets.SEPARATOR, capabilities)
+		part: Number_Text
+		counted_text(&part, known, "known fault")
+		style.output_span(&output, theme.warning, number_string(&part), capabilities)
+	}
+	total: Number_Text
+	number_add(&total, widgets.SEPARATOR)
+	counted_text(&total, len(end.files), "file")
+	number_add(&total, " in ")
+	clock_text(&total, nanoseconds)
+	style.output_span(&output, theme.muted, number_string(&total), capabilities)
+	style.output_write(&output, "\n")
+
+	// FAIL  tests/map_key_padding.fm release, then what the runner and the program wrote, for each mode that failed.
+	badge := style.Style{foreground = {dark = 0x1A1B26, light = 0xE1E2E7, defined = true}, background = theme.error.foreground, attributes = {.Bold}}
+	for file in end.files {
+		if file.status != .Failed do continue
+		for run, mode in file.runs {
+			if !run.ran || run.status != .Failed do continue
+			style.output_write(&output, "\n ")
+			style.output_span(&output, badge, " FAIL ", capabilities)
+			style.output_write(&output, " ")
+			style.output_span(&output, path_style(display), file.path, capabilities)
+			style.output_write(&output, " ")
+			style.output_span(&output, theme.muted, trace.mode_name(trace.Mode(mode)), capabilities)
+			style.output_write(&output, "\n")
+			output_indented(&output, run.output, theme, capabilities)
+		}
+	}
+	// The known faults and the slowest files are one paragraph after the counts and the failures.
+	if known > 0 || len(end.files) > 1 do style.output_write(&output, "\n")
+
+	// known fault  tests/error_help.fm  the compiler gives no help: lines → ROADMAP.md
+	for file in end.files {
+		if file.status != .Known_Fault do continue
+		reasons := file.reasons
+		for len(reasons) > 0 {
+			reason := reasons
+			if newline := strings.index_byte(reasons, '\n'); newline >= 0 {
+				reason = reasons[:newline]
+				reasons = reasons[newline + 1:]
+			} else {
+				reasons = ""
+			}
+			style.output_write(&output, " ")
+			style.output_span(&output, bold_of(theme.warning), "known fault", capabilities)
+			style.output_write(&output, "  ")
+			style.output_span(&output, path_style(display), file.path, capabilities)
+			style.output_write(&output, "  ")
+			style.output_span(&output, theme.muted, reason, capabilities)
+			if !strings.contains(reason, "ROADMAP.md") do style.output_span(&output, theme.muted, " → ROADMAP.md", capabilities)
+			style.output_write(&output, "\n")
+		}
+	}
+
+	// slowest   stdlib_crypto.fm 3.1 s · selfhost_realworld.fm 2.4 s · stdlib_ssh_fuzz.fm 1.9 s
+	if len(end.files) > 1 {
+		slowest: [SLOWEST_FILES]int
+		slowest_count := 0
+		for file, index in end.files {
+			rank := slowest_count
+			for rank > 0 && end.files[slowest[rank - 1]].nanoseconds < file.nanoseconds do rank -= 1
+			if rank >= SLOWEST_FILES do continue
+			for moved := min(slowest_count, SLOWEST_FILES - 1); moved > rank; moved -= 1 do slowest[moved] = slowest[moved - 1]
+			slowest[rank] = index
+			slowest_count = min(slowest_count + 1, SLOWEST_FILES)
+		}
+		line := strings.builder_make(0, context.temp_allocator)
+		_, _ = strings.builder_write_string(&line, "slowest  ")
+		for rank in 0 ..< slowest_count {
+			file := end.files[slowest[rank]]
+			_, _ = strings.builder_write_string(&line, " · " if rank > 0 else " ")
+			_, _ = strings.builder_write_string(&line, file.name)
+			time: Number_Text
+			number_add(&time, " ")
+			seconds_text(&time, file.nanoseconds)
+			_, _ = strings.builder_write_string(&line, number_string(&time))
+		}
+		style.output_write(&output, " ")
+		style.output_span(&output, theme.muted, strings.to_string(&line), capabilities)
+		style.output_write(&output, "\n")
+		strings.destroy(&line)
+	}
+	line_emit(display, .Output)
+}
+
+// Writes the lines of text indented by three spaces. A failed check of std:testing, `FAIL name: message (file:line)`,
+// becomes the procedure and its message, then the place, as scene 6 shows it.
+@(private)
+output_indented :: proc(output: ^style.Output, text: string, theme: widgets.Theme, capabilities: style.Capabilities) {
+	rest := text
+	for len(rest) > 0 {
+		line := rest
+		if newline := strings.index_byte(rest, '\n'); newline >= 0 {
+			line = rest[:newline]
+			rest = rest[newline + 1:]
+		} else {
+			rest = ""
+		}
+		if strings.has_prefix(line, "FAIL ") && strings.has_suffix(line, ")") {
+			body := line[len("FAIL "):]
+			colon := strings.index(body, ": ")
+			place_start := strings.last_index(body, " (")
+			if colon > 0 && place_start > colon {
+				style.output_write(output, "   ")
+				style.output_write(output, body[:colon])
+				style.output_write(output, "()   ")
+				style.output_write(output, body[colon + 2:place_start])
+				style.output_write(output, "\n   ")
+				style.output_span(output, theme.muted, "at", capabilities)
+				style.output_write(output, " ")
+				style.output_span(output, style.Style{foreground = theme.path.foreground, attributes = {.Underline}}, body[place_start + 2:len(body) - 1], capabilities)
+				style.output_write(output, "\n")
+				continue
+			}
+		}
+		style.output_write(output, "   ")
+		style.output_write(output, strings.trim_prefix(line, "FAIL "))
+		style.output_write(output, "\n")
+	}
+}

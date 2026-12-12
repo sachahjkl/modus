@@ -1,0 +1,135 @@
+#module commands
+
+// `formula measure <file|dir>`: builds the program and records the spans of its phases, of the passes of its check and
+// of the generation of each procedure into the trace, after the build, in the order of the timeline: the measure sink
+// sums them into its table (src/sinks), and the Chrome sink of `--trace` writes them (src/md/infrastructure/trace.md).
+
+#import "std:memory"
+#import "std:os"
+#import "../checker"
+#import "../codegen"
+#import "../trace"
+
+// The names of the passes of the check, in their order.
+CHECK_PASS_NAMES :: [5]string{"check.pass1 (register/when)", "check.pass2 (resolve/insert)", "check.pass3 (assert/defaults)", "check.pass4 (bodies)", "check.pass5 (ctx/run)"}
+
+// The thread of the phases in the timeline; the procedures of worker w are on thread w + 2.
+MEASURE_PHASE_THREAD :: u32(1)
+
+// Records a whole phase of the measure.
+@(private = "file")
+measure_phase :: proc(streams: Streams, phase: trace.Phase, start: i64, end: i64, count: int) {
+	result := trace.Phase_Result{phase = phase, count = count}
+	trace.complete(streams.trace, .Phase, trace.Tick(start), trace.Tick(end - start), &result, MEASURE_PHASE_THREAD)
+}
+
+// Records a part of the generation of a procedure.
+@(private = "file")
+measure_part :: proc(streams: Streams, part: trace.Part, start: i64, end: i64, thread: u32) {
+	fields := trace.Procedure_Part{part = part}
+	trace.complete(streams.trace, .Procedure_Part, trace.Tick(start), trace.Tick(end - start), &fields, thread)
+}
+
+// Measures a build of `<file|dir>`: its phases (init, load, check, generate), the passes of its check, and the
+// generation of each procedure with its parts when a sink reads them.
+command_measure :: proc(arena: ^memory.Arena, target_path: string, settings: ^Compile_Settings, streams: Streams) -> int {
+	build := trace.Build{root = target_path, mode = mode_name(settings), target = target_name(settings), threads = threads_of(settings), measure = true}
+	started := trace.begin(streams.trace, .Build, &build)
+	// The timeline starts where the span of the measure starts.
+	t_init0 := i64(started) if started != 0 else os.monotonic_nanoseconds()
+	program, ok := checker.program_create(arena)
+	t_init1 := os.monotonic_nanoseconds()
+	if !ok do return 1
+	program.timing_clock = os.monotonic_nanoseconds
+	apply_cli_options(&program, settings)
+	program.demand_driven = true
+	result := trace.Build_Result{root = target_path, stopped = .Load}
+
+	t_load0 := os.monotonic_nanoseconds()
+	if !checker.load_program(&program, target_path) {
+		result.errors, result.warnings, result.internal_errors = report_errors(streams, &program, report_command(arena, settings, target_path))
+		trace.end(streams.trace, .Build, started, &result)
+		return 1
+	}
+	t_load1 := os.monotonic_nanoseconds()
+
+	t_chk0 := os.monotonic_nanoseconds()
+	if !checker.check_program(&program) {
+		result.stopped = .Check
+		result.errors, result.warnings, result.internal_errors = report_errors(streams, &program, report_command(arena, settings, target_path))
+		trace.end(streams.trace, .Build, started, &result)
+		return 1
+	}
+	t_chk1 := os.monotonic_nanoseconds()
+
+	if program.entry_symbol == 0 {
+		for sid := u32(1); sid < program.symbol_count; sid += 1 {
+			s := &program.symbols[sid]
+			if s.kind == .Proc && s.checked && !s.is_foreign && !s.is_polymorphic {
+				program.entry_symbol = sid
+				break
+			}
+		}
+	}
+	// The code generator writes the span of each procedure into its slot, one writer each, only when a sink reads them.
+	if trace.reads(streams.trace, .Procedure) {
+		raw_spans, spans_ok := memory.arena_allocate_bytes(arena, int(program.symbol_count) * size_of(checker.Procedure_Span), align_of(checker.Procedure_Span))
+		if spans_ok do program.procedure_spans = ([^]checker.Procedure_Span)(raw_data(raw_spans))[:program.symbol_count]
+	}
+	t_gen0 := os.monotonic_nanoseconds()
+	if program.entry_symbol != 0 {
+		tmp_path := make_temp_bin_path(arena, "measure", 0)
+		gen_ok := false
+		if settings.target == .Windows {
+			gen_ok = codegen.emit_windows_pe(arena, &program, tmp_path, settings.release, settings.no_simd)
+		} else {
+			gen_ok = emit_host_executable(arena, &program, tmp_path, settings.release, settings.no_simd)
+		}
+		_ = os.remove(tmp_path)
+		if !gen_ok {
+			result.stopped = .Generate
+			if program_failed(&program) do result.errors, result.warnings, result.internal_errors = report_errors(streams, &program, report_command(arena, settings, target_path))
+			trace.end(streams.trace, .Build, started, &result)
+			return 1
+		}
+	}
+	t_gen1 := os.monotonic_nanoseconds()
+
+	// The timeline: the phases, the passes of the check one after the other from its start (the checker records only
+	// their durations), then each procedure and its parts, in the order of the symbols.
+	measure_phase(streams, .Init, t_init0, t_init1, 0)
+	measure_phase(streams, .Load, t_load0, t_load1, loaded_file_count(&program))
+	measure_phase(streams, .Check, t_chk0, t_chk1, 0)
+	if trace.reads(streams.trace, .Check_Pass) {
+		pass_names := CHECK_PASS_NAMES
+		pass_ns := [5]i64{program.timing_pass1_ns, program.timing_pass2_ns, program.timing_pass3_ns, program.timing_pass4_ns, program.timing_pass5_ns}
+		cursor := t_chk0
+		for index in 0 ..< len(pass_ns) {
+			pass := trace.Check_Pass{name = pass_names[index]}
+			trace.complete(streams.trace, .Check_Pass, trace.Tick(cursor), trace.Tick(max(pass_ns[index], 0)), &pass, MEASURE_PHASE_THREAD)
+			cursor += pass_ns[index]
+		}
+	}
+	measure_phase(streams, .Generate, t_gen0, t_gen1, 0)
+	for span, symbol in program.procedure_spans {
+		if span.end_ns == 0 do continue
+		thread := span.worker + 2
+		procedure := trace.Procedure{name = program.symbols[symbol].name, assembly = span.path != .IR}
+		trace.complete(streams.trace, .Procedure, trace.Tick(span.start_ns), trace.Tick(span.end_ns - span.start_ns), &procedure, thread)
+		if span.path != .IR do continue
+		lowered := span.start_ns + span.lower_ns
+		optimized := lowered + span.optimize_ns
+		allocated := optimized + span.allocate_ns
+		measure_part(streams, .Lower, span.start_ns, lowered, thread)
+		if span.optimize_ns > 0 do measure_part(streams, .Optimize, lowered, optimized, thread)
+		measure_part(streams, .Allocate, optimized, allocated, thread)
+		measure_part(streams, .Select, allocated, span.end_ns, thread)
+	}
+	if trace.reads(streams.trace, .Lines) {
+		lines := trace.Lines{lines = source_line_count(&program)}
+		trace.event(streams.trace, .Lines, &lines)
+	}
+	result.succeeded = true
+	trace.end(streams.trace, .Build, started, &result)
+	return 0
+}

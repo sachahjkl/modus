@@ -1,0 +1,78 @@
+#module arm64
+
+// The stages of a procedure that arm64 has (src/md/infrastructure/backends.md, "Landing 3 as planned: the reach").
+
+#import "std:memory"
+#import "std:os"
+#import "std:lang/parser"
+#import "../../backend"
+#import "../../checker"
+#import "../../ir"
+
+@(cold)
+reach_refuse :: proc(cg: ^backend.Codegen, place := #caller_location) -> bool {
+	cg.refusal = ir.Lower_Failure{refused = true, place = place, node = parser.NO_NODE}
+	return false
+}
+
+// Runs the stages of procedure `sym_id` up to the verifier of its allocation: the lowering, the legalization, the passes
+// of release, the convention of AAPCS64, the allocation with the machine of arm64. It writes no code. A refusal records
+// its reason in `cg.refusal`, `cg.legalization` or `cg.allocation`, as `amd64.ssa_emit_procedure` does.
+reach_procedure :: proc(cg: ^backend.Codegen, sym_id: u32) -> bool #no_bounds_check {
+	p := cg.program
+	sym := &p.symbols[sym_id]
+	// The entry procedure takes the arguments of the program by the C convention.
+	descriptor := checker.abi_descriptor_aapcs64(.None) if cg.is_entry_main else descriptor_for_proc_type(p, sym.type_id)
+	if !backend.procedure_arena_reserve(cg) do return reach_refuse(cg)
+	mark := memory.arena_mark(&cg.ssa_arena)
+	defer memory.arena_reset(&cg.ssa_arena, mark)
+
+	startup: ir.Lower_Startup
+	startup_pointer: ^ir.Lower_Startup = nil
+	if cg.is_entry_main {
+		startup_ok: bool
+		startup, startup_ok = backend.startup_plan(cg)
+		if !startup_ok do return reach_refuse(cg)
+		startup_pointer = &startup
+	}
+	measured := p.procedure_spans != nil
+	phase_start := os.monotonic_nanoseconds() if measured else 0
+	if p.lowering_sweep do ir.lower_sweep(&cg.ssa_arena, p, sym_id, startup_pointer)
+	function, lower_failure := ir.lower_procedure(&cg.ssa_arena, p, sym_id, 0, startup_pointer)
+	if measured {
+		now := os.monotonic_nanoseconds()
+		cg.phase_lower_ns = now - phase_start
+		phase_start = now
+	}
+	if lower_failure.refused {
+		cg.refusal = lower_failure
+		return false
+	}
+	if legalization := backend.legalize(&function, cg.machine); legalization.refused {
+		cg.legalization = legalization
+		return false
+	}
+	if cg.release do ir.optimize_release(&function, p, cg.no_simd, backend.codegen_inline_cache(cg))
+	if measured {
+		now := os.monotonic_nanoseconds()
+		cg.phase_optimize_ns = now - phase_start
+		phase_start = now
+	}
+
+	convention := backend.Register_Convention{}
+	convention.preserved_general, convention.preserved_float = register_masks(descriptor.preserved_registers)
+	convention.return_general, convention.return_float = result_registers(p, &descriptor, sym.type_id)
+	if cg.is_entry_main && cg.has_ctx_runtime do convention.fixed_general = u32(1) << X28
+	convention.no_simd = cg.no_simd
+	if !call_effects(cg, &function, &convention) do return reach_refuse(cg)
+	allocation, allocated := backend.register_allocate(&function, &cg.ssa_arena, &convention, uses_indirect_return(p, sym.type_id), cg.machine, cg.release)
+	if measured do cg.phase_allocate_ns = os.monotonic_nanoseconds() - phase_start
+	if !allocated do return reach_refuse(cg)
+	fault, verified := backend.allocation_verify(&function, &allocation, &convention, cg.machine, &cg.ssa_arena)
+	if !verified do return reach_refuse(cg)
+	if fault.rule != .None {
+		cg.allocation = fault
+		return false
+	}
+	return true
+}

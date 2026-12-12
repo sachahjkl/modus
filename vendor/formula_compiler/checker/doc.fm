@@ -1,0 +1,49 @@
+#module checker
+
+/*
+Semantic analyzer, multi-module loader, type checker, and compile-time evaluator for the Formula compiler.
+
+## Architecture
+
+The `checker` module transforms source files into a fully typed `Program` ready for SSA IR lowering and code generation.
+
+### File Organization
+
+- `program.fm`: Core compiler tables (`Program`, `Module_Info`, `Source_File`, `Symbol_Info`, `Type_Info`, `Local_Info`), primitive/builtin IDs, and diagnostic formatting (`program_error`).
+- `host_fs.fm`: Host filesystem and console adapter (`sys_read_file`, `sys_write_file`, `sys_write_fd`, `sys_list_fm_files`) backed by `std:os`, `std:sys/linux`, and `std:sys/windows`.
+- `loader.fm`: `#import` and `#collection` resolution, `#+build` / target-suffix filtering (the rule of the tags is `std:lang/build_tags`, shared with `formulatool`), parallel multi-file loading, and intra-file chunked lexing/parsing.
+- `architecture_scope.fm`: The amd64 scope of `x86_*` intrinsics and `#asm` procedures (`check_x86_scope`, `amd64_scope_proven`): the tags of the file, or the `#if target.ARCH == .amd64` around the code.
+- `abi.fm`: Data-driven calling convention descriptors (`Abi_Descriptor`) shared with codegen.
+- `types.fm`: Type interning, composite type constructors, x86-64 ABI layout, `using` field paths, scope safety checks, and type assignability.
+- `const_eval.fm`: Compile-time constant expression evaluation (`eval_const_int`, `eval_const_float`, `eval_const_string`, `eval_const_u128`, aggregate constants).
+- `decls.fm`: Pass 1-3 declaration registration, `#if`/`#insert` expansion waves, `#assert`, proc groups, defaults, `Context` construction, and typed notes.
+- `expr.fm`: Expression type checking (`check_expr`), operators, casts, calls, literals, and proc group overload dispatch.
+- `stmt.fm`: Statement type checking (`check_stmt`), lexical scopes, control flow, `defer`, `switch`, and context call-graph closure.
+- `pattern.fm`: Pattern matching type checking and exhaustiveness verification (`check_pattern_switch`).
+- `poly.fm`: Polymorphic structs and procedures, `$T` type unification, interface constraints, and `#expand` macro instantiation.
+- `output_names.fm`: The names that the outputs give a module (`append_module_qualifier`) and a procedure (`procedure_output_name`).
+- `pass4.fm`: `check_program` orchestrator, `check_single_proc_body`, parallel Pass 4 workers, and demand-driven BFS checking.
+- `comptime.fm`: Pure compile-time `#run` interpreter.
+- `workspace.fm`: `base:compiler` compile-time workspace engine for build programs and metaprogramming.
+
+## Semantic Analysis Pipeline
+
+`check_program` runs six ordered passes over the loaded module graph:
+
+1. **Pass 1 (Symbol Registration)**: Registers top-level constants, globals, procedures, procedure groups, and types into per-module hash tables (`register_file_decls`).
+2. **Pass 2 (Conditional & Generated Waves)**: Evaluates `#if` declarations and `#insert` code-generation directives in fixpoint waves (`expand_decl_when_list`, `expand_decl_wave_list`), registering newly generated declarations as they arrive.
+3. **Pass 3 (Types, Layouts & Signatures)**: Builds the program `Context` struct (`#add_context`), resolves type definitions and procedure signatures (`resolve_symbol_range`), computes x86-64 ABI layouts (`ensure_type_layout`), resolves procedure group members, checks default parameter expressions, and evaluates top-level `#assert` directives.
+4. **Pass 4 (Procedure Body Checking)**: Type-checks procedure bodies (`check_single_proc_body`), annotating `Source_File.node_types` and `Source_File.node_symbols` and instantiating polymorphic procedures and `#expand` macros on demand.
+5. **Pass 5 (Context Closure & Deferred Layouts)**: Propagates `uses_context` across the static call graph (`check_context_closure`) to enforce `"contextless"` rules and finalizes deferred layouts (`finalize_deferred_type_layouts`).
+6. **Pass 6 (Top-Level `#run`)**: Executes top-level `#run` directives after checking completes (`run_top_level_runs_in_list`).
+
+## Parallel Pass 4 & Demand-Driven Checking
+
+- **Demand-Driven BFS (`check_pass4_demand_driven`)**: When enabled for non-library builds without top-level `#run`, Pass 4 seeds a work queue from the entry symbol, exports, `#init` procedures, and tests, using per-module Bloom filters over token identifiers to check only reachable bodies.
+- **Parallel Pass 4 (`run_pass4_parallel_wave`)**: Splits independent procedure bodies across worker threads with per-worker scratch arenas and an atomic work queue. Workers lock shared type interning via `Program.type_lock`; any procedure that triggers global mutation (such as polymorphic instantiation or `#insert`) aborts cleanly and replays serially on the main thread for deterministic results.
+
+## Compile-Time `#run` & Workspaces
+
+- **`comptime.fm`**: Interprets pure compile-time expressions and `#run` blocks against the typed AST using an isolated `Comptime_Eval` state and `Comptime_Value` pool.
+- **`workspace.fm`**: Implements `base:compiler` host builtins (`workspace_create`, `workspace_begin`, `message_next`, `code_add`, `workspace_compile`, `output_write`) so compile-time build scripts can inspect declarations, inject generated code, and emit artifacts from isolated child `Program` arenas.
+*/

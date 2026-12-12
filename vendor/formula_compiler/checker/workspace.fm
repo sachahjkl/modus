@@ -1,0 +1,2053 @@
+#module checker
+
+// `base:compiler` compile-time workspace API for build programs and metaprogramming tests.
+// Supports `workspace_create`, `workspace_begin`, `message_next`, `code_add`,
+// `workspace_compile`, `workspace_check`, declaration/procedure/foreign queries,
+// and binary image output (`output_image`, `output_rebases`, `output_code_references`, `output_write`).
+
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+
+// Address space only: a workspace arena gets its pages as the sub-compile uses them (os.arena_reserve).
+WS_ARENA_SIZE              :: 2 * GIB
+WS_MAX_ROUNDS              :: u32(16)
+WS_PRELUDE_UNIT_OFFSET     :: i64(12)
+WS_DECL_SLACK              :: 64
+WS_WAVE_SLACK              :: 8
+WS_MAX_BUILTIN_ARGS        :: 4
+
+// Releases the workspaces of compile-time `#run` execution: the program of each, which lives in its arena, then the
+// arena.
+program_destroy_workspaces :: proc(p: ^Program) {
+	if p == nil do return
+	for i := u32(0); i < p.workspace_count; i += 1 {
+		if p.workspaces[i].sub != nil do program_destroy(p.workspaces[i].sub)
+		p.workspaces[i].sub = nil
+		os.arena_release(p.workspaces[i].arena)
+		p.workspaces[i].arena = memory.Arena{}
+	}
+	p.workspace_count = 0
+}
+
+workspace_mkdir_all :: proc(arena: ^memory.Arena, path: string) {
+	_ = arena
+	if len(path) == 0 do return
+	_ = os.make_directory_all(path)
+}
+
+compiler_builtin_lookup :: proc(name: string) -> u32 {
+	if name == "workspace_create" do return BUILTIN_HOST_WORKSPACE_CREATE
+	if name == "workspace_compile" do return BUILTIN_HOST_WORKSPACE_COMPILE
+	if name == "output_image" do return BUILTIN_HOST_OUTPUT_IMAGE
+	if name == "output_rebases" do return BUILTIN_HOST_OUTPUT_REBASES
+	if name == "procedure_place" do return BUILTIN_HOST_PROCEDURE_PLACE
+	if name == "output_rodata_start" do return BUILTIN_HOST_OUTPUT_RODATA_START
+	if name == "output_data_start" do return BUILTIN_HOST_OUTPUT_DATA_START
+	if name == "output_context_place" do return BUILTIN_HOST_OUTPUT_CONTEXT_PLACE
+	if name == "bytes_new" do return BUILTIN_HOST_BYTES_NEW
+	if name == "output_write" do return BUILTIN_HOST_OUTPUT_WRITE
+	if name == "workspace_check" do return BUILTIN_HOST_WORKSPACE_CHECK
+	if name == "declaration_count" do return BUILTIN_HOST_DECLARATION_COUNT
+	if name == "declaration_name" do return BUILTIN_HOST_DECLARATION_NAME
+	if name == "declaration_kind" do return BUILTIN_HOST_DECLARATION_KIND
+	if name == "declaration_type" do return BUILTIN_HOST_DECLARATION_TYPE
+	if name == "declaration_attribute" do return BUILTIN_HOST_DECLARATION_ATTRIBUTE
+	if name == "code_add" do return BUILTIN_HOST_CODE_ADD
+	if name == "workspace_begin" do return BUILTIN_HOST_WORKSPACE_BEGIN
+	if name == "message_next" do return BUILTIN_HOST_MESSAGE_NEXT
+	if name == "message_declaration" do return BUILTIN_HOST_MESSAGE_DECLARATION
+	if name == "message_phase" do return BUILTIN_HOST_MESSAGE_PHASE
+	if name == "workspace_failed" do return BUILTIN_HOST_WORKSPACE_FAILED
+	if name == "message_checked" do return BUILTIN_HOST_MESSAGE_CHECKED
+	if name == "procedure_count" do return BUILTIN_HOST_PROCEDURE_COUNT
+	if name == "procedure_name" do return BUILTIN_HOST_PROCEDURE_NAME
+	if name == "procedure_output_name" do return BUILTIN_HOST_PROCEDURE_OUTPUT_NAME
+	if name == "procedure_start" do return BUILTIN_HOST_PROCEDURE_START
+	if name == "procedure_size" do return BUILTIN_HOST_PROCEDURE_SIZE
+	if name == "global_place" do return BUILTIN_HOST_GLOBAL_PLACE
+	if name == "declaration_module" do return BUILTIN_HOST_DECLARATION_MODULE
+	if name == "foreign_count" do return BUILTIN_HOST_FOREIGN_COUNT
+	if name == "foreign_name" do return BUILTIN_HOST_FOREIGN_NAME
+	if name == "foreign_place" do return BUILTIN_HOST_FOREIGN_PLACE
+	if name == "procedure_is_foreign" do return BUILTIN_HOST_PROCEDURE_IS_FOREIGN
+	if name == "output_code_references" do return BUILTIN_HOST_OUTPUT_CODE_REFERENCES
+	if name == "type_name" do return BUILTIN_HOST_TYPE_NAME
+	if name == "type_field_count" do return BUILTIN_HOST_TYPE_FIELD_COUNT
+	if name == "type_field_name" do return BUILTIN_HOST_TYPE_FIELD_NAME
+	if name == "type_field_type" do return BUILTIN_HOST_TYPE_FIELD_TYPE
+	if name == "type_field_type_name" do return BUILTIN_HOST_TYPE_FIELD_TYPE_NAME
+	if name == "type_field_note_count" do return BUILTIN_HOST_TYPE_FIELD_NOTE_COUNT
+	if name == "type_field_has_note" do return BUILTIN_HOST_TYPE_FIELD_HAS_NOTE
+	if name == "type_field_note" do return BUILTIN_HOST_TYPE_FIELD_NOTE
+	if name == "type_note_count" do return BUILTIN_HOST_TYPE_NOTE_COUNT
+	if name == "type_has_note" do return BUILTIN_HOST_TYPE_HAS_NOTE
+	if name == "type_note" do return BUILTIN_HOST_TYPE_NOTE
+	if name == "enum_variant_count" do return BUILTIN_HOST_ENUM_VARIANT_COUNT
+	if name == "enum_variant_name" do return BUILTIN_HOST_ENUM_VARIANT_NAME
+	if name == "enum_variant_value" do return BUILTIN_HOST_ENUM_VARIANT_VALUE
+	if name == "enum_variant_note_count" do return BUILTIN_HOST_ENUM_VARIANT_NOTE_COUNT
+	if name == "enum_variant_has_note" do return BUILTIN_HOST_ENUM_VARIANT_HAS_NOTE
+	if name == "enum_variant_note" do return BUILTIN_HOST_ENUM_VARIANT_NOTE
+	if name == "type_source_span" do return BUILTIN_HOST_TYPE_SOURCE_SPAN
+	if name == "declaration_note_count" do return BUILTIN_HOST_DECLARATION_NOTE_COUNT
+	if name == "declaration_source_span" do return BUILTIN_HOST_DECLARATION_SOURCE_SPAN
+	if name == "input_file" do return BUILTIN_HOST_INPUT_FILE
+	if name == "input_folder" do return BUILTIN_HOST_INPUT_FOLDER
+	if name == "input_count" do return BUILTIN_HOST_INPUT_COUNT
+	if name == "input_path" do return BUILTIN_HOST_INPUT_PATH
+	if name == "input_hash" do return BUILTIN_HOST_INPUT_HASH
+	if name == "workspace_set_mode" do return BUILTIN_HOST_WORKSPACE_SET_MODE
+	if name == "declaration_remove" do return BUILTIN_HOST_DECLARATION_REMOVE
+	if name == "declaration_replace" do return BUILTIN_HOST_DECLARATION_REPLACE
+	if name == "body_replace" do return BUILTIN_HOST_BODY_REPLACE
+	if name == "declaration_body_source" do return BUILTIN_HOST_DECLARATION_BODY_SRC
+	if name == "modification_count" do return BUILTIN_HOST_MODIFICATION_COUNT
+	if name == "modification_record" do return BUILTIN_HOST_MODIFICATION_RECORD
+	if name == "modification_refusal" do return BUILTIN_HOST_MODIFICATION_REFUSAL
+	if name == "workspace_add_collection" do return BUILTIN_HOST_WORKSPACE_ADD_COLLECTION
+	if name == "workspace_set_system" do return BUILTIN_HOST_WORKSPACE_SET_SYSTEM
+	if name == "workspace_system" do return BUILTIN_HOST_WORKSPACE_SYSTEM
+	if name == "error" do return BUILTIN_HOST_ERROR
+	if name == "foreign_library" do return BUILTIN_HOST_FOREIGN_LIBRARY
+	if name == "foreign_slot" do return BUILTIN_HOST_FOREIGN_SLOT
+	if name == "output_code_size" do return BUILTIN_HOST_OUTPUT_CODE_SIZE
+	if name == "output_rodata_size" do return BUILTIN_HOST_OUTPUT_RODATA_SIZE
+	if name == "output_startup_place" do return BUILTIN_HOST_OUTPUT_STARTUP_PLACE
+	return 0
+}
+
+is_host_builtin :: proc(bi: u32) -> bool {
+	return (bi >= BUILTIN_HOST_WORKSPACE_CREATE && bi <= BUILTIN_HOST_OUTPUT_CODE_REFERENCES) ||
+		(bi >= BUILTIN_HOST_TYPE_NAME && bi <= BUILTIN_HOST_DECLARATION_SOURCE_SPAN) ||
+		(bi >= BUILTIN_HOST_INPUT_FILE && bi <= BUILTIN_HOST_WORKSPACE_ADD_COLLECTION) ||
+		(bi >= BUILTIN_HOST_FOREIGN_LIBRARY && bi <= BUILTIN_HOST_OUTPUT_STARTUP_PLACE) ||
+		bi == BUILTIN_HOST_PROCEDURE_OUTPUT_NAME ||
+		(bi >= BUILTIN_HOST_WORKSPACE_SET_SYSTEM && bi <= BUILTIN_HOST_ERROR)
+}
+
+compiler_module_type :: proc(p: ^Program, name: string) -> Type_Id {
+	for mi := u32(0); mi < p.module_count; mi += 1 {
+		if p.modules[mi].path == "base:compiler" {
+			sym := lookup_module_symbol(p, Module_Id(mi), name)
+			if sym != 0 do return resolve_type_symbol(p, sym)
+		}
+	}
+	return TYPE_INT
+}
+
+host_builtin_signature :: proc(bi: u32) -> string {
+	switch bi {
+	case BUILTIN_HOST_WORKSPACE_CREATE:       return "W"
+	case BUILTIN_HOST_WORKSPACE_COMPILE:      return "Wsb"
+	case BUILTIN_HOST_OUTPUT_IMAGE:           return "Wu"
+	case BUILTIN_HOST_OUTPUT_REBASES:         return "Ww"
+	case BUILTIN_HOST_PROCEDURE_PLACE:        return "Wsi"
+	case BUILTIN_HOST_OUTPUT_RODATA_START:    return "Wi"
+	case BUILTIN_HOST_OUTPUT_DATA_START:      return "Wi"
+	case BUILTIN_HOST_OUTPUT_CONTEXT_PLACE:   return "Wi"
+	case BUILTIN_HOST_BYTES_NEW:              return "iu"
+	case BUILTIN_HOST_OUTPUT_WRITE:           return "subb"
+	case BUILTIN_HOST_WORKSPACE_CHECK:        return "Wsb"
+	case BUILTIN_HOST_DECLARATION_COUNT:      return "Wi"
+	case BUILTIN_HOST_DECLARATION_NAME:       return "Wis"
+	case BUILTIN_HOST_DECLARATION_KIND:       return "WiK"
+	case BUILTIN_HOST_DECLARATION_TYPE:       return "Wis"
+	case BUILTIN_HOST_DECLARATION_ATTRIBUTE:  return "Wisb"
+	case BUILTIN_HOST_CODE_ADD:               return "Wsb"
+	case BUILTIN_HOST_WORKSPACE_BEGIN:        return "Wsb"
+	case BUILTIN_HOST_MESSAGE_NEXT:           return "WM"
+	case BUILTIN_HOST_MESSAGE_DECLARATION:    return "Wi"
+	case BUILTIN_HOST_MESSAGE_PHASE:          return "WP"
+	case BUILTIN_HOST_WORKSPACE_FAILED:       return "Wb"
+	case BUILTIN_HOST_MESSAGE_CHECKED:        return "Wi"
+	case BUILTIN_HOST_PROCEDURE_COUNT:        return "Wi"
+	case BUILTIN_HOST_PROCEDURE_NAME:         return "Wis"
+	case BUILTIN_HOST_PROCEDURE_OUTPUT_NAME:  return "Wis"
+	case BUILTIN_HOST_PROCEDURE_START:        return "Wii"
+	case BUILTIN_HOST_PROCEDURE_SIZE:         return "Wii"
+	case BUILTIN_HOST_GLOBAL_PLACE:           return "Wsi"
+	case BUILTIN_HOST_DECLARATION_MODULE:     return "Wis"
+	case BUILTIN_HOST_FOREIGN_COUNT:          return "Wi"
+	case BUILTIN_HOST_FOREIGN_NAME:           return "Wis"
+	case BUILTIN_HOST_FOREIGN_PLACE:          return "Wii"
+	case BUILTIN_HOST_PROCEDURE_IS_FOREIGN:     return "Wib"
+	case BUILTIN_HOST_OUTPUT_CODE_REFERENCES:   return "Ww"
+	case BUILTIN_HOST_TYPE_NAME:                return "Ts"
+	case BUILTIN_HOST_TYPE_FIELD_COUNT:         return "Ti"
+	case BUILTIN_HOST_TYPE_FIELD_NAME:          return "Tis"
+	case BUILTIN_HOST_TYPE_FIELD_TYPE:          return "TiT"
+	case BUILTIN_HOST_TYPE_FIELD_TYPE_NAME:     return "Tis"
+	case BUILTIN_HOST_TYPE_FIELD_NOTE_COUNT:    return "Tii"
+	case BUILTIN_HOST_TYPE_FIELD_HAS_NOTE:      return "TiTb"
+	case BUILTIN_HOST_TYPE_NOTE_COUNT:          return "Ti"
+	case BUILTIN_HOST_TYPE_HAS_NOTE:            return "TTb"
+	case BUILTIN_HOST_ENUM_VARIANT_COUNT:       return "Ti"
+	case BUILTIN_HOST_ENUM_VARIANT_NAME:        return "Tis"
+	case BUILTIN_HOST_ENUM_VARIANT_VALUE:       return "TiI"
+	case BUILTIN_HOST_ENUM_VARIANT_NOTE_COUNT:  return "Tii"
+	case BUILTIN_HOST_ENUM_VARIANT_HAS_NOTE:    return "TiTb"
+	case BUILTIN_HOST_TYPE_SOURCE_SPAN:         return "TS"
+	case BUILTIN_HOST_DECLARATION_NOTE_COUNT:   return "Wii"
+	case BUILTIN_HOST_DECLARATION_SOURCE_SPAN:  return "WiS"
+	case BUILTIN_HOST_INPUT_FILE:               return "Wsb"
+	case BUILTIN_HOST_INPUT_FOLDER:             return "Wsb"
+	case BUILTIN_HOST_INPUT_COUNT:              return "Wi"
+	case BUILTIN_HOST_INPUT_PATH:               return "Wis"
+	case BUILTIN_HOST_INPUT_HASH:               return "Wis"
+	case BUILTIN_HOST_WORKSPACE_SET_MODE:       return "WOb"
+	case BUILTIN_HOST_DECLARATION_REMOVE:       return "Wib"
+	case BUILTIN_HOST_DECLARATION_REPLACE:      return "Wisb"
+	case BUILTIN_HOST_BODY_REPLACE:             return "Wisb"
+	case BUILTIN_HOST_DECLARATION_BODY_SRC:     return "Wis"
+	case BUILTIN_HOST_MODIFICATION_COUNT:       return "Wi"
+	case BUILTIN_HOST_MODIFICATION_RECORD:      return "Wis"
+	case BUILTIN_HOST_MODIFICATION_REFUSAL:     return "Ws"
+	case BUILTIN_HOST_WORKSPACE_ADD_COLLECTION: return "Wssb"
+	case BUILTIN_HOST_FOREIGN_LIBRARY:          return "Wis"
+	case BUILTIN_HOST_FOREIGN_SLOT:             return "Wii"
+	case BUILTIN_HOST_OUTPUT_CODE_SIZE:         return "Wi"
+	case BUILTIN_HOST_OUTPUT_RODATA_SIZE:       return "Wi"
+	case BUILTIN_HOST_OUTPUT_STARTUP_PLACE:     return "Wi"
+	case BUILTIN_HOST_WORKSPACE_SET_SYSTEM:     return "WYb"
+	case BUILTIN_HOST_WORKSPACE_SYSTEM:         return "WY"
+	case BUILTIN_HOST_ERROR:                    return "Lssb"
+	}
+	return ""
+}
+
+// Expected parameter type of argument `index` of host builtin `bi`, or `TYPE_INVALID` past its argument count.
+host_builtin_param_type :: proc(p: ^Program, bi: u32, index: int) -> Type_Id {
+	if bi == BUILTIN_HOST_TYPE_NOTE {
+		if index == 0 || index == 1 do return TYPE_TYPEID
+		return TYPE_INVALID
+	}
+	if bi == BUILTIN_HOST_TYPE_FIELD_NOTE || bi == BUILTIN_HOST_ENUM_VARIANT_NOTE {
+		if index == 0 || index == 2 do return TYPE_TYPEID
+		if index == 1 do return TYPE_INT
+		return TYPE_INVALID
+	}
+	sig := host_builtin_signature(bi)
+	if len(sig) == 0 || index < 0 || index >= len(sig) - 1 do return TYPE_INVALID
+	return host_sig_type(p, sig[index])
+}
+
+host_sig_type :: proc(p: ^Program, code: u8) -> Type_Id {
+	switch code {
+	case 'W': return compiler_module_type(p, "Workspace")
+	case 'O': return compiler_module_type(p, "Workspace_Mode")
+	case 'Y': return compiler_module_type(p, "Workspace_System")
+	case 'L': return p.place_type
+	case 'M': return compiler_module_type(p, "Message")
+	case 'P': return compiler_module_type(p, "Phase")
+	case 'K': return compiler_module_type(p, "Declaration_Kind")
+	case 'i': return TYPE_INT
+	case 'I': return TYPE_I64
+	case 's': return TYPE_STRING
+	case 'b': return TYPE_BOOL
+	case 'T': return TYPE_TYPEID
+	case 'S': return type_triple_tuple(p, TYPE_STRING, TYPE_INT, TYPE_INT)
+	case 'u': return type_slice(p, TYPE_U8)
+	case 'w': return type_slice(p, TYPE_U32)
+	}
+	return TYPE_INVALID
+}
+
+extract_typeid_from_expr :: proc(p: ^Program, file_index: File_Id, arg_node: u32) -> Type_Id {
+	if arg_node == parser.NO_NODE || u32(file_index) >= p.file_count do return TYPE_INVALID
+	f := &p.files[file_index]
+	nsym := f.node_symbols[arg_node]
+	if node_sym_is_type(nsym) {
+		return node_sym_type_id(nsym)
+	}
+	an := f.ast.nodes[arg_node]
+	if an.kind == .Expr_Call && an.a != parser.NO_NODE && an.b != parser.NO_NODE {
+		if f.node_symbols[an.a] == BUILTIN_SYMBOL_BASE + BUILTIN_TYPEID_OF {
+			return f.node_types[an.b]
+		}
+	}
+	if nsym > 0 && nsym < p.symbol_count && p.symbols[nsym].kind == .Const {
+		_ = eval_const_symbol(p, nsym)
+		if p.symbols[nsym].type_id == TYPE_TYPEID && p.symbols[nsym].const_value > 0 {
+			return Type_Id(p.symbols[nsym].const_value)
+		}
+	}
+	saved_sup := suppress_begin(p)
+	saved_errs := p.error_count
+	tid := resolve_type_node(p, file_index, arg_node)
+	suppress_end(p, saved_sup)
+	if tid == TYPE_INVALID do p.error_count = saved_errs
+	return tid
+}
+
+check_host_builtin_call :: proc(p: ^Program, bc: ^Body_Checker, node: u32, bi: u32) -> Type_Id {
+	f := &p.files[bc.file_index]
+	n := f.ast.nodes[node]
+	if bi == BUILTIN_HOST_TYPE_FIELD_NOTE || bi == BUILTIN_HOST_TYPE_NOTE || bi == BUILTIN_HOST_ENUM_VARIANT_NOTE {
+		expected_argc := 2 if bi == BUILTIN_HOST_TYPE_NOTE else 3
+		arg_nodes: [WS_MAX_BUILTIN_ARGS]u32
+		idx := 0
+		arg := n.b
+		for arg != parser.NO_NODE {
+			if idx < WS_MAX_BUILTIN_ARGS do arg_nodes[idx] = arg
+			exp_t := TYPE_TYPEID
+			if expected_argc == 3 && idx == 1 do exp_t = TYPE_INT
+			at := check_expr(bc, arg, exp_t)
+			if idx < expected_argc && at != TYPE_INVALID {
+				if !types_assignable(p, exp_t, at) {
+					program_error(p, bc.file_index, error_place_node(arg), "argument type mismatch in base:compiler call")
+				}
+			}
+			idx += 1
+			arg = f.ast.nodes[arg].next
+		}
+		if idx != expected_argc {
+			program_error(p, bc.file_index, n.token, "wrong number of arguments in base:compiler call")
+			return TYPE_INVALID
+		}
+		note_arg := arg_nodes[expected_argc - 1]
+		note_tid := extract_typeid_from_expr(p, bc.file_index, note_arg)
+		if note_tid == TYPE_INVALID {
+			program_error(p, bc.file_index, error_place_node(note_arg), "note type argument must be a compile-time known type")
+			return TYPE_INVALID
+		}
+		return type_pair_tuple(p, note_tid, TYPE_BOOL)
+	}
+	sig := host_builtin_signature(bi)
+	if len(sig) == 0 do return TYPE_INVALID
+	expected_argc := len(sig) - 1
+	arg := n.b
+	idx := 0
+	for arg != parser.NO_NODE {
+		exp_t := host_sig_type(p, sig[idx]) if idx < expected_argc else TYPE_INVALID
+		at := check_expr(bc, arg, exp_t)
+		if idx < expected_argc && at != TYPE_INVALID && exp_t != TYPE_INVALID {
+			if !types_assignable(p, exp_t, at) {
+				program_error(p, bc.file_index, error_place_node(arg), "argument type mismatch in base:compiler call")
+			}
+		}
+		idx += 1
+		arg = f.ast.nodes[arg].next
+	}
+	if idx != expected_argc {
+		program_error(p, bc.file_index, n.token, "wrong number of arguments in base:compiler call")
+		return TYPE_INVALID
+	}
+	return host_sig_type(p, sig[expected_argc])
+}
+
+workspace_get :: proc(p: ^Program, handle: i64) -> ^Workspace_State {
+	if handle < 1 || u32(handle) > p.workspace_count do return nil
+	return &p.workspaces[handle - 1]
+}
+
+workspace_resolve_path :: proc(arena: ^memory.Arena, parent: ^Program, file_index: File_Id, rel_path: string) -> string {
+	if path_is_absolute(rel_path) do return path_normalize(arena, rel_path)
+	if u32(file_index) < parent.file_count {
+		orig := parent.files[file_index].origin_file
+		if u32(orig) < parent.file_count {
+			folder := path_folder(parent.files[orig].path)
+			if len(folder) > 0 && folder != "." {
+				return path_normalize(arena, path_join(arena, folder, rel_path))
+			}
+		}
+	}
+	return path_normalize(arena, rel_path)
+}
+
+blake3_hex_in :: proc(arena: ^memory.Arena, data: []u8) -> string {
+	digest := blake3.hash_bytes(data)
+	buf, ok := memory.arena_allocate_bytes_uninitialized(arena, 64, 1)
+	if !ok do return ""
+	digits := transmute([]u8)(string("0123456789abcdef"))
+	for i in 0 ..< 32 {
+		b := digest[i]
+		buf[i * 2] = digits[int(b >> 4)]
+		buf[i * 2 + 1] = digits[int(b & 0xF)]
+	}
+	return transmute(string)(buf[:64])
+}
+
+program_path_matches_declared_inputs :: proc(p: ^Program, norm_path: string) -> bool {
+	if p == nil || p.declared_input_count == 0 do return true
+	for i in u32(0) ..< p.declared_input_count {
+		d := p.declared_inputs[i]
+		if !d.is_dir {
+			if norm_path == d.path do return true
+		} else {
+			if norm_path == d.path do return true
+			if strings.has_prefix(norm_path, d.path) && len(norm_path) > len(d.path) {
+				if len(d.path) > 0 && (d.path[len(d.path) - 1] == '/' || d.path[len(d.path) - 1] == '\\') do return true
+				next_ch := norm_path[len(d.path)]
+				if next_ch == '/' || next_ch == '\\' do return true
+			}
+		}
+	}
+	return false
+}
+
+// Reads a `#load` file relative to `file_index`, enforcing declared workspace inputs when present,
+// and records its normalized path and BLAKE3 digest on `p.loaded_files`.
+program_read_load_file :: proc(arena: ^memory.Arena, p: ^Program, file_index: File_Id, rel: string) -> (bytes: []u8, ok: bool) {
+	if p == nil || u32(file_index) >= p.file_count do return nil, false
+	f := &p.files[file_index]
+	base := path_folder(f.path)
+	full := path_normalize(arena, rel)
+	if !path_is_absolute(rel) {
+		full = path_normalize(arena, path_join(arena, base, rel))
+	}
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return nil, false
+	}
+	if !program_path_matches_declared_inputs(p, full) {
+		return nil, false
+	}
+	for i in u32(0) ..< p.loaded_file_count {
+		if p.loaded_files[i].path == full {
+			return p.loaded_files[i].bytes, true
+		}
+	}
+	data, read_ok := source_read(p, p.arena, full)
+	if !read_ok do return nil, false
+	if int(p.loaded_file_count) >= len(p.loaded_files) {
+		new_cap := 32 if len(p.loaded_files) == 0 else len(p.loaded_files) * 2
+		raw, ok := memory.arena_allocate_bytes(p.arena, new_cap * size_of(Loaded_File), align_of(Loaded_File))
+		if ok {
+			next := ([^]Loaded_File)(raw_data(raw))[:new_cap]
+			for i in 0 ..< int(p.loaded_file_count) do next[i] = p.loaded_files[i]
+			p.loaded_files = next
+		}
+	}
+	if int(p.loaded_file_count) < len(p.loaded_files) {
+		stored_path := path_normalize(p.arena, full)
+		p.loaded_files[p.loaded_file_count] = Loaded_File{
+			path       = stored_path,
+			blake3_hex = blake3_hex_in(p.arena, data),
+			bytes      = data,
+		}
+		p.loaded_file_count += 1
+	}
+	return data, true
+}
+
+workspace_collect_recorded_inputs :: proc(ws: ^Workspace_State) {
+	if ws == nil || ws.sub == nil do return
+	sub := ws.sub
+	max_n := int(sub.file_count) + int(sub.loaded_file_count) + int(ws.declared_input_count) + 8
+	p_raw, pok := memory.arena_allocate_bytes(&ws.arena, max_n * size_of(string), align_of(string))
+	h_raw, hok := memory.arena_allocate_bytes(&ws.arena, max_n * size_of(string), align_of(string))
+	if !pok || !hok do return
+	paths := ([^]string)(raw_data(p_raw))[:max_n]
+	hashes := ([^]string)(raw_data(h_raw))[:max_n]
+	count := 0
+
+	append_unique :: proc(paths: []string, hashes: []string, count: ^int, path: string, hex: string) {
+		if len(path) == 0 || count^ >= len(paths) do return
+		for i in 0 ..< count^ {
+			if paths[i] == path do return
+		}
+		paths[count^] = path
+		hashes[count^] = hex
+		count^ += 1
+	}
+
+	for fi := u32(0); fi < sub.file_count; fi += 1 {
+		f := &sub.files[fi]
+		if f.origin_file != File_Id(fi) do continue
+		if len(f.path) == 0 || f.path[0] == '<' || strings.has_prefix(f.path, "base:") do continue
+		norm := path_normalize(&ws.arena, f.path)
+		append_unique(paths, hashes, &count, norm, blake3_hex_in(&ws.arena, transmute([]u8)f.ast.source))
+	}
+	for li := u32(0); li < sub.loaded_file_count; li += 1 {
+		lf := sub.loaded_files[li]
+		append_unique(paths, hashes, &count, lf.path, lf.blake3_hex)
+	}
+	// Insertion sort by path for deterministic iteration order.
+	for i := 1; i < count; i += 1 {
+		kp := paths[i]
+		kh := hashes[i]
+		j := i
+		for j > 0 && memory.bytes_compare(transmute([]u8)paths[j - 1], transmute([]u8)kp) > 0 {
+			paths[j] = paths[j - 1]
+			hashes[j] = hashes[j - 1]
+			j -= 1
+		}
+		paths[j] = kp
+		hashes[j] = kh
+	}
+	ws.recorded_paths = paths[:count]
+	ws.recorded_hashes = hashes[:count]
+	ws.recorded_count = u32(count)
+}
+
+workspace_reset_sub :: proc(ws: ^Workspace_State, parent: ^Program, resolved_root: string, extra_src: string) -> bool {
+	// The program of the last compile of this workspace lives in its arena; its tables do not.
+	if ws.sub != nil do program_destroy(ws.sub)
+	memory.arena_clear(&ws.arena)
+	ws.sub = nil
+	ws.output = Workspace_Compile_Output{}
+	ws.procedure_names = nil
+	ws.has_output = false
+	ws.failed = false
+	ws.diagnostics_forwarded = false
+	ws.decl_syms = nil
+	ws.decl_count = 0
+	ws.wave_syms = nil
+	ws.wave_count = 0
+	ws.wave_cursor = 0
+	ws.recorded_paths = nil
+	ws.recorded_hashes = nil
+	ws.recorded_count = 0
+	ws.mod_records = nil
+	ws.mod_record_count = 0
+	ws.last_refusal = ""
+
+	raw, aok := memory.arena_allocate_bytes(&ws.arena, size_of(Program), align_of(Program))
+	if !aok do return false
+	sub := (^Program)(raw_data(raw))
+	prog, pok := program_create(&ws.arena)
+	if !pok do return false
+	sub^ = prog
+	sub.source_table = parent.source_table
+	sub.scratch_limit = parent.scratch_limit
+	sub.output_write = parent.output_write
+	sub.output_data = parent.output_data
+
+	for ci in 0 ..< int(parent.collection_count) {
+		c := parent.collections[ci]
+		program_add_collection(sub, c.name, c.path, c.origin, c.pin_tree_hex)
+	}
+	for ci in 0 ..< int(ws.collection_count) {
+		program_add_collection(sub, ws.collections[ci].name, ws.collections[ci].path, .Explicit)
+	}
+	for di in 0 ..< int(parent.define_count) {
+		program_add_define(sub, parent.defines[di].name, parent.defines[di].value)
+	}
+	if ws.declared_input_count > 0 {
+		di_cap := max(int(ws.declared_input_count), 32)
+		di_raw, di_ok := memory.arena_allocate_bytes(sub.arena, di_cap * size_of(Declared_Input), align_of(Declared_Input))
+		if !di_ok do return false
+		sub.declared_inputs = ([^]Declared_Input)(raw_data(di_raw))[:di_cap]
+		for ii in u32(0) ..< ws.declared_input_count {
+			sub.declared_inputs[ii] = ws.declared_inputs[ii]
+		}
+		sub.declared_input_count = ws.declared_input_count
+	}
+	sub.modify_mode = ws.modify_mode
+	sub.target_os = parent.target_os
+	// The system that the build program gave: its `target.OS`, and its `TARGET_OS` for `#config`.
+	if len(ws.system) > 0 do program_add_define(sub, "TARGET_OS", ws.system)
+	sub.os_minimum = parent.os_minimum
+	program_set_target_arch(sub, parent.target_arch)
+	sub.output_dir = parent.output_dir
+	sub.release_mode = parent.release_mode
+	sub.no_simd = parent.no_simd
+	sub.machine = parent.machine
+	sub.thread_count = parent.thread_count
+	sub.schedule_seed = parent.schedule_seed
+	sub.worker_code_bytes = parent.worker_code_bytes
+	sub.lowering_sweep = parent.lowering_sweep
+	sub.workspace_emit_hook = parent.workspace_emit_hook
+
+	ws.sub = sub
+	ws.root_path = resolved_root
+	if !load_program(sub, resolved_root, extra_src) {
+		ws.failed = true
+		return false
+	}
+	return true
+}
+
+// True when a workspace reports the symbols of the module: not one of `base:`, and not one that the loader added for
+// the platform with no import of the program (`Module_Info.implicit`). A build program sees what its program declares.
+workspace_module_reported :: proc(sub: ^Program, module_index: Module_Id) -> bool {
+	if u32(module_index) >= sub.module_count do return false
+	m := sub.modules[module_index]
+	return !m.is_intrinsics && !strings.has_prefix(m.path, "base:") && !m.implicit
+}
+
+workspace_symbol_is_user_decl :: proc(sub: ^Program, sid: u32) -> bool {
+	s := sub.symbols[sid]
+	if s.removed do return false
+	if s.kind != .Const && s.kind != .Global && s.kind != .Proc && s.kind != .Proc_Group && s.kind != .Type do return false
+	if !workspace_module_reported(sub, s.module_index) do return false
+	if len(s.name) == 0 || s.name == "_" do return false
+	return true
+}
+
+// The list of procedures of the image of a workspace, as its build program reads it: the procedures of a module that the
+// loader added for the platform (`start.startup` and its helpers) stay in the image and leave the list. Such a module
+// declares no foreign procedure (`start.PROCEDURES`), so the list of foreign procedures holds only the program's.
+// Each procedure of the list gets the name that `formula build` writes for it, so a build program and `formula build`
+// write the same symbols (src/md/infrastructure/compiler_architecture.md, "Determinism", rule 8). False when the arena
+// has no room for the names.
+workspace_output_reported :: proc(ws: ^Workspace_State) -> bool {
+	ws.output.proc_syms = workspace_symbols_reported(ws.sub, ws.output.proc_syms)
+	names, names_ok := memory.arena_allocate_slice(&ws.arena, string, len(ws.output.proc_syms))
+	if !names_ok do return false
+	library := image_is_library(ws.sub, ws.output.proc_syms)
+	for symbol, index in ws.output.proc_syms {
+		given := procedure_is_global(ws.sub, symbol, library)
+		for export in ws.output.export_syms do given = given || export == symbol
+		names[index] = procedure_output_name(&ws.arena, ws.sub, symbol, given)
+	}
+	ws.procedure_names = names
+	return true
+}
+
+// Keeps in place the symbols of `symbols` whose module the workspace reports, with no change to their order.
+@(private = "file")
+workspace_symbols_reported :: proc(sub: ^Program, symbols: []u32) -> []u32 {
+	count := 0
+	for sid in symbols {
+		module_index := sub.symbols[sid].module_index
+		if u32(module_index) < sub.module_count && sub.modules[module_index].implicit do continue
+		symbols[count] = sid
+		count += 1
+	}
+	return symbols[:count]
+}
+
+workspace_collect_user_decls :: proc(ws: ^Workspace_State) {
+	sub := ws.sub
+	if sub == nil do return
+	cap := int(sub.symbol_count) + WS_DECL_SLACK
+	raw, ok := memory.arena_allocate_bytes(&ws.arena, cap * size_of(u32), align_of(u32))
+	if !ok do return
+	decls := ([^]u32)(raw_data(raw))[:cap]
+	count := u32(0)
+	// Walk all user module files in source order so declarations match exact file/source order.
+	for fi := u32(0); fi < sub.file_count; fi += 1 {
+		f := &sub.files[fi]
+		if u32(f.module_index) >= sub.module_count do continue
+		if !workspace_module_reported(sub, f.module_index) do continue
+		for sid := u32(1); sid < sub.symbol_count; sid += 1 {
+			if sub.symbols[sid].file_index == File_Id(fi) && workspace_symbol_is_user_decl(sub, sid) {
+				if int(count) < cap {
+					decls[count] = sid
+					count += 1
+				}
+			}
+		}
+	}
+	ws.decl_syms = decls[:count]
+	ws.decl_count = count
+}
+
+workspace_check_decls_and_bodies :: proc(sub: ^Program, sym_start: u32, recheck_waited: bool) -> i64 {
+	checked_units := i64(0)
+	// Resolve declarations in `sym_start ..< sub.symbol_count`, with the expansions of `check_program`.
+	if sym_start < sub.symbol_count {
+		resolve_declarations(sub, sym_start)
+		checked_units += i64(sub.symbol_count - sym_start)
+	}
+	if recheck_waited {
+		for sid := u32(1); sid < sub.symbol_count; sid += 1 {
+			sym := &sub.symbols[sid]
+			if sym.removed || sym.kind != .Const || !sym.waited || sym.const_evaluated do continue
+			sym.waited = false
+			sub.waiting_hit = false
+			_ = eval_const_symbol(sub, sid)
+			if !sym.waited && sym.const_evaluated {
+				checked_units += 1
+			}
+		}
+	}
+	check_defaults_and_global_values(sub, sym_start)
+	if sym_start <= 1 do check_context_default_values(sub)
+	// Check bodies of newly added procs and (on round > 1) previously waited procs.
+	// Speculatively check candidates on worker threads when available; any body that hits a
+	// missing name or mutates shared state defers cleanly to the deterministic serial pass below.
+	limit := sub.symbol_count
+	cand_cap := int(limit)
+	cand_raw, cand_ok := memory.arena_allocate_bytes_uninitialized(sub.arena, cand_cap * size_of(u32), align_of(u32))
+	cand_count := 0
+	if cand_ok {
+		cands := ([^]u32)(raw_data(cand_raw))[:cand_cap]
+		for sid := u32(1); sid < limit; sid += 1 {
+			sym := &sub.symbols[sid]
+			if sym.removed || sym.kind != .Proc || sym.is_polymorphic || sym.is_foreign || sym.checked do continue
+			should_check := sid >= sym_start || (recheck_waited && sym.waited)
+			if !should_check do continue
+			sym.waited = false
+			cands[cand_count] = sid
+			cand_count += 1
+		}
+		if sub.thread_count >= 2 && cand_count >= PASS4_MIN_WAVE_PROCS {
+			if sub.has_scope_type_ref {
+				for ti := u32(1); ti < sub.type_count; ti += 1 {
+					if sub.types[ti].scope_state == 0 {
+						_ = type_contains_scope(sub, Type_Id(ti))
+					}
+				}
+			}
+			sub.allow_parallel_type_lock = program_can_parallel_intern_types(sub)
+			res_raw, res_ok := memory.arena_allocate_bytes(sub.arena, cand_count * size_of(Pass4_Proc_Result), align_of(Pass4_Proc_Result))
+			sched_raw, sched_ok := memory.arena_allocate_bytes_uninitialized(sub.arena, cand_count * size_of(u32), align_of(u32))
+			if res_ok && sched_ok {
+				results := ([^]Pass4_Proc_Result)(raw_data(res_raw))[:cand_count]
+				sched_idx := ([^]u32)(raw_data(sched_raw))[:cand_count]
+				for i in 0 ..< cand_count do sched_idx[i] = u32(i)
+				if run_pass4_parallel_wave(sub, cands[:cand_count], sched_idx, 0, results) {
+					for i in 0 ..< cand_count {
+						if !results[i].deferred && sub.symbols[cands[i]].checked {
+							checked_units += 1
+						}
+					}
+				}
+			}
+		}
+		for i in 0 ..< cand_count {
+			sid := cands[i]
+			sym := &sub.symbols[sid]
+			if sym.checked do continue
+			prev_errs := sub.error_count
+			sub.waiting_hit = false
+			sym.waited = false
+			check_single_proc_body(sub, sid)
+			if sub.waiting_mode && sub.waiting_hit {
+				sym.waited = true
+				sub.error_count = prev_errs
+			} else if sym.checked {
+				checked_units += 1
+			}
+		}
+	} else {
+		for sid := u32(1); sid < limit; sid += 1 {
+			sym := &sub.symbols[sid]
+			if sym.kind != .Proc || sym.is_polymorphic || sym.is_foreign || sym.checked do continue
+			should_check := sid >= sym_start || (recheck_waited && sym.waited)
+			if !should_check do continue
+			prev_errs := sub.error_count
+			sub.waiting_hit = false
+			sym.waited = false
+			check_single_proc_body(sub, sid)
+			if sub.waiting_mode && sub.waiting_hit {
+				sym.waited = true
+				sub.error_count = prev_errs
+			} else if sym.checked {
+				checked_units += 1
+			}
+		}
+	}
+	// Check any synthetic symbols (anonymous proc literals, polymorphic instantiations) lifted during this wave.
+	for new_sid := limit; new_sid < sub.symbol_count; new_sid += 1 {
+		sym := &sub.symbols[new_sid]
+		if sym.kind != .Proc || sym.is_polymorphic || sym.is_foreign || sym.checked do continue
+		prev_errs := sub.error_count
+		sub.waiting_hit = false
+		sym.waited = false
+		check_single_proc_body(sub, new_sid)
+		if sub.waiting_mode && sub.waiting_hit {
+			sym.waited = true
+			sub.error_count = prev_errs
+		} else if sym.checked {
+			checked_units += 1
+		}
+	}
+	return checked_units
+}
+
+workspace_sym_decl_source :: proc(sub: ^Program, sid: u32) -> string {
+	s := sub.symbols[sid]
+	if u32(s.file_index) >= sub.file_count do return ""
+	src := sub.files[s.file_index].ast.source
+	if int(s.span_end) > len(src) || s.span_start >= s.span_end do return ""
+	return src[s.span_start:s.span_end]
+}
+
+workspace_sym_body_span :: proc(sub: ^Program, sid: u32) -> (start_off: u32, end_off: u32, ok: bool) {
+	s := sub.symbols[sid]
+	if s.kind != .Proc || u32(s.file_index) >= sub.file_count do return 0, 0, false
+	sf := &sub.files[s.file_index]
+	dn := sf.ast.nodes[s.decl_node]
+	if dn.c == parser.NO_NODE do return 0, 0, false
+	bn := sf.ast.nodes[dn.c]
+	if int(bn.token) >= len(sf.ast.tokens) do return 0, 0, false
+	b_start := sf.ast.tokens[bn.token].start
+	b_end := s.span_end
+	if b_end <= b_start {
+		b_end = dn.span_end
+	}
+	if b_end <= b_start && sf.ast.tokens[bn.token].kind == .Left_Brace {
+		depth := 0
+		for ti := int(bn.token); ti < len(sf.ast.tokens); ti += 1 {
+			tk := sf.ast.tokens[ti]
+			if tk.kind == .Left_Brace do depth += 1
+			else if tk.kind == .Right_Brace {
+				depth -= 1
+				if depth == 0 {
+					b_end = tk.start + tk.length
+					break
+				}
+			}
+		}
+	}
+	if b_end <= b_start || int(b_end) > len(sf.ast.source) do return 0, 0, false
+	return b_start, b_end, true
+}
+
+workspace_sym_body_source :: proc(sub: ^Program, sid: u32) -> string {
+	b_start, b_end, ok := workspace_sym_body_span(sub, sid)
+	if !ok do return ""
+	sf := &sub.files[sub.symbols[sid].file_index]
+	return sf.ast.source[b_start:b_end]
+}
+
+workspace_record_modification :: proc(ws: ^Workspace_State, sid: u32, window_name: string, kind_name: string, before_src: string, after_src: string) {
+	if ws == nil || ws.sub == nil do return
+	if int(ws.mod_record_count) >= len(ws.mod_records) {
+		new_cap := 32 if len(ws.mod_records) == 0 else len(ws.mod_records) * 2
+		raw, ok := memory.arena_allocate_bytes(&ws.arena, new_cap * size_of(string), align_of(string))
+		if !ok do return
+		next := ([^]string)(raw_data(raw))[:new_cap]
+		for i in 0 ..< int(ws.mod_record_count) do next[i] = ws.mod_records[i]
+		ws.mod_records = next
+	}
+	sub := ws.sub
+	s := sub.symbols[sid]
+	mod_name := sub.modules[s.module_index].name if u32(s.module_index) < sub.module_count else ""
+	bh := blake3_hex_in(&ws.arena, transmute([]u8)before_src)
+	ah := blake3_hex_in(&ws.arena, transmute([]u8)after_src)
+	b := strings.builder_make(0, memory.arena_allocator(&ws.arena))
+	_, _ = strings.builder_write_string(&b, mod_name)
+	_ = strings.builder_write_byte(&b, '.')
+	_, _ = strings.builder_write_string(&b, s.name)
+	_ = strings.builder_write_byte(&b, '\t')
+	_, _ = strings.builder_write_string(&b, window_name)
+	_ = strings.builder_write_byte(&b, '\t')
+	_, _ = strings.builder_write_string(&b, kind_name)
+	_ = strings.builder_write_byte(&b, '\t')
+	_, _ = strings.builder_write_string(&b, bh)
+	_ = strings.builder_write_byte(&b, '\t')
+	_, _ = strings.builder_write_string(&b, ah)
+	ws.mod_records[ws.mod_record_count] = strings.to_string(&b)
+	ws.mod_record_count += 1
+}
+
+workspace_apply_decl_remove :: proc(ws: ^Workspace_State, decl_idx: i64) -> bool {
+	if ws == nil || ws.sub == nil do return false
+	if !ws.modify_mode {
+		ws.last_refusal = "modification refused: workspace is not in Modify mode"
+		return false
+	}
+	if ws.phase_state != .Parsed_Wave || decl_idx != ws.last_decl {
+		ws.last_refusal = "modification refused: declaration_remove is only allowed in the Parsed window"
+		return false
+	}
+	if decl_idx < 0 || u32(decl_idx) >= ws.decl_count {
+		ws.last_refusal = "modification refused: invalid declaration index"
+		return false
+	}
+	sid := ws.decl_syms[decl_idx]
+	before_src := workspace_sym_decl_source(ws.sub, sid)
+	ws.sub.symbols[sid].removed = true
+	workspace_record_modification(ws, sid, "Parsed", "remove", before_src, "")
+	return true
+}
+
+workspace_apply_decl_replace :: proc(ws: ^Workspace_State, decl_idx: i64, new_src: string) -> bool {
+	if ws == nil || ws.sub == nil do return false
+	if !ws.modify_mode {
+		ws.last_refusal = "modification refused: workspace is not in Modify mode"
+		return false
+	}
+	if ws.phase_state != .Parsed_Wave || decl_idx != ws.last_decl {
+		ws.last_refusal = "modification refused: declaration_replace is only allowed in the Parsed window"
+		return false
+	}
+	if decl_idx < 0 || u32(decl_idx) >= ws.decl_count {
+		ws.last_refusal = "modification refused: invalid declaration index"
+		return false
+	}
+	sub := ws.sub
+	sid := ws.decl_syms[decl_idx]
+	s := &sub.symbols[sid]
+	before_src := workspace_sym_decl_source(sub, sid)
+	orig_fi := sub.files[s.file_index].origin_file if u32(s.file_index) < sub.file_count else s.file_index
+	// Copy new_src into ws.arena so AST tokens remain valid across arena lifetimes.
+	copy_b := strings.builder_make(0, memory.arena_allocator(&ws.arena))
+	_, _ = strings.builder_write_string(&copy_b, new_src)
+	owned_src := strings.to_string(&copy_b)
+	toks, lok := lexer.tokenize(owned_src, memory.arena_allocator(&ws.arena))
+	if !lok {
+		ws.last_refusal = "modification refused: failed to tokenize replacement declaration"
+		return false
+	}
+	ast, pok := parser.parse_decls_fragment(owned_src, toks, memory.arena_allocator(&ws.arena))
+	if !pok {
+		ws.last_refusal = "modification refused: failed to parse replacement declaration"
+		return false
+	}
+	gen_fi, gok := make_generated_file(sub, s.module_index, orig_fi, ast)
+	if !gok {
+		ws.last_refusal = "modification refused: failed to allocate generated file"
+		return false
+	}
+	// The text stands at the declaration that it replaces, which the names of its literals write
+	// (src/md/infrastructure/compiler_architecture.md, "Determinism", rule 8).
+	sub.files[gen_fi].place_file = u32(s.file_index) + 1
+	sub.files[gen_fi].place_token = sub.files[s.file_index].ast.nodes[s.decl_node].token
+	s.removed = true
+	register_file_decls(sub, s.module_index, gen_fi)
+	workspace_record_modification(ws, sid, "Parsed", "replace", before_src, owned_src)
+	return true
+}
+
+workspace_apply_body_replace :: proc(ws: ^Workspace_State, decl_idx: i64, new_body_src: string) -> bool {
+	if ws == nil || ws.sub == nil do return false
+	if !ws.modify_mode {
+		ws.last_refusal = "modification refused: workspace is not in Modify mode"
+		return false
+	}
+	in_parsed := ws.phase_state == .Parsed_Wave
+	in_typechecked := ws.phase_state == .Typechecked_Wave
+	if (!in_parsed && !in_typechecked) || decl_idx != ws.last_decl {
+		ws.last_refusal = "modification refused: outside declaration window"
+		return false
+	}
+	if decl_idx < 0 || u32(decl_idx) >= ws.decl_count {
+		ws.last_refusal = "modification refused: invalid declaration index"
+		return false
+	}
+	sub := ws.sub
+	sid := ws.decl_syms[decl_idx]
+	s := &sub.symbols[sid]
+	if s.removed || s.kind != .Proc || s.is_foreign || u32(s.file_index) >= sub.file_count {
+		ws.last_refusal = "modification refused: declaration is not a modifiable procedure"
+		return false
+	}
+	b_start, b_end, b_ok := workspace_sym_body_span(sub, sid)
+	if !b_ok {
+		ws.last_refusal = "modification refused: invalid procedure body span"
+		return false
+	}
+	sf := &sub.files[s.file_index]
+	src := sf.ast.source
+	decl_start := s.span_start
+	if decl_start >= b_start {
+		dn := sf.ast.nodes[s.decl_node]
+		if int(dn.token) < len(sf.ast.tokens) {
+			decl_start = sf.ast.tokens[dn.token].start
+		}
+	}
+	if decl_start >= b_start {
+		ws.last_refusal = "modification refused: invalid procedure header span"
+		return false
+	}
+	before_body := src[b_start:b_end]
+	header := src[decl_start:b_start]
+	trimmed := strings.trim_space(new_body_src)
+	wrapped := strings.builder_make(0, memory.arena_allocator(&ws.arena))
+	_, _ = strings.builder_write_string(&wrapped, header)
+	if len(trimmed) > 0 && trimmed[0] == '{' {
+		_, _ = strings.builder_write_string(&wrapped, trimmed)
+	} else {
+		_, _ = strings.builder_write_string(&wrapped, "{ ")
+		_, _ = strings.builder_write_string(&wrapped, trimmed)
+		_, _ = strings.builder_write_string(&wrapped, " }")
+	}
+	_ = strings.builder_write_byte(&wrapped, '\n')
+	wrapped_str := strings.to_string(&wrapped)
+	toks, lok := lexer.tokenize(wrapped_str, memory.arena_allocator(&ws.arena))
+	if !lok {
+		ws.last_refusal = "modification refused: failed to tokenize replacement body"
+		return false
+	}
+	ast, pok := parser.parse_decls_fragment(wrapped_str, toks, memory.arena_allocator(&ws.arena))
+	if !pok {
+		ws.last_refusal = "modification refused: failed to parse replacement body"
+		return false
+	}
+	new_decl := ast.nodes[ast.root].a
+	if new_decl == parser.NO_NODE || ast.nodes[new_decl].kind != .Decl_Proc || ast.nodes[new_decl].c == parser.NO_NODE {
+		ws.last_refusal = "modification refused: replacement did not produce a procedure body"
+		return false
+	}
+	orig_fi := sf.origin_file
+	gen_fi, gok := make_generated_file(sub, s.module_index, orig_fi, ast)
+	if !gok {
+		ws.last_refusal = "modification refused: failed to allocate generated file"
+		return false
+	}
+	// The text stands at the declaration that it replaces, which the names of its literals write, and the procedures
+	// of the literals of the old body have no caller (src/md/infrastructure/compiler_architecture.md, "Determinism",
+	// rule 8).
+	sub.files[gen_fi].place_file = u32(s.file_index) + 1
+	sub.files[gen_fi].place_token = sub.files[s.file_index].ast.nodes[s.decl_node].token
+	retire_lifted_procedures(sub, s.file_index, s.decl_node)
+	new_dn := ast.nodes[new_decl]
+	s.file_index = gen_fi
+	s.decl_node = new_decl
+	s.span_start = new_dn.span_start
+	s.span_end = new_dn.span_end
+	after_body := workspace_sym_body_source(sub, sid)
+	if in_typechecked {
+		// Re-typecheck the replaced body against the procedure's locked signature.
+		s.checked = false
+		s.first_local = 0
+		s.local_count = 0
+		s.uses_context = false
+		s.has_push_context = false
+		s.calls_indirect_ctx = false
+		symbols_before := sub.symbol_count
+		check_single_proc_body(sub, sid)
+		// The literals of the new body are procedures of their own, and the wave that checks the procedures of the
+		// program is over: they are checked here, else they had no code and a call of one stopped the compiler.
+		for lifted := symbols_before; lifted < sub.symbol_count; lifted += 1 do check_single_proc_body(sub, lifted)
+	}
+	win := "Parsed" if in_parsed else "Typechecked"
+	workspace_record_modification(ws, sid, win, "body", before_body, after_body)
+	return true
+}
+
+workspace_build_parsed_wave :: proc(ws: ^Workspace_State) {
+	cap := int(ws.decl_count) + WS_WAVE_SLACK
+	raw, ok := memory.arena_allocate_bytes(&ws.arena, cap * size_of(u32), align_of(u32))
+	if !ok do return
+	wave := ([^]u32)(raw_data(raw))[:cap]
+	for di := u32(0); di < ws.decl_count; di += 1 {
+		wave[di] = di
+	}
+	ws.wave_syms = wave[:ws.decl_count]
+	ws.wave_count = ws.decl_count
+	ws.wave_cursor = 0
+}
+
+workspace_build_wave :: proc(ws: ^Workspace_State) {
+	sub := ws.sub
+	cap := int(ws.decl_count) + WS_WAVE_SLACK
+	raw, ok := memory.arena_allocate_bytes(&ws.arena, cap * size_of(u32), align_of(u32))
+	if !ok do return
+	wave := ([^]u32)(raw_data(raw))[:cap]
+	wcount := u32(0)
+	for di := u32(0); di < ws.decl_count; di += 1 {
+		sid := ws.decl_syms[di]
+		s := &sub.symbols[sid]
+		if s.removed || s.delivered || s.waited do continue
+		s.delivered = true
+		wave[wcount] = di
+		wcount += 1
+	}
+	ws.wave_syms = wave[:wcount]
+	ws.wave_count = wcount
+	ws.wave_cursor = 0
+}
+
+workspace_begin_impl :: proc(ws: ^Workspace_State, parent: ^Program, resolved_root: string) -> bool {
+	if !workspace_reset_sub(ws, parent, resolved_root, "") do return false
+	sub := ws.sub
+	register_declarations(sub)
+	ws.pending_code = strings.builder_make(0, memory.arena_allocator(&ws.arena))
+	ws.has_pending_code = false
+	ws.all_added_code = strings.builder_make(0, memory.arena_allocator(&ws.arena))
+	ws.has_added_code = false
+	ws.round = 1
+
+	if ws.modify_mode {
+		workspace_collect_user_decls(ws)
+		workspace_collect_recorded_inputs(ws)
+		workspace_build_parsed_wave(ws)
+		ws.phase_state = .Parsed_Wave
+		return true
+	}
+
+	// As `check_program` does: the declarations of an active `#if` block of any module exist before the check.
+	prepare_declarations(sub)
+
+	sub.waiting_mode = true
+	units := workspace_check_decls_and_bodies(sub, 1, false)
+	// Also count prelude/builtin units in round 1 (matching C11 compiler unit count > 10).
+	ws.last_checked_units = units + WS_PRELUDE_UNIT_OFFSET
+
+	workspace_collect_user_decls(ws)
+	workspace_collect_recorded_inputs(ws)
+	workspace_build_wave(ws)
+	ws.phase_state = .Typechecked_Wave
+	return true
+}
+
+workspace_message_next_impl :: proc(parent: ^Program, ws: ^Workspace_State) -> i64 {
+	if ws == nil || ws.sub == nil do return 0
+	sub := ws.sub
+	for {
+		if ws.phase_state == .Parsed_Wave {
+			if ws.wave_cursor < ws.wave_count {
+				ws.last_decl = i64(ws.wave_syms[ws.wave_cursor])
+				ws.wave_cursor += 1
+				return 4 // Message.Parsed
+			}
+			ws.last_phase = 3 // Phase.Parsed_All
+			ws.phase_state = .After_Parsed_All
+			return 2 // Message.Phase
+		}
+		if ws.phase_state == .After_Parsed_All {
+			prepare_declarations(sub)
+			sub.waiting_mode = true
+			units := workspace_check_decls_and_bodies(sub, 1, false)
+			ws.last_checked_units = units + WS_PRELUDE_UNIT_OFFSET
+			workspace_collect_user_decls(ws)
+			workspace_collect_recorded_inputs(ws)
+			workspace_build_wave(ws)
+			ws.phase_state = .Typechecked_Wave
+			continue
+		}
+		if ws.phase_state == .Typechecked_Wave {
+			if ws.wave_cursor < ws.wave_count {
+				ws.last_decl = i64(ws.wave_syms[ws.wave_cursor])
+				ws.wave_cursor += 1
+				return 1 // Message.Typechecked
+			}
+			// Close the wave so `#run` in `.Modify` mode may now execute procedures from this wave.
+			for wi in u32(0) ..< ws.wave_count {
+				sid := ws.decl_syms[ws.wave_syms[wi]]
+				sub.symbols[sid].wave_closed = true
+			}
+			if sub.modify_mode && ws.round < WS_MAX_ROUNDS {
+				has_waited := false
+				for sid := u32(1); sid < sub.symbol_count; sid += 1 {
+					if !sub.symbols[sid].removed && sub.symbols[sid].waited {
+						has_waited = true
+						break
+					}
+				}
+				if has_waited {
+					ws.round += 1
+					sub.waiting_mode = true
+					units := workspace_check_decls_and_bodies(sub, sub.symbol_count, true)
+					ws.last_checked_units = units
+					workspace_collect_user_decls(ws)
+					workspace_collect_recorded_inputs(ws)
+					workspace_build_wave(ws)
+					if ws.wave_count > 0 {
+						continue
+					}
+				}
+			}
+			ws.last_phase = 1 // Phase.Typechecked_All
+			ws.phase_state = .After_Typechecked_All
+			return 2 // Message.Phase
+		}
+		if ws.phase_state == .After_Typechecked_All {
+			if ws.has_pending_code {
+				if ws.round >= WS_MAX_ROUNDS {
+					ws.failed = true
+					ws.phase_state = .Finished
+					return 0
+				}
+				ws.round += 1
+				src_text := strings.to_string(&ws.pending_code)
+				ws.pending_code = strings.builder_make(0, memory.arena_allocator(&ws.arena))
+				ws.has_pending_code = false
+
+				toks, lok := lexer.tokenize(src_text, memory.arena_allocator(&ws.arena))
+				if !lok {
+					ws.failed = true
+					ws.phase_state = .Finished
+					return 0
+				}
+				ast, pok := parser.parse_decls_fragment(src_text, toks, memory.arena_allocator(&ws.arena))
+				if !pok {
+					ws.failed = true
+					ws.phase_state = .Finished
+					return 0
+				}
+				gen_fi, gok := make_generated_file(sub, 0, 0, ast)
+				if !gok {
+					ws.failed = true
+					ws.phase_state = .Finished
+					return 0
+				}
+				sym_before := sub.symbol_count
+				register_file_decls(sub, 0, gen_fi)
+				sub.waiting_mode = true
+				units := workspace_check_decls_and_bodies(sub, sym_before, true)
+				ws.last_checked_units = units
+				workspace_collect_user_decls(ws)
+				workspace_collect_recorded_inputs(ws)
+				workspace_build_wave(ws)
+				ws.phase_state = .Typechecked_Wave
+				continue
+			}
+			// No code added: finalize any remaining waiting declarations as real errors.
+			sub.waiting_mode = false
+			for sid := u32(1); sid < sub.symbol_count; sid += 1 {
+				if !sub.symbols[sid].removed && sub.symbols[sid].waited && sub.symbols[sid].kind == .Const {
+					sub.symbols[sid].waited = false
+					_ = eval_const_symbol(sub, sid)
+				}
+			}
+			for sid := u32(1); sid < sub.symbol_count; sid += 1 {
+				if !sub.symbols[sid].removed && sub.symbols[sid].waited && sub.symbols[sid].kind == .Proc {
+					sub.symbols[sid].waited = false
+					check_single_proc_body(sub, sid)
+				}
+			}
+			check_context_closure(sub)
+			check_import_guards(sub)
+			sub.entry_symbol = lookup_module_symbol(sub, 0, "main")
+			if sub.error_count > 0 {
+				ws.failed = true
+				ws.phase_state = .Finished
+				return 0
+			}
+			if parent.workspace_emit_hook != nil {
+				ws.output = parent.workspace_emit_hook(&ws.arena, sub, parent.release_mode, parent.no_simd)
+				if !ws.output.ok || !workspace_output_reported(ws) {
+					ws.failed = true
+					ws.phase_state = .Finished
+					return 0
+				}
+				ws.has_output = true
+			}
+			ws.last_phase = 2 // Phase.Generated_All
+			ws.phase_state = .After_Generated_All
+			return 2 // Message.Phase
+		}
+		if ws.phase_state == .After_Generated_All {
+			ws.phase_state = .After_Output
+			return 3 // Message.Output
+		}
+		ws.phase_state = .Finished
+		return 0 // Message.Complete
+	}
+}
+
+workspace_has_attribute :: proc(sub: ^Program, sid: u32, attr_name: string) -> bool {
+	s := sub.symbols[sid]
+	if u32(s.file_index) >= sub.file_count do return false
+	sf := &sub.files[s.file_index]
+	dn := sf.ast.nodes[s.decl_node]
+	if dn.token == 0 || int(dn.token) >= len(sf.ast.tokens) do return false
+	// Scan backward through tokens directly before `dn.token` for `@attr` or `@(a, b, ...)`.
+	ti := int(dn.token) - 1
+	for ti >= 0 {
+		tk := sf.ast.tokens[ti].kind
+		if tk == .Semicolon {
+			ti -= 1
+			continue
+		}
+		if tk == .Right_Paren {
+			// Walk back to matching `(` and check for preceding `@`.
+			p_close := ti
+			depth := 1
+			ti -= 1
+			for ti >= 0 && depth > 0 {
+				if sf.ast.tokens[ti].kind == .Right_Paren do depth += 1
+				else if sf.ast.tokens[ti].kind == .Left_Paren do depth -= 1
+				ti -= 1
+			}
+			if ti >= 0 && sf.ast.tokens[ti].kind == .At {
+				for k := ti + 2; k < p_close; k += 1 {
+					if sf.ast.tokens[k].kind == .Identifier {
+						if lexer.token_text(sf.ast.source, sf.ast.tokens[k]) == attr_name do return true
+					}
+				}
+				ti -= 1
+				continue
+			}
+			break
+		}
+		if tk == .Identifier && ti >= 1 && sf.ast.tokens[ti - 1].kind == .At {
+			if lexer.token_text(sf.ast.source, sf.ast.tokens[ti]) == attr_name do return true
+			ti -= 2
+			continue
+		}
+		break
+	}
+	return false
+}
+
+comptime_make_u8_slice :: proc(ev: ^Comptime_Eval, bytes: []u8, file_index: File_Id, tok: u32) -> Comptime_Value {
+	_ = file_index
+	_ = tok
+	return Comptime_Value{kind = .Bytes, type_id = type_slice(ev.program, TYPE_U8), str_val = transmute(string)bytes}
+}
+
+comptime_make_u32_slice :: proc(ev: ^Comptime_Eval, vals: []u32, file_index: File_Id, tok: u32) -> Comptime_Value {
+	p := ev.program
+	slice_tid := type_slice(p, TYPE_U32)
+	slice_obj, ok_sl := constant_object_new(p, 16, 8)
+	if !ok_sl {
+		comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+		return Comptime_Value{}
+	}
+	n := u32(len(vals))
+	if n > 0 {
+		elems_obj, ok_el := constant_object_new(p, n * 4, 4)
+		if !ok_el {
+			comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+			return Comptime_Value{}
+		}
+		for i in u32(0) ..< n {
+			constant_object_put_u32(p.constant_objects[elems_obj].bytes, i * 4, vals[i])
+		}
+		constant_object_put_u64(p.constant_objects[slice_obj].bytes, 8, u64(n))
+		_ = constant_object_reloc_add(p, slice_obj, Constant_Reloc{offset = 0, target = elems_obj, addend = 0, kind = .Object})
+	}
+	return Comptime_Value{kind = .Object, type_id = slice_tid, object_id = slice_obj, byte_offset = 0}
+}
+
+// Writes the name of a type. A constructor writes its prefix and goes on with its element in the same loop, so the
+// depth of a type is bounded by memory (src/md/infrastructure/compiler_architecture.md, "The job system").
+append_program_type_name :: proc(p: ^Program, b: ^strings.Builder, type_id: Type_Id) {
+	tid := type_id
+	for {
+		if tid == TYPE_INVALID || u32(tid) >= p.type_count {
+			_, _ = strings.builder_write_string(b, "invalid")
+			return
+		}
+		t := p.types[tid]
+		if len(t.name) > 0 {
+			_, _ = strings.builder_write_string(b, t.name)
+			return
+		}
+		#partial switch t.kind {
+		case .Pointer:
+			if t.is_multi do _, _ = strings.builder_write_string(b, "[^]")
+			else do _ = strings.builder_write_byte(b, '^')
+			if t.is_volatile do _, _ = strings.builder_write_string(b, "volatile ")
+		case .Slice:
+			if t.index_enum != 0 {
+				_ = strings.builder_write_byte(b, '[')
+				append_program_type_name(p, b, t.index_enum)
+				_ = strings.builder_write_byte(b, ']')
+			}
+			if t.is_soa do _, _ = strings.builder_write_string(b, "#soa")
+			_, _ = strings.builder_write_string(b, "[]")
+		case .Array:
+			if t.is_aosoa do _, _ = strings.builder_write_string(b, "#aosoa")
+			else if t.is_soa do _, _ = strings.builder_write_string(b, "#soa")
+			_ = strings.builder_write_byte(b, '[')
+			if t.index_enum != 0 do append_program_type_name(p, b, t.index_enum)
+			else do _, _ = strings.builder_write_i64(b, i64(t.array_length))
+			_ = strings.builder_write_byte(b, ']')
+		case .Simd:
+			_, _ = strings.builder_write_string(b, "#simd[")
+			_, _ = strings.builder_write_i64(b, i64(t.array_length))
+			_ = strings.builder_write_byte(b, ']')
+		case .Bit_Field:
+			_, _ = strings.builder_write_string(b, "bit_field ")
+		case .Bit_Set:
+			_, _ = strings.builder_write_string(b, "bit_set[")
+			append_program_type_name(p, b, t.element_type)
+			_ = strings.builder_write_byte(b, ']')
+			return
+		case .Proc:
+			_, _ = strings.builder_write_string(b, "proc(...)")
+			return
+		// A record, a union or an enumeration with no name, as the program writes it: `struct {x: int}`.
+		case .Struct:
+			_, _ = strings.builder_write_string(b, "struct {")
+			for index in 0 ..< t.field_count {
+				if index > 0 do _, _ = strings.builder_write_string(b, ", ")
+				_, _ = strings.builder_write_string(b, p.fields[t.first_field + index].name)
+				_, _ = strings.builder_write_string(b, ": ")
+				append_program_type_name(p, b, p.fields[t.first_field + index].type_id)
+			}
+			_ = strings.builder_write_byte(b, '}')
+			return
+		case .Union:
+			_, _ = strings.builder_write_string(b, "union {")
+			for index in 0 ..< t.field_count {
+				if index > 0 do _, _ = strings.builder_write_string(b, ", ")
+				append_program_type_name(p, b, p.fields[t.first_field + index].type_id)
+			}
+			_ = strings.builder_write_byte(b, '}')
+			return
+		case .Enum:
+			_, _ = strings.builder_write_string(b, "enum {")
+			for index in 0 ..< t.field_count {
+				if index > 0 do _, _ = strings.builder_write_string(b, ", ")
+				_, _ = strings.builder_write_string(b, p.enum_values[t.first_field + index].name)
+			}
+			_ = strings.builder_write_byte(b, '}')
+			return
+		case .Nil:
+			_, _ = strings.builder_write_string(b, "nil")
+			return
+		// The values of a call that gives more than one, as its signature writes them.
+		case .Tuple:
+			_ = strings.builder_write_byte(b, '(')
+			for index in 0 ..< t.field_count {
+				if index > 0 do _, _ = strings.builder_write_string(b, ", ")
+				append_program_type_name(p, b, p.fields[t.first_field + index].type_id)
+			}
+			_ = strings.builder_write_byte(b, ')')
+			return
+		case .Untyped_Bool:
+			_, _ = strings.builder_write_string(b, "untyped bool")
+			return
+		case .Untyped_Int:
+			_, _ = strings.builder_write_string(b, "untyped int")
+			return
+		case .Untyped_Float:
+			_, _ = strings.builder_write_string(b, "untyped float")
+			return
+		case .Untyped_String:
+			_, _ = strings.builder_write_string(b, "untyped string")
+			return
+		case:
+			_, _ = strings.builder_write_string(b, "any")
+			return
+		}
+		tid = t.element_type
+	}
+}
+
+program_type_name :: proc(p: ^Program, tid: Type_Id) -> string {
+	if tid == TYPE_INVALID || u32(tid) >= p.type_count do return ""
+	if len(p.types[tid].name) > 0 do return p.types[tid].name
+	b := strings.builder_make(0, memory.arena_allocator(p.arena))
+	append_program_type_name(p, &b, tid)
+	return strings.to_string(&b)
+}
+
+find_note_of_type :: proc(p: ^Program, first_note: u32, note_count: u32, note_tid: Type_Id) -> (comptime_id: u32, found: bool) {
+	if note_tid == TYPE_INVALID do return 0, false
+	for i in u32(0) ..< note_count {
+		nt := p.comptime_notes[first_note + i]
+		if nt.type_id == note_tid do return nt.comptime_id, true
+	}
+	return 0, false
+}
+
+comptime_make_note_result :: proc(ev: ^Comptime_Eval, note_tid: Type_Id, comptime_id: u32, found: bool, file_index: File_Id, tok: u32) -> Comptime_Value {
+	p := ev.program
+	tuple_tid := type_pair_tuple(p, note_tid, TYPE_BOOL)
+	ensure_type_layout(p, tuple_tid)
+	tt := &p.types[tuple_tid]
+	obj_id, ok := constant_object_new(p, tt.size, tt.align)
+	if !ok {
+		comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+		return Comptime_Value{}
+	}
+	if found && comptime_id != 0 && comptime_id < p.comptime_value_count {
+		_ = constant_object_write_value(p, obj_id, p.fields[tt.first_field + 0].offset, note_tid, p.comptime_values[comptime_id])
+		_ = constant_object_write_value(p, obj_id, p.fields[tt.first_field + 1].offset, TYPE_BOOL, Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1})
+	}
+	return Comptime_Value{kind = .Object, type_id = tuple_tid, object_id = obj_id, byte_offset = 0}
+}
+
+comptime_make_source_span :: proc(ev: ^Comptime_Eval, path: string, start_byte: u32, end_byte: u32, file_index: File_Id, tok: u32) -> Comptime_Value {
+	p := ev.program
+	tuple_tid := type_triple_tuple(p, TYPE_STRING, TYPE_INT, TYPE_INT)
+	ensure_type_layout(p, tuple_tid)
+	tt := &p.types[tuple_tid]
+	obj_id, ok := constant_object_new(p, tt.size, tt.align)
+	if !ok {
+		comptime_fail(ev, file_index, tok, "the arena of the checker is exhausted")
+		return Comptime_Value{}
+	}
+	_ = constant_object_write_value(p, obj_id, p.fields[tt.first_field + 0].offset, TYPE_STRING, Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = path})
+	_ = constant_object_write_value(p, obj_id, p.fields[tt.first_field + 1].offset, TYPE_INT, Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(start_byte)})
+	_ = constant_object_write_value(p, obj_id, p.fields[tt.first_field + 2].offset, TYPE_INT, Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(end_byte)})
+	return Comptime_Value{kind = .Object, type_id = tuple_tid, object_id = obj_id, byte_offset = 0}
+}
+
+// The systems of `compiler.Workspace_System`, by value, as `target_os` names them: 0 is no system. An empty system is Linux,
+// as `base:target` says.
+WORKSPACE_SYSTEMS :: [5]string{"", "Linux", "Windows", "Modus", "Freestanding"}
+
+// The file and the token of `place`, the `Source_Place` that a build program gives `compiler.error`: the first token at
+// its line and column in the file of the program with its path, or the start of the call whose `(` it is. With no such
+// file, the call of `compiler.error`.
+workspace_error_place :: proc(ev: ^Comptime_Eval, place: Comptime_Value, file_index: File_Id, tok: u32) -> (File_Id, u32) #no_bounds_check {
+	p := ev.program
+	if place.kind != .Object do return file_index, tok
+	p0, ok0 := constant_object_field(p, place, 0)
+	p1, ok1 := constant_object_field(p, place, 1)
+	p2, ok2 := constant_object_field(p, place, 2)
+	if !ok0 || !ok1 || !ok2 do return file_index, tok
+	path := p0.str_val
+	line := p1.int_val
+	column := p2.int_val
+	for index in u32(0) ..< p.file_count {
+		f := &p.files[index]
+		if len(path) == 0 || f.output_path != path do continue
+		source := f.ast.source
+		at := 0
+		for current := i64(1); current < line && at < len(source); at += 1 {
+			if source[at] == '\n' do current += 1
+		}
+		offset := at + int(max(column, 1)) - 1
+		low, high := 0, len(f.ast.tokens)
+		for low < high {
+			middle := (low + high) / 2
+			if int(f.ast.tokens[middle].start) < offset {
+				low = middle + 1
+			} else {
+				high = middle
+			}
+		}
+		if low >= len(f.ast.tokens) do break
+		// The place of a call is its `(`; the head of a diagnostic is at the start of the call, its callee.
+		if f.ast.tokens[low].kind == .Left_Paren {
+			for low > 0 && (f.ast.tokens[low - 1].kind == .Identifier || f.ast.tokens[low - 1].kind == .Dot) do low -= 1
+		}
+		return File_Id(index), u32(low)
+	}
+	return file_index, tok
+}
+
+
+// Evaluates a `base:compiler` host builtin from already-evaluated `args`, shared by the IR interpreter and the AST
+// interpreter (`src/md/infrastructure/one_ir.md`, step 5 sub-step 3).
+eval_host_builtin_values :: proc(ev: ^Comptime_Eval, file_index: File_Id, bi: u32, args_in: []Comptime_Value, tok: u32) -> Comptime_Value {
+	p := ev.program
+	args: [WS_MAX_BUILTIN_ARGS]Comptime_Value
+	argc := min(len(args_in), WS_MAX_BUILTIN_ARGS)
+	for i in 0 ..< argc do args[i] = args_in[i]
+
+	if bi == BUILTIN_HOST_WORKSPACE_CREATE {
+		if int(p.workspace_count) >= len(p.workspaces) {
+			new_cap := 16 if len(p.workspaces) == 0 else len(p.workspaces) * 2
+			raw, ok := memory.arena_allocate_bytes(p.arena, new_cap * size_of(Workspace_State), align_of(Workspace_State))
+			if !ok {
+				comptime_fail(ev, file_index, tok, "failed to allocate workspace table")
+				return Comptime_Value{}
+			}
+			next := ([^]Workspace_State)(raw_data(raw))[:new_cap]
+			for i in 0 ..< int(p.workspace_count) do next[i] = p.workspaces[i]
+			p.workspaces = next
+		}
+		idx := p.workspace_count
+		p.workspace_count += 1
+		// A nested program keeps its entire tree and image, like the outer
+		// program. A procedure scratch arena only holds one lowering.
+		size := len(p.arena.buffer) if p.source_table != nil else WS_ARENA_SIZE
+		arena, reserved := os.arena_reserve(size)
+		if !reserved {
+			comptime_fail(ev, file_index, tok, "failed to reserve the workspace arena")
+			return Comptime_Value{}
+		}
+		p.workspaces[idx] = Workspace_State{arena = arena}
+		return Comptime_Value{kind = .Int, type_id = compiler_module_type(p, "Workspace"), int_val = i64(idx + 1)}
+	}
+
+	if bi == BUILTIN_HOST_ERROR {
+		// One fault gives one error: the run stops here, so the `assert` of the build program around the writer adds none.
+		place_file, place_token := workspace_error_place(ev, args[0], file_index, tok)
+		comptime_fail_help(ev, place_file, place_token, args[1].str_val, args[2].str_val)
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+	}
+
+	if bi == BUILTIN_HOST_BYTES_NEW {
+		cnt := args[0].int_val
+		if cnt < 0 do cnt = 0
+		if cnt == 0 {
+			return Comptime_Value{kind = .Bytes, type_id = type_slice(p, TYPE_U8), str_val = ""}
+		}
+		buf, aok := memory.arena_allocate_bytes(p.arena, int(cnt), 16)
+		if !aok {
+			comptime_fail(ev, file_index, tok, "arena exhausted in bytes_new")
+			return Comptime_Value{}
+		}
+		return Comptime_Value{kind = .Bytes, type_id = type_slice(p, TYPE_U8), str_val = transmute(string)buf}
+	}
+
+	if bi == BUILTIN_HOST_OUTPUT_WRITE {
+		name := args[0].str_val
+		// A refused name and a refused write are errors at the call, which still gives false: until 2026-12-10 each gave
+		// false with no reason, so a build program that asserted the result stopped on "assertion failed"
+		// (`tests/output_write_failures.fm`).
+		if len(name) == 0 {
+			program_error(p, file_index, tok, "`compiler.output_write` takes the name of a file, and this one is empty")
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		}
+		if path_is_absolute(name) || strings.contains(name, "..") {
+			program_error_named(p, file_index, tok, "`compiler.output_write` refuses the name ", name, ": a name is a path inside the folder of the outputs, with no `..`")
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		}
+		// A check (formula check, the language provider, measure, ir) has no output folder: the build program runs as in
+		// a build, so it gives the same errors, but writes nothing. An editor that opens a build.fm must not write files.
+		if p.output_write == nil && len(p.output_dir) == 0 do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+		bval := args[1]
+		exec_flag := args[2].int_val != 0
+		out_buf: []u8
+		if bval.kind == .Bytes || bval.kind == .String {
+			out_buf = transmute([]u8)bval.str_val
+		} else if bval.kind == .Object {
+			blen, lok := constant_object_length(p, bval)
+			if lok && blen > 0 {
+				ab, aok := memory.arena_allocate_bytes(p.arena, int(blen), 1)
+				if !aok {
+					program_error_named(p, file_index, tok, "`compiler.output_write` cannot copy the bytes of ", name, ": the arena of the compiler is exhausted")
+					return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+				}
+				for i in u64(0) ..< blen {
+					el, _ := constant_object_index(p, bval, i)
+					ab[i] = u8(el.int_val & 0xFF)
+				}
+				out_buf = ab
+			}
+		}
+		if p.output_write != nil {
+			written := p.output_write(p.output_data, name, out_buf, exec_flag)
+			if !written do program_error_named(p, file_index, tok, "`compiler.output_write` cannot write ", name, ": the caller refused the output")
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if written else 0}
+		}
+		full_path := name
+		if len(p.output_dir) > 0 {
+			workspace_mkdir_all(p.arena, p.output_dir)
+			full_path = path_join(p.arena, p.output_dir, name)
+		}
+		if slash := path_last_sep(full_path); slash > 0 {
+			workspace_mkdir_all(p.arena, full_path[:slash])
+		}
+		failure := sys_write_file_failure(p.arena, full_path, out_buf, exec_flag)
+		if len(failure) > 0 {
+			reason := strings.builder_make(0, memory.arena_allocator(p.arena))
+			_, _ = strings.builder_write_string(&reason, ": ")
+			_, _ = strings.builder_write_string(&reason, failure)
+			program_error_named(p, file_index, tok, "`compiler.output_write` cannot write ", full_path, strings.to_string(&reason))
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if len(failure) == 0 else 0}
+	}
+
+	// Direct compile-time type & note introspection builtins (take `typeid`, no Workspace).
+	if bi >= BUILTIN_HOST_TYPE_NAME && bi <= BUILTIN_HOST_TYPE_SOURCE_SPAN {
+		tid := Type_Id(args[0].int_val) if args[0].int_val > 0 else TYPE_INVALID
+		if u32(tid) >= p.type_count do tid = TYPE_INVALID
+		if tid != TYPE_INVALID do ensure_type_notes(p, tid, ev)
+
+		if bi == BUILTIN_HOST_TYPE_NAME {
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = program_type_name(p, tid)}
+		}
+		if bi == BUILTIN_HOST_TYPE_FIELD_COUNT {
+			if tid == TYPE_INVALID || (p.types[tid].kind != .Struct && p.types[tid].kind != .Proc) {
+				return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = 0}
+			}
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(p.types[tid].field_count)}
+		}
+		if bi == BUILTIN_HOST_TYPE_FIELD_NAME || bi == BUILTIN_HOST_TYPE_FIELD_TYPE || bi == BUILTIN_HOST_TYPE_FIELD_TYPE_NAME || bi == BUILTIN_HOST_TYPE_FIELD_NOTE_COUNT || bi == BUILTIN_HOST_TYPE_FIELD_HAS_NOTE || bi == BUILTIN_HOST_TYPE_FIELD_NOTE {
+			fidx := args[1].int_val
+			valid := tid != TYPE_INVALID && (p.types[tid].kind == .Struct || p.types[tid].kind == .Proc) && fidx >= 0 && u32(fidx) < p.types[tid].field_count
+			if !valid {
+				if bi == BUILTIN_HOST_TYPE_FIELD_NAME || bi == BUILTIN_HOST_TYPE_FIELD_TYPE_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+				if bi == BUILTIN_HOST_TYPE_FIELD_TYPE do return Comptime_Value{kind = .Int, type_id = TYPE_TYPEID, int_val = 0}
+				if bi == BUILTIN_HOST_TYPE_FIELD_NOTE_COUNT do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = 0}
+				if bi == BUILTIN_HOST_TYPE_FIELD_HAS_NOTE do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+				note_tid := Type_Id(args[2].int_val) if args[2].int_val > 0 else TYPE_INVALID
+				return comptime_make_note_result(ev, note_tid, 0, false, file_index, tok)
+			}
+			fld := p.fields[p.types[tid].first_field + u32(fidx)]
+			if bi == BUILTIN_HOST_TYPE_FIELD_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = fld.name}
+			if bi == BUILTIN_HOST_TYPE_FIELD_TYPE do return Comptime_Value{kind = .Int, type_id = TYPE_TYPEID, int_val = i64(fld.type_id)}
+			if bi == BUILTIN_HOST_TYPE_FIELD_TYPE_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = program_type_name(p, fld.type_id)}
+			if bi == BUILTIN_HOST_TYPE_FIELD_NOTE_COUNT do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(fld.note_count)}
+			note_tid := Type_Id(args[2].int_val) if args[2].int_val > 0 else TYPE_INVALID
+			cid, found := find_note_of_type(p, fld.first_note, fld.note_count, note_tid)
+			if bi == BUILTIN_HOST_TYPE_FIELD_HAS_NOTE {
+				return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if found else 0}
+			}
+			return comptime_make_note_result(ev, note_tid, cid, found, file_index, tok)
+		}
+		if bi == BUILTIN_HOST_TYPE_NOTE_COUNT {
+			cnt := i64(p.types[tid].note_count) if tid != TYPE_INVALID else 0
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = cnt}
+		}
+		if bi == BUILTIN_HOST_TYPE_HAS_NOTE || bi == BUILTIN_HOST_TYPE_NOTE {
+			note_tid := Type_Id(args[1].int_val) if args[1].int_val > 0 else TYPE_INVALID
+			cid := u32(0)
+			found := false
+			if tid != TYPE_INVALID {
+				cid, found = find_note_of_type(p, p.types[tid].first_note, p.types[tid].note_count, note_tid)
+			}
+			if bi == BUILTIN_HOST_TYPE_HAS_NOTE {
+				return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if found else 0}
+			}
+			return comptime_make_note_result(ev, note_tid, cid, found, file_index, tok)
+		}
+		if bi == BUILTIN_HOST_ENUM_VARIANT_COUNT {
+			if tid == TYPE_INVALID || p.types[tid].kind != .Enum {
+				return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = 0}
+			}
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(p.types[tid].field_count)}
+		}
+		if bi == BUILTIN_HOST_ENUM_VARIANT_NAME || bi == BUILTIN_HOST_ENUM_VARIANT_VALUE || bi == BUILTIN_HOST_ENUM_VARIANT_NOTE_COUNT || bi == BUILTIN_HOST_ENUM_VARIANT_HAS_NOTE || bi == BUILTIN_HOST_ENUM_VARIANT_NOTE {
+			vidx := args[1].int_val
+			valid := tid != TYPE_INVALID && p.types[tid].kind == .Enum && vidx >= 0 && u32(vidx) < p.types[tid].field_count
+			if !valid {
+				if bi == BUILTIN_HOST_ENUM_VARIANT_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+				if bi == BUILTIN_HOST_ENUM_VARIANT_VALUE do return Comptime_Value{kind = .Int, type_id = TYPE_I64, int_val = 0}
+				if bi == BUILTIN_HOST_ENUM_VARIANT_NOTE_COUNT do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = 0}
+				if bi == BUILTIN_HOST_ENUM_VARIANT_HAS_NOTE do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+				note_tid := Type_Id(args[2].int_val) if args[2].int_val > 0 else TYPE_INVALID
+				return comptime_make_note_result(ev, note_tid, 0, false, file_index, tok)
+			}
+			ev_item := p.enum_values[p.types[tid].first_field + u32(vidx)]
+			if bi == BUILTIN_HOST_ENUM_VARIANT_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ev_item.name}
+			if bi == BUILTIN_HOST_ENUM_VARIANT_VALUE do return Comptime_Value{kind = .Int, type_id = TYPE_I64, int_val = ev_item.value}
+			if bi == BUILTIN_HOST_ENUM_VARIANT_NOTE_COUNT do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ev_item.note_count)}
+			note_tid := Type_Id(args[2].int_val) if args[2].int_val > 0 else TYPE_INVALID
+			cid, found := find_note_of_type(p, ev_item.first_note, ev_item.note_count, note_tid)
+			if bi == BUILTIN_HOST_ENUM_VARIANT_HAS_NOTE {
+				return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if found else 0}
+			}
+			return comptime_make_note_result(ev, note_tid, cid, found, file_index, tok)
+		}
+		if bi == BUILTIN_HOST_TYPE_SOURCE_SPAN {
+			if tid == TYPE_INVALID || p.types[tid].decl_node == parser.NO_NODE || u32(p.types[tid].decl_file) >= p.file_count {
+				return comptime_make_source_span(ev, "", 0, 0, file_index, tok)
+			}
+			t := p.types[tid]
+			spath := p.files[t.decl_file].path
+			sstart := t.span_start
+			send := t.span_end
+			if send == 0 {
+				dn := p.files[t.decl_file].ast.nodes[t.decl_node]
+				sstart = dn.span_start
+				send = dn.span_end
+			}
+			return comptime_make_source_span(ev, spath, sstart, send, file_index, tok)
+		}
+	}
+
+	ws := workspace_get(p, args[0].int_val)
+	if ws == nil do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+
+	if bi == BUILTIN_HOST_WORKSPACE_BEGIN {
+		resolved := workspace_resolve_path(p.arena, p, file_index, args[1].str_val)
+		ok := workspace_begin_impl(ws, p, resolved)
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ok else 0}
+	}
+	if bi == BUILTIN_HOST_WORKSPACE_CHECK {
+		resolved := workspace_resolve_path(p.arena, p, file_index, args[1].str_val)
+		extra := strings.to_string(&ws.all_added_code) if ws.has_added_code else ""
+		ok := workspace_reset_sub(ws, p, resolved, extra)
+		if ok {
+			ok = check_program(ws.sub)
+			ws.failed = !ok
+			workspace_collect_user_decls(ws)
+			workspace_collect_recorded_inputs(ws)
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ok else 0}
+	}
+	if bi == BUILTIN_HOST_WORKSPACE_COMPILE {
+		resolved := workspace_resolve_path(p.arena, p, file_index, args[1].str_val)
+		extra := strings.to_string(&ws.all_added_code) if ws.has_added_code else ""
+		ok := workspace_reset_sub(ws, p, resolved, extra)
+		if ok {
+			ok = check_program(ws.sub)
+			if ok && p.workspace_emit_hook != nil {
+				ws.output = p.workspace_emit_hook(&ws.arena, ws.sub, p.release_mode, p.no_simd)
+				ok = ws.output.ok && workspace_output_reported(ws)
+				ws.has_output = ok
+			}
+			ws.failed = !ok
+			workspace_collect_user_decls(ws)
+			workspace_collect_recorded_inputs(ws)
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ok else 0}
+	}
+	if bi == BUILTIN_HOST_CODE_ADD {
+		if ws.phase_state == .After_Typechecked_All {
+			if ws.has_pending_code do _ = strings.builder_write_byte(&ws.pending_code, '\n')
+			_, _ = strings.builder_write_string(&ws.pending_code, args[1].str_val)
+			ws.has_pending_code = true
+		} else {
+			if !ws.has_added_code do ws.all_added_code = strings.builder_make(0, memory.arena_allocator(p.arena))
+			else do _ = strings.builder_write_byte(&ws.all_added_code, '\n')
+			_, _ = strings.builder_write_string(&ws.all_added_code, args[1].str_val)
+			ws.has_added_code = true
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+	}
+	if bi == BUILTIN_HOST_MESSAGE_NEXT {
+		mk := workspace_message_next_impl(p, ws)
+		return Comptime_Value{kind = .Int, type_id = compiler_module_type(p, "Message"), int_val = mk}
+	}
+	if bi == BUILTIN_HOST_MESSAGE_DECLARATION {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = ws.last_decl}
+	}
+	if bi == BUILTIN_HOST_MESSAGE_PHASE {
+		return Comptime_Value{kind = .Int, type_id = compiler_module_type(p, "Phase"), int_val = ws.last_phase}
+	}
+	if bi == BUILTIN_HOST_MESSAGE_CHECKED {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = ws.last_checked_units}
+	}
+	if bi == BUILTIN_HOST_WORKSPACE_FAILED {
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ws.failed else 0}
+	}
+	if bi == BUILTIN_HOST_DECLARATION_COUNT {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.decl_count)}
+	}
+	if bi == BUILTIN_HOST_DECLARATION_NAME || bi == BUILTIN_HOST_DECLARATION_KIND || bi == BUILTIN_HOST_DECLARATION_TYPE || bi == BUILTIN_HOST_DECLARATION_ATTRIBUTE || bi == BUILTIN_HOST_DECLARATION_MODULE || bi == BUILTIN_HOST_DECLARATION_NOTE_COUNT || bi == BUILTIN_HOST_DECLARATION_SOURCE_SPAN {
+		di := args[1].int_val
+		if ws.sub == nil || di < 0 || u32(di) >= ws.decl_count {
+			if bi == BUILTIN_HOST_DECLARATION_ATTRIBUTE do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+			if bi == BUILTIN_HOST_DECLARATION_KIND do return Comptime_Value{kind = .Int, type_id = compiler_module_type(p, "Declaration_Kind"), int_val = 0}
+			if bi == BUILTIN_HOST_DECLARATION_NOTE_COUNT do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = 0}
+			if bi == BUILTIN_HOST_DECLARATION_SOURCE_SPAN do return comptime_make_source_span(ev, "", 0, 0, file_index, tok)
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+		}
+		sid := ws.decl_syms[di]
+		sym := ws.sub.symbols[sid]
+		if bi == BUILTIN_HOST_DECLARATION_NOTE_COUNT {
+			ensure_symbol_notes(ws.sub, sid, nil)
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.sub.symbols[sid].note_count)}
+		}
+		if bi == BUILTIN_HOST_DECLARATION_SOURCE_SPAN {
+			spath := ws.sub.files[sym.file_index].path if u32(sym.file_index) < ws.sub.file_count else ""
+			return comptime_make_source_span(ev, spath, sym.span_start, sym.span_end, file_index, tok)
+		}
+		if bi == BUILTIN_HOST_DECLARATION_NAME {
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = sym.name}
+		}
+		if bi == BUILTIN_HOST_DECLARATION_MODULE {
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ws.sub.modules[sym.module_index].name}
+		}
+		if bi == BUILTIN_HOST_DECLARATION_KIND {
+			dk := i64(0)
+			if sym.kind == .Global do dk = 1
+			else if sym.kind == .Proc || sym.kind == .Proc_Group do dk = 2
+			else if sym.kind == .Type do dk = 3
+			return Comptime_Value{kind = .Int, type_id = compiler_module_type(p, "Declaration_Kind"), int_val = dk}
+		}
+		if bi == BUILTIN_HOST_DECLARATION_ATTRIBUTE {
+			has := workspace_has_attribute(ws.sub, sid, args[2].str_val)
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if has else 0}
+		}
+		tname := ws.sub.types[sym.type_id].name if u32(sym.type_id) < ws.sub.type_count else ""
+		return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = tname}
+	}
+
+	if bi == BUILTIN_HOST_OUTPUT_IMAGE {
+		return comptime_make_u8_slice(ev, ws.output.image, file_index, tok)
+	}
+	if bi == BUILTIN_HOST_OUTPUT_REBASES {
+		return comptime_make_u32_slice(ev, ws.output.rebases, file_index, tok)
+	}
+	if bi == BUILTIN_HOST_OUTPUT_CODE_REFERENCES {
+		return comptime_make_u32_slice(ev, ws.output.code_references, file_index, tok)
+	}
+	if bi == BUILTIN_HOST_OUTPUT_RODATA_START {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.output.rodata_start)}
+	}
+	if bi == BUILTIN_HOST_OUTPUT_DATA_START {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.output.data_start)}
+	}
+	if bi == BUILTIN_HOST_OUTPUT_CONTEXT_PLACE {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = ws.output.context_place}
+	}
+	if bi == BUILTIN_HOST_OUTPUT_CODE_SIZE {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.output.code_size)}
+	}
+	if bi == BUILTIN_HOST_OUTPUT_RODATA_SIZE {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.output.rodata_size)}
+	}
+	if bi == BUILTIN_HOST_OUTPUT_STARTUP_PLACE {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = ws.output.startup_place if ws.has_output else -1}
+	}
+	if bi == BUILTIN_HOST_PROCEDURE_PLACE {
+		if ws.sub == nil || !ws.has_output do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+		pname := args[1].str_val
+		for sid in ws.output.proc_syms {
+			s := ws.sub.symbols[sid]
+			if s.name == pname {
+				return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(s.code_offset)}
+			}
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+	}
+	if bi == BUILTIN_HOST_GLOBAL_PLACE {
+		if ws.sub == nil || !ws.has_output do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+		gname := args[1].str_val
+		sym := lookup_module_symbol(ws.sub, 0, gname)
+		if sym == 0 || ws.sub.symbols[sym].kind != .Global {
+			for sid := u32(1); sid < ws.sub.symbol_count; sid += 1 {
+				if ws.sub.symbols[sid].kind == .Global && ws.sub.symbols[sid].name == gname {
+					sym = sid
+					break
+				}
+			}
+		}
+		if sym != 0 && ws.sub.symbols[sym].kind == .Global {
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.output.data_start) + i64(ws.sub.symbols[sym].global_offset)}
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+	}
+	if bi == BUILTIN_HOST_PROCEDURE_COUNT {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(len(ws.output.proc_syms))}
+	}
+	if bi == BUILTIN_HOST_PROCEDURE_NAME || bi == BUILTIN_HOST_PROCEDURE_OUTPUT_NAME || bi == BUILTIN_HOST_PROCEDURE_START || bi == BUILTIN_HOST_PROCEDURE_SIZE || bi == BUILTIN_HOST_PROCEDURE_IS_FOREIGN {
+		pi := args[1].int_val
+		if ws.sub == nil || pi < 0 || int(pi) >= len(ws.output.proc_syms) {
+			if bi == BUILTIN_HOST_PROCEDURE_NAME || bi == BUILTIN_HOST_PROCEDURE_OUTPUT_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+			if bi == BUILTIN_HOST_PROCEDURE_IS_FOREIGN do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = 0}
+		}
+		s := ws.sub.symbols[ws.output.proc_syms[pi]]
+		if bi == BUILTIN_HOST_PROCEDURE_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = s.name}
+		if bi == BUILTIN_HOST_PROCEDURE_OUTPUT_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ws.procedure_names[pi]}
+		if bi == BUILTIN_HOST_PROCEDURE_START do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(s.code_offset)}
+		if bi == BUILTIN_HOST_PROCEDURE_SIZE do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(s.code_size)}
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if s.is_foreign else 0}
+	}
+	if bi == BUILTIN_HOST_INPUT_FILE || bi == BUILTIN_HOST_INPUT_FOLDER {
+		resolved := workspace_resolve_path(p.arena, p, file_index, args[1].str_val)
+		if len(resolved) == 0 do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		if int(ws.declared_input_count) >= len(ws.declared_inputs) {
+			new_cap := 32 if len(ws.declared_inputs) == 0 else len(ws.declared_inputs) * 2
+			raw, ok := memory.arena_allocate_bytes(p.arena, new_cap * size_of(Declared_Input), align_of(Declared_Input))
+			if !ok do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+			next := ([^]Declared_Input)(raw_data(raw))[:new_cap]
+			for i in 0 ..< int(ws.declared_input_count) do next[i] = ws.declared_inputs[i]
+			ws.declared_inputs = next
+		}
+		entry := Declared_Input{path = resolved, is_dir = bi == BUILTIN_HOST_INPUT_FOLDER}
+		ws.declared_inputs[ws.declared_input_count] = entry
+		ws.declared_input_count += 1
+		if ws.sub != nil {
+			if int(ws.sub.declared_input_count) >= len(ws.sub.declared_inputs) {
+				new_cap := 32 if len(ws.sub.declared_inputs) == 0 else len(ws.sub.declared_inputs) * 2
+				raw, ok := memory.arena_allocate_bytes(ws.sub.arena, new_cap * size_of(Declared_Input), align_of(Declared_Input))
+				if ok {
+					next := ([^]Declared_Input)(raw_data(raw))[:new_cap]
+					for i in 0 ..< int(ws.sub.declared_input_count) do next[i] = ws.sub.declared_inputs[i]
+					ws.sub.declared_inputs = next
+				}
+			}
+			if int(ws.sub.declared_input_count) < len(ws.sub.declared_inputs) {
+				ws.sub.declared_inputs[ws.sub.declared_input_count] = entry
+				ws.sub.declared_input_count += 1
+			}
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+	}
+	if bi == BUILTIN_HOST_INPUT_COUNT {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.recorded_count)}
+	}
+	if bi == BUILTIN_HOST_INPUT_PATH || bi == BUILTIN_HOST_INPUT_HASH {
+		idx := args[1].int_val
+		if idx < 0 || u32(idx) >= ws.recorded_count {
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+		}
+		if bi == BUILTIN_HOST_INPUT_PATH {
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ws.recorded_paths[idx]}
+		}
+		return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ws.recorded_hashes[idx]}
+	}
+	if bi == BUILTIN_HOST_WORKSPACE_SET_SYSTEM {
+		if ws.phase_state != .Idle {
+			ws.last_refusal = "system refused: workspace_set_system must be called before workspace_begin"
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		}
+		system := WORKSPACE_SYSTEMS[args[1].int_val] if args[1].int_val >= 1 && args[1].int_val < len(WORKSPACE_SYSTEMS) else ""
+		if len(system) == 0 do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		ws.system = system
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+	}
+	if bi == BUILTIN_HOST_WORKSPACE_SYSTEM {
+		// The system of the last compile, else the one that the next compile takes.
+		system := ws.sub.target_os if ws.sub != nil else (ws.system if len(ws.system) > 0 else p.target_os)
+		value := i64(1)
+		for name, index in WORKSPACE_SYSTEMS {
+			if index > 0 && name == system do value = i64(index)
+		}
+		return Comptime_Value{kind = .Int, type_id = compiler_module_type(p, "Workspace_System"), int_val = value}
+	}
+	if bi == BUILTIN_HOST_WORKSPACE_SET_MODE {
+		if ws.phase_state != .Idle {
+			ws.last_refusal = "modification refused: workspace_set_mode must be called before workspace_begin"
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		}
+		ws.modify_mode = args[1].int_val == 1
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+	}
+	if bi == BUILTIN_HOST_DECLARATION_REMOVE {
+		ok := workspace_apply_decl_remove(ws, args[1].int_val)
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ok else 0}
+	}
+	if bi == BUILTIN_HOST_DECLARATION_REPLACE {
+		ok := workspace_apply_decl_replace(ws, args[1].int_val, args[2].str_val)
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ok else 0}
+	}
+	if bi == BUILTIN_HOST_BODY_REPLACE {
+		ok := workspace_apply_body_replace(ws, args[1].int_val, args[2].str_val)
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1 if ok else 0}
+	}
+	if bi == BUILTIN_HOST_DECLARATION_BODY_SRC {
+		di := args[1].int_val
+		if ws.sub == nil || di < 0 || u32(di) >= ws.decl_count {
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+		}
+		return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = workspace_sym_body_source(ws.sub, ws.decl_syms[di])}
+	}
+	if bi == BUILTIN_HOST_MODIFICATION_COUNT {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.mod_record_count)}
+	}
+	if bi == BUILTIN_HOST_MODIFICATION_RECORD {
+		idx := args[1].int_val
+		if idx < 0 || u32(idx) >= ws.mod_record_count {
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+		}
+		return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ws.mod_records[idx]}
+	}
+	if bi == BUILTIN_HOST_MODIFICATION_REFUSAL {
+		return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ws.last_refusal}
+	}
+	if bi == BUILTIN_HOST_WORKSPACE_ADD_COLLECTION {
+		if ws.phase_state != .Idle {
+			ws.last_refusal = "collection refused: workspace_add_collection must be called before workspace_begin"
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		}
+		cname := args[1].str_val
+		resolved := workspace_resolve_path(p.arena, p, file_index, args[2].str_val)
+		if len(cname) == 0 || len(resolved) == 0 {
+			return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+		}
+		for ci in 0 ..< int(ws.collection_count) {
+			if ws.collections[ci].name == cname {
+				ws.collections[ci].path = resolved
+				return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+			}
+		}
+		if int(ws.collection_count) >= len(ws.collections) {
+			new_cap := 16 if len(ws.collections) == 0 else len(ws.collections) * 2
+			raw, ok := memory.arena_allocate_bytes(p.arena, new_cap * size_of(Collection_Entry), align_of(Collection_Entry))
+			if !ok do return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 0}
+			next := ([^]Collection_Entry)(raw_data(raw))[:new_cap]
+			for i in 0 ..< int(ws.collection_count) do next[i] = ws.collections[i]
+			ws.collections = next
+		}
+		ws.collections[ws.collection_count] = Collection_Entry{name = cname, path = resolved}
+		ws.collection_count += 1
+		return Comptime_Value{kind = .Int, type_id = TYPE_BOOL, int_val = 1}
+	}
+	if bi == BUILTIN_HOST_FOREIGN_COUNT {
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(len(ws.output.foreign_syms))}
+	}
+	if bi == BUILTIN_HOST_FOREIGN_NAME || bi == BUILTIN_HOST_FOREIGN_PLACE {
+		fi := args[1].int_val
+		if ws.sub == nil || fi < 0 || int(fi) >= len(ws.output.foreign_syms) {
+			if bi == BUILTIN_HOST_FOREIGN_NAME do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+		}
+		s := ws.sub.symbols[ws.output.foreign_syms[fi]]
+		if bi == BUILTIN_HOST_FOREIGN_NAME {
+			lname := s.link_name if len(s.link_name) > 0 else s.name
+			return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = lname}
+		}
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(s.code_offset)}
+	}
+	if bi == BUILTIN_HOST_FOREIGN_LIBRARY || bi == BUILTIN_HOST_FOREIGN_SLOT {
+		fi := args[1].int_val
+		if ws.sub == nil || fi < 0 || int(fi) >= len(ws.output.foreign_syms) {
+			if bi == BUILTIN_HOST_FOREIGN_LIBRARY do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ""}
+			return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+		}
+		sid := ws.output.foreign_syms[fi]
+		if bi == BUILTIN_HOST_FOREIGN_LIBRARY do return Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = ws.sub.symbols[sid].foreign_module}
+		// The slot of a weak import in `.data`, which the image placed (src/md/features/windows_availability.md); -1 for an
+		// eager import.
+		if !ws.sub.weak_slots || !symbol_is_weak_import(ws.sub, sid) do return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = -1}
+		return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = i64(ws.output.data_start) + i64(ws.sub.symbols[sid].global_offset)}
+	}
+	return Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = 0}
+}

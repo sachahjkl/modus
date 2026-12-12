@@ -13,10 +13,10 @@ Build :: struct {
 	count: int,
 	kernel, image: []u8,
 }
-#import "formula:backend/amd64"
-#import "formula:checker"
-#import "formula:codegen"
-#import "formula:ir"
+#import "formula_compiler:backend/amd64"
+#import "formula_compiler:checker"
+#import "formula_compiler:codegen"
+#import "formula_compiler:ir"
 #import "std:hash/blake3"
 #import "std:os"
 
@@ -40,6 +40,38 @@ receive :: proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bo
 
 Define :: struct { key, value: string }
 kernel_reference := #load("kernel_formula.o")
+
+compare_compiler :: proc(plan: ^Build) -> string {
+	start := system.nanoseconds()
+	system.log_text("formula.module")
+	arena := os.arena_reserve(512 << 20) or { return "cannot reserve the driver arena" }
+	defer os.arena_release(arena)
+	p := checker.program_create(&arena) or { return "cannot reserve the driver tables" }
+	defer checker.program_destroy(&p)
+	checker.run_on_ir = ir.interpret_run
+	checker.run_modify_on_ir = ir.interpret_run_modify
+	machine := amd64.machine_make(.X86_64)
+	p.machine = &machine
+	p.workspace_emit_hook = codegen.compile_workspace_image
+	p.target_os = "Modus"
+	p.release_mode = build_release
+	p.demand_driven = true
+	p.thread_count = 1
+	p.scratch_limit = 128 << 20
+	checker.program_add_collection(&p, "std", "vendor/std")
+	sources := load_sources(plan)
+	table := checker.Source_Table{files = sources[:]}
+	if !checker.source_table_bind(&p, &table) do return "cannot bind the compiler sources"
+	if !checker.load_program(&p, compiler_root) || !checker.check_program(&p) {
+		system.log_text(checker.program_error_text(&p, false))
+		return "cannot check the Formula driver"
+	}
+	bytes, _, compiled := codegen.compile_modus_bytes(&arena, &p, build_release)
+	if !compiled do return "cannot compile the Formula driver"
+	if reason := verify(bytes, #load("formula.module")); len(reason) > 0 do return reason
+	system.log(.Info, "time formula.module us ", (system.nanoseconds() - start) / 1000)
+	return ""
+}
 
 compare :: proc(plan: ^Build, build, name: string, reference: []u8, kernel: bool, defines: []Define = nil) -> string {
 	start := system.nanoseconds()
@@ -131,6 +163,7 @@ build_console :: proc() -> string {
 	plan: Build
 	plan.arena = os.arena_reserve((128 << 20) + len(#load("console.img"))) or { return "cannot reserve the console outputs" }
 	defer os.arena_release(plan.arena)
+	if reason := compare_compiler(&plan); len(reason) > 0 do return reason
 	if reason := compare_modules(&plan); len(reason) > 0 do return reason
 	if reason := compare(&plan, kernel_build, "kernel_formula.o", kernel_reference, true); len(reason) > 0 do return reason
 	image_start := system.nanoseconds()

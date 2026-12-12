@@ -1,0 +1,307 @@
+#module trace
+
+// The plain text of a diagnostic and of an internal error, from their facts, in the form of
+// src/md/features/diagnostics.md. The plain sink, the bootstrap seed (which has no sink), `formula code` and the
+// annotations of the tests read it; with color, it has the sequences of a terminal.
+
+#import "std:strings"
+
+@(private = "file")
+UTF8_CONTINUATION_MASK :: u8(0xC0)
+@(private = "file")
+UTF8_CONTINUATION_TAG :: u8(0x80)
+
+@(private = "file")
+write_head_word :: proc(builder: ^strings.Builder, severity: Severity, message: string, color: bool) {
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[1;31m")
+	_, _ = strings.builder_write_string(builder, "warning:" if severity == .Warning else "error:")
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m\x1b[1m")
+	_ = strings.builder_write_byte(builder, ' ')
+	_, _ = strings.builder_write_string(builder, message)
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
+	_ = strings.builder_write_byte(builder, '\n')
+}
+
+// Writes the text of diagnostic: `path:line:column: error: message`, then the line of the source under a muted gutter
+// and a marker under the span; `path: error: message` for an error about a whole file; `error: message` with no file.
+// Its notes follow, each on its line (src/md/features/diagnostics.md, "The form").
+diagnostic_text :: proc(builder: ^strings.Builder, diagnostic: ^Diagnostic, color: bool) {
+	diagnostic_head_write(builder, diagnostic, color)
+	for index in 0 ..< len(diagnostic.notes) do note_text(builder, &diagnostic.notes[index], color)
+}
+
+// Writes a note: four spaces, its label, its message, then the place of the declaration that it names,
+// `  (declared at line 41)`.
+note_text :: proc(builder: ^strings.Builder, note: ^Note, color: bool) {
+	_, _ = strings.builder_write_string(builder, "    ")
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[1;36m" if note.kind == .Help else "\x1b[1m")
+	_, _ = strings.builder_write_string(builder, note_kind_name(note.kind))
+	_ = strings.builder_write_byte(builder, ':')
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
+	_ = strings.builder_write_byte(builder, ' ')
+	_, _ = strings.builder_write_string(builder, note.message)
+	if note.declared_line > 0 {
+		_, _ = strings.builder_write_string(builder, "  ")
+		note_declaration_text(builder, note)
+	}
+	_ = strings.builder_write_byte(builder, '\n')
+}
+
+// Writes the place of the declaration that a note names: `(declared at line 41)`, or
+// `(declared at src/net/address.fm:12)` in another file.
+note_declaration_text :: proc(builder: ^strings.Builder, note: ^Note) {
+	_, _ = strings.builder_write_string(builder, "(declared at ")
+	if len(note.declared_path) > 0 {
+		_, _ = strings.builder_write_string(builder, note.declared_path)
+		_ = strings.builder_write_byte(builder, ':')
+	} else {
+		_, _ = strings.builder_write_string(builder, "line ")
+	}
+	_, _ = strings.builder_write_i64(builder, i64(note.declared_line))
+	_ = strings.builder_write_byte(builder, ')')
+}
+
+// Writes the head of diagnostic and its line of source.
+@(private = "file")
+diagnostic_head_write :: proc(builder: ^strings.Builder, diagnostic: ^Diagnostic, color: bool) {
+	if len(diagnostic.path) == 0 {
+		write_head_word(builder, diagnostic.severity, diagnostic.message, color)
+		return
+	}
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[1m")
+	_, _ = strings.builder_write_string(builder, diagnostic.path)
+	if diagnostic.line == 0 {
+		_, _ = strings.builder_write_string(builder, ": ")
+		write_head_word(builder, diagnostic.severity, diagnostic.message, color)
+		return
+	}
+	_ = strings.builder_write_byte(builder, ':')
+	_, _ = strings.builder_write_i64(builder, i64(diagnostic.line))
+	_ = strings.builder_write_byte(builder, ':')
+	_, _ = strings.builder_write_i64(builder, i64(diagnostic.column))
+	_, _ = strings.builder_write_string(builder, ": ")
+	write_head_word(builder, diagnostic.severity, diagnostic.message, color)
+	if diagnostic.length == 0 || len(diagnostic.source) == 0 do return
+	source_lines_write(builder, diagnostic.source, diagnostic.line, diagnostic.offset, diagnostic.length, color)
+}
+
+// Writes the line `line` of `text` that holds `place` under a muted gutter, then a marker under the `length` bytes from
+// `place` on that line.
+@(private = "file")
+source_lines_write :: proc(builder: ^strings.Builder, text: string, line: int, place: int, length: int, color: bool) {
+	if len(text) == 0 do return
+	source := transmute([]u8)text
+	offset := min(place, len(source))
+	line_start := offset
+	for line_start > 0 && source[line_start - 1] != '\n' do line_start -= 1
+	line_end := offset
+	for line_end < len(source) && source[line_end] != '\n' && source[line_end] != '\r' do line_end += 1
+	end_offset := min(offset + length, line_end)
+	if end_offset <= offset do end_offset = offset + 1
+	width := 1
+	for number := line; number >= 10; number /= 10 do width += 1
+
+	// The line of the source under a muted gutter: `  <line> | <source>`.
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[2m")
+	_, _ = strings.builder_write_string(builder, "  ")
+	_, _ = strings.builder_write_i64(builder, i64(line))
+	_, _ = strings.builder_write_string(builder, " | ")
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
+	_, _ = strings.builder_write_string(builder, text[line_start:line_end])
+	_ = strings.builder_write_byte(builder, '\n')
+
+	// The marker under the span: `     | <indent>^~~~`, a tab kept as a tab so the marker lines up.
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[2m")
+	_, _ = strings.builder_write_string(builder, "  ")
+	for _ in 0 ..< width do _ = strings.builder_write_byte(builder, ' ')
+	_, _ = strings.builder_write_string(builder, " | ")
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
+	for index := line_start; index < offset; index += 1 {
+		if source[index] & UTF8_CONTINUATION_MASK != UTF8_CONTINUATION_TAG {
+			_ = strings.builder_write_byte(builder, '\t' if source[index] == '\t' else ' ')
+		}
+	}
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[1;31m")
+	_ = strings.builder_write_byte(builder, '^')
+	for index := offset + 1; index < end_offset; index += 1 {
+		if source[index] & UTF8_CONTINUATION_MASK != UTF8_CONTINUATION_TAG do _ = strings.builder_write_byte(builder, '~')
+	}
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
+	_ = strings.builder_write_byte(builder, '\n')
+}
+
+// Where a user reports a bug of formula.
+ISSUES_URL :: "https://github.com/sachahjkl/formula/issues"
+
+// The construct that a lowering refused, in the words of the user: the kind of its node (`Expr_Call`) as a noun
+// (`call`). The kind itself is a fact for the developers of formula.
+construct_words :: proc(kind: string) -> string {
+	switch kind {
+	case "Expr_Call", "Expr_Bake_Arguments":                                   return "call"
+	case "Expr_Binary", "Expr_Unary":                                          return "operation"
+	case "Expr_Int", "Expr_Float", "Expr_String", "Expr_Char", "Expr_Bool", "Expr_Compound": return "literal"
+	case "Expr_Proc_Lit":                                                      return "procedure literal"
+	case "Expr_Ident":                                                         return "name"
+	case "Expr_Index":                                                         return "index"
+	case "Expr_Slice":                                                         return "slice"
+	case "Expr_Selector":                                                      return "field access"
+	case "Expr_Cast", "Expr_Transmute":                                        return "conversion"
+	case "Expr_Ternary":                                                       return "conditional expression"
+	case "Expr_Deref":                                                         return "dereference"
+	case "Expr_Type_Assert", "Expr_Maybe_Unwrap", "Expr_Is":                   return "type assertion"
+	case "Stmt_Assign":                                                        return "assignment"
+	case "Stmt_For", "Stmt_For_Range", "Stmt_For_In", "Stmt_For_Zip", "Stmt_Comptime_For": return "loop"
+	case "Stmt_If":                                                            return "if statement"
+	case "Stmt_Switch", "Expr_Switch":                                         return "switch"
+	case "Stmt_Return":                                                        return "return"
+	case "Stmt_Defer":                                                         return "defer"
+	case "Stmt_Var_Decl", "Stmt_Const_Decl":                                   return "declaration"
+	}
+	if strings.has_prefix(kind, "Stmt_") do return "statement"
+	if strings.has_prefix(kind, "Expr_") do return "expression"
+	return "code"
+}
+
+// The construct of a refusal as a noun: a call that converts to a type is a conversion, as `cast(T)x` is.
+construct_noun :: proc(failure: ^Internal_Error) -> string {
+	return "conversion" if failure.conversion else construct_words(failure.construct)
+}
+
+// True when the internal error names a machine with no legalization: a part of formula that is missing, not a bug in
+// what exists.
+internal_error_missing :: proc(failure: ^Internal_Error) -> bool {
+	return len(failure.machine) > 0 && len(failure.operation) == 0
+}
+
+// What the place of the internal error is, as a noun: the construct, the operation or the local; "" when the place is
+// the declaration of the procedure.
+internal_error_subject :: proc(failure: ^Internal_Error) -> string {
+	if len(failure.operation) > 0 do return failure.operation
+	if len(failure.construct) > 0 do return construct_noun(failure)
+	if len(failure.local_name) > 0 do return "local"
+	return ""
+}
+
+// Writes `name`, between backticks when `marked`, as the text of a diagnostic marks a name.
+@(private = "file")
+name_write :: proc(builder: ^strings.Builder, name: string, marked: bool) {
+	if marked do _ = strings.builder_write_byte(builder, '`')
+	_, _ = strings.builder_write_string(builder, name)
+	if marked do _ = strings.builder_write_byte(builder, '`')
+}
+
+// Writes the problem of an internal error in the words of the user, with no cause (src/md/features/diagnostics.md,
+// "Internal errors"): `formula can't compile the call of intrinsics.refuse_lowering`, `... the division of #simd[4]i32
+// values for x86-64 processors (--cpu baseline)`, `... for arm64 processors yet`. `marked` writes names between
+// backticks.
+internal_error_problem :: proc(builder: ^strings.Builder, failure: ^Internal_Error, marked: bool) {
+	_, _ = strings.builder_write_string(builder, "formula can't compile ")
+	internal_error_object(builder, failure, marked)
+}
+
+// Writes what formula can't compile: `the call of intrinsics.refuse_lowering`, `this literal` (a construct with no
+// name, which the line of code shows), `the division of #simd[4]i32 values for x86-64 processors (--cpu baseline)`,
+// `for arm64 processors yet`.
+internal_error_object :: proc(builder: ^strings.Builder, failure: ^Internal_Error, marked: bool) {
+	if len(failure.operation) > 0 {
+		_, _ = strings.builder_write_string(builder, "the ")
+		_, _ = strings.builder_write_string(builder, failure.operation)
+		_, _ = strings.builder_write_string(builder, " of ")
+		name_write(builder, failure.operation_type, marked)
+		_, _ = strings.builder_write_string(builder, " values")
+	} else if len(failure.construct) > 0 && len(failure.construct_name) > 0 {
+		// The construct by its name: `the call of intrinsics.refuse_lowering`, `the conversion to Action`, `the name total`.
+		_, _ = strings.builder_write_string(builder, "the ")
+		_, _ = strings.builder_write_string(builder, construct_noun(failure))
+		joint := " "
+		if failure.conversion do joint = " to "
+		else if failure.construct == "Expr_Call" do joint = " of "
+		_, _ = strings.builder_write_string(builder, joint)
+		name_write(builder, failure.construct_name, marked)
+	} else if len(failure.construct) > 0 {
+		// A construct with no name: the line of code under the message shows it.
+		_, _ = strings.builder_write_string(builder, "this ")
+		_, _ = strings.builder_write_string(builder, construct_noun(failure))
+	} else if len(failure.local_name) > 0 {
+		_, _ = strings.builder_write_string(builder, "the local ")
+		name_write(builder, failure.local_name, marked)
+		_, _ = strings.builder_write_string(builder, " of the type ")
+		name_write(builder, failure.local_type, marked)
+	} else if len(failure.machine) == 0 {
+		_, _ = strings.builder_write_string(builder, "the procedure ")
+		name_write(builder, failure.procedure, marked)
+	}
+	if len(failure.machine) > 0 {
+		_, _ = strings.builder_write_string(builder, " for " if len(failure.operation) > 0 else "for ")
+		if failure.machine == "wasm64p32" {
+			_, _ = strings.builder_write_string(builder, "WebAssembly")
+		} else {
+			_, _ = strings.builder_write_string(builder, failure.machine)
+			_, _ = strings.builder_write_string(builder, " processors")
+		}
+		if len(failure.machine_choice) > 0 {
+			_, _ = strings.builder_write_string(builder, " (")
+			name_write(builder, failure.machine_choice, marked)
+			_ = strings.builder_write_byte(builder, ')')
+		}
+		if internal_error_missing(failure) do _, _ = strings.builder_write_string(builder, " yet")
+	}
+}
+
+// Writes an internal error in the form of a diagnostic (src/md/features/diagnostics.md, "Internal errors"): the problem
+// and its cause in the head, the line of the source with a marker under the place, then the procedure of the place, how
+// to report the bug, and the line of the compiler that stopped, for the developers of formula.
+internal_error_text :: proc(builder: ^strings.Builder, failure: ^Internal_Error, color: bool = false) {
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[1m")
+	_, _ = strings.builder_write_string(builder, failure.path)
+	if failure.line > 0 {
+		_ = strings.builder_write_byte(builder, ':')
+		_, _ = strings.builder_write_i64(builder, i64(failure.line))
+		_ = strings.builder_write_byte(builder, ':')
+		_, _ = strings.builder_write_i64(builder, i64(failure.column))
+	}
+	_, _ = strings.builder_write_string(builder, ": ")
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[1;31m")
+	_, _ = strings.builder_write_string(builder, "error:")
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m\x1b[1m")
+	_ = strings.builder_write_byte(builder, ' ')
+	internal_error_problem(builder, failure, true)
+	if !internal_error_missing(failure) do _, _ = strings.builder_write_string(builder, " because of a bug in formula")
+	_, _ = strings.builder_write_string(builder, ". Your code is not the cause.")
+	if color do _, _ = strings.builder_write_string(builder, "\x1b[0m")
+	_ = strings.builder_write_byte(builder, '\n')
+	if failure.line > 0 && failure.length > 0 do source_lines_write(builder, failure.source, failure.line, failure.offset, failure.length, color)
+	if subject := internal_error_subject(failure); len(subject) > 0 {
+		_, _ = strings.builder_write_string(builder, "    note: the ")
+		_, _ = strings.builder_write_string(builder, subject)
+		_, _ = strings.builder_write_string(builder, " is in the procedure ")
+		name_write(builder, failure.procedure, true)
+		_, _ = strings.builder_write_string(builder, ".\n")
+	}
+	if len(failure.command) > 0 {
+		_, _ = strings.builder_write_string(builder, "    help: to report the bug, run ")
+		name_write(builder, failure.command, true)
+		_, _ = strings.builder_write_string(builder, ". It saves a small program that shows the bug. Attach that program to a new issue at ")
+		_, _ = strings.builder_write_string(builder, ISSUES_URL)
+		_, _ = strings.builder_write_string(builder, ".\n")
+	}
+	_, _ = strings.builder_write_string(builder, "    note: for formula developers: the ")
+	stage := "lowering"
+	if len(failure.machine) > 0 do stage = "legalization"
+	else if len(failure.allocation) > 0 do stage = "verifier of the allocation"
+	_, _ = strings.builder_write_string(builder, stage)
+	_, _ = strings.builder_write_string(builder, " stopped at ")
+	_, _ = strings.builder_write_string(builder, failure.compiler_file)
+	_ = strings.builder_write_byte(builder, ':')
+	_, _ = strings.builder_write_i64(builder, i64(failure.compiler_line))
+	if len(failure.construct) > 0 {
+		_, _ = strings.builder_write_string(builder, " (")
+		name_write(builder, failure.construct, true)
+		_ = strings.builder_write_byte(builder, ')')
+	}
+	if len(failure.allocation) > 0 {
+		_, _ = strings.builder_write_string(builder, ": ")
+		_, _ = strings.builder_write_string(builder, failure.allocation)
+	}
+	_, _ = strings.builder_write_string(builder, ".\n")
+}

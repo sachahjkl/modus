@@ -1,0 +1,327 @@
+#module ir
+
+// Patterns (src/md/features/match.md): `x is P` and the `switch` with patterns lower to a chain of tests, one place at
+// a time, depth first. A failed test jumps to the next alternative; a body is one block, reached by jumps.
+
+#import "std:lang/parser"
+#import "../checker"
+
+// The longest constant array that a pattern compares element by element.
+LOWER_PATTERN_MAX_ELEMENTS :: u32(64)
+
+// Goes on in a new block when `condition` holds, else jumps to `fail_block`.
+lower_branch_or_fail :: proc(lower: ^Lowerer, condition: Value_Id, fail_block: Block_Id) #no_bounds_check {
+	if lower.failed do return
+	next := lower_block_new(lower)
+	lower_emit_branch(lower, condition, next, fail_block)
+	lower_seal_block(lower, next)
+	lower.current_block = next
+}
+
+// Binds local `lid` to a copy of the value at `address`.
+lower_bind_copy :: proc(lower: ^Lowerer, lid: u32, address: Value_Id) #no_bounds_check {
+	if lid < lower.first_local || lid >= lower.first_local + lower.local_count {
+		lower_reject(lower)
+		return
+	}
+	rel := lid - lower.first_local
+	local := &lower.program.locals[lid]
+	if local.is_ref {
+		lower_reject(lower)
+	} else if lower.local_is_slot[rel] {
+		lower_copy_aggregate(lower, lower.local_slots[rel], address, local.type_id)
+	} else if lower.local_is_i128[rel] {
+		lower_write_variable(lower, rel, lower.current_block, lower_load(lower, address, .Integer_64, 0))
+		lower_write_variable(lower, lower.local_hi_idx[rel], lower.current_block, lower_load(lower, address, .Integer_64, 8))
+	} else {
+		lower_write_variable(lower, rel, lower.current_block, lower_load(lower, address, lower.local_types[rel], 0))
+	}
+}
+
+// Binds local `lid` to the place at `address`: a reference local holds the address, a pointer local its value.
+lower_bind_reference :: proc(lower: ^Lowerer, lid: u32, address: Value_Id) #no_bounds_check {
+	if lid < lower.first_local || lid >= lower.first_local + lower.local_count {
+		lower_reject(lower)
+		return
+	}
+	rel := lid - lower.first_local
+	if lower.program.locals[lid].is_ref || !lower.local_is_slot[rel] {
+		lower_write_variable(lower, rel, lower.current_block, address)
+	} else {
+		lower_store(lower, lower.local_slots[rel], address)
+	}
+}
+
+// Tests `pattern` against the value of `type_id` at `address` and binds its names. A failed test jumps to
+// `fail_block`; a match goes on in the current block.
+lower_pattern_test :: proc(lower: ^Lowerer, pattern: u32, type_id: checker.Type_Id, address: Value_Id, fail_block: Block_Id) #no_bounds_check {
+	if lower.failed || pattern == parser.NO_NODE || type_id == checker.TYPE_INVALID do return
+	lower.current_node = pattern
+	lower.current_file = lower.file_index
+	p := lower.program
+	f := &p.files[lower.file_index]
+	pn := f.ast.nodes[pattern]
+	unwrapped := checker.type_unwrap_distinct(p, type_id)
+	info := &p.types[unwrapped]
+
+	if pn.kind == .Expr_Ident && checker.node_tok_text(p, lower.file_index, pn.token) == "_" do return
+	if pn.kind == .Expr_Unary && f.ast.tokens[pn.token].kind == .Ampersand && pn.a != parser.NO_NODE && f.node_symbols[pn.a] >= checker.LOCAL_SYMBOL_BASE {
+		lower_bind_reference(lower, f.node_symbols[pn.a] - checker.LOCAL_SYMBOL_BASE, address)
+		return
+	}
+	if pn.kind == .Expr_Ident && f.node_symbols[pattern] >= checker.LOCAL_SYMBOL_BASE {
+		lower_bind_copy(lower, f.node_symbols[pattern] - checker.LOCAL_SYMBOL_BASE, address)
+		return
+	}
+
+	if pn.kind == .Switch_Range {
+		kind, kind_ok := ir_type_from_checker(p, type_id)
+		if !kind_ok || ir_type_is_vector(kind) || type_is_big_endian(p, type_id) {
+			lower_reject(lower, pattern)
+			return
+		}
+		value := lower_load(lower, address, kind, 0)
+		low := lower_convert(lower, lower_expr_scalar(lower, pn.a), f.node_types[pn.a], type_id)
+		high := lower_convert(lower, lower_expr_scalar(lower, pn.b), f.node_types[pn.b], type_id)
+		order := FLAG_SIGNED if checker.type_is_signed(p, type_id) else u8(0)
+		lower_branch_or_fail(lower, lower_binary(lower, .Greater_Equal, .Unsigned_8, value, low, order), fail_block)
+		upper := Ir_Op.Less_Equal if (pn.flags & parser.NODE_FLAG_RANGE_INCLUSIVE) != 0 else Ir_Op.Less
+		lower_branch_or_fail(lower, lower_binary(lower, upper, .Unsigned_8, value, high, order), fail_block)
+		return
+	}
+
+	// A variant of a union: its tag, then the pattern of its payload at offset 0.
+	if info.kind == .Union && checker.node_sym_is_pattern_tag(f.node_symbols[pattern]) {
+		tag := checker.node_sym_pattern_tag(f.node_symbols[pattern])
+		lower_branch_or_fail(lower, lower_union_holds(lower, address, unwrapped, tag), fail_block)
+		if tag == 0 do return
+		variant_type := f.node_types[pattern]
+		if pn.kind == .Expr_Call && pn.b != parser.NO_NODE {
+			lower_pattern_test(lower, pn.b, variant_type, address, fail_block)
+		} else if pn.kind == .Expr_Compound {
+			lower_pattern_fields(lower, pattern, variant_type, address, fail_block)
+		}
+		return
+	}
+	if info.kind == .Struct && pn.kind == .Expr_Compound {
+		lower_pattern_fields(lower, pattern, type_id, address, fail_block)
+		return
+	}
+	if info.kind == .Array && pn.kind == .Expr_Compound {
+		element_size := i64(p.types[checker.type_unwrap_distinct(p, info.element_type)].size)
+		index := i64(0)
+		for item := pn.b; item != parser.NO_NODE && !lower.failed; item = f.ast.nodes[item].next {
+			lower_pattern_test(lower, item, info.element_type, lower_add_offset(lower, address, index * element_size), fail_block)
+			index += 1
+		}
+		return
+	}
+
+	// A constant: equal by the `==` of the type.
+	if info.kind == .String {
+		ptr := lower_load(lower, address, .Integer_64, 0)
+		length := lower_load(lower, address, .Integer_64, 8)
+		matched := lower_block_new(lower)
+		if text, constant := lower_eval_const_string_ex(lower, pattern); constant && len(text) <= LOWER_INLINE_STR_CMP_MAX {
+			lower_branch_string_constant_equal(lower, ptr, length, text, matched, fail_block)
+		} else {
+			other_ptr, other_length := lower_string_ptr_len(lower, pattern)
+			lower_branch_string_values_equal(lower, ptr, length, other_ptr, other_length, matched, fail_block)
+		}
+		lower_seal_block(lower, matched)
+		lower.current_block = matched
+		return
+	}
+	if type_is_int128(p, type_id) {
+		low, high := lower_expr_i128(lower, pattern, type_id)
+		difference := lower_binary(lower, .Bit_Or, .Integer_64, lower_binary(lower, .Bit_Xor, .Integer_64, lower_load(lower, address, .Integer_64, 0), low), lower_binary(lower, .Bit_Xor, .Integer_64, lower_load(lower, address, .Integer_64, 8), high))
+		lower_branch_or_fail(lower, lower_binary(lower, .Equal, .Unsigned_8, difference, ir_constant_new(lower.function, .Integer_64, 0)), fail_block)
+		return
+	}
+	if kind, scalar := ir_type_from_checker(p, type_id); scalar && !ir_type_is_vector(kind) {
+		value := lower_load(lower, address, kind, 0)
+		constant := lower_convert(lower, lower_expr_scalar(lower, pattern), f.node_types[pattern], type_id)
+		lower_branch_or_fail(lower, lower_binary(lower, .Equal, .Unsigned_8, value, constant), fail_block)
+		return
+	}
+	lower_branch_memory_equal(lower, address, lower_value_copy(lower, pattern, type_id), type_id, fail_block)
+}
+
+// The fields that a record pattern `T{f = p, g}` names, in the order of the pattern.
+lower_pattern_fields :: proc(lower: ^Lowerer, pattern: u32, record_type: checker.Type_Id, address: Value_Id, fail_block: Block_Id) #no_bounds_check {
+	p := lower.program
+	f := &p.files[lower.file_index]
+	record := &p.types[checker.type_unwrap_distinct(p, record_type)]
+	for item := f.ast.nodes[pattern].b; item != parser.NO_NODE && !lower.failed; item = f.ast.nodes[item].next {
+		item_node := f.ast.nodes[item]
+		field_id := checker.NO_INDEX_U32
+		sub_pattern := item
+		if item_node.kind == .Field_Init {
+			field_id = f.node_symbols[item]
+			sub_pattern = item_node.a
+		} else if item_node.kind == .Expr_Ident {
+			name := checker.node_tok_text(p, lower.file_index, item_node.token)
+			for k in record.first_field ..< record.first_field + record.field_count {
+				if p.fields[k].name == name {
+					field_id = k
+					break
+				}
+			}
+		}
+		if field_id == checker.NO_INDEX_U32 {
+			lower_reject(lower, pattern)
+			return
+		}
+		field := &p.fields[field_id]
+		lower_pattern_test(lower, sub_pattern, field.type_id, lower_add_offset(lower, address, i64(field.offset)), fail_block)
+	}
+}
+
+// Goes on when the values of `type_id` at `left` and `right` are equal by the `==` of the type, else jumps to
+// `fail_block`: field by field and element by element, floats as floats, strings by their bytes, unions by their
+// tag then their variant.
+lower_branch_memory_equal :: proc(lower: ^Lowerer, left: Value_Id, right: Value_Id, type_id: checker.Type_Id, fail_block: Block_Id) #no_bounds_check {
+	if lower.failed do return
+	p := lower.program
+	unwrapped := checker.type_unwrap_distinct(p, type_id)
+	info := &p.types[unwrapped]
+	if info.kind == .String {
+		matched := lower_block_new(lower)
+		lower_branch_string_values_equal(lower, lower_load(lower, left, .Integer_64, 0), lower_load(lower, left, .Integer_64, 8), lower_load(lower, right, .Integer_64, 0), lower_load(lower, right, .Integer_64, 8), matched, fail_block)
+		lower_seal_block(lower, matched)
+		lower.current_block = matched
+		return
+	}
+	if type_is_int128(p, type_id) || ((info.kind == .Bit_Set || info.kind == .Bit_Field) && info.size == 16) {
+		low := lower_binary(lower, .Bit_Xor, .Integer_64, lower_load(lower, left, .Integer_64, 0), lower_load(lower, right, .Integer_64, 0))
+		high := lower_binary(lower, .Bit_Xor, .Integer_64, lower_load(lower, left, .Integer_64, 8), lower_load(lower, right, .Integer_64, 8))
+		difference := lower_binary(lower, .Bit_Or, .Integer_64, low, high)
+		lower_branch_or_fail(lower, lower_binary(lower, .Equal, .Unsigned_8, difference, ir_constant_new(lower.function, .Integer_64, 0)), fail_block)
+		return
+	}
+	if kind, scalar := ir_type_from_checker(p, type_id); scalar && !ir_type_is_vector(kind) {
+		if info.size == 0 do return
+		lower_branch_or_fail(lower, lower_binary(lower, .Equal, .Unsigned_8, lower_load(lower, left, kind, 0), lower_load(lower, right, kind, 0)), fail_block)
+		return
+	}
+	switch info.kind {
+	case .Struct:
+		for index in u32(0) ..< info.field_count {
+			field := &p.fields[info.first_field + index]
+			if field.is_placed do continue
+			lower_branch_memory_equal(lower, lower_add_offset(lower, left, i64(field.offset)), lower_add_offset(lower, right, i64(field.offset)), field.type_id, fail_block)
+		}
+	case .Array, .Simd:
+		if info.array_length > LOWER_PATTERN_MAX_ELEMENTS {
+			lower_reject(lower)
+			return
+		}
+		element_size := i64(p.types[checker.type_unwrap_distinct(p, info.element_type)].size)
+		for index in u32(0) ..< info.array_length {
+			offset := i64(index) * element_size
+			lower_branch_memory_equal(lower, lower_add_offset(lower, left, offset), lower_add_offset(lower, right, offset), info.element_type, fail_block)
+		}
+	case .Union:
+		if info.tag_size == 0 {
+			if info.is_no_nil && info.field_count > 0 {
+				lower_branch_memory_equal(lower, left, right, p.fields[info.first_field].type_id, fail_block)
+			} else {
+				lower_branch_or_fail(lower, lower_binary(lower, .Equal, .Unsigned_8, lower_load(lower, left, .Integer_64, 0), lower_load(lower, right, .Integer_64, 0)), fail_block)
+			}
+			return
+		}
+		tag_kind := union_tag_ir_type(info.tag_size)
+		tag := lower_load(lower, left, tag_kind, i64(info.tag_offset))
+		lower_branch_or_fail(lower, lower_binary(lower, .Equal, .Unsigned_8, tag, lower_load(lower, right, tag_kind, i64(info.tag_offset))), fail_block)
+		// One tag: the payload of its variant decides; nil and a tag of no variant are equal.
+		done := lower_block_new(lower)
+		for variant in u32(0) ..< info.field_count {
+			if lower.failed do break
+			variant_tag := checker.union_variant_tag(p, unwrapped, variant)
+			compare := lower_block_new(lower)
+			next := lower_block_new(lower)
+			lower_emit_branch(lower, lower_binary(lower, .Equal, .Unsigned_8, tag, ir_constant_new(lower.function, tag_kind, i64(variant_tag))), compare, next)
+			lower_seal_block(lower, compare)
+			lower_seal_block(lower, next)
+			lower.current_block = compare
+			lower_branch_memory_equal(lower, left, right, p.fields[info.first_field + variant].type_id, fail_block)
+			lower_emit_jump(lower, done)
+			lower.current_block = next
+		}
+		lower_emit_jump(lower, done)
+		lower_seal_block(lower, done)
+		lower.current_block = done
+	case:
+		lower_reject(lower)
+	}
+}
+
+// The address of the value that patterns test, read once. Without `read_copy`, a variable in memory gives its own
+// place, so `&name` points into it; a value in a register, a value that no variable holds, and each value under
+// `read_copy` go to a slot of their own.
+lower_pattern_subject :: proc(lower: ^Lowerer, subject: u32, subject_type: checker.Type_Id, read_copy: bool) -> Value_Id #no_bounds_check {
+	if !read_copy && lower_has_address(lower, subject) do return lower_address(lower, subject)
+	return lower_value_copy(lower, subject, subject_type)
+}
+
+// True when `node` names a place in memory: an lvalue that is not a local kept in a register.
+lower_has_address :: proc(lower: ^Lowerer, node: u32) -> bool #no_bounds_check {
+	f := &lower.program.files[lower.file_index]
+	if !checker.expr_is_lvalue(lower.program, lower.file_index, node) do return false
+	symbol := f.node_symbols[node]
+	if f.ast.nodes[node].kind == .Expr_Ident && symbol >= checker.LOCAL_SYMBOL_BASE {
+		lid := symbol - checker.LOCAL_SYMBOL_BASE
+		if lid < lower.first_local || lid >= lower.first_local + lower.local_count do return false
+		return lower.local_is_slot[lid - lower.first_local]
+	}
+	return true
+}
+
+// A slot of the size and the alignment of `type_id`.
+lower_slot_of_type :: proc(lower: ^Lowerer, type_id: checker.Type_Id) -> Value_Id #no_bounds_check {
+	info := &lower.program.types[checker.type_unwrap_distinct(lower.program, type_id)]
+	slot := ir_value_new(lower.function, .Slot, .Integer_64, NO_BLOCK)
+	lower.function.operand_a[slot] = info.size
+	lower.function.operand_b[slot] = info.align if info.align > 0 else 8
+	return slot
+}
+
+// True when `pattern` binds `&name`, a place in the value that it tests.
+lower_pattern_binds_reference :: proc(lower: ^Lowerer, pattern: u32) -> bool #no_bounds_check {
+	if pattern == parser.NO_NODE do return false
+	f := &lower.program.files[lower.file_index]
+	pn := f.ast.nodes[pattern]
+	#partial switch pn.kind {
+	case .Expr_Unary:
+		return f.ast.tokens[pn.token].kind == .Ampersand
+	case .Expr_Call:
+		return lower_pattern_binds_reference(lower, pn.b)
+	case .Expr_Compound:
+		for item := pn.b; item != parser.NO_NODE; item = f.ast.nodes[item].next {
+			sub_pattern := f.ast.nodes[item].a if f.ast.nodes[item].kind == .Field_Init else item
+			if lower_pattern_binds_reference(lower, sub_pattern) do return true
+		}
+	}
+	return false
+}
+
+// `x is P`: true when `P` matches `x`. `P` binds no name.
+lower_is_expression :: proc(lower: ^Lowerer, node: u32) -> Value_Id #no_bounds_check {
+	f := &lower.program.files[lower.file_index]
+	n := f.ast.nodes[node]
+	subject_type := f.node_types[n.a]
+	subject := lower_pattern_subject(lower, n.a, subject_type, false)
+	if lower.failed do return NO_VALUE
+	fail_block := lower_block_new(lower)
+	join_block := lower_block_new(lower)
+	lower_pattern_test(lower, n.b, subject_type, subject, fail_block)
+	matched_end := lower.current_block
+	lower_emit_jump(lower, join_block)
+	lower_seal_block(lower, fail_block)
+	lower.current_block = fail_block
+	lower_emit_jump(lower, join_block)
+	lower_seal_block(lower, join_block)
+	lower.current_block = join_block
+	if lower.failed do return NO_VALUE
+	return lower_join_two(lower, join_block, matched_end, ir_constant_new(lower.function, .Unsigned_8, 1), fail_block, ir_constant_new(lower.function, .Unsigned_8, 0))
+}

@@ -1,0 +1,3472 @@
+#module checker
+
+// Polymorphic structs and procedures, `$T` unification, interface constraints,
+// AST subtree cloning, and `#expand` macro instantiation.
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/parser"
+
+POLY_VAL_TAG_BIT      :: u32(0x8000_0000)
+POLY_VAL_MASK         :: u32(0x7FFF_FFFF)
+MAX_POLY_PARAMS       :: 16
+MAX_POLY_PROC_PARAMS  :: 32
+MAX_PARAM_GROUP_NAMES :: 8
+
+lookup_poly_binding :: proc(p: ^Program, name: string) -> (type_id: Type_Id, found: bool) {
+	for i := int(p.poly_binding_count) - 1; i >= 0; i -= 1 {
+		if p.poly_bindings[i].name == name && !p.poly_bindings[i].is_value do return p.poly_bindings[i].type_id, true
+	}
+	return TYPE_INVALID, false
+}
+
+lookup_poly_val_binding :: proc(p: ^Program, name: string) -> (type_id: Type_Id, val: i64, found: bool) {
+	for i := int(p.poly_binding_count) - 1; i >= 0; i -= 1 {
+		if p.poly_bindings[i].name == name && p.poly_bindings[i].is_value {
+			return p.poly_bindings[i].type_id, p.poly_bindings[i].const_val, true
+		}
+	}
+	return TYPE_INVALID, 0, false
+}
+
+// FNV-1a of text, 64 bits: the part of a mangled name that a `$name: string` argument gives.
+poly_string_hash :: proc "contextless" (text: string) -> u64 {
+	hash := u64(0xCBF2_9CE4_8422_2325)
+	for index in 0 ..< len(text) {
+		hash = (hash ~ u64(text[index])) * 0x0000_0100_0000_01B3
+	}
+	return hash
+}
+
+// The index of text in the table of strings of the program, or false when no entry holds it. It only reads, so a
+// worker of the parallel check calls it.
+poly_string_find :: proc(p: ^Program, text: string) -> (index: u32, found: bool) {
+	hash := poly_string_hash(text)
+	for entry, entry_index in p.poly_strings[:p.poly_string_count] {
+		if entry.hash == hash && entry.text == text do return u32(entry_index), true
+	}
+	return 0, false
+}
+
+// The index of text in the table of strings, with a new entry and its constant for a new text. A worker of the
+// parallel check adds nothing: it stops the parallel pass, as an instantiation does.
+poly_string_index :: proc(p: ^Program, text: string) -> (index: u32, ok: bool) {
+	if found_index, found := poly_string_find(p, text); found do return found_index, true
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, false
+	}
+	if int(p.poly_string_count) == len(p.poly_strings) {
+		grown, grown_ok := memory.arena_allocate_slice(p.arena, Poly_String, max(64, 2 * len(p.poly_strings)))
+		if !grown_ok do return 0, false
+		for entry, entry_index in p.poly_strings do grown[entry_index] = entry
+		p.poly_strings = grown
+	}
+	if int(p.comptime_value_count) >= len(p.comptime_values) do return 0, false
+	copied, copied_ok := memory.arena_clone_string(p.arena, text)
+	if !copied_ok do return 0, false
+	constant := comptime_value_add(p)
+	p.comptime_values[constant] = Comptime_Value{kind = .String, type_id = TYPE_STRING, str_val = copied}
+	index = p.poly_string_count
+	p.poly_strings[index] = Poly_String{text = copied, hash = poly_string_hash(copied), comptime_id = constant}
+	p.poly_string_count += 1
+	return index, true
+}
+
+// The index in the table of strings of the constant string `node`. text_found is false when the argument is no
+// constant string; indexed is false when the parallel check must stop (a text with no entry yet) or memory ran out.
+// The text is read into a buffer of this frame first, as a worker of the parallel check owns no arena.
+poly_string_argument :: proc(p: ^Program, file_index: File_Id, node: u32) -> (index: u32, text_found: bool, indexed: bool) {
+	text_buffer: [256]u8 = ---
+	text_arena := memory.arena_make(text_buffer[:])
+	text, text_ok := eval_const_string_in(&text_arena, p, file_index, node)
+	if !text_ok {
+		if p.parallel_mode {
+			// A longer text, or no constant: the sequential pass tells which.
+			p.parallel_abort = true
+			return 0, true, false
+		}
+		text, text_ok = eval_const_string(p, file_index, node)
+		if !text_ok do return 0, false, false
+	}
+	index, indexed = poly_string_index(p, text)
+	return index, true, indexed
+}
+
+// A `$` parameter takes no default value: its argument makes the instance, so each call names it
+// (src/md/features/language.md). The error stands at the default, once, at the declaration; a call that leaves the
+// argument out adds no error of its own.
+poly_parameter_default_error :: proc(p: ^Program, file_index: File_Id, parameter: u32) {
+	f := &p.files[file_index]
+	node := f.ast.nodes[parameter]
+	name := node_tok_text(p, file_index, node.token)
+	is_type := node.a == parser.NO_NODE || (f.ast.nodes[node.a].kind == .Type_Named && node_tok_text(p, file_index, f.ast.nodes[node.a].token) == "typeid")
+	program_error_named(p, file_index, f.ast.nodes[node.b].token, "the type parameter " if is_type else "the value parameter ", name, " takes no default value")
+	if program_notes_wanted(p) {
+		help := strings.builder_make(0, memory.arena_allocator(p.arena))
+		_, _ = strings.builder_write_string(&help, "remove the default, and give `")
+		_, _ = strings.builder_write_string(&help, name)
+		_, _ = strings.builder_write_string(&help, "` at each call: each argument makes an instance of its own")
+		program_note(p, .Help, strings.to_string(&help))
+	}
+}
+
+// Reports whether a value parameter of this type takes a string: `string`, or a distinct type of it.
+poly_value_is_string :: proc(p: ^Program, type_id: Type_Id) -> bool {
+	if type_id == TYPE_INVALID do return false
+	return p.types[type_unwrap_distinct(p, type_id)].kind == .String
+}
+
+// The constant of a value binding of type type_id: its text for a string, or the integer.
+poly_value_constant :: proc(p: ^Program, type_id: Type_Id, value: i64) -> Comptime_Value {
+	if poly_value_is_string(p, type_id) do return Comptime_Value{kind = .String, type_id = type_id, str_val = p.poly_strings[value].text}
+	return Comptime_Value{kind = .Int, type_id = type_id, int_val = value}
+}
+
+// The constant that a local constant of a value binding names: the entry of a string; 0 for an integer, whose value
+// is the binding itself.
+poly_binding_comptime_id :: proc(p: ^Program, binding: Poly_Binding) -> u32 {
+	if !binding.is_value || !poly_value_is_string(p, binding.type_id) do return 0
+	return p.poly_strings[binding.const_val].comptime_id
+}
+
+// Writes the part of a mangled name for one argument of an instance: for a string, `s` and the hash of its text, not
+// its index, which follows the order of the instances.
+append_argument_mangle :: proc(p: ^Program, builder: ^strings.Builder, key: Type_Id, is_string: bool, value: i64) {
+	if !is_string {
+		append_type_mangle(p, builder, key)
+		return
+	}
+	_ = strings.builder_write_byte(builder, 's')
+	_, _ = strings.builder_write_hex(builder, p.poly_strings[value].hash, 16)
+}
+
+// Writes the part of a mangled name for the type `tid`, never its number, which a type added elsewhere changes
+// (src/md/infrastructure/compiler_architecture.md, "Determinism", rule 8). A type of the language writes its name; a
+// type declared in a body the name that its declaration gave it (`Type_Info.mangled_name_index`); another named type
+// `<module>.<name>`, and an instance of a polymorphic record the name of its template and its arguments; a pointer, a
+// slice, an array or a vector its form; and any other type with no name `h` and the hash of its structure.
+append_type_mangle :: proc(p: ^Program, builder: ^strings.Builder, tid: Type_Id) {
+	if u32(tid) >= POLY_VAL_TAG_BIT {
+		_ = strings.builder_write_byte(builder, 'v')
+		_, _ = strings.builder_write_i64(builder, i64(u32(tid) & POLY_VAL_MASK))
+		return
+	}
+	if tid == TYPE_INVALID {
+		_, _ = strings.builder_write_string(builder, "invalid")
+		return
+	}
+	t := p.types[tid]
+	if t.mangled_name_index != 0 && t.mangled_name_index <= p.type_mangled_name_count {
+		_, _ = strings.builder_write_string(builder, p.type_mangled_names[t.mangled_name_index - 1])
+		return
+	}
+	if len(t.name) > 0 {
+		if tid >= TYPE_FIRST_USER && t.poly_origin_sym != 0 && t.poly_origin_sym < p.symbol_count {
+			// `Pair$int` of a template `Pair`: the template as a type writes its module, then the arguments.
+			template := p.symbols[t.poly_origin_sym]
+			if template.type_id != TYPE_INVALID && template.type_id != tid && strings.has_prefix(t.name, template.name) {
+				append_type_mangle(p, builder, template.type_id)
+				_, _ = strings.builder_write_string(builder, t.name[len(template.name):])
+				return
+			}
+		}
+		if tid >= TYPE_FIRST_USER && u32(t.module_index) < p.module_count {
+			// A file-private type writes its file: two files of a module can each declare one of the same name.
+			append_declaration_scope(p, builder, t.module_index, t.decl_file, type_is_private_file(p, &p.types[tid]))
+			_ = strings.builder_write_byte(builder, '.')
+		}
+		_, _ = strings.builder_write_string(builder, t.name)
+		return
+	}
+	if t.kind == .Pointer {
+		// `^T`, `[^]T` and their `volatile` forms are four types.
+		if t.is_volatile do _ = strings.builder_write_byte(builder, 'v')
+		if t.is_multi do _ = strings.builder_write_byte(builder, 'm')
+		_, _ = strings.builder_write_string(builder, "ptr_")
+		append_type_mangle(p, builder, t.element_type)
+		return
+	}
+	if t.kind == .Rel_Pointer {
+		_, _ = strings.builder_write_string(builder, "relptr")
+		_, _ = strings.builder_write_i64(builder, i64(t.rel_base_size))
+		_ = strings.builder_write_byte(builder, '_')
+		append_type_mangle(p, builder, t.element_type)
+		return
+	}
+	if t.kind == .Slice {
+		if t.index_enum != 0 {
+			_, _ = strings.builder_write_string(builder, "tslice_")
+			append_type_mangle(p, builder, t.index_enum)
+			_ = strings.builder_write_byte(builder, '_')
+		} else {
+			_, _ = strings.builder_write_string(builder, "slice_")
+		}
+		append_type_mangle(p, builder, t.element_type)
+		return
+	}
+	if t.kind == .Rel_Slice {
+		_, _ = strings.builder_write_string(builder, "relslice")
+		_, _ = strings.builder_write_i64(builder, i64(t.rel_base_size))
+		_ = strings.builder_write_byte(builder, '_')
+		append_type_mangle(p, builder, t.element_type)
+		return
+	}
+	if t.kind == .Array {
+		if t.is_aosoa do _, _ = strings.builder_write_string(builder, "aosoa")
+		else if t.is_soa do _, _ = strings.builder_write_string(builder, "soa")
+		else do _, _ = strings.builder_write_string(builder, "arr")
+		_, _ = strings.builder_write_i64(builder, i64(t.array_length))
+		_ = strings.builder_write_byte(builder, '_')
+		if t.index_enum != 0 {
+			// `[Color]int` is another type than `[3]int`.
+			append_type_mangle(p, builder, t.index_enum)
+			_ = strings.builder_write_byte(builder, '_')
+		}
+		append_type_mangle(p, builder, t.element_type)
+		return
+	}
+	if t.kind == .Simd {
+		_, _ = strings.builder_write_string(builder, "simd")
+		_, _ = strings.builder_write_i64(builder, i64(t.array_length))
+		_ = strings.builder_write_byte(builder, '_')
+		append_type_mangle(p, builder, t.element_type)
+		return
+	}
+	structure := strings.builder_make(0, memory.arena_allocator(p.arena))
+	append_type_structure(p, &structure, tid)
+	_ = strings.builder_write_byte(builder, 'h')
+	_, _ = strings.builder_write_hex(builder, poly_string_hash(strings.to_string(&structure)), 16)
+}
+
+// Writes the structure of the type `tid`, which has no name, for the hash that names it (`append_type_mangle`): its
+// kind, its flags, the alignment and the length that it declares, the names of the fields of a record, the convention
+// of a procedure, and the mangled names of the types that it holds. A named type that it holds ends the walk, so a type
+// that holds itself is written once; a type with no name holds no type that holds it, and the nest of types has a limit
+// (`TYPE_NEST_LIMIT`).
+append_type_structure :: proc(p: ^Program, builder: ^strings.Builder, tid: Type_Id) {
+	t := p.types[tid]
+	flags := u64(0)
+	if t.is_signed do flags |= 1 << 0
+	if t.is_multi do flags |= 1 << 1
+	if t.is_volatile do flags |= 1 << 2
+	if t.is_big_endian do flags |= 1 << 3
+	if t.is_soa do flags |= 1 << 4
+	if t.is_aosoa do flags |= 1 << 5
+	if t.is_pure do flags |= 1 << 6
+	if t.is_packed do flags |= 1 << 7
+	if t.is_raw_union do flags |= 1 << 8
+	if t.has_placed_fields do flags |= 1 << 9
+	if t.is_no_nil do flags |= 1 << 10
+	if t.is_c_vararg do flags |= 1 << 11
+	if t.is_noreturn do flags |= 1 << 12
+	// The sizes and the offsets of the layout are left out: an instance can be named before the layout of its type.
+	numbers := [?]i64{i64(t.kind), i64(flags), i64(t.explicit_align), i64(t.array_length), i64(t.rel_base_size), t.bit_set_low, i64(t.field_count), i64(t.return_count)}
+	for number in numbers {
+		_, _ = strings.builder_write_i64(builder, number)
+		_ = strings.builder_write_byte(builder, ',')
+	}
+	components := [?]Type_Id{t.element_type, t.index_enum, t.bit_set_backing, t.return_type}
+	for component in components {
+		_ = strings.builder_write_byte(builder, '(')
+		if component != TYPE_INVALID do append_type_mangle(p, builder, component)
+		_ = strings.builder_write_byte(builder, ')')
+	}
+	if t.kind == .Proc || t.kind == .Closure {
+		append_abi_structure(p, builder, t.calling_convention, t.abi_id)
+	}
+	if t.kind == .Enum {
+		for index in u32(0) ..< t.field_count {
+			value := p.enum_values[t.first_field + index]
+			_, _ = strings.builder_write_string(builder, value.name)
+			_ = strings.builder_write_byte(builder, '=')
+			_, _ = strings.builder_write_i64(builder, value.value)
+			_ = strings.builder_write_byte(builder, ',')
+			_, _ = strings.builder_write_hex(builder, value.value_hi)
+			_ = strings.builder_write_byte(builder, ';')
+		}
+		return
+	}
+	// A procedure type is one type whatever the names of its parameters (`canonical_proc_type`): they are no part of it.
+	field_names := t.kind != .Proc && t.kind != .Closure && t.kind != .Tuple
+	field_lists := [2][2]u32{{t.first_field, t.field_count}, {t.first_return, t.return_count}}
+	for list in field_lists {
+		for index in u32(0) ..< list[1] {
+			field := p.fields[list[0] + index]
+			if field_names do _, _ = strings.builder_write_string(builder, field.name)
+			_ = strings.builder_write_byte(builder, ':')
+			append_type_mangle(p, builder, field.type_id)
+			field_flags := u64(0)
+			if field.is_variadic do field_flags |= 1 << 0
+			if field.is_c_vararg do field_flags |= 1 << 1
+			if field.is_any_int do field_flags |= 1 << 2
+			if field.is_using do field_flags |= 1 << 3
+			if field.is_placed do field_flags |= 1 << 4
+			_ = strings.builder_write_byte(builder, ',')
+			_, _ = strings.builder_write_i64(builder, i64(field_flags))
+			if t.kind == .Bit_Field {
+				_ = strings.builder_write_byte(builder, ',')
+				_, _ = strings.builder_write_i64(builder, i64(field.bit_width))
+			}
+			_ = strings.builder_write_byte(builder, ';')
+		}
+		_ = strings.builder_write_byte(builder, '|')
+	}
+}
+
+// Writes the calling convention of a procedure type for its structure: the convention, then its descriptor. A
+// descriptor of `#abi(...)` takes the next id in the order of the program, so its fields are written, not its id.
+append_abi_structure :: proc(p: ^Program, builder: ^strings.Builder, convention: Calling_Convention, abi_id: Abi_Id) {
+	_, _ = strings.builder_write_i64(builder, i64(convention))
+	_ = strings.builder_write_byte(builder, '[')
+	if u32(abi_id) >= p.abi_descriptor_count {
+		_, _ = strings.builder_write_i64(builder, i64(u32(abi_id)))
+		_ = strings.builder_write_byte(builder, ']')
+		return
+	}
+	descriptor := p.abi_descriptors[u32(abi_id)]
+	numbers := [?]i64{
+		i64(descriptor.architecture), i64(descriptor.integer_argument_count), i64(descriptor.float_argument_count), i64(descriptor.slot_pairing),
+		i64(descriptor.integer_return_count), i64(descriptor.float_return_count), i64(transmute(u64)descriptor.preserved_registers),
+		i64(descriptor.shadow_space), i64(descriptor.stack_alignment), i64(descriptor.aggregate_rule), i64(descriptor.indirect_return_mode),
+		i64(descriptor.indirect_return_register), 1 if descriptor.indirect_return_in_return_register else 0, i64(descriptor.context_mode),
+		i64(descriptor.variadic_arguments_rule), i64(descriptor.return_kind),
+	}
+	for number in numbers {
+		_, _ = strings.builder_write_i64(builder, number)
+		_ = strings.builder_write_byte(builder, ',')
+	}
+	registers := [4][]Abi_Register{descriptor.integer_arguments[:descriptor.integer_argument_count], descriptor.float_arguments[:descriptor.float_argument_count], descriptor.integer_returns[:descriptor.integer_return_count], descriptor.float_returns[:descriptor.float_return_count]}
+	for list in registers {
+		for register in list {
+			_, _ = strings.builder_write_i64(builder, i64(register))
+			_ = strings.builder_write_byte(builder, ',')
+		}
+		_ = strings.builder_write_byte(builder, '|')
+	}
+	_ = strings.builder_write_byte(builder, ']')
+}
+
+poly_hash_key :: proc(template_sym: u32, is_proc: bool, args: []Type_Id, is_val: []bool, vals: []i64) -> u32 {
+	h := hash_mix_u64(u64(template_sym), (u64(1) if is_proc else u64(0)) | (u64(len(args)) << 1))
+	for j in 0 ..< len(args) {
+		h = hash_mix_u64(h, u64(args[j]))
+		if is_val[j] {
+			h = hash_mix_u64(h, u64(vals[j]) ~ HASH_VAL_MIX_64)
+		}
+	}
+	return hash_finalize_u32(h)
+}
+
+poly_cache_lookup_full :: proc(p: ^Program, template_sym: u32, is_proc: bool, args: []Type_Id, is_val: []bool, vals: []i64) -> (result_id: u32, found: bool) {
+	h := poly_hash_key(template_sym, is_proc, args, is_val, vals)
+	mask := POLY_HASH_BUCKETS - 1
+	slot := h & mask
+	for {
+		entry := p.poly_hash_table[slot]
+		if entry == 0 do return 0, false
+		inst := &p.poly_instances[entry - 1]
+		if inst.template_sym == template_sym && inst.is_proc == is_proc && int(inst.arg_count) == len(args) {
+			same := true
+			for j in 0 ..< len(args) {
+				k := int(inst.first_arg) + j
+				if p.poly_type_args[k] != args[j] || p.poly_arg_is_val[k] != is_val[j] || (is_val[j] && p.poly_arg_vals[k] != vals[j]) {
+					same = false
+					break
+				}
+			}
+			if same do return inst.result_id, true
+		}
+		slot = (slot + 1) & mask
+	}
+	return 0, false
+}
+
+poly_cache_insert_full :: proc(p: ^Program, template_sym: u32, is_proc: bool, args: []Type_Id, is_val: []bool, vals: []i64, result_id: u32) -> u32 {
+	first_arg := p.poly_type_arg_count
+	for i in 0 ..< len(args) {
+		if int(p.poly_type_arg_count) < len(p.poly_type_args) {
+			arg := poly_arg_add(p)
+			p.poly_type_args[arg] = args[i]
+			p.poly_arg_is_val[arg] = is_val[i]
+			p.poly_arg_vals[arg] = vals[i]
+		}
+	}
+	if int(p.poly_instance_count) < len(p.poly_instances) {
+		idx := program_table_add(p, .Poly_Instances, &p.poly_instance_count)
+		p.poly_instances[idx] = Poly_Instance{
+			template_sym = template_sym,
+			first_arg    = first_arg,
+			arg_count    = u32(len(args)),
+			result_id    = result_id,
+			is_proc      = is_proc,
+		}
+		h := poly_hash_key(template_sym, is_proc, args, is_val, vals)
+		mask := POLY_HASH_BUCKETS - 1
+		slot := h & mask
+		for step := u32(0); step < POLY_HASH_BUCKETS; step += 1 {
+			if p.poly_hash_table[slot] == 0 {
+				p.poly_hash_table[slot] = idx + 1
+				break
+			}
+			slot = (slot + 1) & mask
+		}
+	}
+	return first_arg
+}
+
+poly_cache_lookup :: proc(p: ^Program, template_sym: u32, is_proc: bool, args: []Type_Id) -> (result_id: u32, found: bool) {
+	no_val: [MAX_POLY_PARAMS]bool
+	no_v: [MAX_POLY_PARAMS]i64
+	return poly_cache_lookup_full(p, template_sym, is_proc, args, no_val[:len(args)], no_v[:len(args)])
+}
+
+poly_cache_insert :: proc(p: ^Program, template_sym: u32, is_proc: bool, args: []Type_Id, result_id: u32) -> u32 {
+	no_val: [MAX_POLY_PARAMS]bool
+	no_v: [MAX_POLY_PARAMS]i64
+	return poly_cache_insert_full(p, template_sym, is_proc, args, no_val[:len(args)], no_v[:len(args)], result_id)
+}
+
+POLY_MAX_DEPTH :: u32(32)
+
+// Instantiates a polymorphic struct (or union) template with type and/or value arguments from AST `arg_list`.
+resolve_poly_struct_call :: proc(p: ^Program, template_sym: u32, arg_list: u32, call_file: File_Id, call_tok: u32) -> Type_Id {
+	tsym := p.symbols[template_sym]
+	tf := &p.files[tsym.file_index]
+	tdecl := tf.ast.nodes[tsym.decl_node]
+	cf := &p.files[call_file]
+
+	pnodes: [MAX_POLY_PARAMS]u32
+	param_names: [MAX_POLY_PARAMS]string
+	param_count := 0
+	pcur := tdecl.b
+	for pcur != parser.NO_NODE && param_count < MAX_POLY_PARAMS {
+		pnodes[param_count] = pcur
+		param_names[param_count] = node_tok_text(p, tsym.file_index, tf.ast.nodes[pcur].token)
+		param_count += 1
+		pcur = tf.ast.nodes[pcur].next
+	}
+	if pcur != parser.NO_NODE {
+		program_error(p, tsym.file_index, tdecl.token, POLY_RECORD_TOO_MANY_PARAMETERS)
+		return TYPE_INVALID
+	}
+
+	args: [MAX_POLY_PARAMS]Type_Id
+	is_val: [MAX_POLY_PARAMS]bool
+	vals: [MAX_POLY_PARAMS]i64
+	acur := arg_list
+	for i in 0 ..< param_count {
+		pn := tf.ast.nodes[pnodes[i]]
+		is_typeid_param := pn.a == parser.NO_NODE || (tf.ast.nodes[pn.a].kind == .Type_Named && node_tok_text(p, tsym.file_index, tf.ast.nodes[pn.a].token) == "typeid")
+		if acur != parser.NO_NODE {
+			if is_typeid_param {
+				at := resolve_type_node(p, call_file, acur)
+				if at == TYPE_INVALID do return TYPE_INVALID
+				args[i] = at
+				is_val[i] = false
+				vals[i] = 0
+			} else {
+				val_t := resolve_type_node(p, tsym.file_index, pn.a)
+				if val_t == TYPE_INVALID do val_t = TYPE_INT
+				ensure_type_layout(p, val_t)
+				iv := i64(0)
+				iok := false
+				an := cf.ast.nodes[acur]
+				if p.types[val_t].kind == .Enum && an.kind == .Expr_Selector && an.a == parser.NO_NODE {
+					iv, iok = lookup_enum_member(p, val_t, node_tok_text(p, call_file, an.token))
+				} else if p.types[type_unwrap_distinct(p, val_t)].kind == .Bit_Set && an.kind == .Expr_Compound {
+					iv, iok = eval_const_bitset_compound(p, call_file, acur, type_unwrap_distinct(p, val_t))
+				} else {
+					iv, iok = eval_const_int(p, call_file, acur)
+				}
+				if !iok {
+					program_error(p, call_file, an.token, "polymorphic struct value argument must be a compile-time constant")
+					return TYPE_INVALID
+				}
+				args[i] = val_t
+				is_val[i] = true
+				vals[i] = iv
+			}
+			acur = cf.ast.nodes[acur].next
+		} else if pn.b != parser.NO_NODE {
+			if is_typeid_param {
+				at := resolve_type_node(p, tsym.file_index, pn.b)
+				if at == TYPE_INVALID do return TYPE_INVALID
+				args[i] = at
+				is_val[i] = false
+				vals[i] = 0
+			} else {
+				val_t := resolve_type_node(p, tsym.file_index, pn.a)
+				if val_t == TYPE_INVALID do val_t = TYPE_INT
+				ensure_type_layout(p, val_t)
+				iv := i64(0)
+				iok := false
+				dn := tf.ast.nodes[pn.b]
+				if p.types[val_t].kind == .Enum && dn.kind == .Expr_Selector && dn.a == parser.NO_NODE {
+					iv, iok = lookup_enum_member(p, val_t, node_tok_text(p, tsym.file_index, dn.token))
+				} else if p.types[type_unwrap_distinct(p, val_t)].kind == .Bit_Set && dn.kind == .Expr_Compound {
+					iv, iok = eval_const_bitset_compound(p, tsym.file_index, pn.b, type_unwrap_distinct(p, val_t))
+				} else {
+					iv, iok = eval_const_int(p, tsym.file_index, pn.b)
+				}
+				if !iok {
+					program_error(p, call_file, call_tok, "polymorphic struct default argument must be a compile-time constant")
+					return TYPE_INVALID
+				}
+				args[i] = val_t
+				is_val[i] = true
+				vals[i] = iv
+			}
+		} else {
+			program_error(p, call_file, call_tok, "wrong number of type arguments for polymorphic type")
+			return TYPE_INVALID
+		}
+	}
+	if acur != parser.NO_NODE {
+		program_error(p, call_file, call_tok, "too many type arguments for polymorphic type")
+		return TYPE_INVALID
+	}
+
+	cached, hit := poly_cache_lookup_full(p, template_sym, false, args[:param_count], is_val[:param_count], vals[:param_count])
+	if hit do return Type_Id(cached)
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return TYPE_INVALID
+	}
+
+	if p.poly_depth >= POLY_MAX_DEPTH {
+		program_error(p, call_file, call_tok, "polymorphic instantiation exceeds the maximum nesting depth")
+		return TYPE_INVALID
+	}
+
+	nb := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&nb, tsym.name)
+	for i in 0 ..< param_count {
+		_ = strings.builder_write_byte(&nb, '$')
+		if is_val[i] {
+			_ = strings.builder_write_byte(&nb, 'v')
+			_, _ = strings.builder_write_i64(&nb, vals[i])
+		} else {
+			append_type_mangle(p, &nb, args[i])
+		}
+	}
+	mangled := strings.to_string(&nb)
+
+	if tdecl.d != parser.NO_NODE {
+		saved_bindings := p.poly_bindings
+		saved_count := p.poly_binding_count
+		saved_lc_names := p.local_const_names
+		saved_lc_vals := p.local_const_vals
+		saved_lc_comptime_ids := p.local_const_comptime_ids
+		saved_lc_count := p.local_const_count
+		p.poly_binding_count = 0
+		p.local_const_count = 0
+		for i in 0 ..< param_count {
+			p.poly_bindings[p.poly_binding_count] = Poly_Binding{
+				name      = param_names[i],
+				type_id   = args[i],
+				is_value  = is_val[i],
+				const_val = vals[i],
+			}
+			p.poly_binding_count += 1
+			if is_val[i] && int(p.local_const_count) < len(p.local_const_names) {
+				p.local_const_names[p.local_const_count] = param_names[i]
+				p.local_const_vals[p.local_const_count] = vals[i]
+				p.local_const_comptime_ids[p.local_const_count] = 0
+				p.local_const_count += 1
+			}
+		}
+		p.poly_depth += 1
+		where_ok := true
+		w := tdecl.d
+		for w != parser.NO_NODE {
+			wv, wok := eval_const_int(p, tsym.file_index, w)
+			if !wok || wv == 0 {
+				where_ok = false
+				break
+			}
+			w = tf.ast.nodes[w].next
+		}
+		p.poly_depth -= 1
+		p.poly_bindings = saved_bindings
+		p.poly_binding_count = saved_count
+		p.local_const_names = saved_lc_names
+		p.local_const_vals = saved_lc_vals
+		p.local_const_comptime_ids = saved_lc_comptime_ids
+		p.local_const_count = saved_lc_count
+		if !where_ok {
+			program_error_named(p, call_file, call_tok, "the where clause of ", tsym.name, " does not hold for these arguments")
+			return TYPE_INVALID
+		}
+	}
+
+	tid := type_add(p)
+	tk := Type_Kind.Struct
+	if tdecl.kind == .Decl_Union do tk = .Union
+	first_arg := poly_cache_insert_full(p, template_sym, false, args[:param_count], is_val[:param_count], vals[:param_count], u32(tid))
+	p.types[tid] = Type_Info{
+		kind            = tk,
+		name            = mangled,
+		module_index    = tsym.module_index,
+		decl_file       = tsym.file_index,
+		decl_node       = tsym.decl_node,
+		poly_origin_sym = template_sym,
+		poly_first_arg  = first_arg,
+		poly_arg_count  = u32(param_count),
+	}
+
+	// Defer layout while resolving behind a pointer, slice, or proc type so mutually
+	// recursive types like `Value` <-> `^Map(string, Value)` finish laying out before
+	// dependent polymorphic structs read their size.
+	if p.in_pointer_type_depth == 0 {
+		ensure_type_layout(p, tid)
+	}
+	return tid
+}
+
+// Instantiates a polymorphic struct (or union) template with concrete type arguments.
+instantiate_poly_struct :: proc(p: ^Program, template_sym: u32, args: []Type_Id, call_file: File_Id, call_tok: u32) -> Type_Id {
+	cached, hit := poly_cache_lookup(p, template_sym, false, args)
+	if hit do return Type_Id(cached)
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return TYPE_INVALID
+	}
+
+	if p.poly_depth >= POLY_MAX_DEPTH {
+		program_error(p, call_file, call_tok, "polymorphic instantiation exceeds the maximum nesting depth")
+		return TYPE_INVALID
+	}
+
+	tsym := p.symbols[template_sym]
+	tf := &p.files[tsym.file_index]
+	tdecl := tf.ast.nodes[tsym.decl_node]
+
+	param_names: [MAX_POLY_PARAMS]string
+	param_count := 0
+	cur := tdecl.b
+	for cur != parser.NO_NODE && param_count < MAX_POLY_PARAMS {
+		param_names[param_count] = node_tok_text(p, tsym.file_index, tf.ast.nodes[cur].token)
+		param_count += 1
+		cur = tf.ast.nodes[cur].next
+	}
+	if cur != parser.NO_NODE {
+		program_error(p, tsym.file_index, tdecl.token, POLY_RECORD_TOO_MANY_PARAMETERS)
+		return TYPE_INVALID
+	}
+	if len(args) != param_count {
+		program_error(p, call_file, call_tok, "wrong number of type arguments for polymorphic type")
+		return TYPE_INVALID
+	}
+
+	// Build deterministic mangled name like `Pair$int$f64`.
+	nb := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&nb, tsym.name)
+	for i in 0 ..< len(args) {
+		_ = strings.builder_write_byte(&nb, '$')
+		append_type_mangle(p, &nb, args[i])
+	}
+	mangled := strings.to_string(&nb)
+
+	if tdecl.d != parser.NO_NODE {
+		saved_bindings := p.poly_bindings
+		saved_count := p.poly_binding_count
+		p.poly_binding_count = 0
+		for i in 0 ..< param_count {
+			p.poly_bindings[p.poly_binding_count] = Poly_Binding{
+				name    = param_names[i],
+				type_id = args[i],
+			}
+			p.poly_binding_count += 1
+		}
+		p.poly_depth += 1
+		where_ok := true
+		w := tdecl.d
+		for w != parser.NO_NODE {
+			wv, wok := eval_const_int(p, tsym.file_index, w)
+			if !wok || wv == 0 {
+				where_ok = false
+				break
+			}
+			w = tf.ast.nodes[w].next
+		}
+		p.poly_depth -= 1
+		p.poly_bindings = saved_bindings
+		p.poly_binding_count = saved_count
+		if !where_ok {
+			program_error_named(p, call_file, call_tok, "the where clause of ", tsym.name, " does not hold for these arguments")
+			return TYPE_INVALID
+		}
+	}
+
+	tid := type_add(p)
+	tk := Type_Kind.Struct
+	if tdecl.kind == .Decl_Union do tk = .Union
+	first_arg := poly_cache_insert(p, template_sym, false, args, u32(tid))
+	p.types[tid] = Type_Info{
+		kind            = tk,
+		name            = mangled,
+		module_index    = tsym.module_index,
+		decl_file       = tsym.file_index,
+		decl_node       = tsym.decl_node,
+		poly_origin_sym = template_sym,
+		poly_first_arg  = first_arg,
+		poly_arg_count  = u32(len(args)),
+	}
+
+	// Defer layout behind pointer/slice/proc types; `ensure_type_layout` restores this
+	// instantiation's own polymorphic bindings whenever layout runs later.
+	if p.in_pointer_type_depth == 0 {
+		ensure_type_layout(p, tid)
+	}
+	return tid
+}
+// Collects polymorphic `$Name` type parameter names from a type AST node in deterministic order.
+collect_poly_names_in_type :: proc(p: ^Program, file_index: File_Id, node: u32, names: []string, count: ^u32) {
+	if node == parser.NO_NODE do return
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if n.kind == .Type_Named {
+		if (n.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 {
+			name := node_tok_text(p, file_index, n.token)
+			exists := false
+			for i in 0 ..< int(count^) {
+				if names[i] == name {
+					exists = true
+					break
+				}
+			}
+			if !exists && int(count^) < len(names) {
+				names[count^] = name
+				count^ += 1
+			}
+		}
+		cur := n.b
+		for cur != parser.NO_NODE {
+			collect_poly_names_in_type(p, file_index, cur, names, count)
+			cur = f.ast.nodes[cur].next
+		}
+		if n.c != parser.NO_NODE {
+			collect_poly_names_in_type(p, file_index, n.c, names, count)
+		}
+	} else if n.kind == .Type_Interface {
+		collect_poly_names_in_type(p, file_index, n.a, names, count)
+	} else if n.kind == .Type_Pointer || n.kind == .Type_Slice {
+		collect_poly_names_in_type(p, file_index, n.a, names, count)
+	} else if n.kind == .Type_Rel_Pointer || n.kind == .Type_Rel_Slice {
+		collect_poly_names_in_type(p, file_index, n.b, names, count)
+	} else if n.kind == .Type_Array || n.kind == .Type_Simd {
+		if (n.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 {
+			collect_poly_names_in_type(p, file_index, n.a, names, count)
+		}
+		collect_poly_names_in_type(p, file_index, n.b, names, count)
+	} else if n.kind == .Type_Bit_Set {
+		if (n.flags & parser.NODE_FLAG_BIT_SET_RANGE) == 0 {
+			collect_poly_names_in_type(p, file_index, n.a, names, count)
+		}
+		if n.b != parser.NO_NODE do collect_poly_names_in_type(p, file_index, n.b, names, count)
+	}
+}
+
+poly_bind_type :: proc(p: ^Program, bindings: []Poly_Binding, count: ^u32, name: string, tid: Type_Id) -> bool {
+	concrete := type_default_concrete(p, tid)
+	for i in 0 ..< int(count^) {
+		if bindings[i].name == name {
+			return bindings[i].type_id == concrete || types_assignable(p, bindings[i].type_id, tid)
+		}
+	}
+	if int(count^) < len(bindings) {
+		bindings[count^] = Poly_Binding{name = name, type_id = concrete}
+		count^ += 1
+		return true
+	}
+	return false
+}
+
+// Unifies a field type pattern from a polymorphic interface template struct against `actual_type`,
+// substituting the template's own parameter names (`tparam_names`) with the caller's pattern AST nodes (`caller_args`).
+unify_interface_field_pattern :: proc(
+	p:              ^Program,
+	iface_file:     File_Id,
+	field_node:     u32,
+	caller_file:    File_Id,
+	tparam_names:   []string,
+	caller_args:    []u32,
+	actual_type:    Type_Id,
+	bindings:       []Poly_Binding,
+	binding_count:  ^u32,
+) -> bool {
+	if field_node == parser.NO_NODE || actual_type == TYPE_INVALID do return false
+	if_f := &p.files[iface_file]
+	fn := if_f.ast.nodes[field_node]
+	if fn.kind == .Type_Named && fn.a == 0 && fn.b == parser.NO_NODE {
+		fname := node_tok_text(p, iface_file, fn.token)
+		for i in 0 ..< len(tparam_names) {
+			if tparam_names[i] == fname {
+				return unify_poly_type(p, caller_file, caller_args[i], actual_type, bindings, binding_count, true)
+			}
+		}
+		resolved := resolve_type_node(p, iface_file, field_node)
+		return resolved != TYPE_INVALID && resolved == actual_type
+	}
+	if fn.kind == .Type_Pointer {
+		if p.types[actual_type].kind != .Pointer || p.types[actual_type].is_multi != ((fn.flags & parser.NODE_FLAG_MULTI_POINTER) != 0) do return false
+		return unify_interface_field_pattern(p, iface_file, fn.a, caller_file, tparam_names, caller_args, p.types[actual_type].element_type, bindings, binding_count)
+	}
+	if fn.kind == .Type_Slice {
+		if p.types[actual_type].kind != .Slice do return false
+		return unify_interface_field_pattern(p, iface_file, fn.a, caller_file, tparam_names, caller_args, p.types[actual_type].element_type, bindings, binding_count)
+	}
+	if fn.kind == .Type_Array {
+		if p.types[actual_type].kind != .Array do return false
+		at := p.types[actual_type]
+		if fn.a != parser.NO_NODE {
+			an := if_f.ast.nodes[fn.a]
+			if an.kind == .Expr_Ident || an.kind == .Type_Named {
+				lname := node_tok_text(p, iface_file, an.token)
+				matched_tp := false
+				for i in 0 ..< len(tparam_names) {
+					if tparam_names[i] == lname {
+						matched_tp = true
+						cf := &p.files[caller_file]
+						ca := cf.ast.nodes[caller_args[i]]
+						if (ca.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 {
+							cname := node_tok_text(p, caller_file, ca.token)
+							found := false
+							for bi in 0 ..< int(binding_count^) {
+								if bindings[bi].name == cname {
+									if !bindings[bi].is_value || bindings[bi].const_val != i64(at.array_length) do return false
+									found = true
+									break
+								}
+							}
+							if !found && int(binding_count^) < len(bindings) {
+								bindings[binding_count^] = Poly_Binding{name = cname, type_id = TYPE_INT, is_value = true, const_val = i64(at.array_length)}
+								binding_count^ += 1
+							}
+						} else {
+							cv, cok := eval_const_int(p, caller_file, caller_args[i])
+							if !cok || cv != i64(at.array_length) do return false
+						}
+						break
+					}
+				}
+				if !matched_tp {
+					cv, cok := eval_const_int(p, iface_file, fn.a)
+					if !cok || cv != i64(at.array_length) do return false
+				}
+			}
+		}
+		return unify_interface_field_pattern(p, iface_file, fn.b, caller_file, tparam_names, caller_args, at.element_type, bindings, binding_count)
+	}
+	resolved := resolve_type_node(p, iface_file, field_node)
+	return resolved != TYPE_INVALID && resolved == actual_type
+}
+
+// Verifies that `arg_type` structurally satisfies `interface <iface_node>` (including via `using` fields).
+unify_interface_constraint :: proc(
+	p:             ^Program,
+	template_file: File_Id,
+	iface_node:    u32,
+	arg_type:      Type_Id,
+	bindings:      []Poly_Binding,
+	binding_count: ^u32,
+) -> bool {
+	if iface_node == parser.NO_NODE || arg_type == TYPE_INVALID do return false
+	ut := type_unwrap_distinct(p, arg_type)
+	ensure_type_layout(p, ut)
+	if p.types[ut].kind != .Struct do return false
+	tf := &p.files[template_file]
+	in_node := tf.ast.nodes[iface_node]
+	if in_node.kind == .Type_Struct {
+		cur := in_node.a
+		for cur != parser.NO_NODE {
+			fn := tf.ast.nodes[cur]
+			fname := node_tok_text(p, template_file, fn.token)
+			aft, _, found := lookup_struct_field_deep_any(p, ut, fname)
+			if !found do return false
+			if !unify_poly_type(p, template_file, fn.a, aft, bindings, binding_count, true) do return false
+			cur = fn.next
+		}
+		return true
+	}
+	if in_node.kind == .Type_Named {
+		iname := node_tok_text(p, template_file, in_node.token)
+		isym := u32(0)
+		if in_node.a != 0 {
+			mod_alias := node_tok_text(p, template_file, in_node.a - 1)
+			tmod, imp_ok := lookup_import(p, template_file, mod_alias)
+			if imp_ok do isym = lookup_module_symbol(p, tmod, iname)
+		} else {
+			isym = lookup_module_symbol_in_file(p, tf.module_index, template_file, iname)
+		}
+		if isym == 0 || p.symbols[isym].kind != .Type do return false
+		if !p.symbols[isym].is_polymorphic {
+			if in_node.b != parser.NO_NODE do return false
+			itid := resolve_type_symbol(p, isym)
+			ensure_type_layout(p, itid)
+			if p.types[itid].kind != .Struct do return false
+			it := p.types[itid]
+			for fi := it.first_field; fi < it.first_field + it.field_count; fi += 1 {
+				fld := p.fields[fi]
+				aft, _, found := lookup_struct_field_deep_any(p, ut, fld.name)
+				if !found || aft != fld.type_id do return false
+			}
+			return true
+		}
+		// Polymorphic interface template like `Slice_Like($E)` or `Fixed_Buf($E, $C)`.
+		isym_info := p.symbols[isym]
+		if_f := &p.files[isym_info.file_index]
+		idecl := if_f.ast.nodes[isym_info.decl_node]
+		if idecl.kind != .Decl_Struct do return false
+		tp_names: [MAX_POLY_PARAMS]string
+		tp_count := 0
+		pcur := idecl.b
+		for pcur != parser.NO_NODE && tp_count < MAX_POLY_PARAMS {
+			tp_names[tp_count] = node_tok_text(p, isym_info.file_index, if_f.ast.nodes[pcur].token)
+			tp_count += 1
+			pcur = if_f.ast.nodes[pcur].next
+		}
+		c_args: [MAX_POLY_PARAMS]u32
+		ca_count := 0
+		acur := in_node.b
+		for acur != parser.NO_NODE && ca_count < MAX_POLY_PARAMS {
+			c_args[ca_count] = acur
+			ca_count += 1
+			acur = tf.ast.nodes[acur].next
+		}
+		if ca_count != tp_count do return false
+		fcur := idecl.a
+		for fcur != parser.NO_NODE {
+			fn := if_f.ast.nodes[fcur]
+			fname := node_tok_text(p, isym_info.file_index, fn.token)
+			aft, _, found := lookup_struct_field_deep_any(p, ut, fname)
+			if !found do return false
+			if !unify_interface_field_pattern(p, isym_info.file_index, fn.a, template_file, tp_names[:tp_count], c_args[:ca_count], aft, bindings, binding_count) {
+				return false
+			}
+			fcur = fn.next
+		}
+		if idecl.d != parser.NO_NODE do return interface_where_holds(p, isym, tp_names[:tp_count], template_file, c_args[:ca_count], bindings, binding_count^)
+		return true
+	}
+	return false
+}
+
+// True when the where clauses of the polymorphic record `record`, the interface of a parameter, hold for what the match
+// bound to its parameters `names`: each argument of the interface (`caller_args`, in `caller_file`) is a name that
+// `bindings` binds (`$E`), a type, or a constant. An argument that nothing binds leaves the clauses unknown, so they
+// refuse nothing. The tables of the bindings are saved and restored around the clauses, as the instance of a record
+// does (`instantiate_poly_struct`). Until 2026-12-11 the match read only the fields, and `use_num(Str_Box{val = "hi"})`
+// passed `Num_Box($E) where intrinsics.type_is_numeric(E)` (`tests/error_interfaces.fm`).
+interface_where_holds :: proc(p: ^Program, record: u32, names: []string, caller_file: File_Id, caller_args: []u32, bindings: []Poly_Binding, binding_count: u32) -> bool {
+	sym := p.symbols[record]
+	decl := p.files[sym.file_index].ast.nodes[sym.decl_node]
+	found_bindings: [MAX_POLY_PARAMS]Poly_Binding
+	for i in 0 ..< len(names) {
+		argument := p.files[caller_file].ast.nodes[caller_args[i]]
+		binding := Poly_Binding{name = names[i]}
+		found := false
+		if argument.kind == .Type_Named || argument.kind == .Expr_Ident {
+			written := node_tok_text(p, caller_file, argument.token)
+			for bound in bindings[:binding_count] {
+				if bound.name != written do continue
+				binding.type_id = bound.type_id
+				binding.is_value = bound.is_value
+				binding.const_val = bound.const_val
+				found = true
+				break
+			}
+		}
+		if !found {
+			if (argument.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 do return true
+			if value, constant := eval_const_int(p, caller_file, caller_args[i]); constant && argument.kind != .Type_Named {
+				binding.type_id = TYPE_INT
+				binding.is_value = true
+				binding.const_val = value
+			} else {
+				binding.type_id = resolve_type_node(p, caller_file, caller_args[i])
+				if binding.type_id == TYPE_INVALID do return true
+			}
+		}
+		found_bindings[i] = binding
+	}
+	saved_bindings, saved_binding_count := p.poly_bindings, p.poly_binding_count
+	saved_names, saved_values, saved_run_ids, saved_value_count := p.local_const_names, p.local_const_vals, p.local_const_comptime_ids, p.local_const_count
+	p.poly_binding_count = 0
+	p.local_const_count = 0
+	for binding in found_bindings[:len(names)] {
+		p.poly_bindings[p.poly_binding_count] = binding
+		p.poly_binding_count += 1
+		if binding.is_value {
+			p.local_const_names[p.local_const_count] = binding.name
+			p.local_const_vals[p.local_const_count] = binding.const_val
+			p.local_const_comptime_ids[p.local_const_count] = 0
+			p.local_const_count += 1
+		}
+	}
+	p.poly_depth += 1
+	holds := true
+	for clause := decl.d; clause != parser.NO_NODE; clause = p.files[sym.file_index].ast.nodes[clause].next {
+		value, constant := eval_const_int(p, sym.file_index, clause)
+		if !constant || value == 0 {
+			holds = false
+			break
+		}
+	}
+	p.poly_depth -= 1
+	p.poly_bindings, p.poly_binding_count = saved_bindings, saved_binding_count
+	p.local_const_names, p.local_const_vals, p.local_const_comptime_ids, p.local_const_count = saved_names, saved_values, saved_run_ids, saved_value_count
+	return holds
+}
+
+// Unifies a parameter type pattern node in `template_file` against a concrete `arg_type`.
+unify_poly_type :: proc(
+	p:             ^Program,
+	template_file: File_Id,
+	param_node:    u32,
+	arg_type:      Type_Id,
+	bindings:      []Poly_Binding,
+	binding_count: ^u32,
+	allow_untyped: bool,
+) -> bool {
+	if param_node == parser.NO_NODE || arg_type == TYPE_INVALID do return true
+	ak := p.types[arg_type].kind
+	is_untyped := ak == .Untyped_Int || ak == .Untyped_Float || ak == .Untyped_Bool || ak == .Untyped_String || ak == .Nil
+	if is_untyped && !allow_untyped do return true
+
+	tf := &p.files[template_file]
+	pn := tf.ast.nodes[param_node]
+	if ak == .Nil {
+		if pn.kind == .Type_Named {
+			name := node_tok_text(p, template_file, pn.token)
+			for i in 0 ..< int(binding_count^) {
+				if bindings[i].name == name {
+					return types_assignable(p, bindings[i].type_id, TYPE_NIL)
+				}
+			}
+			return true
+		}
+		return pn.kind == .Type_Slice || pn.kind == .Type_Pointer || pn.kind == .Type_Proc
+	}
+	if pn.kind == .Type_Interface {
+		return unify_interface_constraint(p, template_file, pn.a, arg_type, bindings, binding_count)
+	}
+	if pn.kind == .Type_Named {
+		if (pn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 {
+			if pn.c != parser.NO_NODE {
+				if !unify_poly_type(p, template_file, pn.c, arg_type, bindings, binding_count, true) do return false
+			}
+			name := node_tok_text(p, template_file, pn.token)
+			return poly_bind_type(p, bindings, binding_count, name, arg_type)
+		}
+		if pn.b != parser.NO_NODE {
+			// Built-in `Maybe(T)` parameter pattern: matches both `Maybe(T)` and implicitly convertible `T`.
+			if pn.a == 0 {
+				bname := node_tok_text(p, template_file, pn.token)
+				if bname == "Maybe" {
+					at := p.types[arg_type]
+					if at.kind == .Union && at.name == "Maybe" && at.field_count == 1 {
+						return unify_poly_type(p, template_file, pn.b, p.fields[at.first_field].type_id, bindings, binding_count, true)
+					}
+					return unify_poly_type(p, template_file, pn.b, arg_type, bindings, binding_count, true)
+				}
+				if bname == "Atomic" {
+					at := p.types[arg_type]
+					if at.kind != .Atomic do return false
+					return unify_poly_type(p, template_file, pn.b, at.element_type, bindings, binding_count, true)
+				}
+			}
+			// Parameterized struct pattern like `Pair($A, $B)` or `geometry.Grid($COUNT)` or `Stream($T, $mode)`.
+			at := p.types[arg_type]
+			if at.poly_origin_sym == 0 do return false
+			// Verify template symbol matches.
+			tname := node_tok_text(p, template_file, pn.token)
+			tsym := u32(0)
+			if pn.a != 0 {
+				mod_alias := node_tok_text(p, template_file, pn.a - 1)
+				tmod, imp_ok := lookup_import(p, template_file, mod_alias)
+				if imp_ok do tsym = lookup_module_symbol(p, tmod, tname)
+			} else {
+				tsym = lookup_module_symbol_in_file(p, tf.module_index, template_file, tname)
+			}
+			if tsym != at.poly_origin_sym do return false
+			idx := u32(0)
+			cur := pn.b
+			for cur != parser.NO_NODE && idx < at.poly_arg_count {
+				k := at.poly_first_arg + idx
+				if p.poly_arg_is_val[k] {
+					cn_p := tf.ast.nodes[cur]
+					if (cn_p.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 {
+						vname := node_tok_text(p, template_file, cn_p.token)
+						vtype := p.poly_type_args[k]
+						vval := p.poly_arg_vals[k]
+						found := false
+						for bi in 0 ..< int(binding_count^) {
+							if bindings[bi].name == vname {
+								if !bindings[bi].is_value || bindings[bi].const_val != vval do return false
+								found = true
+								break
+							}
+						}
+						if !found && int(binding_count^) < len(bindings) {
+							bindings[binding_count^] = Poly_Binding{name = vname, type_id = vtype, is_value = true, const_val = vval}
+							binding_count^ += 1
+						}
+					} else {
+						val_t := p.poly_type_args[k]
+						cv := i64(0)
+						cok := false
+						if val_t != TYPE_INVALID && p.types[val_t].kind == .Enum && cn_p.kind == .Expr_Selector && cn_p.a == parser.NO_NODE {
+							cv, cok = lookup_enum_member(p, val_t, node_tok_text(p, template_file, cn_p.token))
+						} else {
+							cv, cok = eval_const_int(p, template_file, cur)
+						}
+						if !cok || cv != p.poly_arg_vals[k] do return false
+					}
+				} else {
+					actual_arg := p.poly_type_args[k]
+					if !unify_poly_type(p, template_file, cur, actual_arg, bindings, binding_count, true) do return false
+				}
+				idx += 1
+				cur = tf.ast.nodes[cur].next
+			}
+			return idx == at.poly_arg_count && cur == parser.NO_NODE
+		}
+		// Concrete or already-bound type name (e.g. `b: T` or `Slice_Like(int)` or `Slice_Like(E)`).
+		if pn.a == 0 {
+			name := node_tok_text(p, template_file, pn.token)
+			for bi in 0 ..< int(binding_count^) {
+				if bindings[bi].name == name && !bindings[bi].is_value {
+					return bindings[bi].type_id == arg_type || types_assignable(p, bindings[bi].type_id, arg_type)
+				}
+			}
+		}
+		saved_err := p.error_count
+		saved_sup := suppress_begin(p)
+		resolved := resolve_type_node(p, template_file, param_node)
+		suppress_end(p, saved_sup)
+		if p.error_count == saved_err && resolved != TYPE_INVALID {
+			return resolved == arg_type || types_assignable(p, resolved, arg_type)
+		}
+		p.error_count = saved_err
+		return true
+	}
+	if pn.kind == .Type_Pointer {
+		if ak != .Pointer || p.types[arg_type].is_multi != ((pn.flags & parser.NODE_FLAG_MULTI_POINTER) != 0) do return false
+		return unify_poly_type(p, template_file, pn.a, p.types[arg_type].element_type, bindings, binding_count, true)
+	}
+	if pn.kind == .Type_Slice {
+		if ak != .Slice || p.types[arg_type].index_enum != 0 do return false
+		return unify_poly_type(p, template_file, pn.a, p.types[arg_type].element_type, bindings, binding_count, true)
+	}
+	if pn.kind == .Type_Array {
+		if pn.b != parser.NO_NODE && tf.ast.nodes[pn.b].kind == .Type_Slice && ak == .Slice && p.types[arg_type].index_enum != 0 {
+			at := p.types[arg_type]
+			if (pn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 && pn.a != parser.NO_NODE {
+				pname := node_tok_text(p, template_file, tf.ast.nodes[pn.a].token)
+				if !poly_bind_type(p, bindings, binding_count, pname, at.index_enum) do return false
+			} else if pn.a != parser.NO_NODE {
+				if !unify_poly_type(p, template_file, pn.a, at.index_enum, bindings, binding_count, true) do return false
+			}
+			return unify_poly_type(p, template_file, tf.ast.nodes[pn.b].a, at.element_type, bindings, binding_count, true)
+		}
+		if ak != .Array do return false
+		at := p.types[arg_type]
+		if (pn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 && pn.a != parser.NO_NODE {
+			pname := node_tok_text(p, template_file, tf.ast.nodes[pn.a].token)
+			if at.index_enum != 0 {
+				if !poly_bind_type(p, bindings, binding_count, pname, at.index_enum) do return false
+			} else {
+				found := false
+				for bi in 0 ..< int(binding_count^) {
+					if bindings[bi].name == pname {
+						if !bindings[bi].is_value || bindings[bi].const_val != i64(at.array_length) do return false
+						found = true
+						break
+					}
+				}
+				if !found && int(binding_count^) < len(bindings) {
+					bindings[binding_count^] = Poly_Binding{name = pname, type_id = TYPE_INT, is_value = true, const_val = i64(at.array_length)}
+					binding_count^ += 1
+				}
+			}
+		}
+		return unify_poly_type(p, template_file, pn.b, at.element_type, bindings, binding_count, true)
+	}
+	if pn.kind == .Type_Bit_Set {
+		if ak != .Bit_Set do return false
+		at := p.types[arg_type]
+		if (pn.flags & parser.NODE_FLAG_BIT_SET_RANGE) == 0 {
+			if !unify_poly_type(p, template_file, pn.a, at.element_type, bindings, binding_count, true) do return false
+		}
+		if pn.b != parser.NO_NODE {
+			if !unify_poly_type(p, template_file, pn.b, at.bit_set_backing, bindings, binding_count, true) do return false
+		}
+		return true
+	}
+	if pn.kind == .Type_Simd {
+		if ak != .Simd do return false
+		at := p.types[arg_type]
+		if (pn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 && pn.a != parser.NO_NODE {
+			pname := node_tok_text(p, template_file, tf.ast.nodes[pn.a].token)
+			found := false
+			for bi in 0 ..< int(binding_count^) {
+				if bindings[bi].name == pname {
+					if !bindings[bi].is_value || bindings[bi].const_val != i64(at.array_length) do return false
+					found = true
+					break
+				}
+			}
+			if !found && int(binding_count^) < len(bindings) {
+				bindings[binding_count^] = Poly_Binding{name = pname, type_id = TYPE_INT, is_value = true, const_val = i64(at.array_length)}
+				binding_count^ += 1
+			}
+		}
+		return unify_poly_type(p, template_file, pn.b, at.element_type, bindings, binding_count, true)
+	}
+	return true
+}
+
+// Reports a specific diagnostic explaining why `arg_type` failed to unify with polymorphic parameter `param_node`
+// (interface constraint violations, duplicate type parameter conflicts, or mismatched bound parameter types).
+@(cold)
+report_poly_unify_failure :: proc(
+	p:             ^Program,
+	caller_file:   File_Id,
+	arg_node:      u32,
+	template_file: File_Id,
+	param_node:    u32,
+	arg_type:      Type_Id,
+	bindings:      []Poly_Binding,
+	binding_count: u32,
+) {
+	place := error_place_node(arg_node)
+	if p.suppress_errors || param_node == parser.NO_NODE || arg_type == TYPE_INVALID {
+		program_error(p, caller_file, place, "argument does not match polymorphic parameter type")
+		return
+	}
+	tf := &p.files[template_file]
+	pn := tf.ast.nodes[param_node]
+	concrete_arg := type_default_concrete(p, arg_type)
+	ut := type_unwrap_distinct(p, concrete_arg)
+	ensure_type_layout(p, ut)
+
+	// 1. `$T / interface <iface>` constraint failure: diagnose exact cause.
+	if pn.kind == .Type_Named && (pn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 && pn.c != parser.NO_NODE && tf.ast.nodes[pn.c].kind == .Type_Interface {
+		iface_node := tf.ast.nodes[pn.c].a
+		in_node := tf.ast.nodes[iface_node]
+		iface_name := node_tok_text(p, template_file, in_node.token) if in_node.kind == .Type_Named else "struct"
+		buf := strings.builder_make(0, context.temp_allocator)
+		defer strings.destroy(&buf)
+
+		if p.types[ut].kind != .Struct {
+			_, _ = strings.builder_write_string(&buf, "type ")
+			append_program_type_name(p, &buf, concrete_arg)
+			_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+			_, _ = strings.builder_write_string(&buf, iface_name)
+			_, _ = strings.builder_write_string(&buf, ": not a struct")
+			program_error(p, caller_file, place, strings.to_string(&buf))
+			return
+		}
+
+		if in_node.kind == .Type_Named {
+			isym := u32(0)
+			if in_node.a != 0 {
+				mod_alias := node_tok_text(p, template_file, in_node.a - 1)
+				tmod, imp_ok := lookup_import(p, template_file, mod_alias)
+				if imp_ok do isym = lookup_module_symbol(p, tmod, iface_name)
+			} else {
+				isym = lookup_module_symbol_in_file(p, tf.module_index, template_file, iface_name)
+			}
+			if isym != 0 && p.symbols[isym].kind == .Type {
+				if !p.symbols[isym].is_polymorphic {
+					itid := resolve_type_symbol(p, isym)
+					ensure_type_layout(p, itid)
+					if p.types[itid].kind == .Struct {
+						it := p.types[itid]
+						for fi := it.first_field; fi < it.first_field + it.field_count; fi += 1 {
+							fld := p.fields[fi]
+							aft, _, found := lookup_struct_field_deep_any(p, ut, fld.name)
+							if !found {
+								_, _ = strings.builder_write_string(&buf, "type ")
+								append_program_type_name(p, &buf, concrete_arg)
+								_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+								_, _ = strings.builder_write_string(&buf, iface_name)
+								_, _ = strings.builder_write_string(&buf, ": missing field '")
+								_, _ = strings.builder_write_string(&buf, fld.name)
+								_ = strings.builder_write_byte(&buf, '\'')
+								program_error(p, caller_file, place, strings.to_string(&buf))
+								return
+							}
+							if aft != fld.type_id {
+								_, _ = strings.builder_write_string(&buf, "type ")
+								append_program_type_name(p, &buf, concrete_arg)
+								_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+								_, _ = strings.builder_write_string(&buf, iface_name)
+								_, _ = strings.builder_write_string(&buf, ": field '")
+								_, _ = strings.builder_write_string(&buf, fld.name)
+								_, _ = strings.builder_write_string(&buf, "' has type ")
+								append_program_type_name(p, &buf, aft)
+								_, _ = strings.builder_write_string(&buf, ", expected ")
+								append_program_type_name(p, &buf, fld.type_id)
+								program_error(p, caller_file, place, strings.to_string(&buf))
+								return
+							}
+						}
+					}
+				} else {
+					isym_info := p.symbols[isym]
+					if_f := &p.files[isym_info.file_index]
+					idecl := if_f.ast.nodes[isym_info.decl_node]
+					if idecl.kind == .Decl_Struct {
+						tp_names: [MAX_POLY_PARAMS]string
+						tp_bound: [MAX_POLY_PARAMS]Type_Id
+						tp_count := 0
+						pcur := idecl.b
+						for pcur != parser.NO_NODE && tp_count < MAX_POLY_PARAMS {
+							tp_names[tp_count] = node_tok_text(p, isym_info.file_index, if_f.ast.nodes[pcur].token)
+							tp_count += 1
+							pcur = if_f.ast.nodes[pcur].next
+						}
+						c_args: [MAX_POLY_PARAMS]u32
+						ca_count := 0
+						acur := in_node.b
+						for acur != parser.NO_NODE && ca_count < MAX_POLY_PARAMS {
+							c_args[ca_count] = acur
+							ca_count += 1
+							acur = tf.ast.nodes[acur].next
+						}
+						if ca_count == tp_count {
+							tmp_bindings: [MAX_POLY_PARAMS]Poly_Binding
+							tmp_count := binding_count
+							for bi in 0 ..< int(binding_count) do tmp_bindings[bi] = bindings[bi]
+							fcur := idecl.a
+							for fcur != parser.NO_NODE {
+								fn := if_f.ast.nodes[fcur]
+								fname := node_tok_text(p, isym_info.file_index, fn.token)
+								aft, _, found := lookup_struct_field_deep_any(p, ut, fname)
+								if !found {
+									_, _ = strings.builder_write_string(&buf, "type ")
+									append_program_type_name(p, &buf, concrete_arg)
+									_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+									_, _ = strings.builder_write_string(&buf, iface_name)
+									_, _ = strings.builder_write_string(&buf, ": missing field '")
+									_, _ = strings.builder_write_string(&buf, fname)
+									_ = strings.builder_write_byte(&buf, '\'')
+									program_error(p, caller_file, place, strings.to_string(&buf))
+									return
+								}
+								if !unify_interface_field_pattern(p, isym_info.file_index, fn.a, template_file, tp_names[:tp_count], c_args[:ca_count], aft, tmp_bindings[:], &tmp_count) {
+									// Diagnose exact field pattern mismatch.
+									ft_node := if_f.ast.nodes[fn.a]
+									if ft_node.kind == .Type_Pointer && (ft_node.flags & parser.NODE_FLAG_MULTI_POINTER) != 0 && !(p.types[aft].kind == .Pointer && p.types[aft].is_multi) {
+										_, _ = strings.builder_write_string(&buf, "type ")
+										append_program_type_name(p, &buf, concrete_arg)
+										_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+										_, _ = strings.builder_write_string(&buf, iface_name)
+										_, _ = strings.builder_write_string(&buf, ": field '")
+										_, _ = strings.builder_write_string(&buf, fname)
+										_, _ = strings.builder_write_string(&buf, "' has type ")
+										append_program_type_name(p, &buf, aft)
+										_, _ = strings.builder_write_string(&buf, ", expected a multi-pointer")
+										program_error(p, caller_file, place, strings.to_string(&buf))
+										return
+									}
+									if ft_node.kind == .Type_Named && ft_node.a == 0 && ft_node.b == parser.NO_NODE {
+										ft_name := node_tok_text(p, isym_info.file_index, ft_node.token)
+										for ti in 0 ..< tp_count {
+											if tp_names[ti] != ft_name do continue
+											if tp_bound[ti] != TYPE_INVALID {
+												_, _ = strings.builder_write_string(&buf, "type ")
+												append_program_type_name(p, &buf, concrete_arg)
+												_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+												_, _ = strings.builder_write_string(&buf, iface_name)
+												_, _ = strings.builder_write_string(&buf, ": field '")
+												_, _ = strings.builder_write_string(&buf, fname)
+												_, _ = strings.builder_write_string(&buf, "' has type ")
+												append_program_type_name(p, &buf, aft)
+												_, _ = strings.builder_write_string(&buf, ", expected ")
+												append_program_type_name(p, &buf, tp_bound[ti])
+												program_error(p, caller_file, place, strings.to_string(&buf))
+												return
+											}
+											// Distinct template parameter mapped to an already-bound caller type parameter (e.g. Pair_Like($E, $E)).
+											_, _ = strings.builder_write_string(&buf, "this argument binds the type parameter to another type: ")
+											append_program_type_name(p, &buf, aft)
+											program_error(p, caller_file, place, strings.to_string(&buf))
+											return
+										}
+									}
+									_, _ = strings.builder_write_string(&buf, "type ")
+									append_program_type_name(p, &buf, concrete_arg)
+									_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+									_, _ = strings.builder_write_string(&buf, iface_name)
+									_, _ = strings.builder_write_string(&buf, ": field '")
+									_, _ = strings.builder_write_string(&buf, fname)
+									_, _ = strings.builder_write_string(&buf, "' has type ")
+									append_program_type_name(p, &buf, aft)
+									program_error(p, caller_file, place, strings.to_string(&buf))
+									return
+								}
+								// Record first type bound to a bare template parameter for later fields of the same parameter.
+								ft_node := if_f.ast.nodes[fn.a]
+								if ft_node.kind == .Type_Named && ft_node.a == 0 && ft_node.b == parser.NO_NODE {
+									ft_name := node_tok_text(p, isym_info.file_index, ft_node.token)
+									for ti in 0 ..< tp_count {
+										if tp_names[ti] == ft_name && tp_bound[ti] == TYPE_INVALID {
+											tp_bound[ti] = aft
+											break
+										}
+									}
+								}
+								fcur = fn.next
+							}
+							if idecl.d != parser.NO_NODE && !interface_where_holds(p, isym, tp_names[:tp_count], template_file, c_args[:ca_count], tmp_bindings[:], tmp_count) {
+								_, _ = strings.builder_write_string(&buf, "type ")
+								append_program_type_name(p, &buf, concrete_arg)
+								_, _ = strings.builder_write_string(&buf, " does not satisfy interface ")
+								_, _ = strings.builder_write_string(&buf, iface_name)
+								_, _ = strings.builder_write_string(&buf, ": where clause failed")
+								program_error(p, caller_file, place, strings.to_string(&buf))
+								return
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	// 2. Already-bound type parameter mismatch (e.g. `use_two(a: $T/..., b: T)` called with `(Point_A{}, Point_B{})`).
+	if pn.kind == .Type_Named && pn.a == 0 && pn.b == parser.NO_NODE {
+		name := node_tok_text(p, template_file, pn.token)
+		for bi in 0 ..< int(binding_count) {
+			if bindings[bi].name == name && !bindings[bi].is_value {
+				buf := strings.builder_make(0, context.temp_allocator)
+				defer strings.destroy(&buf)
+				_, _ = strings.builder_write_string(&buf, "the argument has the type: ")
+				append_program_type_name(p, &buf, concrete_arg)
+				program_error(p, caller_file, place, strings.to_string(&buf))
+				return
+			}
+		}
+	}
+
+	program_error(p, caller_file, place, "argument does not match polymorphic parameter type")
+}
+// Monomorphizes a polymorphic procedure for a specific call site, caching identical instantiations.
+types_modify_convertible :: proc(p: ^Program, dst: Type_Id, src: Type_Id) -> bool {
+	if types_assignable(p, dst, src) do return true
+	if dst == TYPE_INVALID || src == TYPE_INVALID do return true
+	if p.types[dst].kind == .Distinct || p.types[src].kind == .Distinct do return false
+	du := p.types[type_unwrap_distinct(p, dst)]
+	su := p.types[type_unwrap_distinct(p, src)]
+	if du.kind == .Int && su.kind == .Int {
+		if du.is_signed == su.is_signed && du.size >= su.size do return true
+		if du.is_signed && !su.is_signed && du.size > su.size do return true
+	}
+	if du.kind == .Float && su.kind == .Float && du.size >= su.size do return true
+	return false
+}
+
+// The arguments from `first` of the variadic parameter of an instance, whose type is the slice `slice`: each one a value
+// of its element, or one spread of the slice, as a call of a procedure that is not polymorphic checks them
+// (`bind_call_args_checked`). Before 2026-12-11 an instance checked no type there: `logged(2, 0, "x", int)` of a
+// `..string` passed, and the lowering stopped with an internal error (`formulatool fuzz`, seed 482000791).
+check_instance_variadic_arguments :: proc(bc: ^Body_Checker, first: u32, slice: Type_Id) -> bool {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	element := p.types[slice].element_type
+	for argument := first; argument != parser.NO_NODE; argument = f.ast.nodes[argument].next {
+		node := f.ast.nodes[argument]
+		if node.kind == .Field_Init do break
+		if (node.flags & parser.NODE_FLAG_VARIADIC) != 0 {
+			spread := check_expr(bc, argument, slice)
+			if spread != TYPE_INVALID && !types_assignable(p, slice, spread) {
+				program_error_type(p, bc.file_index, error_place_node(argument), "argument", spread, slice)
+				return false
+			}
+		} else {
+			argument_type := check_expr(bc, argument, element)
+			if argument_type != TYPE_INVALID && !types_assignable(p, element, argument_type) {
+				program_error_type(p, bc.file_index, error_place_node(argument), "argument", argument_type, element)
+				return false
+			}
+			checker_record_any_coercion(bc, argument, element, argument_type)
+		}
+	}
+	return true
+}
+
+// Runs the `#modify` block of the polymorphic procedure `template_sym` on a copy of it, before the search for the
+// instance. The block runs only at compile time: the procedures of its literals leave the program after the run, so a
+// second call (or a second check of one call) makes its own, with the same names, and no procedure of a block reaches
+// an output (src/md/infrastructure/compiler_architecture.md, "Determinism", rule 8).
+eval_poly_modify_clause :: proc(
+	p:                 ^Program,
+	template_sym:      u32,
+	tsym_file:         File_Id,
+	tsym_mod:          Module_Id,
+	modify_node:       u32,
+	call_file:         File_Id,
+	call_tok:          u32,
+	ordered_names:     []string,
+	key_types:         []Type_Id,
+	ordered_is_val:    []bool,
+	ordered_vals:      []i64,
+	ordered_val_types: []Type_Id,
+	ordered_count:     u32,
+) -> bool {
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return false
+	}
+	// A call of the procedure in its own block needs the block again before it ends. Until 2026-12-11 the check of
+	// such a call ran the block again until the stack of the compiler ended (`formulatool fuzz`, seed 480001533), as a
+	// `#run` that calls the procedure of its body did (`comptime_fail_run_cycle`).
+	if (p.symbols[template_sym].marks & SYMBOL_MARK_MODIFY_RUNNING) != 0 {
+		name := p.symbols[template_sym].name
+		program_error_named_two(p, call_file, call_tok, "the `#modify` block of ", name, " calls ", name, ", whose block is not done")
+		return false
+	}
+	p.symbols[template_sym].marks |= SYMBOL_MARK_MODIFY_RUNNING
+	defer p.symbols[template_sym].marks &= ~SYMBOL_MARK_MODIFY_RUNNING
+	mod_fi, mod_block, clone_ok := clone_subtree_for_expand(p, tsym_file, modify_node, call_file, call_tok)
+	if !clone_ok do return false
+	symbols_before := p.symbol_count
+	defer {
+		for symbol in symbols_before ..< p.symbol_count {
+			if p.symbols[symbol].kind == .Proc && p.symbols[symbol].file_index == mod_fi do procedure_retire(p, symbol)
+		}
+	}
+
+	mod_bc: Body_Checker = ---
+	body_checker_init(&mod_bc, p, mod_fi, tsym_mod, 0, TYPE_INVALID)
+	mod_bc.owner_symbol = template_sym
+	mod_bc.in_modify_block = true
+	saved_local_count := p.local_count
+	mod_lids: [MAX_POLY_PARAMS]u32
+	for oi in u32(0) ..< ordered_count {
+		lt := ordered_val_types[oi] if ordered_is_val[oi] else TYPE_TYPEID
+		mod_lids[oi] = body_add_local(&mod_bc, ordered_names[oi], lt, false, 0)
+	}
+	prev_bc := p.active_bc
+	p.active_bc = &mod_bc
+	prev_errs := p.error_count
+	check_stmt(&mod_bc, mod_block)
+	p.active_bc = prev_bc
+	if p.error_count > prev_errs {
+		p.local_count = saved_local_count
+		return false
+	}
+
+	mod_values: [MAX_POLY_PARAMS]Comptime_Value
+	for oi in u32(0) ..< ordered_count {
+		if ordered_is_val[oi] {
+			mod_values[oi] = poly_value_constant(p, ordered_val_types[oi], ordered_vals[oi])
+		} else {
+			mod_values[oi] = Comptime_Value{kind = .Int, type_id = TYPE_TYPEID, int_val = i64(u32(key_types[oi]))}
+		}
+	}
+	mod_local_count := p.local_count - saved_local_count
+	ok_bool, err_msg, ran_ok := false, "", false
+	if run_modify_on_ir != nil {
+		ok_bool, err_msg, ran_ok = run_modify_on_ir(p, mod_fi, mod_block, saved_local_count, mod_local_count, ordered_count, mod_values[:ordered_count], call_file, call_tok)
+	}
+	p.local_count = saved_local_count
+	if !ran_ok do return false
+	if !ok_bool {
+		msg := err_msg if len(err_msg) > 0 else "#modify clause rejected polymorphic instantiation"
+		program_error(p, call_file, call_tok, msg)
+		return false
+	}
+	for oi in u32(0) ..< ordered_count {
+		if ordered_is_val[oi] {
+			ordered_vals[oi] = mod_values[oi].int_val
+			key_types[oi] = Type_Id(POLY_VAL_TAG_BIT | (u32(ordered_vals[oi]) & POLY_VAL_MASK))
+		} else {
+			raw_tid := u32(mod_values[oi].int_val)
+			if raw_tid == 0 || raw_tid >= p.type_count {
+				program_error(p, call_file, call_tok, "#modify assigned an invalid typeid")
+				return false
+			}
+			key_types[oi] = Type_Id(raw_tid)
+		}
+	}
+	return true
+}
+
+// True when the polymorphic procedure of `declaration` names at most `MAX_POLY_PARAMS` type and value parameters
+// (`$T`, `$N`), which an instance keeps in lists of 16. Else an error at the declaration, never a parameter that the
+// instance does not know.
+poly_type_parameter_count_fits :: proc(p: ^Program, file_index: File_Id, declaration: u32) -> bool {
+	f := &p.files[file_index]
+	names: [MAX_POLY_PARAMS + 1]string
+	count := u32(0)
+	for parameter := f.ast.nodes[declaration].a; parameter != parser.NO_NODE; parameter = f.ast.nodes[parameter].next {
+		node := f.ast.nodes[parameter]
+		if (node.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 && int(count) < len(names) {
+			names[count] = node_tok_text(p, file_index, node.token)
+			count += 1
+		}
+		collect_poly_names_in_type(p, file_index, node.a, names[:], &count)
+	}
+	if count <= MAX_POLY_PARAMS do return true
+	program_error(p, file_index, error_place_node(declaration), POLY_PROC_TOO_MANY_TYPE_PARAMETERS)
+	return false
+}
+
+// A polymorphic procedure, an `#expand` procedure and a target of `#bake_arguments` keep the parameters of a use in
+// lists of 32 and in masks of 32 bits (`comptime_mask`, `baked_mask`), and a polymorphic record its parameters in
+// lists of 16. Past them, the use is an error at the declaration, never a cut list. Each use tests it after the loop
+// that fills its list, so it costs nothing at a usual call.
+POLY_PROC_TOO_MANY_TYPE_PARAMETERS :: "a polymorphic procedure takes at most 16 type and value parameters"
+POLY_RECORD_TOO_MANY_PARAMETERS    :: "a polymorphic record takes at most 16 parameters"
+POLY_PROC_TOO_MANY_PARAMETERS   :: "a polymorphic procedure takes at most 32 parameters"
+EXPAND_PROC_TOO_MANY_PARAMETERS :: "an #expand procedure takes at most 32 parameters"
+BAKE_PROC_TOO_MANY_PARAMETERS   :: "#bake_arguments takes a procedure of at most 32 parameters"
+
+instantiate_poly_proc :: proc(bc: ^Body_Checker, template_sym: u32, call_node: u32) -> (inst_sym: u32, ok: bool) {
+	p := bc.program
+	cf := &p.files[bc.file_index]
+	cn := cf.ast.nodes[call_node]
+	tsym := p.symbols[template_sym]
+	tf := &p.files[tsym.file_index]
+	tdecl := tf.ast.nodes[tsym.decl_node]
+
+	// Collect template parameter nodes and map positional/named call arguments.
+	tparams: [MAX_POLY_PROC_PARAMS]u32
+	tparam_count := u32(0)
+	cur := tdecl.a
+	for cur != parser.NO_NODE && tparam_count < MAX_POLY_PROC_PARAMS {
+		tparams[tparam_count] = cur
+		tparam_count += 1
+		cur = tf.ast.nodes[cur].next
+	}
+	if cur != parser.NO_NODE {
+		program_error(p, tsym.file_index, tdecl.token, POLY_PROC_TOO_MANY_PARAMETERS)
+		return 0, false
+	}
+	var_idx := NO_INDEX_U32
+	has_variadic := false
+	for i in u32(0) ..< tparam_count {
+		tp_type := tf.ast.nodes[tparams[i]].a
+		if tp_type != parser.NO_NODE && (tf.ast.nodes[tp_type].flags & parser.NODE_FLAG_VARIADIC) != 0 {
+			var_idx = i
+			has_variadic = true
+			break
+		}
+	}
+	cargs: [MAX_POLY_PROC_PARAMS]u32
+	has_arg: [MAX_POLY_PROC_PARAMS]bool
+	pos_idx := u32(0)
+	cur = cn.b
+	for cur != parser.NO_NODE {
+		an := cf.ast.nodes[cur]
+		if an.kind == .Field_Init {
+			pname := node_tok_text(p, bc.file_index, an.token)
+			tidx := u32(0)
+			found := false
+			for k in 0 ..< tparam_count {
+				if node_tok_text(p, tsym.file_index, tf.ast.nodes[tparams[k]].token) == pname {
+					tidx = k
+					found = true
+					break
+				}
+			}
+			if !found {
+				program_error(p, bc.file_index, an.token, "unknown named parameter in polymorphic call")
+				return 0, false
+			}
+			cargs[tidx] = an.a
+			has_arg[tidx] = true
+		} else if has_variadic && pos_idx >= var_idx {
+			if !has_arg[var_idx] {
+				cargs[var_idx] = cur
+				has_arg[var_idx] = true
+			}
+		} else {
+			if pos_idx >= tparam_count {
+				program_error(p, bc.file_index, cn.token, "too many arguments in polymorphic call")
+				return 0, false
+			}
+			cargs[pos_idx] = cur
+			has_arg[pos_idx] = true
+			pos_idx += 1
+		}
+		cur = an.next
+	}
+	for i in 0 ..< tparam_count {
+		if !has_arg[i] && tf.ast.nodes[tparams[i]].b == parser.NO_NODE && !(has_variadic && i == var_idx) {
+			program_error(p, bc.file_index, cn.token, "too few arguments in polymorphic call")
+			return 0, false
+		}
+		// The default of a `$` parameter is an error at the declaration (`poly_parameter_default_error`): one fault,
+		// one error.
+		if !has_arg[i] && (tf.ast.nodes[tparams[i]].flags & parser.NODE_FLAG_POLYMORPHIC) != 0 do return 0, false
+	}
+
+	// Collect all polymorphic type parameter names in deterministic signature order.
+	ordered_names: [MAX_POLY_PARAMS]string
+	ordered_count := u32(0)
+	comptime_mask := u32(0)
+	for i in 0 ..< tparam_count {
+		fn := tf.ast.nodes[tparams[i]]
+		if (fn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 {
+			comptime_mask |= u32(1) << i
+			pname := node_tok_text(p, tsym.file_index, fn.token)
+			if int(ordered_count) < len(ordered_names) {
+				ordered_names[ordered_count] = pname
+				ordered_count += 1
+			}
+		} else {
+			collect_poly_names_in_type(p, tsym.file_index, fn.a, ordered_names[:], &ordered_count)
+		}
+	}
+	// A full list can have dropped a name: only then does the count walk the parameters again.
+	if int(ordered_count) == len(ordered_names) && !poly_type_parameter_count_fits(p, tsym.file_index, tsym.decl_node) do return 0, false
+
+	// Bind explicit `$T: typeid` / `$N: int` parameters and check runtime argument types.
+	bindings: [MAX_POLY_PARAMS]Poly_Binding
+	binding_count := u32(0)
+	arg_types: [MAX_POLY_PROC_PARAMS]Type_Id
+	deferred_arg: [MAX_POLY_PROC_PARAMS]bool
+	for i in 0 ..< tparam_count {
+		if !has_arg[i] do continue
+		if (comptime_mask & (u32(1) << i)) != 0 {
+			pt_node := tf.ast.nodes[tparams[i]].a
+			pname := node_tok_text(p, tsym.file_index, tf.ast.nodes[tparams[i]].token)
+			is_typeid_param := pt_node == parser.NO_NODE || (tf.ast.nodes[pt_node].kind == .Type_Named && node_tok_text(p, tsym.file_index, tf.ast.nodes[pt_node].token) == "typeid")
+			if is_typeid_param {
+				resolved := resolve_type_node(p, bc.file_index, cargs[i])
+				if resolved == TYPE_INVALID do return 0, false
+				if pt_node != parser.NO_NODE && tf.ast.nodes[pt_node].c != parser.NO_NODE {
+					if !unify_poly_type(p, tsym.file_index, tf.ast.nodes[pt_node].c, resolved, bindings[:], &binding_count, true) {
+						program_error(p, bc.file_index, cf.ast.nodes[cargs[i]].token, "type argument does not satisfy interface constraint")
+						return 0, false
+					}
+				}
+				_ = poly_bind_type(p, bindings[:], &binding_count, pname, resolved)
+			} else {
+				val_t := resolve_type_node(p, tsym.file_index, pt_node)
+				if val_t == TYPE_INVALID do val_t = TYPE_INT
+				ensure_type_layout(p, val_t)
+				_ = check_expr(bc, cargs[i], val_t)
+				iv := i64(0)
+				iok := false
+				can := cf.ast.nodes[cargs[i]]
+				if p.types[val_t].kind == .Enum && can.kind == .Expr_Selector && can.a == parser.NO_NODE {
+					iv, iok = lookup_enum_member(p, val_t, node_tok_text(p, bc.file_index, can.token))
+				} else if poly_value_is_string(p, val_t) {
+					index, text_found, indexed := poly_string_argument(p, bc.file_index, cargs[i])
+					if !text_found {
+						program_error_named(p, bc.file_index, cf.ast.nodes[cargs[i]].token, "the parameter ", pname, " takes a constant string")
+						return 0, false
+					}
+					if !indexed do return 0, false
+					iv, iok = i64(index), true
+				} else {
+					iv, iok = eval_const_int(p, bc.file_index, cargs[i])
+				}
+				if !iok {
+					program_error(p, bc.file_index, cf.ast.nodes[cargs[i]].token, "polymorphic value parameter requires a compile-time constant")
+					return 0, false
+				}
+				if int(binding_count) < len(bindings) {
+					bindings[binding_count] = Poly_Binding{name = pname, type_id = val_t, is_value = true, const_val = iv}
+					binding_count += 1
+				}
+			}
+		} else if has_variadic && i == var_idx {
+			continue
+		} else {
+			exp_t := TYPE_INVALID
+			cn_arg := cf.ast.nodes[cargs[i]]
+			needs_exp := (cn_arg.kind == .Expr_Selector && cn_arg.a == parser.NO_NODE) || (cn_arg.kind == .Expr_Compound && cn_arg.a == parser.NO_NODE)
+			if needs_exp {
+				pt_node := tf.ast.nodes[tparams[i]].a
+				pnames: [MAX_PARAM_GROUP_NAMES]string
+				pnc := u32(0)
+				collect_poly_names_in_type(p, tsym.file_index, pt_node, pnames[:], &pnc)
+				mentions_poly := pnc > 0
+				if !mentions_poly && pt_node != parser.NO_NODE && tf.ast.nodes[pt_node].kind == .Type_Named {
+					tname := node_tok_text(p, tsym.file_index, tf.ast.nodes[pt_node].token)
+					for oi in 0 ..< ordered_count {
+						if ordered_names[oi] == tname {
+							mentions_poly = true
+							break
+						}
+					}
+				}
+				if mentions_poly {
+					deferred_arg[i] = true
+					continue
+				}
+				exp_t = resolve_type_node(p, tsym.file_index, pt_node)
+			}
+			arg_types[i] = check_expr(bc, cargs[i], exp_t)
+			if arg_types[i] == TYPE_INVALID do return 0, false
+		}
+	}
+
+	// Two-pass unification: concrete argument types first, then untyped literals.
+	for i in 0 ..< tparam_count {
+		if !has_arg[i] || deferred_arg[i] || (comptime_mask & (u32(1) << i)) != 0 || (has_variadic && i == var_idx) do continue
+		saved_bc := binding_count
+		if !unify_poly_type(p, tsym.file_index, tf.ast.nodes[tparams[i]].a, arg_types[i], bindings[:], &binding_count, false) {
+			report_poly_unify_failure(p, bc.file_index, cargs[i], tsym.file_index, tf.ast.nodes[tparams[i]].a, arg_types[i], bindings[:], saved_bc)
+			return 0, false
+		}
+	}
+	for i in 0 ..< tparam_count {
+		if !has_arg[i] || deferred_arg[i] || (comptime_mask & (u32(1) << i)) != 0 || (has_variadic && i == var_idx) do continue
+		saved_bc := binding_count
+		if !unify_poly_type(p, tsym.file_index, tf.ast.nodes[tparams[i]].a, arg_types[i], bindings[:], &binding_count, true) {
+			report_poly_unify_failure(p, bc.file_index, cargs[i], tsym.file_index, tf.ast.nodes[tparams[i]].a, arg_types[i], bindings[:], saved_bc)
+			return 0, false
+		}
+	}
+
+	// Build canonical key vector in `ordered_names` order and ensure all params bound.
+	key_types: [MAX_POLY_PARAMS]Type_Id
+	ordered_is_val: [MAX_POLY_PARAMS]bool
+	ordered_vals: [MAX_POLY_PARAMS]i64
+	ordered_val_types: [MAX_POLY_PARAMS]Type_Id
+	for oi in 0 ..< ordered_count {
+		found := false
+		for bi in 0 ..< binding_count {
+			if bindings[bi].name == ordered_names[oi] {
+				if bindings[bi].is_value {
+					ordered_is_val[oi] = true
+					ordered_vals[oi] = bindings[bi].const_val
+					ordered_val_types[oi] = bindings[bi].type_id
+					key_types[oi] = Type_Id(POLY_VAL_TAG_BIT | (u32(bindings[bi].const_val) & POLY_VAL_MASK))
+				} else {
+					key_types[oi] = bindings[bi].type_id
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			program_error(p, bc.file_index, cn.token, "cannot infer polymorphic type parameter")
+			return 0, false
+		}
+	}
+
+	// Run optional `#modify` clause before monomorphization cache lookup so rewritten types share instantiations.
+	has_modify := tdecl.modify_block != parser.NO_NODE
+	if has_modify {
+		if !eval_poly_modify_clause(
+			p, template_sym, tsym.file_index, tsym.module_index, tdecl.modify_block,
+			bc.file_index, cn.token,
+			ordered_names[:], key_types[:], ordered_is_val[:], ordered_vals[:], ordered_val_types[:], ordered_count,
+		) {
+			return 0, false
+		}
+	}
+
+	// Check monomorphization cache.
+	cached_sid, cache_hit := poly_cache_lookup(p, template_sym, true, key_types[:ordered_count])
+	if cache_hit {
+		inst_pt := p.types[p.symbols[cached_sid].type_id]
+		rt_idx := u32(0)
+		for i in 0 ..< tparam_count {
+			if (comptime_mask & (u32(1) << i)) != 0 do continue
+			if has_arg[i] {
+				if has_variadic && i == var_idx {
+					if !check_instance_variadic_arguments(bc, cargs[i], p.fields[inst_pt.first_field + rt_idx].type_id) do return 0, false
+				} else {
+					expected_pt := p.fields[inst_pt.first_field + rt_idx].type_id
+					actual_t := check_expr(bc, cargs[i], expected_pt)
+					if actual_t != TYPE_INVALID && !types_assignable(p, expected_pt, actual_t) && !(has_modify && types_modify_convertible(p, expected_pt, actual_t)) {
+						program_error_type(p, bc.file_index, cf.ast.nodes[cargs[i]].token, "argument", actual_t, expected_pt)
+						return 0, false
+					}
+					checker_record_any_coercion(bc, cargs[i], expected_pt, actual_t)
+				}
+			} else if p.fields[inst_pt.first_field + rt_idx].has_default && p.fields[inst_pt.first_field + rt_idx].default_uses_context {
+				p.has_context_use = true
+				bc.saw_context_read = true
+				if bc.push_context_depth == 0 && bc.proc_symbol != 0 && !p.symbols[bc.proc_symbol].uses_context {
+					p.symbols[bc.proc_symbol].uses_context = true
+					p.symbols[bc.proc_symbol].context_use_file = bc.file_index
+					p.symbols[bc.proc_symbol].context_use_tok = cn.token
+				}
+			}
+			rt_idx += 1
+		}
+		return cached_sid, true
+	}
+
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, false
+	}
+	if p.poly_depth >= POLY_MAX_DEPTH {
+		program_error(p, bc.file_index, cn.token, "polymorphic instantiation exceeds the maximum nesting depth")
+		return 0, false
+	}
+
+	// Save active bindings, install this instantiation's bindings, and verify `where` clauses
+	// before claiming a `Source_File` slot so rejected overloads never leak file table capacity.
+	saved_bindings := p.poly_bindings
+	saved_count := p.poly_binding_count
+	saved_lc_count := p.local_const_count
+	p.poly_binding_count = 0
+	for oi in 0 ..< ordered_count {
+		if ordered_is_val[oi] {
+			p.poly_bindings[p.poly_binding_count] = Poly_Binding{
+				name      = ordered_names[oi],
+				type_id   = ordered_val_types[oi],
+				is_value  = true,
+				const_val = ordered_vals[oi],
+			}
+			p.poly_binding_count += 1
+			if int(p.local_const_count) < len(p.local_const_names) {
+				p.local_const_names[p.local_const_count] = ordered_names[oi]
+				p.local_const_vals[p.local_const_count] = ordered_vals[oi]
+				p.local_const_comptime_ids[p.local_const_count] = poly_binding_comptime_id(p, p.poly_bindings[p.poly_binding_count - 1])
+				p.local_const_count += 1
+			}
+		} else {
+			p.poly_bindings[p.poly_binding_count] = Poly_Binding{name = ordered_names[oi], type_id = key_types[oi]}
+			p.poly_binding_count += 1
+		}
+	}
+	p.poly_depth += 1
+
+	if tdecl.d != parser.NO_NODE {
+		w := tdecl.d
+		for w != parser.NO_NODE {
+			wv, wok := eval_const_int(p, tsym.file_index, w)
+			if !wok || wv == 0 {
+				p.poly_depth -= 1
+				p.poly_bindings = saved_bindings
+				p.poly_binding_count = saved_count
+				p.local_const_count = saved_lc_count
+				program_error_named(p, bc.file_index, cn.token, "the where clause of ", tsym.name, " does not hold for these arguments")
+				return 0, false
+			}
+			w = tf.ast.nodes[w].next
+		}
+	}
+
+	// Clone only the polymorphic procedure's AST subtree (with fresh per-instance `node_types` and `node_symbols`).
+	inst_file_id, inst_decl_node, clone_ok := clone_subtree_for_expand(p, tsym.file_index, tsym.decl_node, bc.file_index, cn.token)
+	if !clone_ok {
+		p.poly_depth -= 1
+		p.poly_bindings = saved_bindings
+		p.poly_binding_count = saved_count
+		p.local_const_count = saved_lc_count
+		return 0, false
+	}
+	inst_tdecl := p.files[inst_file_id].ast.nodes[inst_decl_node]
+
+	// Build deterministic mangled symbol name like `swap$int`.
+	nb := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&nb, tsym.name)
+	for oi in 0 ..< ordered_count {
+		_ = strings.builder_write_byte(&nb, '$')
+		append_argument_mangle(p, &nb, key_types[oi], ordered_is_val[oi] && poly_value_is_string(p, ordered_val_types[oi]), ordered_vals[oi])
+	}
+	mangled_name := strings.to_string(&nb)
+
+	inst_abi_id, _ := resolve_proc_abi(p, inst_file_id, inst_tdecl.flags, inst_tdecl.abi_expr, inst_tdecl.token)
+	inst_proc_type := resolve_proc_signature_masked(p, inst_file_id, inst_tdecl.a, inst_tdecl.b, comptime_mask, tsym.calling_convention, inst_abi_id, false, tsym.is_pure)
+	new_sid := symbol_add(p)
+	p.symbols[new_sid] = Symbol_Info{
+		kind               = .Proc,
+		name               = mangled_name,
+		module_index       = tsym.module_index,
+		file_index         = inst_file_id,
+		decl_node          = inst_decl_node,
+		// An instance of a file-private template is named by its file, as its template (`append_declaration_scope`).
+		is_private_file    = tsym.is_private_file,
+		type_id            = inst_proc_type,
+		calling_convention = tsym.calling_convention,
+		abi_id             = inst_abi_id,
+		is_cold            = tsym.is_cold,
+		is_pure            = tsym.is_pure,
+		require_results    = tsym.require_results,
+		comptime_arg_mask  = comptime_mask,
+		checked            = true,
+	}
+	_ = poly_cache_insert(p, template_sym, true, key_types[:ordered_count], new_sid)
+	check_proc_defaults(p, new_sid)
+
+	if inst_tdecl.c != parser.NO_NODE {
+		inst_bc: Body_Checker = ---
+		body_checker_init(&inst_bc, p, inst_file_id, tsym.module_index, new_sid, inst_proc_type)
+		for oi in 0 ..< ordered_count {
+			if ordered_is_val[oi] && int(inst_bc.local_const_count) < len(inst_bc.local_consts) && int(p.comptime_value_count) < len(p.comptime_values) {
+				cid := comptime_value_add(p)
+				p.comptime_values[cid] = poly_value_constant(p, ordered_val_types[oi], ordered_vals[oi])
+				inst_bc.local_consts[inst_bc.local_const_count] = Local_Const{
+					name    = ordered_names[oi],
+					comptime_id   = cid,
+					type_id = ordered_val_types[oi],
+					depth   = 0,
+				}
+				inst_bc.local_const_count += 1
+			}
+		}
+		p.symbols[new_sid].first_local = p.local_count
+		ipt := p.types[inst_proc_type]
+		for pi in 0 ..< ipt.field_count {
+			pf := p.fields[ipt.first_field + pi]
+			plid := body_add_local(&inst_bc, pf.name, pf.type_id, true, pi)
+			p.locals[plid].is_no_alias = pf.is_no_alias
+		}
+		for ri in 0 ..< ipt.return_count {
+			rf := p.fields[ipt.first_return + ri]
+			if len(rf.name) > 0 {
+				_ = body_add_local(&inst_bc, rf.name, rf.type_id, false, 0)
+			}
+		}
+		check_stmt(&inst_bc, inst_tdecl.c)
+		p.symbols[new_sid].local_count = p.local_count - p.symbols[new_sid].first_local
+	}
+
+	p.poly_depth -= 1
+	p.poly_bindings = saved_bindings
+	p.poly_binding_count = saved_count
+	p.local_const_count = saved_lc_count
+
+	// Re-check caller's runtime arguments against concrete parameter types (retyping untyped literals).
+	inst_pt := p.types[inst_proc_type]
+	rt_idx := u32(0)
+	for i in 0 ..< tparam_count {
+		if (comptime_mask & (u32(1) << i)) != 0 do continue
+		if has_arg[i] {
+			if has_variadic && i == var_idx {
+				if !check_instance_variadic_arguments(bc, cargs[i], p.fields[inst_pt.first_field + rt_idx].type_id) do return 0, false
+			} else {
+				expected_pt := p.fields[inst_pt.first_field + rt_idx].type_id
+				actual_t := check_expr(bc, cargs[i], expected_pt)
+				if actual_t != TYPE_INVALID && !types_assignable(p, expected_pt, actual_t) && !(has_modify && types_modify_convertible(p, expected_pt, actual_t)) {
+					program_error_type(p, bc.file_index, cf.ast.nodes[cargs[i]].token, "argument", actual_t, expected_pt)
+					return 0, false
+				}
+				checker_record_any_coercion(bc, cargs[i], expected_pt, actual_t)
+			}
+		} else if p.fields[inst_pt.first_field + rt_idx].has_default && p.fields[inst_pt.first_field + rt_idx].default_uses_context {
+			p.has_context_use = true
+			bc.saw_context_read = true
+			if bc.push_context_depth == 0 && bc.proc_symbol != 0 && !p.symbols[bc.proc_symbol].uses_context {
+				p.symbols[bc.proc_symbol].uses_context = true
+				p.symbols[bc.proc_symbol].context_use_file = bc.file_index
+				p.symbols[bc.proc_symbol].context_use_tok = cn.token
+			}
+		}
+		rt_idx += 1
+	}
+	return new_sid, true
+}
+
+// Instantiates a polymorphic procedure from an expected concrete procedure type (`held: Grow = grow_by`).
+instantiate_poly_proc_from_type :: proc(bc: ^Body_Checker, template_sym: u32, expected_proc_type: Type_Id, tok: u32) -> (inst_sym: u32, ok: bool) {
+	p := bc.program
+	tsym := p.symbols[template_sym]
+	tf := &p.files[tsym.file_index]
+	tdecl := tf.ast.nodes[tsym.decl_node]
+	exp_pt := p.types[expected_proc_type]
+
+	tparams: [MAX_POLY_PROC_PARAMS]u32
+	tparam_count := u32(0)
+	cur := tdecl.a
+	for cur != parser.NO_NODE && tparam_count < MAX_POLY_PROC_PARAMS {
+		tparams[tparam_count] = cur
+		tparam_count += 1
+		cur = tf.ast.nodes[cur].next
+	}
+	if cur != parser.NO_NODE {
+		program_error(p, tsym.file_index, tdecl.token, POLY_PROC_TOO_MANY_PARAMETERS)
+		return 0, false
+	}
+	if tparam_count != exp_pt.field_count {
+		program_error(p, bc.file_index, tok, "polymorphic procedure parameter count does not match expected procedure type")
+		return 0, false
+	}
+
+	ordered_names: [MAX_POLY_PARAMS]string
+	ordered_count := u32(0)
+	for i in 0 ..< tparam_count {
+		collect_poly_names_in_type(p, tsym.file_index, tf.ast.nodes[tparams[i]].a, ordered_names[:], &ordered_count)
+	}
+	if int(ordered_count) == len(ordered_names) && !poly_type_parameter_count_fits(p, tsym.file_index, tsym.decl_node) do return 0, false
+	bindings: [MAX_POLY_PARAMS]Poly_Binding
+	binding_count := u32(0)
+	for i in 0 ..< tparam_count {
+		pt := p.fields[exp_pt.first_field + i].type_id
+		if !unify_poly_type(p, tsym.file_index, tf.ast.nodes[tparams[i]].a, pt, bindings[:], &binding_count, true) {
+			program_error(p, bc.file_index, tok, "polymorphic procedure does not match expected procedure type")
+			return 0, false
+		}
+	}
+
+	key_types: [MAX_POLY_PARAMS]Type_Id
+	ordered_is_val: [MAX_POLY_PARAMS]bool
+	ordered_vals: [MAX_POLY_PARAMS]i64
+	ordered_val_types: [MAX_POLY_PARAMS]Type_Id
+	for oi in 0 ..< ordered_count {
+		found := false
+		for bi in 0 ..< binding_count {
+			if bindings[bi].name == ordered_names[oi] {
+				if bindings[bi].is_value {
+					ordered_is_val[oi] = true
+					ordered_vals[oi] = bindings[bi].const_val
+					ordered_val_types[oi] = bindings[bi].type_id
+					key_types[oi] = Type_Id(POLY_VAL_TAG_BIT | (u32(bindings[bi].const_val) & POLY_VAL_MASK))
+				} else {
+					key_types[oi] = bindings[bi].type_id
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			program_error(p, bc.file_index, tok, "cannot infer polymorphic type parameter from expected procedure type")
+			return 0, false
+		}
+	}
+
+	cached_sid, cache_hit := poly_cache_lookup(p, template_sym, true, key_types[:ordered_count])
+	if cache_hit do return cached_sid, true
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, false
+	}
+
+	if p.poly_depth >= POLY_MAX_DEPTH || int(p.file_count) >= len(p.files) {
+		program_error(p, bc.file_index, tok, "polymorphic instantiation limit reached")
+		return 0, false
+	}
+	inst_file_id, inst_decl_node, clone_ok := clone_subtree_for_expand(p, tsym.file_index, tsym.decl_node, bc.file_index, tok)
+	if !clone_ok do return 0, false
+	inst_tdecl := p.files[inst_file_id].ast.nodes[inst_decl_node]
+
+	nb := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&nb, tsym.name)
+	for oi in 0 ..< ordered_count {
+		_ = strings.builder_write_byte(&nb, '$')
+		append_argument_mangle(p, &nb, key_types[oi], ordered_is_val[oi] && poly_value_is_string(p, ordered_val_types[oi]), ordered_vals[oi])
+	}
+	mangled_name := strings.to_string(&nb)
+
+	saved_bindings := p.poly_bindings
+	saved_count := p.poly_binding_count
+	saved_lc_count := p.local_const_count
+	p.poly_binding_count = 0
+	for oi in 0 ..< ordered_count {
+		if ordered_is_val[oi] {
+			p.poly_bindings[p.poly_binding_count] = Poly_Binding{name = ordered_names[oi], type_id = ordered_val_types[oi], is_value = true, const_val = ordered_vals[oi]}
+			p.poly_binding_count += 1
+			if int(p.local_const_count) < len(p.local_const_names) {
+				p.local_const_names[p.local_const_count] = ordered_names[oi]
+				p.local_const_vals[p.local_const_count] = ordered_vals[oi]
+				p.local_const_comptime_ids[p.local_const_count] = poly_binding_comptime_id(p, p.poly_bindings[p.poly_binding_count - 1])
+				p.local_const_count += 1
+			}
+		} else {
+			p.poly_bindings[p.poly_binding_count] = Poly_Binding{name = ordered_names[oi], type_id = key_types[oi]}
+			p.poly_binding_count += 1
+		}
+	}
+	p.poly_depth += 1
+
+	inst_abi_id, _ := resolve_proc_abi(p, inst_file_id, inst_tdecl.flags, inst_tdecl.abi_expr, inst_tdecl.token)
+	inst_proc_type := resolve_proc_signature_masked(p, inst_file_id, inst_tdecl.a, inst_tdecl.b, 0, tsym.calling_convention, inst_abi_id, false, tsym.is_pure)
+	new_sid := symbol_add(p)
+	p.symbols[new_sid] = Symbol_Info{
+		kind               = .Proc,
+		name               = mangled_name,
+		module_index       = tsym.module_index,
+		file_index         = inst_file_id,
+		decl_node          = inst_decl_node,
+		// An instance of a file-private template is named by its file, as its template (`append_declaration_scope`).
+		is_private_file    = tsym.is_private_file,
+		type_id            = inst_proc_type,
+		calling_convention = tsym.calling_convention,
+		abi_id             = inst_abi_id,
+		is_cold            = tsym.is_cold,
+		is_pure            = tsym.is_pure,
+		require_results    = tsym.require_results,
+		comptime_arg_mask  = 0,
+		checked            = true,
+	}
+	_ = poly_cache_insert(p, template_sym, true, key_types[:ordered_count], new_sid)
+	if inst_tdecl.c != parser.NO_NODE {
+		p.symbols[new_sid].first_local = p.local_count
+		inst_bc: Body_Checker = ---
+		body_checker_init(&inst_bc, p, inst_file_id, tsym.module_index, new_sid, inst_proc_type)
+		ipt := p.types[inst_proc_type]
+		for pi in 0 ..< ipt.field_count {
+			pf := p.fields[ipt.first_field + pi]
+			plid := body_add_local(&inst_bc, pf.name, pf.type_id, true, pi)
+			p.locals[plid].is_no_alias = pf.is_no_alias
+		}
+		for ri in 0 ..< ipt.return_count {
+			rf := p.fields[ipt.first_return + ri]
+			if len(rf.name) > 0 do _ = body_add_local(&inst_bc, rf.name, rf.type_id, false, 0)
+		}
+		check_stmt(&inst_bc, inst_tdecl.c)
+		p.symbols[new_sid].local_count = p.local_count - p.symbols[new_sid].first_local
+	}
+
+	p.poly_depth -= 1
+	p.poly_bindings = saved_bindings
+	p.poly_binding_count = saved_count
+	p.local_const_count = saved_lc_count
+	return new_sid, true
+}
+
+count_ast_subtree :: proc(src: []parser.Ast_Node, node: u32, is_root: bool) -> u32 #no_bounds_check {
+	total := u32(0)
+	cur := node
+	for cur != parser.NO_NODE {
+		n := &src[cur]
+		total += 1
+		mask := parser.node_child_mask(n.kind)
+		if (mask & parser.AST_CHILD_A) != 0 && n.a != parser.NO_NODE do total += count_ast_subtree(src, n.a, false)
+		if (mask & parser.AST_CHILD_B) != 0 && n.b != parser.NO_NODE do total += count_ast_subtree(src, n.b, false)
+		if (mask & parser.AST_CHILD_C) != 0 && n.c != parser.NO_NODE do total += count_ast_subtree(src, n.c, false)
+		if (mask & parser.AST_CHILD_D) != 0 && n.d != parser.NO_NODE do total += count_ast_subtree(src, n.d, false)
+		if (mask & parser.AST_CHILD_ABI_EXPR) != 0 && n.abi_expr != parser.NO_NODE do total += count_ast_subtree(src, n.abi_expr, false)
+		if (mask & parser.AST_CHILD_NOTES) != 0 && n.notes != parser.NO_NODE do total += count_ast_subtree(src, n.notes, false)
+		if (mask & parser.AST_CHILD_MODIFY) != 0 && n.modify_block != parser.NO_NODE do total += count_ast_subtree(src, n.modify_block, false)
+		if is_root do break
+		cur = n.next
+	}
+	return total
+}
+
+clone_ast_subtree :: proc(src: []parser.Ast_Node, dst: []parser.Ast_Node, next_id: ^u32, node: u32, is_root: bool) -> u32 #no_bounds_check {
+	first_new := parser.NO_NODE
+	prev_new := parser.NO_NODE
+	cur := node
+	for cur != parser.NO_NODE {
+		n := &src[cur]
+		nid := next_id^
+		next_id^ = nid + 1
+		dst_n := &dst[nid]
+		dst_n^ = n^
+		dst_n.next = parser.NO_NODE
+		mask := parser.node_child_mask(n.kind)
+		if (mask & parser.AST_CHILD_A) != 0 && n.a != parser.NO_NODE {
+			dst_n.a = clone_ast_subtree(src, dst, next_id, n.a, false)
+		}
+		if (mask & parser.AST_CHILD_B) != 0 && n.b != parser.NO_NODE {
+			dst_n.b = clone_ast_subtree(src, dst, next_id, n.b, false)
+		}
+		if (mask & parser.AST_CHILD_C) != 0 && n.c != parser.NO_NODE {
+			dst_n.c = clone_ast_subtree(src, dst, next_id, n.c, false)
+		}
+		if (mask & parser.AST_CHILD_D) != 0 && n.d != parser.NO_NODE {
+			dst_n.d = clone_ast_subtree(src, dst, next_id, n.d, false)
+		}
+		if (mask & parser.AST_CHILD_ABI_EXPR) != 0 && n.abi_expr != parser.NO_NODE {
+			dst_n.abi_expr = clone_ast_subtree(src, dst, next_id, n.abi_expr, false)
+		}
+		if (mask & parser.AST_CHILD_NOTES) != 0 && n.notes != parser.NO_NODE {
+			dst_n.notes = clone_ast_subtree(src, dst, next_id, n.notes, false)
+		}
+		if (mask & parser.AST_CHILD_MODIFY) != 0 && n.modify_block != parser.NO_NODE {
+			dst_n.modify_block = clone_ast_subtree(src, dst, next_id, n.modify_block, false)
+		}
+		if first_new == parser.NO_NODE {
+			first_new = nid
+		} else {
+			dst[prev_new].next = nid
+		}
+		prev_new = nid
+		if is_root do break
+		cur = n.next
+	}
+	return first_new
+}
+
+clone_subtree_for_expand :: proc(p: ^Program, src_file_idx: File_Id, root_decl_node: u32, err_file: File_Id, err_tok: u32) -> (inst_file_id: File_Id, cloned_decl_node: u32, ok: bool) {
+	if int(p.file_count) >= len(p.files) {
+		program_error(p, err_file, err_tok, "file table capacity exceeded during #expand")
+		return NO_FILE, parser.NO_NODE, false
+	}
+	tf := &p.files[src_file_idx]
+	subtree_count := count_ast_subtree(tf.ast.nodes, root_decl_node, true)
+	node_count := subtree_count + 1 // slot 0 reserved for NO_NODE
+	nodes_bytes, ok0 := memory.arena_allocate_bytes_uninitialized(p.arena, int(node_count) * size_of(parser.Ast_Node), align_of(parser.Ast_Node))
+	nt_bytes, ok1 := memory.arena_allocate_bytes(p.arena, int(node_count) * size_of(u32), align_of(u32))
+	ns_bytes, ok2 := memory.arena_allocate_bytes(p.arena, int(node_count) * size_of(u32), align_of(u32))
+	if !ok0 || !ok1 || !ok2 {
+		program_error(p, err_file, err_tok, "arena exhausted during #expand")
+		return NO_FILE, parser.NO_NODE, false
+	}
+	cloned_nodes := ([^]parser.Ast_Node)(raw_data(nodes_bytes))[:node_count]
+	cloned_nodes[0] = parser.Ast_Node{}
+	next_id := u32(1)
+	cloned_decl_node = clone_ast_subtree(tf.ast.nodes, cloned_nodes, &next_id, root_decl_node, true)
+
+	cloned_ast := tf.ast
+	cloned_ast.nodes = cloned_nodes
+	cloned_ast.node_count = next_id
+	cloned_ast.root = cloned_decl_node
+
+	inst_file_id = File_Id(program_table_add(p, .Files, &p.file_count))
+	p.files[inst_file_id] = Source_File{
+		path              = tf.path,
+		output_path       = tf.output_path,
+		module_index      = tf.module_index,
+		origin_file       = tf.origin_file,
+		file_private      = tf.file_private,
+		ast               = cloned_ast,
+		node_types        = ([^]Type_Id)(raw_data(nt_bytes))[:node_count],
+		node_symbols      = ([^]u32)(raw_data(ns_bytes))[:node_count],
+		insert_file       = tf.insert_file,
+		insert_token      = tf.insert_token,
+		place_file        = tf.place_file,
+		place_token       = tf.place_token,
+	}
+	return inst_file_id, cloned_decl_node, true
+}
+
+// Expands an `#expand` procedure call hygienically at `call_node`, supporting first-class `Scope`
+// parameters, `#scope_caller`, polymorphic `$T` parameters, scoped `defer`, and inline `return`.
+expand_macro_call :: proc(bc: ^Body_Checker, macro_sym: u32, call_node: u32) -> Type_Id {
+	p := bc.program
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return TYPE_INVALID
+	}
+	body_ensure_root_scope(bc)
+	bc.has_hygienic_scopes = true
+	caller_file := bc.file_index
+	caller_scope := bc.current_scope
+	cf := &p.files[caller_file]
+	cn := cf.ast.nodes[call_node]
+
+	if bc.proc_symbol == 0 {
+		program_error_named(p, caller_file, error_place_node(call_node), "`#expand` procedure ", p.symbols[macro_sym].name, " can only be called inside a procedure body")
+		return TYPE_INVALID
+	}
+	if bc.expand_depth >= EXPAND_MAX_DEPTH {
+		program_error(p, caller_file, cn.token, "#expand recursion depth exceeded")
+		return TYPE_INVALID
+	}
+
+	tsym := p.symbols[macro_sym]
+	tf := &p.files[tsym.file_index]
+	tdecl := tf.ast.nodes[tsym.decl_node]
+	if tdecl.c == parser.NO_NODE {
+		program_error(p, caller_file, cn.token, "#expand procedure requires a body")
+		return TYPE_INVALID
+	}
+
+	// Collect macro parameters.
+	tparams: [MAX_POLY_PROC_PARAMS]u32
+	param_is_scope: [MAX_POLY_PROC_PARAMS]bool
+	tparam_count := u32(0)
+	var_idx := NO_INDEX_U32
+	has_variadic := false
+	cur := tdecl.a
+	for cur != parser.NO_NODE && tparam_count < MAX_POLY_PROC_PARAMS {
+		fn := tf.ast.nodes[cur]
+		tparams[tparam_count] = cur
+		is_sc := false
+		if fn.a != parser.NO_NODE && tf.ast.nodes[fn.a].kind == .Type_Named && tf.ast.nodes[fn.a].a == 0 && node_tok_text(p, tsym.file_index, tf.ast.nodes[fn.a].token) == "Scope" {
+			is_sc = true
+		} else if fn.a == parser.NO_NODE && fn.b != parser.NO_NODE && tf.ast.nodes[fn.b].kind == .Expr_Directive && node_tok_text(p, tsym.file_index, tf.ast.nodes[fn.b].token) == "#scope_caller" {
+			is_sc = true
+		}
+		if fn.a != parser.NO_NODE && (tf.ast.nodes[fn.a].flags & parser.NODE_FLAG_VARIADIC) != 0 {
+			var_idx = tparam_count
+			has_variadic = true
+		}
+		param_is_scope[tparam_count] = is_sc
+		tparam_count += 1
+		cur = fn.next
+	}
+	if cur != parser.NO_NODE {
+		program_error(p, tsym.file_index, tdecl.token, EXPAND_PROC_TOO_MANY_PARAMETERS)
+		return TYPE_INVALID
+	}
+
+	// Map positional and named call arguments to macro parameter slots.
+	cargs: [MAX_POLY_PROC_PARAMS]u32
+	has_arg: [MAX_POLY_PROC_PARAMS]bool
+	var_args: [MAX_EXPAND_VAR_ARGS]u32
+	var_arg_count := u32(0)
+	var_is_spread := false
+	seen_named := false
+	pos_idx := u32(0)
+	cur = cn.b
+	for cur != parser.NO_NODE {
+		an := cf.ast.nodes[cur]
+		if an.kind == .Field_Init {
+			seen_named = true
+			arg_name := node_tok_text(p, caller_file, an.token)
+			matched := false
+			for pi in 0 ..< tparam_count {
+				if node_tok_text(p, tsym.file_index, tf.ast.nodes[tparams[pi]].token) == arg_name {
+					if has_arg[pi] {
+						program_error(p, caller_file, an.token, "duplicate named argument in #expand call")
+						return TYPE_INVALID
+					}
+					cargs[pi] = an.a
+					has_arg[pi] = true
+					if has_variadic && pi == var_idx {
+						var_args[0] = an.a
+						var_arg_count = 1
+						var_is_spread = true
+					}
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				program_error(p, caller_file, an.token, "unknown named argument in #expand call")
+				return TYPE_INVALID
+			}
+		} else {
+			if seen_named {
+				program_error(p, caller_file, an.token, "positional argument cannot follow named argument in #expand call")
+				return TYPE_INVALID
+			}
+			if has_variadic && pos_idx >= var_idx {
+				is_sp := (an.flags & parser.NODE_FLAG_VARIADIC) != 0
+				if is_sp {
+					if var_arg_count > 0 {
+						program_error(p, caller_file, an.token, "cannot mix positional arguments and `..` spread in #expand call")
+						return TYPE_INVALID
+					}
+					var_is_spread = true
+				} else if var_is_spread {
+					program_error(p, caller_file, an.token, "cannot pass extra arguments after `..` spread in #expand call")
+					return TYPE_INVALID
+				}
+				if int(var_arg_count) >= len(var_args) {
+					program_error(p, caller_file, an.token, "too many variadic arguments in #expand call")
+					return TYPE_INVALID
+				}
+				if var_arg_count == 0 do cargs[var_idx] = cur
+				var_args[var_arg_count] = cur
+				var_arg_count += 1
+				has_arg[var_idx] = true
+			} else {
+				if pos_idx >= tparam_count {
+					program_error(p, caller_file, cn.token, "too many arguments in #expand call")
+					return TYPE_INVALID
+				}
+				cargs[pos_idx] = cur
+				has_arg[pos_idx] = true
+				pos_idx += 1
+			}
+		}
+		cur = an.next
+	}
+	for i in 0 ..< tparam_count {
+		if !has_arg[i] && tf.ast.nodes[tparams[i]].b == parser.NO_NODE && !(has_variadic && i == var_idx) {
+			program_error(p, caller_file, cn.token, "too few arguments in #expand call")
+			return TYPE_INVALID
+		}
+	}
+
+	// Save active compile-time bindings for hygienic macro checking.
+	saved_bindings := p.poly_bindings
+	saved_binding_count := p.poly_binding_count
+	saved_lc_names := p.local_const_names
+	saved_lc_vals := p.local_const_vals
+	saved_lc_comptime_ids := p.local_const_comptime_ids
+	saved_lc_count := p.local_const_count
+	defer {
+		p.poly_bindings = saved_bindings
+		p.poly_binding_count = saved_binding_count
+		p.local_const_names = saved_lc_names
+		p.local_const_vals = saved_lc_vals
+		p.local_const_comptime_ids = saved_lc_comptime_ids
+		p.local_const_count = saved_lc_count
+	}
+
+	// Clone only the macro declaration subtree so every expansion has independent AST nodes, node_types, and node_symbols.
+	// A second check of the call (an argument of a polymorphic call, a body that checks again after a wait) takes the
+	// copy of the first check, so the literals of the copy keep their procedures (src/md/infrastructure/
+	// compiler_architecture.md, "Determinism", rule 8).
+	inst_file_id := NO_FILE
+	cloned_decl_node := parser.NO_NODE
+	if previous := cf.node_symbols[call_node]; previous >= EXPAND_SYMBOL_BASE && previous < BUILTIN_SYMBOL_BASE && previous - EXPAND_SYMBOL_BASE < p.expand_instance_count {
+		held := p.expand_instances[previous - EXPAND_SYMBOL_BASE]
+		if held.macro_sym == macro_sym && held.call_file == caller_file && held.call_token == cn.token {
+			inst_file_id = held.body_file
+			cloned_decl_node = p.files[held.body_file].ast.root
+		}
+	}
+	if inst_file_id == NO_FILE {
+		clone_ok: bool
+		inst_file_id, cloned_decl_node, clone_ok = clone_subtree_for_expand(p, tsym.file_index, tsym.decl_node, caller_file, cn.token)
+		if !clone_ok do return TYPE_INVALID
+		p.files[inst_file_id].place_file = u32(caller_file) + 1
+		p.files[inst_file_id].place_token = cn.token
+	}
+	cdecl := p.files[inst_file_id].ast.nodes[cloned_decl_node]
+	cloned_tparams: [MAX_POLY_PROC_PARAMS]u32
+	comptime_idx := u32(0)
+	ccur := cdecl.a
+	for ccur != parser.NO_NODE && comptime_idx < MAX_POLY_PROC_PARAMS {
+		cloned_tparams[comptime_idx] = ccur
+		comptime_idx += 1
+		ccur = p.files[inst_file_id].ast.nodes[ccur].next
+	}
+
+	comptime_mask := u32(0)
+	ordered_names: [MAX_POLY_PARAMS]string
+	ordered_is_val: [MAX_POLY_PARAMS]bool
+	ordered_vals: [MAX_POLY_PARAMS]i64
+	ordered_val_types: [MAX_POLY_PARAMS]Type_Id
+	ordered_count := u32(0)
+	macro_proc_type := tsym.type_id
+
+	if tsym.is_polymorphic {
+		for i in 0 ..< tparam_count {
+			if param_is_scope[i] do continue
+			fn := tf.ast.nodes[tparams[i]]
+			if (fn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 {
+				comptime_mask |= u32(1) << i
+				pname := node_tok_text(p, tsym.file_index, fn.token)
+				if int(ordered_count) < len(ordered_names) {
+					ordered_names[ordered_count] = pname
+					ordered_count += 1
+				}
+			} else {
+				collect_poly_names_in_type(p, tsym.file_index, fn.a, ordered_names[:], &ordered_count)
+			}
+		}
+		if int(ordered_count) == len(ordered_names) && !poly_type_parameter_count_fits(p, tsym.file_index, tsym.decl_node) do return TYPE_INVALID
+
+		bindings: [MAX_POLY_PARAMS]Poly_Binding
+		binding_count := u32(0)
+		arg_types: [MAX_POLY_PROC_PARAMS]Type_Id
+		for i in 0 ..< tparam_count {
+			if !has_arg[i] || param_is_scope[i] do continue
+			if (comptime_mask & (u32(1) << i)) != 0 {
+				pt_node := tf.ast.nodes[tparams[i]].a
+				pname := node_tok_text(p, tsym.file_index, tf.ast.nodes[tparams[i]].token)
+				is_typeid_param := pt_node == parser.NO_NODE || (tf.ast.nodes[pt_node].kind == .Type_Named && node_tok_text(p, tsym.file_index, tf.ast.nodes[pt_node].token) == "typeid")
+				if is_typeid_param {
+					resolved := resolve_type_node(p, caller_file, cargs[i])
+					if resolved == TYPE_INVALID do return TYPE_INVALID
+					_ = poly_bind_type(p, bindings[:], &binding_count, pname, resolved)
+				} else {
+					val_t := resolve_type_node(p, tsym.file_index, pt_node)
+					if val_t == TYPE_INVALID do val_t = TYPE_INT
+					ensure_type_layout(p, val_t)
+					_ = check_expr(bc, cargs[i], val_t)
+					iv, iok := eval_const_int(p, caller_file, cargs[i])
+					if !iok {
+						program_error(p, caller_file, cf.ast.nodes[cargs[i]].token, "polymorphic value parameter requires a compile-time constant")
+						return TYPE_INVALID
+					}
+					if int(binding_count) < len(bindings) {
+						bindings[binding_count] = Poly_Binding{name = pname, type_id = val_t, is_value = true, const_val = iv}
+						binding_count += 1
+					}
+				}
+			} else {
+				arg_types[i] = check_expr(bc, cargs[i], TYPE_INVALID)
+				if arg_types[i] == TYPE_INVALID do return TYPE_INVALID
+			}
+		}
+
+		for i in 0 ..< tparam_count {
+			if !has_arg[i] || param_is_scope[i] || (comptime_mask & (u32(1) << i)) != 0 do continue
+			pat_type := tf.ast.nodes[tparams[i]].a
+			if has_variadic && i == var_idx && !var_is_spread && pat_type != parser.NO_NODE && tf.ast.nodes[pat_type].kind == .Type_Slice {
+				pat_type = tf.ast.nodes[pat_type].a
+			}
+			saved_bc := binding_count
+			if !unify_poly_type(p, tsym.file_index, pat_type, arg_types[i], bindings[:], &binding_count, false) {
+				report_poly_unify_failure(p, caller_file, cargs[i], tsym.file_index, pat_type, arg_types[i], bindings[:], saved_bc)
+				return TYPE_INVALID
+			}
+		}
+		for i in 0 ..< tparam_count {
+			if !has_arg[i] || param_is_scope[i] || (comptime_mask & (u32(1) << i)) != 0 do continue
+			pat_type := tf.ast.nodes[tparams[i]].a
+			if has_variadic && i == var_idx && !var_is_spread && pat_type != parser.NO_NODE && tf.ast.nodes[pat_type].kind == .Type_Slice {
+				pat_type = tf.ast.nodes[pat_type].a
+			}
+			saved_bc := binding_count
+			if !unify_poly_type(p, tsym.file_index, pat_type, arg_types[i], bindings[:], &binding_count, true) {
+				report_poly_unify_failure(p, caller_file, cargs[i], tsym.file_index, pat_type, arg_types[i], bindings[:], saved_bc)
+				return TYPE_INVALID
+			}
+		}
+
+		p.poly_binding_count = 0
+		p.local_const_count = 0
+		for oi in 0 ..< ordered_count {
+			found := false
+			for bi in 0 ..< binding_count {
+				if bindings[bi].name == ordered_names[oi] {
+					if bindings[bi].is_value {
+						ordered_is_val[oi] = true
+						ordered_vals[oi] = bindings[bi].const_val
+						ordered_val_types[oi] = bindings[bi].type_id
+						p.poly_bindings[p.poly_binding_count] = bindings[bi]
+						p.poly_binding_count += 1
+						if int(p.local_const_count) < len(p.local_const_names) {
+							p.local_const_names[p.local_const_count] = ordered_names[oi]
+							p.local_const_vals[p.local_const_count] = ordered_vals[oi]
+							p.local_const_comptime_ids[p.local_const_count] = 0
+							p.local_const_count += 1
+						}
+					} else {
+						p.poly_bindings[p.poly_binding_count] = Poly_Binding{name = ordered_names[oi], type_id = bindings[bi].type_id}
+						p.poly_binding_count += 1
+					}
+					found = true
+					break
+				}
+			}
+			if !found {
+				program_error(p, caller_file, cn.token, "could not infer polymorphic type parameter in #expand call")
+				return TYPE_INVALID
+			}
+		}
+
+		if cdecl.d != parser.NO_NODE {
+			w := cdecl.d
+			for w != parser.NO_NODE {
+				wv, wok := eval_const_int(p, inst_file_id, w)
+				if !wok || wv == 0 {
+					program_error_named(p, caller_file, cn.token, "the where clause of ", tsym.name, " does not hold for these arguments")
+					return TYPE_INVALID
+				}
+				w = p.files[inst_file_id].ast.nodes[w].next
+			}
+		}
+
+		macro_proc_type = resolve_proc_signature_masked(p, inst_file_id, cdecl.a, cdecl.b, comptime_mask, tsym.calling_convention)
+		validate_proc_scope_rules(p, tsym.file_index, tdecl.token, macro_proc_type, true)
+	} else {
+		if macro_proc_type == TYPE_INVALID {
+			macro_proc_type = resolve_proc_signature(p, inst_file_id, cdecl.a, cdecl.b, tsym.calling_convention)
+		}
+		p.local_const_count = 0
+	}
+
+	if macro_proc_type == TYPE_INVALID || p.types[macro_proc_type].kind != .Proc do return TYPE_INVALID
+	mpt := p.types[macro_proc_type]
+
+	// Resolve `Scope` bindings and typecheck runtime value arguments in `caller_scope`.
+	scope_param_names: [MAX_POLY_PROC_PARAMS]string
+	scope_param_targets: [MAX_POLY_PROC_PARAMS]Scope_Id
+	scope_param_count := u32(0)
+
+	val_param_names: [MAX_EXPAND_VAL_PARAMS]string
+	val_param_binds: [MAX_EXPAND_VAL_PARAMS]Expand_Arg_Bind
+	val_param_count := u32(0)
+
+	// Restore caller's poly/const bindings temporarily while checking caller's argument expressions.
+	macro_poly_bindings := p.poly_bindings
+	macro_poly_count := p.poly_binding_count
+	macro_lc_names := p.local_const_names
+	macro_lc_vals := p.local_const_vals
+	macro_lc_comptime_ids := p.local_const_comptime_ids
+	macro_lc_count := p.local_const_count
+
+	p.poly_bindings = saved_bindings
+	p.poly_binding_count = saved_binding_count
+	p.local_const_names = saved_lc_names
+	p.local_const_vals = saved_lc_vals
+	p.local_const_comptime_ids = saved_lc_comptime_ids
+	p.local_const_count = saved_lc_count
+
+	rt_idx := u32(0)
+	for raw_i in 0 ..< tparam_count {
+		if (comptime_mask & (u32(1) << raw_i)) != 0 do continue
+		pf := p.fields[mpt.first_field + rt_idx]
+		rt_idx += 1
+
+		if pf.type_id == TYPE_SCOPE {
+			target_scope := NO_SCOPE
+			if !has_arg[raw_i] {
+				if pf.is_scope_caller {
+					target_scope = caller_scope
+				} else {
+					program_error(p, caller_file, cn.token, "missing Scope argument in #expand call")
+					return TYPE_INVALID
+				}
+			} else {
+				an_id := cargs[raw_i]
+				an := cf.ast.nodes[an_id]
+				if an.kind == .Expr_Directive && node_tok_text(p, caller_file, an.token) == "#scope_caller" {
+					target_scope = caller_scope
+					cf.node_types[an_id] = TYPE_SCOPE
+				} else if an.kind == .Expr_Ident {
+					sname := node_tok_text(p, caller_file, an.token)
+					bidx, bfound := body_lookup_local_in_scope(bc, caller_scope, sname, false)
+					if bfound && body_bindings(bc)[bidx].is_scope_param {
+						target_scope = body_bindings(bc)[bidx].bound_scope_id
+						cf.node_types[an_id] = TYPE_SCOPE
+					} else {
+						program_error(p, caller_file, an.token, "expected Scope value or #scope_caller")
+						return TYPE_INVALID
+					}
+				} else {
+					program_error(p, caller_file, an.token, "expected Scope value or #scope_caller")
+					return TYPE_INVALID
+				}
+			}
+			scope_param_names[scope_param_count] = pf.name
+			scope_param_targets[scope_param_count] = target_scope
+			scope_param_count += 1
+		} else if pf.is_variadic {
+			vslice := pf.type_id
+			velem := p.types[vslice].element_type
+			vlid := body_alloc_local_only(bc, pf.name, vslice, false, 0)
+			if var_arg_count == 0 {
+				if int(val_param_count) >= len(val_param_binds) {
+					program_error(p, caller_file, cn.token, "too many arguments in #expand call")
+					return TYPE_INVALID
+				}
+				val_param_names[val_param_count] = pf.name
+				val_param_binds[val_param_count] = Expand_Arg_Bind{
+					local_id   = vlid,
+					arg_file   = caller_file,
+					arg_node   = parser.NO_NODE,
+					param_type = p.locals[vlid].type_id,
+				}
+				val_param_count += 1
+			} else if var_is_spread {
+				arg_t := check_expr(bc, var_args[0], vslice)
+				if bc.hit_polymorphic_call || arg_t == TYPE_INVALID do return TYPE_INVALID
+				if !types_assignable(p, vslice, arg_t) {
+					program_error_type(p, caller_file, cf.ast.nodes[var_args[0]].token, "argument", arg_t, vslice)
+					return TYPE_INVALID
+				}
+				if int(val_param_count) >= len(val_param_binds) {
+					program_error(p, caller_file, cn.token, "too many arguments in #expand call")
+					return TYPE_INVALID
+				}
+				val_param_names[val_param_count] = pf.name
+				val_param_binds[val_param_count] = Expand_Arg_Bind{
+					local_id   = vlid,
+					arg_file   = caller_file,
+					arg_node   = var_args[0],
+					param_type = p.locals[vlid].type_id,
+				}
+				val_param_count += 1
+			} else {
+				if int(val_param_count + var_arg_count + 1) > len(val_param_binds) {
+					program_error(p, caller_file, cn.token, "too many arguments in #expand call")
+					return TYPE_INVALID
+				}
+				for vi in u32(0) ..< var_arg_count {
+					arg_t := check_expr(bc, var_args[vi], velem)
+					if bc.hit_polymorphic_call || arg_t == TYPE_INVALID do return TYPE_INVALID
+					if !types_assignable(p, velem, arg_t) {
+						program_error_type(p, caller_file, cf.ast.nodes[var_args[vi]].token, "argument", arg_t, velem)
+						return TYPE_INVALID
+					}
+					checker_record_any_coercion(bc, var_args[vi], velem, arg_t)
+				}
+				arr_t := type_array(p, velem, var_arg_count)
+				arr_lid := body_alloc_local_only(bc, "_", arr_t, false, 0)
+				for vi in u32(0) ..< var_arg_count {
+					val_param_names[val_param_count] = "_"
+					val_param_binds[val_param_count] = Expand_Arg_Bind{
+						local_id    = arr_lid,
+						arg_file    = caller_file,
+						arg_node    = var_args[vi],
+						param_type  = velem,
+						is_var_elem = true,
+						var_slot    = vi,
+					}
+					val_param_count += 1
+				}
+				val_param_names[val_param_count] = pf.name
+				val_param_binds[val_param_count] = Expand_Arg_Bind{
+					local_id     = vlid,
+					arg_file     = caller_file,
+					arg_node     = parser.NO_NODE,
+					param_type   = p.locals[vlid].type_id,
+					is_var_slice = true,
+					var_slot     = arr_lid,
+					var_count    = var_arg_count,
+				}
+				val_param_count += 1
+			}
+		} else {
+			bind_file: File_Id
+			bind_node := parser.NO_NODE
+			is_cloc := false
+			if has_arg[raw_i] {
+				arg_t := check_expr(bc, cargs[raw_i], pf.type_id)
+				if bc.hit_polymorphic_call || arg_t == TYPE_INVALID do return TYPE_INVALID
+				if !types_assignable(p, pf.type_id, arg_t) {
+					program_error_type(p, caller_file, cf.ast.nodes[cargs[raw_i]].token, "argument", arg_t, pf.type_id)
+					return TYPE_INVALID
+				}
+				checker_record_any_coercion(bc, cargs[raw_i], pf.type_id, arg_t)
+				bind_file = caller_file
+				bind_node = cargs[raw_i]
+			} else if pf.is_caller_location {
+				bind_file = caller_file
+				bind_node = parser.NO_NODE
+				is_cloc = true
+			} else if pf.has_default {
+				p.poly_bindings = macro_poly_bindings
+				p.poly_binding_count = macro_poly_count
+				p.local_const_names = macro_lc_names
+				p.local_const_vals = macro_lc_vals
+				p.local_const_comptime_ids = macro_lc_comptime_ids
+				p.local_const_count = macro_lc_count
+				def_bc: Body_Checker = ---
+				body_checker_init(&def_bc, p, inst_file_id, tsym.module_index, bc.proc_symbol, macro_proc_type)
+				def_node := p.files[inst_file_id].ast.nodes[cloned_tparams[raw_i]].b
+				body_ensure_root_scope(&def_bc)
+				_ = check_expr(&def_bc, def_node, pf.type_id)
+				p.poly_bindings = saved_bindings
+				p.poly_binding_count = saved_binding_count
+				p.local_const_names = saved_lc_names
+				p.local_const_vals = saved_lc_vals
+				p.local_const_comptime_ids = saved_lc_comptime_ids
+				p.local_const_count = saved_lc_count
+				bind_file = inst_file_id
+				bind_node = def_node
+			} else {
+				program_error(p, caller_file, cn.token, "missing required argument in #expand call")
+				return TYPE_INVALID
+			}
+			if int(val_param_count) >= len(val_param_binds) {
+				program_error(p, caller_file, cn.token, "too many arguments in #expand call")
+				return TYPE_INVALID
+			}
+			vlid := body_alloc_local_only(bc, pf.name, pf.type_id, false, 0)
+			val_param_names[val_param_count] = pf.name
+			val_param_binds[val_param_count] = Expand_Arg_Bind{
+				local_id      = vlid,
+				arg_file      = bind_file,
+				arg_node      = bind_node,
+				param_type    = p.locals[vlid].type_id,
+				is_caller_loc = is_cloc,
+			}
+			val_param_count += 1
+		}
+	}
+
+	// Commit argument bindings contiguously before recursively expanding nested `#expand` calls.
+	if int(p.expand_arg_count + val_param_count) > len(p.expand_args) || int(p.expand_instance_count) >= len(p.expand_instances) {
+		program_error(p, caller_file, cn.token, "#expand instance capacity exceeded")
+		return TYPE_INVALID
+	}
+	first_arg := program_table_add(p, .Expand_Args, &p.expand_arg_count, val_param_count)
+	for vi in u32(0) ..< val_param_count {
+		p.expand_args[first_arg + vi] = val_param_binds[vi]
+	}
+
+	// Allocate dedicated return buffer / defer-save slot for value-returning macros.
+	ret_ptr_lid := u32(0)
+	if mpt.return_count > 0 {
+		ret_ptr_lid = body_alloc_local_only(bc, "_", TYPE_RAWPTR, false, 0)
+	}
+
+	// Install macro's compile-time bindings and enter a fresh hygienic macro lexical scope (parent = 0).
+	p.poly_bindings = macro_poly_bindings
+	p.poly_binding_count = macro_poly_count
+	p.local_const_names = macro_lc_names
+	p.local_const_vals = macro_lc_vals
+	p.local_const_comptime_ids = macro_lc_comptime_ids
+	p.local_const_count = macro_lc_count
+
+	macro_scope := body_push_macro_scope(bc, inst_file_id, tsym.module_index)
+	for si in u32(0) ..< scope_param_count {
+		if scope_param_names[si] != "_" && len(scope_param_names[si]) > 0 {
+			body_binding_push(bc, Scope_Binding{
+				name           = scope_param_names[si],
+				depth          = bc.scope_depth,
+				scope_id       = macro_scope,
+				is_scope_param = true,
+				bound_scope_id = scope_param_targets[si],
+			})
+		}
+	}
+	for vi in u32(0) ..< val_param_count {
+		if val_param_binds[vi].is_var_elem do continue
+		if val_param_names[vi] != "_" && len(val_param_names[vi]) > 0 {
+			body_binding_push(bc, Scope_Binding{
+				name     = val_param_names[vi],
+				local_id = val_param_binds[vi].local_id,
+				depth    = bc.scope_depth,
+				scope_id = macro_scope,
+			})
+		}
+	}
+	for oi in 0 ..< ordered_count {
+		if ordered_is_val[oi] && int(bc.local_const_count) < len(bc.local_consts) && int(p.comptime_value_count) < len(p.comptime_values) {
+			cid := comptime_value_add(p)
+			p.comptime_values[cid] = Comptime_Value{kind = .Int, type_id = ordered_val_types[oi], int_val = ordered_vals[oi]}
+			bc.local_consts[bc.local_const_count] = Local_Const{
+				name     = ordered_names[oi],
+				comptime_id    = cid,
+				type_id  = ordered_val_types[oi],
+				depth    = bc.scope_depth,
+				scope_id = macro_scope,
+			}
+			bc.local_const_count += 1
+		}
+	}
+	first_named_ret := u32(0)
+	named_ret_count := u32(0)
+	for ri in u32(0) ..< mpt.return_count {
+		rf := p.fields[mpt.first_return + ri]
+		if len(rf.name) > 0 {
+			rlid := body_add_local(bc, rf.name, rf.type_id, false, 0)
+			if named_ret_count == 0 do first_named_ret = rlid
+			named_ret_count += 1
+		}
+	}
+
+	saved_fi := bc.file_index
+	saved_mi := bc.module_index
+	saved_pt := bc.proc_type
+	saved_ld := bc.loop_depth
+	saved_dd := bc.defer_depth
+	bc.file_index = inst_file_id
+	bc.module_index = tsym.module_index
+	bc.proc_type = macro_proc_type
+	bc.loop_depth = 0
+	bc.defer_depth = 0
+	bc.expand_depth += 1
+	// The walk of the writes does not follow the names that an expansion shares with its caller (src/checker/flow.fm).
+	flow_stop(bc)
+
+	body_n := p.files[inst_file_id].ast.nodes[cdecl.c]
+	if body_n.kind == .Stmt_Block {
+		scur := body_n.a
+		for scur != parser.NO_NODE && !bc.hit_polymorphic_call {
+			check_stmt(bc, scur)
+			scur = p.files[inst_file_id].ast.nodes[scur].next
+		}
+	} else {
+		check_stmt(bc, cdecl.c)
+	}
+
+	bc.expand_depth -= 1
+	bc.file_index = saved_fi
+	bc.module_index = saved_mi
+	bc.proc_type = saved_pt
+	bc.loop_depth = saved_ld
+	bc.defer_depth = saved_dd
+	body_pop_scope(bc)
+
+	if mpt.return_type != TYPE_VOID && mpt.return_type != TYPE_INVALID && named_ret_count == 0 {
+		if stmt_can_fallthrough(p, inst_file_id, cdecl.c) {
+			program_error(p, inst_file_id, cdecl.token, "#expand procedure with return value must end with a return")
+		}
+	}
+
+	inst_idx := program_table_add(p, .Expand_Instances, &p.expand_instance_count)
+	p.expand_instances[inst_idx] = Expand_Instance{
+		macro_sym       = macro_sym,
+		body_file       = inst_file_id,
+		body_node       = cdecl.c,
+		ret_type        = mpt.return_type,
+		proc_type       = macro_proc_type,
+		first_arg       = first_arg,
+		arg_count       = val_param_count,
+		ret_ptr_lid     = ret_ptr_lid,
+		first_named_ret = first_named_ret,
+		named_ret_count = named_ret_count,
+		call_file       = caller_file,
+		call_token      = cn.token,
+	}
+	p.files[caller_file].node_symbols[call_node] = EXPAND_SYMBOL_BASE + inst_idx
+	p.files[caller_file].node_types[call_node] = mpt.return_type
+	return mpt.return_type
+}
+
+// Writes the part of a mangled name for the constant `constant_id`, by its value, as the cache of the instances compares
+// it (`bake_comptime_values_equal`): an integer `v<value>`, a `typeid` the mangled name of its type, a string `s<hash>`, and
+// another value `h<hash>` of its type and its contents.
+append_constant_mangle :: proc(p: ^Program, builder: ^strings.Builder, constant_id: u32) {
+	if constant_id == 0 || constant_id >= p.comptime_value_count {
+		_, _ = strings.builder_write_string(builder, "invalid")
+		return
+	}
+	value := p.comptime_values[constant_id]
+	if value.kind == .Int && type_unwrap_distinct(p, value.type_id) == TYPE_TYPEID {
+		append_type_mangle(p, builder, Type_Id(u32(value.int_val)))
+		return
+	}
+	if value.kind == .Int && value.int_hi == 0 {
+		_ = strings.builder_write_byte(builder, 'v')
+		_, _ = strings.builder_write_i64(builder, value.int_val)
+		return
+	}
+	if value.kind == .String {
+		_ = strings.builder_write_byte(builder, 's')
+		_, _ = strings.builder_write_hex(builder, poly_string_hash(value.str_val), 16)
+		return
+	}
+	contents := strings.builder_make(0, memory.arena_allocator(p.arena))
+	append_constant_contents(p, &contents, constant_id)
+	_ = strings.builder_write_byte(builder, 'h')
+	_, _ = strings.builder_write_hex(builder, poly_string_hash(strings.to_string(&contents)), 16)
+}
+
+// Writes the type and the contents of the constant `constant_id` for the hash that names it (`append_constant_mangle`):
+// the parts that `bake_comptime_values_equal` compares. Elements nest as the value does, to the limit of the nest of a
+// constant.
+append_constant_contents :: proc(p: ^Program, builder: ^strings.Builder, constant_id: u32) {
+	if constant_id == 0 || constant_id >= p.comptime_value_count do return
+	value := p.comptime_values[constant_id]
+	_, _ = strings.builder_write_i64(builder, i64(value.kind))
+	_ = strings.builder_write_byte(builder, ':')
+	append_type_mangle(p, builder, value.type_id)
+	_ = strings.builder_write_byte(builder, ':')
+	switch value.kind {
+	case .Int:
+		_, _ = strings.builder_write_i64(builder, value.int_val)
+		_ = strings.builder_write_byte(builder, ',')
+		_, _ = strings.builder_write_hex(builder, value.int_hi)
+	case .Float:
+		_, _ = strings.builder_write_hex(builder, transmute(u64)value.float_val)
+	case .String, .Code, .Bytes:
+		_, _ = strings.builder_write_i64(builder, i64(len(value.str_val)))
+		_ = strings.builder_write_byte(builder, ',')
+		_, _ = strings.builder_write_string(builder, value.str_val)
+	case .Object:
+		constant_object_append_contents(p, builder, value)
+	case .Invalid:
+	}
+}
+
+bake_comptime_values_equal :: proc(p: ^Program, a_id: u32, b_id: u32) -> bool {
+	if a_id == b_id do return true
+	if a_id == 0 || b_id == 0 || a_id >= p.comptime_value_count || b_id >= p.comptime_value_count do return false
+	a := p.comptime_values[a_id]
+	b := p.comptime_values[b_id]
+	if a.kind != b.kind || a.type_id != b.type_id do return false
+	switch a.kind {
+	case .Int:
+		return a.int_val == b.int_val && a.int_hi == b.int_hi
+	case .Float:
+		return transmute(u64)a.float_val == transmute(u64)b.float_val
+	case .String, .Code, .Bytes:
+		return a.str_val == b.str_val
+	case .Object:
+		return constant_objects_equal(p, a, b)
+	case:
+		return false
+	}
+}
+
+bake_resolve_proc_expr :: proc(p: ^Program, bc: ^Body_Checker, file_index: File_Id, expr_node: u32, check_now: bool) -> (sym_id: u32, ok: bool) {
+	if expr_node == parser.NO_NODE do return 0, false
+	f := &p.files[file_index]
+	n := f.ast.nodes[expr_node]
+	if n.kind == .Expr_Bake_Arguments {
+		return resolve_bake_arguments(p, bc, file_index, expr_node, check_now)
+	}
+	if n.kind == .Expr_Ident {
+		name := node_tok_text(p, file_index, n.token)
+		if bc != nil {
+			if _, is_loc := body_lookup_local(bc, name); is_loc do return 0, false
+			if lci, is_lc := body_lookup_local_const(bc, name); is_lc {
+				ps := bc.local_consts[lci].proc_sym
+				if ps != 0 {
+					ps = resolve_symbol_alias(p, ps)
+					if p.symbols[ps].kind == .Proc do return ps, true
+				}
+			}
+		}
+		sid := lookup_module_symbol_in_file(p, f.module_index, file_index, name)
+		if sid != 0 {
+			sid = resolve_symbol_alias(p, sid)
+			if p.symbols[sid].kind == .Proc do return sid, true
+		}
+		return 0, false
+	}
+	if n.kind == .Expr_Selector && n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident {
+		mod_name := node_tok_text(p, file_index, f.ast.nodes[n.a].token)
+		member := node_tok_text(p, file_index, n.token)
+		if tmod, is_imp := lookup_import(p, file_index, mod_name); is_imp {
+			sid := lookup_module_symbol(p, tmod, member)
+			if sid != 0 {
+				sid = resolve_symbol_alias(p, sid)
+				if p.symbols[sid].kind == .Proc do return sid, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// Compile-time partial specialization: `#bake_arguments(callee, param = const_val, ...)`.
+resolve_bake_arguments :: proc(p: ^Program, bc: ^Body_Checker, file_index: File_Id, node: u32, check_now: bool) -> (baked_sym: u32, ok: bool) {
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, false
+	}
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	callee_sym, cok := bake_resolve_proc_expr(p, bc, file_index, n.a, check_now)
+	if !cok {
+		program_error(p, file_index, n.token, "#bake_arguments requires a known procedure")
+		return 0, false
+	}
+	tsym := p.symbols[callee_sym]
+	if tsym.is_foreign || tsym.is_asm || tsym.is_expand {
+		program_error(p, file_index, n.token, "#bake_arguments cannot specialize foreign, #asm, or #expand procedures")
+		return 0, false
+	}
+	tf := &p.files[tsym.file_index]
+	tdecl := tf.ast.nodes[tsym.decl_node]
+	if tdecl.c == parser.NO_NODE {
+		program_error(p, file_index, n.token, "#bake_arguments target procedure has no body")
+		return 0, false
+	}
+
+	tparams: [MAX_POLY_PROC_PARAMS]u32
+	tparam_names: [MAX_POLY_PROC_PARAMS]string
+	tparam_count := u32(0)
+	cur := tdecl.a
+	for cur != parser.NO_NODE && tparam_count < MAX_POLY_PROC_PARAMS {
+		tparams[tparam_count] = cur
+		tparam_names[tparam_count] = node_tok_text(p, tsym.file_index, tf.ast.nodes[cur].token)
+		tparam_count += 1
+		cur = tf.ast.nodes[cur].next
+	}
+	if cur != parser.NO_NODE {
+		program_error(p, tsym.file_index, tdecl.token, BAKE_PROC_TOO_MANY_PARAMETERS)
+		return 0, false
+	}
+
+	baked_nodes: [MAX_POLY_PROC_PARAMS]u32
+	baked_mask := u32(0)
+	baked_count := u32(0)
+	fcur := n.b
+	for fcur != parser.NO_NODE {
+		fn := f.ast.nodes[fcur]
+		pname := node_tok_text(p, file_index, fn.token)
+		pidx := NO_INDEX_U32
+		for i in u32(0) ..< tparam_count {
+			if tparam_names[i] == pname {
+				pidx = i
+				break
+			}
+		}
+		if pidx == NO_INDEX_U32 {
+			program_error(p, file_index, fn.token, "#bake_arguments references unknown parameter")
+			return 0, false
+		}
+		if (baked_mask & (u32(1) << pidx)) != 0 {
+			program_error(p, file_index, fn.token, "duplicate parameter in #bake_arguments")
+			return 0, false
+		}
+		baked_mask |= u32(1) << pidx
+		baked_nodes[pidx] = fn.a
+		baked_count += 1
+		fcur = fn.next
+	}
+
+	// If target is polymorphic, unify `$T` parameters from baked argument values.
+	poly_bindings: [MAX_POLY_PARAMS]Poly_Binding
+	poly_bcount := u32(0)
+	if tsym.is_polymorphic {
+		ordered_names: [MAX_POLY_PARAMS]string
+		ordered_count := u32(0)
+		for i in u32(0) ..< tparam_count {
+			collect_poly_names_in_type(p, tsym.file_index, tf.ast.nodes[tparams[i]].a, ordered_names[:], &ordered_count)
+		}
+		for i in u32(0) ..< tparam_count {
+			if (baked_mask & (u32(1) << i)) == 0 do continue
+			vnode := baked_nodes[i]
+			vt := TYPE_INVALID
+			if psym, is_p := bake_resolve_proc_expr(p, bc, file_index, vnode, check_now); is_p {
+				vt = p.symbols[psym].type_id
+			} else {
+				_, rtid, rok := eval_comptime_run(p, file_index, vnode, TYPE_INVALID, bc, p.files[file_index].ast.nodes[vnode].kind != .Expr_Run)
+				if !rok do return 0, false
+				vt = rtid
+			}
+			_ = unify_poly_type(p, tsym.file_index, tf.ast.nodes[tparams[i]].a, vt, poly_bindings[:], &poly_bcount, true)
+			// Also bind a bare `Type_Named` reference to a `$T` parameter declared earlier (e.g. `proc(x: $T, delta: T)`).
+			pt_node := tf.ast.nodes[tparams[i]].a
+			if pt_node != parser.NO_NODE && tf.ast.nodes[pt_node].kind == .Type_Named && vt != TYPE_INVALID {
+				tname := node_tok_text(p, tsym.file_index, tf.ast.nodes[pt_node].token)
+				for oi in u32(0) ..< ordered_count {
+					if ordered_names[oi] == tname {
+						already := false
+						for bi in u32(0) ..< poly_bcount {
+							if poly_bindings[bi].name == tname {
+								already = true
+								break
+							}
+						}
+						if !already && int(poly_bcount) < len(poly_bindings) {
+							poly_bindings[poly_bcount] = Poly_Binding{name = tname, type_id = type_default_concrete(p, vt)}
+							poly_bcount += 1
+						}
+						break
+					}
+				}
+			}
+		}
+		for oi in u32(0) ..< ordered_count {
+			found := false
+			for bi in u32(0) ..< poly_bcount {
+				if poly_bindings[bi].name == ordered_names[oi] {
+					found = true
+					break
+				}
+			}
+			if !found {
+				program_error(p, file_index, n.token, "#bake_arguments cannot specialize polymorphic procedure with unbound type parameter")
+				return 0, false
+			}
+		}
+	}
+
+	// Resolve parameter types and evaluate each baked argument value or procedure symbol.
+	saved_poly := p.poly_bindings
+	saved_pcount := p.poly_binding_count
+	if poly_bcount > 0 {
+		p.poly_binding_count = 0
+		for bi in u32(0) ..< poly_bcount {
+			p.poly_bindings[p.poly_binding_count] = poly_bindings[bi]
+			p.poly_binding_count += 1
+		}
+	}
+	param_types: [MAX_POLY_PROC_PARAMS]Type_Id
+	if !tsym.is_polymorphic && tsym.type_id != TYPE_INVALID {
+		cpt := p.types[tsym.type_id]
+		for i in u32(0) ..< tparam_count {
+			if i < cpt.field_count {
+				param_types[i] = p.fields[cpt.first_field + i].type_id
+			}
+		}
+	} else {
+		for i in u32(0) ..< tparam_count {
+			param_types[i] = resolve_type_node(p, tsym.file_index, tf.ast.nodes[tparams[i]].a)
+		}
+	}
+	p.poly_bindings = saved_poly
+	p.poly_binding_count = saved_pcount
+
+	baked_is_proc: [MAX_POLY_PROC_PARAMS]bool
+	baked_proc_sym: [MAX_POLY_PROC_PARAMS]u32
+	baked_comptime_id: [MAX_POLY_PROC_PARAMS]u32
+	for i in u32(0) ..< tparam_count {
+		if (baked_mask & (u32(1) << i)) == 0 do continue
+		pt := param_types[i]
+		vnode := baked_nodes[i]
+		if psym, is_p := bake_resolve_proc_expr(p, bc, file_index, vnode, check_now); is_p {
+			if p.symbols[psym].is_polymorphic {
+				if pt != TYPE_INVALID && p.types[type_unwrap_distinct(p, pt)].kind == .Proc {
+					tmp_bc: Body_Checker = ---
+					body_checker_init(&tmp_bc, p, file_index, f.module_index, 0, TYPE_INVALID)
+					inst_ps, iok := instantiate_poly_proc_from_type(&tmp_bc, psym, type_unwrap_distinct(p, pt), f.ast.nodes[vnode].token)
+					if !iok do return 0, false
+					psym = inst_ps
+				}
+			}
+			if pt != TYPE_INVALID && !types_assignable(p, pt, p.symbols[psym].type_id) {
+				program_error(p, file_index, error_place_node(vnode), "baked procedure argument type does not match parameter type")
+				return 0, false
+			}
+			baked_is_proc[i] = true
+			baked_proc_sym[i] = psym
+			continue
+		}
+		cid, rtid, rok := eval_comptime_run(p, file_index, vnode, pt, bc, p.files[file_index].ast.nodes[vnode].kind != .Expr_Run)
+		if !rok do return 0, false
+		if pt != TYPE_INVALID && rtid != TYPE_INVALID && !types_assignable(p, pt, rtid) {
+			program_error(p, file_index, error_place_node(vnode), "baked constant argument type does not match parameter type")
+			return 0, false
+		}
+		if pt != TYPE_INVALID {
+			ensure_type_layout(p, pt)
+			p.comptime_values[cid].type_id = pt
+		}
+		baked_comptime_id[i] = cid
+		if p.comptime_values[cid].kind == .Object && pt != TYPE_INVALID && int(p.symbol_count) < CAP_SYMBOLS {
+			agg_sym := symbol_add(p)
+			p.symbols[agg_sym] = Symbol_Info{
+				kind            = .Const,
+				name            = tparam_names[i],
+				module_index    = tsym.module_index,
+				file_index      = tsym.file_index,
+				type_id         = pt,
+				const_evaluated = true,
+				const_is_array  = true,
+				const_comptime_id     = cid,
+			}
+			baked_proc_sym[i] = agg_sym
+		}
+	}
+
+	// Cache lookup in `p.bake_instances`.
+	for bi in u32(0) ..< p.bake_instance_count {
+		inst := p.bake_instances[bi]
+		if inst.callee_sym != callee_sym || inst.baked_mask != baked_mask || inst.arg_count != baked_count do continue
+		same := true
+		k := u32(0)
+		for i in u32(0) ..< tparam_count {
+			if (baked_mask & (u32(1) << i)) == 0 do continue
+			slot := inst.first_arg + k
+			k += 1
+			if baked_is_proc[i] {
+				if !p.poly_arg_is_val[slot] || u32(p.poly_arg_vals[slot]) != baked_proc_sym[i] {
+					same = false
+					break
+				}
+			} else {
+				if p.poly_arg_is_val[slot] || p.poly_type_args[slot] != param_types[i] || !bake_comptime_values_equal(p, u32(p.poly_arg_vals[slot]), baked_comptime_id[i]) {
+					same = false
+					break
+				}
+			}
+		}
+		if same {
+			if check_now && !p.symbols[inst.result_sym].checked {
+				prev_bc := p.active_bc
+				check_single_proc_body(p, inst.result_sym)
+				p.active_bc = prev_bc
+			}
+			return inst.result_sym, true
+		}
+	}
+
+	if int(p.symbol_count) >= CAP_SYMBOLS || int(p.bake_instance_count) >= len(p.bake_instances) {
+		program_error(p, file_index, n.token, "symbol table exhausted during #bake_arguments")
+		return 0, false
+	}
+
+	inst_file_id, inst_decl_node, clone_ok := clone_subtree_for_expand(p, tsym.file_index, tsym.decl_node, file_index, n.token)
+	if !clone_ok do return 0, false
+	inst_tdecl := p.files[inst_file_id].ast.nodes[inst_decl_node]
+
+	// Build specialized signature omitting baked parameters.
+	saved_poly2 := p.poly_bindings
+	saved_pcount2 := p.poly_binding_count
+	if poly_bcount > 0 {
+		p.poly_binding_count = 0
+		for bi in u32(0) ..< poly_bcount {
+			p.poly_bindings[p.poly_binding_count] = poly_bindings[bi]
+			p.poly_binding_count += 1
+		}
+	}
+	inst_abi_id, _ := resolve_proc_abi(p, inst_file_id, inst_tdecl.flags, inst_tdecl.abi_expr, inst_tdecl.token)
+	inst_proc_type := resolve_proc_signature_masked(p, inst_file_id, inst_tdecl.a, inst_tdecl.b, baked_mask, tsym.calling_convention, inst_abi_id, false, tsym.is_pure)
+	p.poly_bindings = saved_poly2
+	p.poly_binding_count = saved_pcount2
+
+	// Attach baked parameters as `Nested_Scope` constants (and any polymorphic bindings).
+	ns_raw, ns_ok := memory.arena_allocate_bytes(p.arena, size_of(Nested_Scope), align_of(Nested_Scope))
+	if !ns_ok {
+		program_error(p, file_index, n.token, "arena exhausted during #bake_arguments")
+		return 0, false
+	}
+	ns := (^Nested_Scope)(raw_data(ns_raw))
+	ns^ = Nested_Scope{}
+	if poly_bcount > 0 {
+		pb_raw, pb_ok := memory.arena_allocate_bytes(p.arena, int(poly_bcount) * size_of(Poly_Binding), align_of(Poly_Binding))
+		if pb_ok {
+			pbs := ([^]Poly_Binding)(raw_data(pb_raw))[:poly_bcount]
+			for bi in u32(0) ..< poly_bcount do pbs[bi] = poly_bindings[bi]
+			ns.poly_bindings = pbs
+		}
+	}
+	if baked_count > 0 {
+		lc_raw, lc_ok := memory.arena_allocate_bytes(p.arena, int(baked_count) * size_of(Local_Const_Snap), align_of(Local_Const_Snap))
+		if lc_ok {
+			lcs := ([^]Local_Const_Snap)(raw_data(lc_raw))[:baked_count]
+			k := u32(0)
+			for i in u32(0) ..< tparam_count {
+				if (baked_mask & (u32(1) << i)) == 0 do continue
+				lcs[k] = Local_Const_Snap{
+					name     = tparam_names[i],
+					comptime_id    = baked_comptime_id[i],
+					type_id  = param_types[i],
+					proc_sym = baked_proc_sym[i],
+				}
+				k += 1
+			}
+			ns.local_consts = lcs
+		}
+	}
+
+	bake_idx := p.bake_instance_count
+	// `<procedure>$bake`, then `$<parameter>.<value>` for each baked parameter: the key of the instance, never the count
+	// of the instances (src/md/infrastructure/compiler_architecture.md, "Determinism", rule 8).
+	nb := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&nb, tsym.name)
+	_, _ = strings.builder_write_string(&nb, "$bake")
+	for i in u32(0) ..< tparam_count {
+		if (baked_mask & (u32(1) << i)) == 0 do continue
+		_ = strings.builder_write_byte(&nb, '$')
+		_, _ = strings.builder_write_string(&nb, tparam_names[i])
+		_ = strings.builder_write_byte(&nb, '.')
+		if baked_is_proc[i] {
+			baked := p.symbols[baked_proc_sym[i]]
+			append_declaration_scope(p, &nb, baked.module_index, baked.file_index, baked.is_private_file)
+			_ = strings.builder_write_byte(&nb, '.')
+			_, _ = strings.builder_write_string(&nb, baked.name)
+		} else {
+			append_constant_mangle(p, &nb, baked_comptime_id[i])
+		}
+	}
+	mangled_name := strings.to_string(&nb)
+
+	new_sid := symbol_add(p)
+	p.symbols[new_sid] = Symbol_Info{
+		kind               = .Proc,
+		name               = mangled_name,
+		module_index       = tsym.module_index,
+		file_index         = inst_file_id,
+		decl_node          = inst_decl_node,
+		// An instance of a file-private template is named by its file, as its template (`append_declaration_scope`).
+		is_private_file    = tsym.is_private_file,
+		type_id            = inst_proc_type,
+		calling_convention = tsym.calling_convention,
+		abi_id             = inst_abi_id,
+		is_cold            = tsym.is_cold,
+		is_pure            = tsym.is_pure,
+		require_results    = tsym.require_results,
+		nested_scope       = ns,
+		checked            = false,
+	}
+
+	first_arg := p.poly_type_arg_count
+	for i in u32(0) ..< tparam_count {
+		if (baked_mask & (u32(1) << i)) == 0 do continue
+		if int(p.poly_type_arg_count) < len(p.poly_type_args) {
+			arg := poly_arg_add(p)
+			if baked_is_proc[i] {
+				p.poly_type_args[arg] = TYPE_INVALID
+				p.poly_arg_is_val[arg] = true
+				p.poly_arg_vals[arg] = i64(baked_proc_sym[i])
+			} else {
+				p.poly_type_args[arg] = param_types[i]
+				p.poly_arg_is_val[arg] = false
+				p.poly_arg_vals[arg] = i64(baked_comptime_id[i])
+			}
+		}
+	}
+	_ = program_table_add(p, .Bake_Instances, &p.bake_instance_count)
+	p.bake_instances[bake_idx] = Bake_Instance{
+		callee_sym = callee_sym,
+		baked_mask = baked_mask,
+		first_arg  = first_arg,
+		arg_count  = baked_count,
+		result_sym = new_sid,
+	}
+
+	if check_now {
+		prev_bc := p.active_bc
+		check_single_proc_body(p, new_sid)
+		p.active_bc = prev_bc
+	}
+	return new_sid, true
+}

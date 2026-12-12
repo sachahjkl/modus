@@ -42,6 +42,8 @@ The comparison checks the Formula object and the processor object separately, th
 
 The reference is the ordinary console image. Putting the comparison process in that image would make it contain its own reference. A second image starts the comparison process. It keeps the native module bytes and links the kernel before building the system description. The host supplies only the test signature and public key. The process verifies that signature against its own description before it writes the image. No signing key enters the machine.
 
+The compiler is a separate output. The host builds the pinned Formula driver for modus with its CLI. The comparison process builds the same driver directly from a closed source table. Both builds use the same relative source paths. The process compares the two modules before it builds the console. This checks compiler reproduction. A fixed point also requires running the new compiler on its own inputs.
+
 Both builders put the EFI file in the same FAT32 layout. The volume uses a fixed date. The comparison includes directory entries, allocation tables and unused sectors.
 
 A machine run measures elapsed time on the host from preparation through shutdown. The host timestamps the transitions between stages. Native intervals use the clock of modus, including the cost of checking each output. Worker durations overlap, so their sum is not the elapsed time. The comparison never rejects a build for its speed.

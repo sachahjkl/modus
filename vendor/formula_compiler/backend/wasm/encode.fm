@@ -1,0 +1,598 @@
+#module wasm
+
+// WebAssembly 1.0 + bulk-memory + atomics binary encoder, module tables, and serializer.
+
+#import "std:memory"
+#import "../../checker"
+#import "../../ir"
+
+WASM_PAGE_SIZE      :: u32(65536)
+WASM_GUARD_SIZE     :: u32(65536)
+WASM_STACK_SIZE     :: u32(1048576) // 1 MiB shadow stack
+WASM_STACK_TOP      :: u32(WASM_GUARD_SIZE + WASM_STACK_SIZE)
+WASM_GLOBAL_SP      :: u32(0)
+
+// Value types.
+WASM_VAL_I32        :: u8(0x7F)
+WASM_VAL_I64        :: u8(0x7E)
+WASM_VAL_F32        :: u8(0x7D)
+WASM_VAL_F64        :: u8(0x7C)
+WASM_VAL_VOID       :: u8(0x40)
+WASM_VAL_FUNCREF    :: u8(0x70)
+
+// Section IDs.
+WASM_SEC_TYPE       :: u8(1)
+WASM_SEC_IMPORT     :: u8(2)
+WASM_SEC_FUNCTION   :: u8(3)
+WASM_SEC_TABLE      :: u8(4)
+WASM_SEC_MEMORY     :: u8(5)
+WASM_SEC_GLOBAL     :: u8(6)
+WASM_SEC_EXPORT     :: u8(7)
+WASM_SEC_ELEMENT    :: u8(9)
+WASM_SEC_CODE       :: u8(10)
+WASM_SEC_DATA       :: u8(11)
+
+// Export/Import kinds.
+WASM_KIND_FUNC      :: u8(0x00)
+WASM_KIND_TABLE     :: u8(0x01)
+WASM_KIND_MEMORY    :: u8(0x02)
+WASM_KIND_GLOBAL    :: u8(0x03)
+
+// Control opcodes.
+WASM_OP_UNREACHABLE   :: u8(0x00)
+WASM_OP_NOP           :: u8(0x01)
+WASM_OP_BLOCK         :: u8(0x02)
+WASM_OP_LOOP          :: u8(0x03)
+WASM_OP_IF            :: u8(0x04)
+WASM_OP_ELSE          :: u8(0x05)
+WASM_OP_END           :: u8(0x0B)
+WASM_OP_BR            :: u8(0x0C)
+WASM_OP_BR_IF         :: u8(0x0D)
+WASM_OP_BR_TABLE      :: u8(0x0E)
+WASM_OP_RETURN        :: u8(0x0F)
+WASM_OP_CALL          :: u8(0x10)
+WASM_OP_CALL_INDIRECT :: u8(0x11)
+WASM_OP_DROP          :: u8(0x1A)
+WASM_OP_SELECT        :: u8(0x1B)
+
+// Variable opcodes.
+WASM_OP_LOCAL_GET     :: u8(0x20)
+WASM_OP_LOCAL_SET     :: u8(0x21)
+WASM_OP_LOCAL_TEE     :: u8(0x22)
+WASM_OP_GLOBAL_GET    :: u8(0x23)
+WASM_OP_GLOBAL_SET    :: u8(0x24)
+
+// Memory opcodes.
+WASM_OP_I32_LOAD      :: u8(0x28)
+WASM_OP_I64_LOAD      :: u8(0x29)
+WASM_OP_F32_LOAD      :: u8(0x2A)
+WASM_OP_F64_LOAD      :: u8(0x2B)
+WASM_OP_I32_LOAD8_S   :: u8(0x2C)
+WASM_OP_I32_LOAD8_U   :: u8(0x2D)
+WASM_OP_I32_LOAD16_S  :: u8(0x2E)
+WASM_OP_I32_LOAD16_U  :: u8(0x2F)
+WASM_OP_I64_LOAD8_S   :: u8(0x30)
+WASM_OP_I64_LOAD8_U   :: u8(0x31)
+WASM_OP_I64_LOAD16_S  :: u8(0x32)
+WASM_OP_I64_LOAD16_U  :: u8(0x33)
+WASM_OP_I64_LOAD32_S  :: u8(0x34)
+WASM_OP_I64_LOAD32_U  :: u8(0x35)
+WASM_OP_I32_STORE     :: u8(0x36)
+WASM_OP_I64_STORE     :: u8(0x37)
+WASM_OP_F32_STORE     :: u8(0x38)
+WASM_OP_F64_STORE     :: u8(0x39)
+WASM_OP_I32_STORE8    :: u8(0x3A)
+WASM_OP_I32_STORE16   :: u8(0x3B)
+WASM_OP_I64_STORE8    :: u8(0x3C)
+WASM_OP_I64_STORE16   :: u8(0x3D)
+WASM_OP_I64_STORE32   :: u8(0x3E)
+WASM_OP_MEMORY_SIZE   :: u8(0x3F)
+WASM_OP_MEMORY_GROW   :: u8(0x40)
+
+// Bulk-memory and atomic prefixes.
+WASM_OP_PREFIX_FC     :: u8(0xFC)
+WASM_FC_MEMORY_COPY   :: u32(10)
+WASM_FC_MEMORY_FILL   :: u32(11)
+WASM_OP_PREFIX_FE     :: u8(0xFE)
+WASM_FE_ATOMIC_NOTIFY :: u32(0x00)
+WASM_FE_ATOMIC_WAIT32 :: u32(0x01)
+WASM_FE_ATOMIC_FENCE  :: u32(0x03)
+
+// Constants.
+WASM_OP_I32_CONST     :: u8(0x41)
+WASM_OP_I64_CONST     :: u8(0x42)
+WASM_OP_F32_CONST     :: u8(0x43)
+WASM_OP_F64_CONST     :: u8(0x44)
+
+// Comparisons.
+WASM_OP_I32_EQZ       :: u8(0x45)
+WASM_OP_I32_EQ        :: u8(0x46)
+WASM_OP_I32_NE        :: u8(0x47)
+WASM_OP_I32_LT_S      :: u8(0x48)
+WASM_OP_I32_LT_U      :: u8(0x49)
+WASM_OP_I32_GT_S      :: u8(0x4A)
+WASM_OP_I32_GT_U      :: u8(0x4B)
+WASM_OP_I32_LE_S      :: u8(0x4C)
+WASM_OP_I32_LE_U      :: u8(0x4D)
+WASM_OP_I32_GE_S      :: u8(0x4E)
+WASM_OP_I32_GE_U      :: u8(0x4F)
+
+WASM_OP_I64_EQZ       :: u8(0x50)
+WASM_OP_I64_EQ        :: u8(0x51)
+WASM_OP_I64_NE        :: u8(0x52)
+WASM_OP_I64_LT_S      :: u8(0x53)
+WASM_OP_I64_LT_U      :: u8(0x54)
+WASM_OP_I64_GT_S      :: u8(0x55)
+WASM_OP_I64_GT_U      :: u8(0x56)
+WASM_OP_I64_LE_S      :: u8(0x57)
+WASM_OP_I64_LE_U      :: u8(0x58)
+WASM_OP_I64_GE_S      :: u8(0x59)
+WASM_OP_I64_GE_U      :: u8(0x5A)
+
+WASM_OP_F32_EQ        :: u8(0x5B)
+WASM_OP_F32_NE        :: u8(0x5C)
+WASM_OP_F32_LT        :: u8(0x5D)
+WASM_OP_F32_GT        :: u8(0x5E)
+WASM_OP_F32_LE        :: u8(0x5F)
+WASM_OP_F32_GE        :: u8(0x60)
+
+WASM_OP_F64_EQ        :: u8(0x61)
+WASM_OP_F64_NE        :: u8(0x62)
+WASM_OP_F64_LT        :: u8(0x63)
+WASM_OP_F64_GT        :: u8(0x64)
+WASM_OP_F64_LE        :: u8(0x65)
+WASM_OP_F64_GE        :: u8(0x66)
+
+// i32 arithmetic.
+WASM_OP_I32_CLZ       :: u8(0x67)
+WASM_OP_I32_CTZ       :: u8(0x68)
+WASM_OP_I32_POPCNT    :: u8(0x69)
+WASM_OP_I32_ADD       :: u8(0x6A)
+WASM_OP_I32_SUB       :: u8(0x6B)
+WASM_OP_I32_MUL       :: u8(0x6C)
+WASM_OP_I32_DIV_S     :: u8(0x6D)
+WASM_OP_I32_DIV_U     :: u8(0x6E)
+WASM_OP_I32_REM_S     :: u8(0x6F)
+WASM_OP_I32_REM_U     :: u8(0x70)
+WASM_OP_I32_AND       :: u8(0x71)
+WASM_OP_I32_OR        :: u8(0x72)
+WASM_OP_I32_XOR       :: u8(0x73)
+WASM_OP_I32_SHL       :: u8(0x74)
+WASM_OP_I32_SHR_S     :: u8(0x75)
+WASM_OP_I32_SHR_U     :: u8(0x76)
+WASM_OP_I32_ROTL      :: u8(0x77)
+WASM_OP_I32_ROTR      :: u8(0x78)
+
+// i64 arithmetic.
+WASM_OP_I64_CLZ       :: u8(0x79)
+WASM_OP_I64_CTZ       :: u8(0x7A)
+WASM_OP_I64_POPCNT    :: u8(0x7B)
+WASM_OP_I64_ADD       :: u8(0x7C)
+WASM_OP_I64_SUB       :: u8(0x7D)
+WASM_OP_I64_MUL       :: u8(0x7E)
+WASM_OP_I64_DIV_S     :: u8(0x7F)
+WASM_OP_I64_DIV_U     :: u8(0x80)
+WASM_OP_I64_REM_S     :: u8(0x81)
+WASM_OP_I64_REM_U     :: u8(0x82)
+WASM_OP_I64_AND       :: u8(0x83)
+WASM_OP_I64_OR        :: u8(0x84)
+WASM_OP_I64_XOR       :: u8(0x85)
+WASM_OP_I64_SHL       :: u8(0x86)
+WASM_OP_I64_SHR_S     :: u8(0x87)
+WASM_OP_I64_SHR_U     :: u8(0x88)
+WASM_OP_I64_ROTL      :: u8(0x89)
+WASM_OP_I64_ROTR      :: u8(0x8A)
+
+// f32 arithmetic.
+WASM_OP_F32_ABS       :: u8(0x8B)
+WASM_OP_F32_NEG       :: u8(0x8C)
+WASM_OP_F32_SQRT      :: u8(0x91)
+WASM_OP_F32_ADD       :: u8(0x92)
+WASM_OP_F32_SUB       :: u8(0x93)
+WASM_OP_F32_MUL       :: u8(0x94)
+WASM_OP_F32_DIV       :: u8(0x95)
+WASM_OP_F32_MIN       :: u8(0x96)
+WASM_OP_F32_MAX       :: u8(0x97)
+
+// f64 arithmetic.
+WASM_OP_F64_ABS       :: u8(0x99)
+WASM_OP_F64_NEG       :: u8(0x9A)
+WASM_OP_F64_SQRT      :: u8(0x9F)
+WASM_OP_F64_ADD       :: u8(0xA0)
+WASM_OP_F64_SUB       :: u8(0xA1)
+WASM_OP_F64_MUL       :: u8(0xA2)
+WASM_OP_F64_DIV       :: u8(0xA3)
+WASM_OP_F64_MIN       :: u8(0xA4)
+WASM_OP_F64_MAX       :: u8(0xA5)
+
+// Conversions and bitcasts.
+WASM_OP_I32_WRAP_I64        :: u8(0xA7)
+WASM_OP_I32_TRUNC_F32_S     :: u8(0xA8)
+WASM_OP_I32_TRUNC_F32_U     :: u8(0xA9)
+WASM_OP_I32_TRUNC_F64_S     :: u8(0xAA)
+WASM_OP_I32_TRUNC_F64_U     :: u8(0xAB)
+WASM_OP_I64_EXTEND_I32_S    :: u8(0xAC)
+WASM_OP_I64_EXTEND_I32_U    :: u8(0xAD)
+WASM_OP_I64_TRUNC_F32_S     :: u8(0xAE)
+WASM_OP_I64_TRUNC_F32_U     :: u8(0xAF)
+WASM_OP_I64_TRUNC_F64_S     :: u8(0xB0)
+WASM_OP_I64_TRUNC_F64_U     :: u8(0xB1)
+WASM_OP_F32_CONVERT_I32_S   :: u8(0xB2)
+WASM_OP_F32_CONVERT_I32_U   :: u8(0xB3)
+WASM_OP_F32_CONVERT_I64_S   :: u8(0xB4)
+WASM_OP_F32_CONVERT_I64_U   :: u8(0xB5)
+WASM_OP_F32_DEMOTE_F64      :: u8(0xB6)
+WASM_OP_F64_CONVERT_I32_S   :: u8(0xB7)
+WASM_OP_F64_CONVERT_I32_U   :: u8(0xB8)
+WASM_OP_F64_CONVERT_I64_S   :: u8(0xB9)
+WASM_OP_F64_CONVERT_I64_U   :: u8(0xBA)
+WASM_OP_F64_PROMOTE_F32     :: u8(0xBB)
+WASM_OP_I32_REINTERPRET_F32 :: u8(0xBC)
+WASM_OP_I64_REINTERPRET_F64 :: u8(0xBD)
+WASM_OP_F32_REINTERPRET_I32 :: u8(0xBE)
+WASM_OP_F64_REINTERPRET_I64 :: u8(0xBF)
+
+WASM_NO_IDX         :: u32(0xFFFF_FFFF)
+WASM_STR_BUCKETS    :: 1024
+
+Wasm_Buf :: struct {
+	arena: ^memory.Arena,
+	data:  []u8,
+	len:   u32,
+}
+
+wasm_buf_init :: proc(arena: ^memory.Arena, cap: u32 = 256) -> Wasm_Buf {
+	c := cap if cap >= 64 else u32(64)
+	raw, _ := memory.arena_allocate_bytes(arena, int(c), 16)
+	return Wasm_Buf{arena = arena, data = raw, len = 0}
+}
+
+wasm_buf_ensure :: proc(b: ^Wasm_Buf, extra: u32) {
+	need := b.len + extra
+	if int(need) <= len(b.data) do return
+	new_cap := u32(len(b.data)) * 2
+	if new_cap < 256 do new_cap = 256
+	for new_cap < need do new_cap *= 2
+	raw, _ := memory.arena_allocate_bytes(b.arena, int(new_cap), 16)
+	if b.len > 0 do _ = memory.bytes_copy(raw[:b.len], b.data[:b.len])
+	b.data = raw
+}
+
+wasm_put_u8 :: proc(b: ^Wasm_Buf, v: u8) {
+	wasm_buf_ensure(b, 1)
+	b.data[b.len] = v
+	b.len += 1
+}
+
+wasm_put_bytes :: proc(b: ^Wasm_Buf, src: []u8) {
+	if len(src) == 0 do return
+	wasm_buf_ensure(b, u32(len(src)))
+	_ = memory.bytes_copy(b.data[b.len:b.len + u32(len(src))], src)
+	b.len += u32(len(src))
+}
+
+wasm_put_u32_leb :: proc(b: ^Wasm_Buf, val_in: u32) {
+	v := val_in
+	for {
+		byte := u8(v & 0x7F)
+		v >>= 7
+		if v != 0 {
+			wasm_put_u8(b, byte | 0x80)
+		} else {
+			wasm_put_u8(b, byte)
+			break
+		}
+	}
+}
+
+wasm_put_i32_leb :: proc(b: ^Wasm_Buf, val_in: i32) {
+	v := val_in
+	for {
+		byte := u8(v & 0x7F)
+		v >>= 7
+		done := (v == 0 && (byte & 0x40) == 0) || (v == -1 && (byte & 0x40) != 0)
+		if !done {
+			wasm_put_u8(b, byte | 0x80)
+		} else {
+			wasm_put_u8(b, byte)
+			break
+		}
+	}
+}
+
+wasm_put_i64_leb :: proc(b: ^Wasm_Buf, val_in: i64) {
+	v := val_in
+	for {
+		byte := u8(v & 0x7F)
+		v >>= 7
+		done := (v == 0 && (byte & 0x40) == 0) || (v == -1 && (byte & 0x40) != 0)
+		if !done {
+			wasm_put_u8(b, byte | 0x80)
+		} else {
+			wasm_put_u8(b, byte)
+			break
+		}
+	}
+}
+
+wasm_put_f32 :: proc(b: ^Wasm_Buf, v: f32) {
+	bits := transmute(u32)v
+	wasm_buf_ensure(b, 4)
+	b.data[b.len + 0] = u8(bits)
+	b.data[b.len + 1] = u8(bits >> 8)
+	b.data[b.len + 2] = u8(bits >> 16)
+	b.data[b.len + 3] = u8(bits >> 24)
+	b.len += 4
+}
+
+wasm_put_f64 :: proc(b: ^Wasm_Buf, v: f64) {
+	bits := transmute(u64)v
+	wasm_buf_ensure(b, 8)
+	for k in u32(0) ..< 8 do b.data[b.len + k] = u8(bits >> (k * 8))
+	b.len += 8
+}
+
+wasm_put_str :: proc(b: ^Wasm_Buf, s: string) {
+	wasm_put_u32_leb(b, u32(len(s)))
+	if len(s) > 0 do wasm_put_bytes(b, transmute([]u8)s)
+}
+
+wasm_put_section :: proc(out: ^Wasm_Buf, sec_id: u8, payload: []u8) {
+	wasm_put_u8(out, sec_id)
+	wasm_put_u32_leb(out, u32(len(payload)))
+	wasm_put_bytes(out, payload)
+}
+
+wasm_op :: proc(b: ^Wasm_Buf, op: u8) { wasm_put_u8(b, op) }
+wasm_i32_const :: proc(b: ^Wasm_Buf, v: i32) { wasm_put_u8(b, WASM_OP_I32_CONST); wasm_put_i32_leb(b, v) }
+wasm_i64_const :: proc(b: ^Wasm_Buf, v: i64) { wasm_put_u8(b, WASM_OP_I64_CONST); wasm_put_i64_leb(b, v) }
+wasm_f32_const :: proc(b: ^Wasm_Buf, v: f32) { wasm_put_u8(b, WASM_OP_F32_CONST); wasm_put_f32(b, v) }
+wasm_f64_const :: proc(b: ^Wasm_Buf, v: f64) { wasm_put_u8(b, WASM_OP_F64_CONST); wasm_put_f64(b, v) }
+wasm_local_get :: proc(b: ^Wasm_Buf, idx: u32) { wasm_put_u8(b, WASM_OP_LOCAL_GET); wasm_put_u32_leb(b, idx) }
+wasm_local_set :: proc(b: ^Wasm_Buf, idx: u32) { wasm_put_u8(b, WASM_OP_LOCAL_SET); wasm_put_u32_leb(b, idx) }
+wasm_local_tee :: proc(b: ^Wasm_Buf, idx: u32) { wasm_put_u8(b, WASM_OP_LOCAL_TEE); wasm_put_u32_leb(b, idx) }
+wasm_global_get :: proc(b: ^Wasm_Buf, idx: u32) { wasm_put_u8(b, WASM_OP_GLOBAL_GET); wasm_put_u32_leb(b, idx) }
+wasm_global_set :: proc(b: ^Wasm_Buf, idx: u32) { wasm_put_u8(b, WASM_OP_GLOBAL_SET); wasm_put_u32_leb(b, idx) }
+wasm_mem_op :: proc(b: ^Wasm_Buf, op: u8, align_log2: u32, offset: u32) { wasm_put_u8(b, op); wasm_put_u32_leb(b, align_log2); wasm_put_u32_leb(b, offset) }
+wasm_memory_copy :: proc(b: ^Wasm_Buf) { wasm_put_u8(b, WASM_OP_PREFIX_FC); wasm_put_u32_leb(b, WASM_FC_MEMORY_COPY); wasm_put_u8(b, 0); wasm_put_u8(b, 0) }
+wasm_memory_fill :: proc(b: ^Wasm_Buf) { wasm_put_u8(b, WASM_OP_PREFIX_FC); wasm_put_u32_leb(b, WASM_FC_MEMORY_FILL); wasm_put_u8(b, 0) }
+wasm_block :: proc(b: ^Wasm_Buf, block_type: u8 = WASM_VAL_VOID) { wasm_put_u8(b, WASM_OP_BLOCK); wasm_put_u8(b, block_type) }
+wasm_loop :: proc(b: ^Wasm_Buf, block_type: u8 = WASM_VAL_VOID) { wasm_put_u8(b, WASM_OP_LOOP); wasm_put_u8(b, block_type) }
+wasm_if :: proc(b: ^Wasm_Buf, block_type: u8 = WASM_VAL_VOID) { wasm_put_u8(b, WASM_OP_IF); wasm_put_u8(b, block_type) }
+wasm_else :: proc(b: ^Wasm_Buf) { wasm_put_u8(b, WASM_OP_ELSE) }
+wasm_end :: proc(b: ^Wasm_Buf) { wasm_put_u8(b, WASM_OP_END) }
+wasm_br :: proc(b: ^Wasm_Buf, depth: u32) { wasm_put_u8(b, WASM_OP_BR); wasm_put_u32_leb(b, depth) }
+wasm_br_if :: proc(b: ^Wasm_Buf, depth: u32) { wasm_put_u8(b, WASM_OP_BR_IF); wasm_put_u32_leb(b, depth) }
+wasm_call :: proc(b: ^Wasm_Buf, func_idx: u32) { wasm_put_u8(b, WASM_OP_CALL); wasm_put_u32_leb(b, func_idx) }
+wasm_call_indirect :: proc(b: ^Wasm_Buf, type_idx: u32) { wasm_put_u8(b, WASM_OP_CALL_INDIRECT); wasm_put_u32_leb(b, type_idx); wasm_put_u8(b, 0) }
+
+// Module-level Wasm types and tables.
+Wasm_Func_Type :: struct {
+	params:       []u8,
+	param_count:  u32,
+	results:      [1]u8,
+	result_count: u32,
+}
+
+Wasm_Import :: struct {
+	module_name: string,
+	field_name:  string,
+	type_idx:    u32,
+	sym_id:      u32,
+}
+
+Wasm_Func_Def :: struct {
+	sym_id:   u32,
+	type_idx: u32,
+	ir_func:  ir.Ir_Function,
+	has_ir:   bool,
+	body:     Wasm_Buf,
+}
+
+Wasm_Export :: struct {
+	name: string,
+	kind: u8,
+	idx:  u32,
+}
+
+Wasm_Str_Entry :: struct {
+	hash: u64,
+	addr: u32,
+	len:  u32,
+	next: u32,
+}
+
+Wasm_Module :: struct {
+	arena:            ^memory.Arena,
+	program:          ^checker.Program,
+	types:            []Wasm_Func_Type,
+	type_count:       u32,
+	imports:          []Wasm_Import,
+	import_count:     u32,
+	funcs:            []Wasm_Func_Def,
+	func_count:       u32,
+	exports:          []Wasm_Export,
+	export_count:     u32,
+	sym_to_func_idx:  []u32,
+	sym_to_table_idx: []u32,
+	table_entries:    []u32,
+	table_count:      u32,
+	needs_table:      bool,
+	sym_to_data_addr:      []u32,
+	constant_object_addrs: []u32,
+	bss_end:          u32,
+	data_base:        u32,
+	data_buf:         Wasm_Buf,
+	context_addr:     u32,
+	default_ctx_addr: u32,
+	str_buckets:      []u32,
+	str_entries:      []Wasm_Str_Entry,
+	str_entry_count:  u32,
+	release_mode:     bool,
+}
+
+wasm_intern_type :: proc(m: ^Wasm_Module, ft: Wasm_Func_Type) -> u32 {
+	for i in u32(0) ..< m.type_count {
+		existing := &m.types[i]
+		if existing.param_count == ft.param_count && existing.result_count == ft.result_count {
+			same := true
+			for k in u32(0) ..< ft.param_count {
+				if existing.params[k] != ft.params[k] { same = false; break }
+			}
+			if same {
+				for k in u32(0) ..< ft.result_count {
+					if existing.results[k] != ft.results[k] { same = false; break }
+				}
+			}
+			if same do return i
+		}
+	}
+	if int(m.type_count) >= len(m.types) {
+		new_cap := 32 if len(m.types) == 0 else len(m.types) * 2
+		raw, _ := memory.arena_allocate_bytes(m.arena, new_cap * size_of(Wasm_Func_Type), align_of(Wasm_Func_Type))
+		next := ([^]Wasm_Func_Type)(raw_data(raw))[:new_cap]
+		for i in u32(0) ..< m.type_count do next[i] = m.types[i]
+		m.types = next
+	}
+	// Copy param slice into module arena so caller stack slices do not escape.
+	stored := ft
+	if ft.param_count > 0 {
+		pb, _ := memory.arena_allocate_bytes(m.arena, int(ft.param_count), 1)
+		_ = memory.bytes_copy(pb, ft.params[:ft.param_count])
+		stored.params = pb
+	}
+	idx := m.type_count
+	m.types[idx] = stored
+	m.type_count += 1
+	return idx
+}
+
+wasm_serialize_module :: proc(m: ^Wasm_Module) -> []u8 {
+	out := wasm_buf_init(m.arena, 65536)
+	magic := [8]u8{0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00}
+	wasm_put_bytes(&out, magic[:])
+
+	// Section 1: Type section.
+	if m.type_count > 0 {
+		sec := wasm_buf_init(m.arena, 1024)
+		wasm_put_u32_leb(&sec, m.type_count)
+		for i in u32(0) ..< m.type_count {
+			ft := &m.types[i]
+			wasm_put_u8(&sec, 0x60)
+			wasm_put_u32_leb(&sec, ft.param_count)
+			for k in u32(0) ..< ft.param_count do wasm_put_u8(&sec, ft.params[k])
+			wasm_put_u32_leb(&sec, ft.result_count)
+			for k in u32(0) ..< ft.result_count do wasm_put_u8(&sec, ft.results[k])
+		}
+		wasm_put_section(&out, WASM_SEC_TYPE, sec.data[:sec.len])
+	}
+
+	// Section 2: Import section.
+	if m.import_count > 0 {
+		sec := wasm_buf_init(m.arena, 1024)
+		wasm_put_u32_leb(&sec, m.import_count)
+		for i in u32(0) ..< m.import_count {
+			imp := &m.imports[i]
+			wasm_put_str(&sec, imp.module_name)
+			wasm_put_str(&sec, imp.field_name)
+			wasm_put_u8(&sec, WASM_KIND_FUNC)
+			wasm_put_u32_leb(&sec, imp.type_idx)
+		}
+		wasm_put_section(&out, WASM_SEC_IMPORT, sec.data[:sec.len])
+	}
+
+	// Section 3: Function section.
+	if m.func_count > 0 {
+		sec := wasm_buf_init(m.arena, m.func_count * 4 + 16)
+		wasm_put_u32_leb(&sec, m.func_count)
+		for i in u32(0) ..< m.func_count do wasm_put_u32_leb(&sec, m.funcs[i].type_idx)
+		wasm_put_section(&out, WASM_SEC_FUNCTION, sec.data[:sec.len])
+	}
+
+	// Section 4: Table section (indirect call function table, slot 0 = null).
+	if m.table_count > 0 || m.needs_table {
+		sec := wasm_buf_init(m.arena, 32)
+		wasm_put_u32_leb(&sec, 1)
+		wasm_put_u8(&sec, WASM_VAL_FUNCREF)
+		wasm_put_u8(&sec, 0x00)
+		wasm_put_u32_leb(&sec, m.table_count + 1)
+		wasm_put_section(&out, WASM_SEC_TABLE, sec.data[:sec.len])
+	}
+
+	// Section 5: Memory section (1 linear memory).
+	{
+		total_end := m.data_base + m.data_buf.len
+		if total_end < WASM_STACK_TOP do total_end = WASM_STACK_TOP
+		init_pages := (total_end + WASM_PAGE_SIZE - 1) / WASM_PAGE_SIZE
+		if init_pages < 32 do init_pages = 32
+		sec := wasm_buf_init(m.arena, 32)
+		wasm_put_u32_leb(&sec, 1)
+		wasm_put_u8(&sec, 0x00)
+		wasm_put_u32_leb(&sec, init_pages)
+		wasm_put_section(&out, WASM_SEC_MEMORY, sec.data[:sec.len])
+	}
+
+	// Section 6: Global section (global 0: mutable i32 __stack_pointer).
+	{
+		sec := wasm_buf_init(m.arena, 32)
+		wasm_put_u32_leb(&sec, 1)
+		wasm_put_u8(&sec, WASM_VAL_I32)
+		wasm_put_u8(&sec, 0x01)
+		wasm_i32_const(&sec, i32(WASM_STACK_TOP))
+		wasm_end(&sec)
+		wasm_put_section(&out, WASM_SEC_GLOBAL, sec.data[:sec.len])
+	}
+
+	// Section 7: Export section.
+	if m.export_count > 0 {
+		sec := wasm_buf_init(m.arena, 1024)
+		wasm_put_u32_leb(&sec, m.export_count)
+		for i in u32(0) ..< m.export_count {
+			exp := &m.exports[i]
+			wasm_put_str(&sec, exp.name)
+			wasm_put_u8(&sec, exp.kind)
+			wasm_put_u32_leb(&sec, exp.idx)
+		}
+		wasm_put_section(&out, WASM_SEC_EXPORT, sec.data[:sec.len])
+	}
+
+	// Section 9: Element section (populates funcref table slots 1..table_count).
+	if m.table_count > 0 {
+		sec := wasm_buf_init(m.arena, m.table_count * 4 + 32)
+		wasm_put_u32_leb(&sec, 1)
+		wasm_put_u32_leb(&sec, 0)
+		wasm_i32_const(&sec, 1)
+		wasm_end(&sec)
+		wasm_put_u32_leb(&sec, m.table_count)
+		for i in u32(0) ..< m.table_count do wasm_put_u32_leb(&sec, m.table_entries[i])
+		wasm_put_section(&out, WASM_SEC_ELEMENT, sec.data[:sec.len])
+	}
+
+	// Section 10: Code section.
+	if m.func_count > 0 {
+		total_code := u32(16)
+		for i in u32(0) ..< m.func_count do total_code += m.funcs[i].body.len + 8
+		sec := wasm_buf_init(m.arena, total_code)
+		wasm_put_u32_leb(&sec, m.func_count)
+		for i in u32(0) ..< m.func_count {
+			body := &m.funcs[i].body
+			wasm_put_u32_leb(&sec, body.len)
+			wasm_put_bytes(&sec, body.data[:body.len])
+		}
+		wasm_put_section(&out, WASM_SEC_CODE, sec.data[:sec.len])
+	}
+
+	// Section 11: Data section (single active segment at data_base).
+	if m.data_buf.len > 0 {
+		sec := wasm_buf_init(m.arena, m.data_buf.len + 32)
+		wasm_put_u32_leb(&sec, 1)
+		wasm_put_u32_leb(&sec, 0)
+		wasm_i32_const(&sec, i32(m.data_base))
+		wasm_end(&sec)
+		wasm_put_u32_leb(&sec, m.data_buf.len)
+		wasm_put_bytes(&sec, m.data_buf.data[:m.data_buf.len])
+		wasm_put_section(&out, WASM_SEC_DATA, sec.data[:sec.len])
+	}
+
+	return out.data[:out.len]
+}

@@ -1,0 +1,323 @@
+#module commands
+
+// The helpers of the commands: the standard streams, the arena of a command, files, the environment of the process and
+// the library of the compiler.
+
+#import "base:intrinsics"
+#import "base:target"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/linux"
+#import "../checker"
+#import "../version"
+
+STDOUT_FD :: uintptr(1)
+STDERR_FD :: uintptr(2)
+
+FORMULA_VERSION :: version.FORMULA_VERSION
+FORMULA_BUILD_VERSION :: version.FORMULA_BUILD_VERSION
+
+INT_FORMAT_BUF_SIZE  :: 32
+LIB_PATH_PROBE_DEPTH :: 4
+
+MIB :: int(1024) * 1024
+GIB :: int(1024) * MIB
+// Address space only: the arena gets its pages as the compile uses them (os.arena_reserve).
+COMMAND_ARENA_RESERVE :: 4 * GIB
+
+ANSI_RESET   :: "\x1b[0m"
+ANSI_HEADING :: "\x1b[1m"
+ANSI_ACCENT  :: "\x1b[1;31m"
+ANSI_COMMAND :: "\x1b[1;36m"
+ANSI_MUTED   :: "\x1b[2m"
+ANSI_ERROR   :: "\x1b[1;31m"
+ANSI_SUCCESS :: "\x1b[1;32m"
+ANSI_HELP    :: "\x1b[36m"
+
+// A `name=value` of `--define` or `--collection`.
+Cli_Pair :: struct {
+	name:  string,
+	value: string,
+}
+
+// Reserves the work arena of one command. A command reserves its own, so a program with no command line calls it.
+command_arena_reserve :: proc() -> (arena: memory.Arena, ok: bool) {
+	arena, ok = os.arena_reserve(COMMAND_ARENA_RESERVE)
+	if !ok do return arena, false
+	#if target.OS == .Linux {
+		_ = intrinsics.syscall(linux.SYS_MADVISE, uintptr(raw_data(arena.buffer)), uintptr(len(arena.buffer)), uintptr(u32(linux.MADV_HUGEPAGE)))
+	}
+	return arena, true
+}
+
+// Returns the work arena of a command to the system.
+command_arena_release :: proc(arena: ^memory.Arena) {
+	os.arena_release(arena^)
+}
+
+cstr_to_string :: proc(ptr: [^]u8) -> string {
+	length := 0
+	for ptr[length] != 0 {
+		length += 1
+	}
+	return transmute(string)(ptr[:length])
+}
+
+to_cstr :: proc(arena: ^memory.Arena, s: string) -> [^]u8 {
+	bytes, ok := memory.arena_allocate_bytes(arena, len(s) + 1, 1)
+	if !ok do return nil
+	if len(s) > 0 {
+		_ = memory.bytes_copy(bytes[:len(s)], transmute([]u8)s)
+	}
+	bytes[len(s)] = 0
+	return raw_data(bytes)
+}
+
+trim_ws :: proc(s: string) -> string {
+	bytes := transmute([]u8)s
+	lo := 0
+	for lo < len(bytes) && (bytes[lo] == ' ' || bytes[lo] == '\t' || bytes[lo] == '\r' || bytes[lo] == '\n') {
+		lo += 1
+	}
+	hi := len(bytes)
+	for hi > lo && (bytes[hi - 1] == ' ' || bytes[hi - 1] == '\t' || bytes[hi - 1] == '\r' || bytes[hi - 1] == '\n') {
+		hi -= 1
+	}
+	return s[lo:hi]
+}
+
+print_int :: proc(fd: uintptr, v: i64) {
+	buf: [INT_FORMAT_BUF_SIZE]u8
+	pos := 0
+	neg := v < 0
+	mag := u64(-v) if neg else u64(v)
+	if mag == 0 {
+		buf[pos] = '0'
+		pos += 1
+	} else {
+		for mag > 0 {
+			buf[pos] = u8('0' + (mag % 10))
+			pos += 1
+			mag /= 10
+		}
+	}
+	if neg {
+		buf[pos] = '-'
+		pos += 1
+	}
+	for i := 0; i < pos / 2; i += 1 {
+		tmp := buf[i]
+		buf[i] = buf[pos - 1 - i]
+		buf[pos - 1 - i] = tmp
+	}
+	checker.sys_write_fd(fd, transmute(string)(buf[:pos]))
+}
+
+// Returns the system that runs the compiler, with the architecture of the host: the default of `--target`.
+default_target :: proc() -> Target {
+	#if target.OS == .Windows {
+		return .Windows
+	} else {
+		return .Linux
+	}
+}
+
+sys_alloc_temp :: proc(size: int) -> (slab: []u8, ok: bool) {
+	if size <= 0 do return nil, false
+	return os.memory_allocate(size)
+}
+
+sys_free_temp :: proc(slab: []u8) {
+	if len(slab) == 0 do return
+	_ = os.memory_free(slab)
+}
+
+sys_delete_file :: proc(arena: ^memory.Arena, path: string) {
+	_ = arena
+	_ = os.remove(path)
+}
+
+sys_dir_exists :: proc(arena: ^memory.Arena, path: string) -> bool {
+	_ = arena
+	return os.is_dir(path)
+}
+
+sys_mkdir_p :: proc(arena: ^memory.Arena, path: string) -> bool {
+	_ = arena
+	if len(path) == 0 do return false
+	if os.is_dir(path) do return true
+	_ = os.make_directory_all(path)
+	return os.is_dir(path)
+}
+
+sys_get_cwd :: proc(arena: ^memory.Arena) -> string {
+	cwd, err := os.working_directory(memory.arena_allocator(arena))
+	if err != .None || len(cwd) == 0 do return "."
+	return cwd
+}
+
+// Returns the value of a variable of the environment of the process, in arena.
+environment_value :: proc(arena: ^memory.Arena, name: string) -> (value: string, ok: bool) {
+	return os.lookup_env(name, memory.arena_allocator(arena))
+}
+
+// Returns the environment of the process as the list that `execve` takes, in arena. On Windows a child process
+// inherits the environment, so the list is empty.
+process_environment :: proc(arena: ^memory.Arena) -> [^][^]u8 {
+	#if target.OS == .Windows {
+		_ = arena
+		return nil
+	} else {
+		entries, err := os.environ_list(memory.arena_allocator(arena))
+		if err != .None do entries = nil
+		raw, raw_ok := memory.arena_allocate_bytes(arena, (len(entries) + 1) * size_of(rawptr), align_of(rawptr))
+		if !raw_ok do return nil
+		result := ([^][^]u8)(raw_data(raw))
+		for entry, index in entries {
+			result[index] = to_cstr(arena, entry)
+		}
+		result[len(entries)] = nil
+		return result
+	}
+}
+
+write_styled :: proc(fd: uintptr, use_color: bool, ansi: string, text: string) {
+	if use_color do checker.sys_write_fd(fd, ansi)
+	checker.sys_write_fd(fd, text)
+	if use_color do checker.sys_write_fd(fd, ANSI_RESET)
+}
+
+// Writes `error: ` to the standard error, in the colors of streams.
+write_error_prefix :: proc(streams: Streams) {
+	write_styled(STDERR_FD, streams.error_color, ANSI_ERROR, "error:")
+	checker.sys_write_fd(STDERR_FD, " ")
+}
+
+// Writes `    help: ` to the standard error, in the colors of streams: the label of a note that proposes a change
+// (src/md/features/diagnostics.md).
+write_help_prefix :: proc(streams: Streams) {
+	checker.sys_write_fd(STDERR_FD, "    ")
+	write_styled(STDERR_FD, streams.error_color, ANSI_HELP, "help:")
+	checker.sys_write_fd(STDERR_FD, " ")
+}
+
+// Writes `FAIL ` to the standard error, in the colors of streams.
+write_fail_prefix :: proc(streams: Streams) {
+	write_styled(STDERR_FD, streams.error_color, ANSI_ERROR, "FAIL")
+	checker.sys_write_fd(STDERR_FD, " ")
+}
+
+// Splits a Windows UTF-8 command line into argv slices following Win32 quoting rules.
+win_parse_command_line :: proc(arena: ^memory.Arena, command_line_text: string, capacity: int) -> []string {
+	bytes := transmute([]u8)command_line_text
+	unlimited := capacity <= 0
+	cap := 32 if unlimited else capacity
+	raw, aok := memory.arena_allocate_bytes(arena, cap * size_of(string), align_of(string))
+	if !aok do return nil
+	args := ([^]string)(raw_data(raw))[:cap]
+	count := 0
+	cursor := 0
+	for unlimited || count < cap {
+		if count >= cap {
+			new_cap := cap * 2
+			nraw, nok := memory.arena_allocate_bytes(arena, new_cap * size_of(string), align_of(string))
+			if !nok do break
+			next := ([^]string)(raw_data(nraw))[:new_cap]
+			for i in 0 ..< count do next[i] = args[i]
+			args = next
+			cap = new_cap
+		}
+		for cursor < len(bytes) && (bytes[cursor] == ' ' || bytes[cursor] == '\t') {
+			cursor += 1
+		}
+		if cursor >= len(bytes) do break
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		in_quotes := false
+		for cursor < len(bytes) {
+			ch := bytes[cursor]
+			if !in_quotes && (ch == ' ' || ch == '\t') do break
+			if ch == '\\' {
+				slashes := 0
+				for cursor < len(bytes) && bytes[cursor] == '\\' {
+					slashes += 1
+					cursor += 1
+				}
+				if cursor < len(bytes) && bytes[cursor] == '"' {
+					for _ in 0 ..< slashes / 2 do _ = strings.builder_write_byte(&b, '\\')
+					if (slashes & 1) == 1 {
+						_ = strings.builder_write_byte(&b, '"')
+					} else {
+						in_quotes = !in_quotes
+					}
+					cursor += 1
+				} else {
+					for _ in 0 ..< slashes do _ = strings.builder_write_byte(&b, '\\')
+				}
+			} else if ch == '"' {
+				if in_quotes && cursor + 1 < len(bytes) && bytes[cursor + 1] == '"' {
+					_ = strings.builder_write_byte(&b, '"')
+					cursor += 2
+				} else {
+					in_quotes = !in_quotes
+					cursor += 1
+				}
+			} else {
+				_ = strings.builder_write_byte(&b, ch)
+				cursor += 1
+			}
+		}
+		args[count] = strings.to_string(&b)
+		count += 1
+	}
+	return args[:count]
+}
+
+// Returns the folder of `std:`: `FORMULA_ROOT/library`, else the `library` folder next to the executable, in a portable
+// archive, a Nix or FHS install, or the build folder of the repository.
+resolve_formula_library_path :: proc(arena: ^memory.Arena) -> string {
+	if root, ok := environment_value(arena, "FORMULA_ROOT"); ok && len(root) > 0 {
+		cand := checker.path_join(arena, root, "library")
+		if os.is_dir(cand) do return cand
+	}
+	if exe, err := os.executable_path(memory.arena_allocator(arena)); err == .None && len(exe) > 0 {
+		eb := transmute([]u8)exe
+		cuts: [LIB_PATH_PROBE_DEPTH]int
+		found := 0
+		for i := len(eb) - 1; i >= 0 && found < LIB_PATH_PROBE_DEPTH; i -= 1 {
+			if checker.path_is_sep(eb[i]) {
+				cuts[found] = i
+				found += 1
+			}
+		}
+		if found >= 1 {
+			c0 := checker.path_join(arena, exe[:cuts[0]], "library")
+			if os.is_dir(c0) do return c0
+		}
+		if found >= 2 {
+			c1 := checker.path_join(arena, exe[:cuts[1]], "share/formula/library")
+			if os.is_dir(c1) do return c1
+			c2 := checker.path_join(arena, exe[:cuts[1]], "library")
+			if os.is_dir(c2) do return c2
+		}
+		if found >= 3 {
+			c3 := checker.path_join(arena, exe[:cuts[2]], "library")
+			if os.is_dir(c3) do return c3
+		}
+		if found >= 4 {
+			c4 := checker.path_join(arena, exe[:cuts[3]], "library")
+			if os.is_dir(c4) do return c4
+		}
+	}
+	return "library"
+}
+
+// The folder of the collection `formula:`, the source of the compiler: `src` beside the folder of `std:` (`library`), as
+// a release and the repository hold them (src/md/infrastructure/backends.md, "Collections and names"); "" when the
+// installation has none.
+resolve_formula_source_path :: proc(arena: ^memory.Arena, library: string) -> string {
+	parent := checker.path_folder(library)
+	if len(parent) == 0 || parent == library do parent = "."
+	candidate := checker.path_join(arena, parent, "src")
+	return candidate if os.is_dir(candidate) else ""
+}

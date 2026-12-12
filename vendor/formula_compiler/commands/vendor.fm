@@ -1,0 +1,196 @@
+#module commands
+
+// CLI handler for `formula vendor <add|update|sync|check|list|hash|remove> [target] [source]` (`src/md/features/vendor.md`).
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:vendor"
+#import "std:vendor/fetch"
+#import "../checker"
+
+@(private = "file")
+write_padded :: proc(builder: ^strings.Builder, text: string, width: int) {
+	_, _ = strings.builder_write_string(builder, text)
+	for _ in len(text) ..< width do _ = strings.builder_write_byte(builder, ' ')
+}
+
+@(private = "file")
+resolve_vendor_project_root :: proc(arena: ^memory.Arena, hint: string, streams: Streams) -> (root: string, ok: bool) {
+	alloc := memory.arena_allocator(arena)
+	start := hint if len(hint) > 0 else sys_get_cwd(arena)
+	found_root, found := vendor.project_find_root(start, alloc)
+	if found do return found_root, true
+	// Also allow a folder directly holding `pins.lex` (for compatibility before `lexicon.lex` is created).
+	if len(start) > 0 && os.is_dir(start) {
+		pins_here := checker.path_join(arena, start, "pins.lex")
+		if os.exists(pins_here) && !os.is_dir(pins_here) do return start, true
+	}
+	write_error_prefix(streams)
+	checker.sys_write_fd(STDERR_FD, "no `lexicon.lex` found in `")
+	checker.sys_write_fd(STDERR_FD, start)
+	checker.sys_write_fd(STDERR_FD, "` or any parent folder\n")
+	return "", false
+}
+
+command_vendor :: proc(arena: ^memory.Arena, action: Vendor_Action, target: string, source: string, streams: Streams) -> int {
+	alloc := memory.arena_allocator(arena)
+	switch action {
+	case .Add:
+		if len(target) == 0 || len(source) == 0 {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, "`formula vendor add` needs <name> <source>\n")
+			return 2
+		}
+		root := sys_get_cwd(arena)
+		if found_root, found := vendor.project_find_root(root, alloc); found do root = found_root
+		pin, err_msg, ok := fetch.vendor_add(root, target, source, alloc)
+		if !ok {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, err_msg)
+			checker.sys_write_fd(STDERR_FD, "\n")
+			return 1
+		}
+		checker.sys_write_fd(STDOUT_FD, pin.name)
+		checker.sys_write_fd(STDOUT_FD, "  ")
+		checker.sys_write_fd(STDOUT_FD, pin.commit[:min(7, len(pin.commit))])
+		checker.sys_write_fd(STDOUT_FD, "  ")
+		checker.sys_write_fd(STDOUT_FD, pin.tree_hex)
+		checker.sys_write_fd(STDOUT_FD, "\n")
+		return 0
+
+	case .Update:
+		root, rok := resolve_vendor_project_root(arena, "", streams)
+		if !rok do return 1
+		moves, err_msg, ok := fetch.vendor_update(root, target, alloc)
+		if !ok {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, err_msg)
+			checker.sys_write_fd(STDERR_FD, "\n")
+			return 1
+		}
+		for m in moves {
+			b := strings.builder_make(0, alloc)
+			_, _ = strings.builder_write_string(&b, m.name)
+			_, _ = strings.builder_write_string(&b, "  ")
+			_, _ = strings.builder_write_string(&b, m.reference)
+			_, _ = strings.builder_write_string(&b, "  ")
+			_, _ = strings.builder_write_string(&b, m.old_commit[:min(7, len(m.old_commit))] if len(m.old_commit) > 0 else "new")
+			_, _ = strings.builder_write_string(&b, " -> ")
+			_, _ = strings.builder_write_string(&b, m.new_commit[:min(7, len(m.new_commit))])
+			_ = strings.builder_write_byte(&b, '\n')
+			checker.sys_write_fd(STDOUT_FD, strings.to_string(&b))
+		}
+		return 0
+
+	case .Sync:
+		root, rok := resolve_vendor_project_root(arena, target, streams)
+		if !rok do return 1
+		_, err_msg, ok := fetch.vendor_sync(root, alloc)
+		if !ok {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, err_msg)
+			checker.sys_write_fd(STDERR_FD, "\n")
+			return 1
+		}
+		return 0
+
+	case .Hash:
+		if len(target) == 0 {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, "`formula vendor hash` needs a folder path\n")
+			return 2
+		}
+		hash_text, err_msg, ok := vendor.vendor_hash(target, alloc)
+		if !ok {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, err_msg)
+			checker.sys_write_fd(STDERR_FD, "\n")
+			return 1
+		}
+		checker.sys_write_fd(STDOUT_FD, hash_text)
+		checker.sys_write_fd(STDOUT_FD, "\n")
+		return 0
+
+	case .Check:
+		root, rok := resolve_vendor_project_root(arena, target, streams)
+		if !rok do return 1
+		report := vendor.vendor_check(root, alloc)
+		for note in report.notes {
+			checker.sys_write_fd(STDERR_FD, note)
+			checker.sys_write_fd(STDERR_FD, "\n")
+		}
+		if !report.ok {
+			for issue in report.issues {
+				write_error_prefix(streams)
+				checker.sys_write_fd(STDERR_FD, issue)
+				checker.sys_write_fd(STDERR_FD, "\n")
+			}
+			return 1
+		}
+		return 0
+
+	case .List:
+		root, rok := resolve_vendor_project_root(arena, target, streams)
+		if !rok do return 1
+		entries, err_msg, ok := vendor.vendor_list(root, alloc)
+		if !ok {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, err_msg)
+			checker.sys_write_fd(STDERR_FD, "\n")
+			return 1
+		}
+		if len(entries) == 0 {
+			checker.sys_write_fd(STDOUT_FD, "no vendored inputs\n")
+			return 0
+		}
+		w_name := len("name")
+		w_src := len("source")
+		w_ref := len("reference")
+		w_com := len("commit")
+		w_ver := len("version")
+		for e in entries {
+			if len(e.name) > w_name do w_name = len(e.name)
+			if len(e.source) > w_src do w_src = len(e.source)
+			if len(e.reference) > w_ref do w_ref = len(e.reference)
+			if len(e.commit) > w_com do w_com = len(e.commit)
+			if len(e.version) > w_ver do w_ver = len(e.version)
+		}
+		b := strings.builder_make(0, alloc)
+		write_padded(&b, "name", w_name + 2)
+		write_padded(&b, "source", w_src + 2)
+		write_padded(&b, "reference", w_ref + 2)
+		write_padded(&b, "commit", w_com + 2)
+		write_padded(&b, "version", w_ver + 2)
+		_, _ = strings.builder_write_string(&b, "state\n")
+		for e in entries {
+			write_padded(&b, e.name, w_name + 2)
+			write_padded(&b, e.source, w_src + 2)
+			write_padded(&b, e.reference, w_ref + 2)
+			write_padded(&b, e.commit, w_com + 2)
+			write_padded(&b, e.version, w_ver + 2)
+			_, _ = strings.builder_write_string(&b, e.state)
+			_ = strings.builder_write_byte(&b, '\n')
+		}
+		checker.sys_write_fd(STDOUT_FD, strings.to_string(&b))
+		return 0
+
+	case .Remove:
+		if len(target) == 0 {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, "`formula vendor remove` needs an input name\n")
+			return 2
+		}
+		root, rok := resolve_vendor_project_root(arena, "", streams)
+		if !rok do return 1
+		err_msg, ok := vendor.vendor_remove(root, target, alloc)
+		if !ok {
+			write_error_prefix(streams)
+			checker.sys_write_fd(STDERR_FD, err_msg)
+			checker.sys_write_fd(STDERR_FD, "\n")
+			return 1
+		}
+		return 0
+	}
+	return 2
+}

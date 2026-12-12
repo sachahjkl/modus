@@ -1,0 +1,185 @@
+#module commands
+
+// IR / frame summary dumper (`formula ir <file> [proc]`). A refusal of the IR path is an internal error, which the
+// command reports as `formula build` does (src/md/features/diagnostics.md, "Internal errors").
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../backend"
+#import "../checker"
+#import "../ir"
+#import "../trace"
+
+// The address space of the memory of the IR of one procedure (`Ir_Dump.work`): the pages are taken as the lowering and
+// the passes use them.
+IR_DUMP_WORK_SIZE :: 4 * 1024 * 1024 * 1024
+
+// The IR of the procedures of one command, made as the code generator makes it (src/md/features/command_line.md,
+// "formula ir"), for `formula ir`, `formula build --emit ir` and the IR patterns of a test:
+// - The IR of each procedure is in an arena of its own, reset after it. The inliner and the passes reset the arena of a
+//   function to a mark (`ir.opt_inline_calls`), which frees what another owner put there after the mark. In the arena of
+//   the program, a diagnostic that the program added in that time was freed, then written over the IR of a callee, and
+//   `formula ir --release` of a test file crashed until 2026-12-11 (the step `ir_dump` of `formulatool test`).
+// - `in_codegen` holds: the lowering asks the constant evaluator about each expression that may be constant, and an
+//   error of such a guess is no error of the program (`backend.emit_procedures`).
+// - The release inliner keeps the callees that it prepared for the next procedures (`ir.Inline_Cache`), as a worker of
+//   the code generation does: the IR is the same, and `formula ir --release` of each file of `tests/` took 89 s on 16
+//   threads without it.
+Ir_Dump :: struct {
+	program:    ^checker.Program,
+	work:       memory.Arena,
+	inline:     ir.Inline_Cache,
+	in_codegen: bool,
+}
+
+ir_dump_begin :: proc(program: ^checker.Program) -> (dump: Ir_Dump, ok: bool) {
+	work, reserved := os.arena_reserve(IR_DUMP_WORK_SIZE)
+	if !reserved {
+		checker.program_error(program, checker.NO_FILE, 0, "formula can't reserve the memory of the IR of a procedure")
+		return {}, false
+	}
+	dump = Ir_Dump{program = program, work = work, in_codegen = program.in_codegen}
+	// Without the address space of the cache, the inliner prepares each callee for each caller, with the same IR.
+	if cache, cache_ok := os.arena_reserve(backend.INLINE_CACHE_ARENA_SIZE); cache_ok {
+		dump.inline.arena = cache
+		if raw, refused_ok := memory.arena_allocate_bytes(&dump.inline.arena, int(program.symbol_count + 1), 1); refused_ok do dump.inline.refused = raw[:program.symbol_count + 1]
+	}
+	program.in_codegen = true
+	return dump, true
+}
+
+// Empties the memory of the IR of one procedure and gives its pages back: a reset alone leaves them dirty, so the next
+// procedure zeroed each page that it took again, which made `formula ir` of a test file 4 times slower.
+ir_dump_work_reset :: proc(dump: ^Ir_Dump) {
+	memory.arena_reset(&dump.work, memory.Arena_Mark{used = 0})
+	dump.work = os.arena_discard(dump.work)
+}
+
+ir_dump_end :: proc(dump: ^Ir_Dump) {
+	dump.program.in_codegen = dump.in_codegen
+	os.arena_release(dump.work)
+	if raw_data(dump.inline.arena.buffer) != nil do os.arena_release(dump.inline.arena)
+	dump^ = Ir_Dump{}
+}
+
+// Prints the IR of one procedure as lowered; in release mode also after the passes, with the registers of the
+// allocator. The allocation assumes SysV, which is the common case of a reader. The legalization runs in each mode, as
+// in a build. A refusal of the lowering or of the legalization is a record of the program, which the command reports;
+// false then.
+print_procedure_ir :: proc(dump: ^Ir_Dump, symbol: u32, release_mode: bool, b: ^strings.Builder) -> bool {
+	program := dump.program
+	defer ir_dump_work_reset(dump)
+	function, failure := ir.lower_procedure(&dump.work, program, symbol)
+	if failure.refused {
+		checker.refusal_add(program, backend.refusal_record(program, symbol, failure, {}, {}, program.machine))
+		return false
+	}
+	_, _ = strings.builder_write_string(b, "  lowered:\n")
+	ir.ir_print(b, &function)
+	if legalization := backend.legalize(&function, program.machine); legalization.refused {
+		checker.refusal_add(program, backend.refusal_record(program, symbol, {}, legalization, {}, program.machine))
+		return false
+	}
+	if !release_mode do return true
+	ir.optimize_trace_builder = b
+	ir.optimize_release(&function, program, program.no_simd, &dump.inline)
+	ir.optimize_trace_builder = nil
+	convention := backend.register_convention_default(program.machine)
+	allocation, allocated := backend.register_allocate(&function, &dump.work, &convention, false, program.machine, true)
+	_, _ = strings.builder_write_string(b, "  optimized and allocated:\n")
+	if allocated {
+		ir.ir_print(b, &function, allocation.value_reg, allocation.value_slot)
+	} else {
+		ir.ir_print(b, &function)
+	}
+	return true
+}
+
+// Writes the IR of one procedure that the patterns of a test file read: in debug, the IR as lowered; in release, the IR
+// after the passes, with the registers and the slots of the allocator (the last part of `formula ir --release`).
+// `refused` is true when the lowering or the legalization refuses the procedure; `refusal` then is its record, which the
+// runner of tests shows.
+procedure_ir_text :: proc(program: ^checker.Program, symbol: u32, release_mode: bool, b: ^strings.Builder) -> (refusal: trace.Internal_Error, refused: bool) {
+	dump, ok := ir_dump_begin(program)
+	if !ok do return {}, true
+	defer ir_dump_end(&dump)
+	function, failure := ir.lower_procedure(&dump.work, program, symbol)
+	if failure.refused do return backend.refusal_record(program, symbol, failure, {}, {}, program.machine), true
+	// The debug IR is the IR as lowered; the legalization runs after its text, as in a build, for its refusal.
+	if !release_mode do ir.ir_print(b, &function)
+	legalization := backend.legalize(&function, program.machine)
+	if legalization.refused do return backend.refusal_record(program, symbol, {}, legalization, {}, program.machine), true
+	if !release_mode do return {}, false
+	ir.optimize_release(&function, program, program.no_simd, &dump.inline)
+	convention := backend.register_convention_default(program.machine)
+	allocation, allocated := backend.register_allocate(&function, &dump.work, &convention, false, program.machine, true)
+	if allocated {
+		ir.ir_print(b, &function, allocation.value_reg, allocation.value_slot)
+	} else {
+		ir.ir_print(b, &function)
+	}
+	return {}, false
+}
+// Prints the parameters and locals of each procedure, then its IR, for `<file>` (optionally one `[proc]`). The errors of
+// the check and the refusals of the IR path go to the sinks of the trace, as for `formula build`; the exit code is 1
+// with any of them.
+command_ir :: proc(arena: ^memory.Arena, target_path: string, proc_filter: string, settings: ^Compile_Settings, streams: Streams) -> int {
+	release_mode := settings.release
+	program, ok := checker.program_create(arena)
+	if !ok do return 1
+	apply_cli_options(&program, settings)
+	command := report_command(arena, settings, target_path)
+	if !checker.load_program(&program, target_path) || !checker.check_program(&program) {
+		_, _, _ = report_errors(streams, &program, command)
+		return 1
+	}
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	dump, dump_ok := ir_dump_begin(&program)
+	if !dump_ok {
+		_, _, _ = report_errors(streams, &program, command)
+		return 1
+	}
+	matched := 0
+	for sid := u32(1); sid < program.symbol_count; sid += 1 {
+		sym := program.symbols[sid]
+		if sym.kind != .Proc || !sym.checked || sym.is_foreign || sym.is_polymorphic do continue
+		if len(proc_filter) > 0 && sym.name != proc_filter do continue
+		matched += 1
+		pt := program.types[sym.type_id]
+		_, _ = strings.builder_write_string(&b, sym.name)
+		_, _ = strings.builder_write_string(&b, ": (")
+		_, _ = strings.builder_write_i64(&b, i64(pt.field_count))
+		_, _ = strings.builder_write_string(&b, " params, ")
+		_, _ = strings.builder_write_i64(&b, i64(sym.local_count))
+		_, _ = strings.builder_write_string(&b, " locals)\n")
+		for li in u32(0) ..< sym.local_count {
+			loc := program.locals[sym.first_local + li]
+			if loc.is_param && li >= pt.field_count do continue
+			_, _ = strings.builder_write_string(&b, "  ")
+			if loc.is_param do _, _ = strings.builder_write_string(&b, "param ")
+			else do _, _ = strings.builder_write_string(&b, "local ")
+			_, _ = strings.builder_write_string(&b, loc.name)
+			_, _ = strings.builder_write_string(&b, ": ")
+			append_type_display_name(&program, &b, loc.type_id)
+			_ = strings.builder_write_byte(&b, '\n')
+		}
+		if release_mode {
+			_, _ = strings.builder_write_string(&b, "  mode: release\n")
+		}
+		_ = print_procedure_ir(&dump, sid, release_mode, &b)
+	}
+	ir_dump_end(&dump)
+	if len(proc_filter) > 0 && matched == 0 {
+		checker.sys_write_fd(STDERR_FD, "error: procedure not found: ")
+		checker.sys_write_fd(STDERR_FD, proc_filter)
+		checker.sys_write_fd(STDERR_FD, "\n")
+		return 1
+	}
+	checker.sys_write_fd(STDOUT_FD, strings.to_string(&b))
+	if program.refusal_count > 0 {
+		_, _, _ = report_errors(streams, &program, command)
+		return 1
+	}
+	return 0
+}

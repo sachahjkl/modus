@@ -1,0 +1,432 @@
+#module backend
+
+// The verifier of an allocation (src/md/infrastructure/backends.md, "Landing 3 as planned: the reach"). It reads only
+// the IR, the allocation, the convention and the machine: it computes again which values in registers are live at each
+// point, and checks the rules of `Allocation_Rule`. It reads no interval of the allocator, so it does not repeat a fault
+// of the allocator.
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:strings"
+#import "../ir"
+
+// The rule that an allocation breaks.
+Allocation_Rule :: enum u8 {
+	None,
+	// A value holds a register that the machine does not give to its class, or the register of the context in a
+	// procedure that reads the context or calls.
+	Class,
+	// Two values live at one point hold one register.
+	Shared,
+	// A value lives across an operation that destroys its register.
+	Destroyed,
+	// A value holds a register that the procedure must keep, and the allocation does not save it.
+	Unsaved,
+	// An instruction reads a value that no block of the procedure defines (for example a deleted phi).
+	Undefined,
+}
+
+// A fault of an allocation; `rule` is `.None` when the allocation keeps each rule.
+Allocation_Fault :: struct {
+	rule:     Allocation_Rule,
+	value:    ir.Value_Id,
+	// The other value that holds the register (`.Shared`), or the operation that destroys it (`.Destroyed`).
+	other:    ir.Value_Id,
+	register: u8,
+	float:    bool, // the register is of the float class
+	compiler: Source_Place, // the line of the verifier that found it
+}
+
+// A use of a value in a block of the allocation: the bit marks a use by a phi, at the end of the block.
+@(private = "file")
+VERIFY_USE_AT_END :: u32(1) << 31
+
+@(private = "file")
+verify_fault :: proc(rule: Allocation_Rule, value: ir.Value_Id, other: ir.Value_Id, register: u8, float: bool, place := #caller_location) -> Allocation_Fault {
+	return Allocation_Fault{rule = rule, value = value, other = other, register = register, float = float, compiler = place}
+}
+
+// True when `value` holds a register: a value that the allocator places, which it did not put in the frame.
+@(private = "file")
+verify_holds_register :: proc(function: ^ir.Ir_Function, alloc: ^Register_Allocation, value: ir.Value_Id) -> bool #no_bounds_check {
+	return ra_value_needs_home(function, value) && alloc.value_reg[value] != SPILLED
+}
+
+// True when `value` lives outside the blocks of the procedure: a constant, a slot, or a static address.
+@(private = "file")
+verify_value_blockless :: proc(function: ^ir.Ir_Function, value: ir.Value_Id) -> bool #no_bounds_check {
+	op := function.ops[value]
+	return op == .Constant || op == .Slot || op == .Global_Address || op == .Rodata_Address || op == .Procedure_Address
+}
+
+// The registers that the operation `value` destroys besides its result: a call or an intrinsic destroys what the
+// convention says, a division, a remainder or a high product the wide result registers, and a block copy or fill that
+// the selection does not write inline the block registers. `register_allocate` reads the same facts of the machine.
+operation_destroys :: proc(function: ^ir.Ir_Function, value: ir.Value_Id, convention: ^Register_Convention, machine: ^Machine) -> (general: u32, float: u32, call: bool) #no_bounds_check {
+	registers := &machine.registers
+	op := function.ops[value]
+	if ir.ir_op_is_call(op) {
+		general = convention.call_general[value] if int(value) < len(convention.call_general) else (registers.general_all &~ registers.general_call_preserved)
+		float = convention.call_float[value] if int(value) < len(convention.call_float) else registers.float_all
+		return general, float, true
+	}
+	#partial switch op {
+	case .Divide, .Remainder, .Mul_High:
+		if !ir.ir_type_is_float(function.types[value]) do general = registers.general_wide_result
+	case .Count_Ones:
+		if .Count_Ones not_in machine.operations do general = registers.general_wide_result
+	case .Move_Memory, .Fill_Zero:
+		general = registers.general_block
+	case .Zero:
+		if function.operand_c[value] > registers.block_inline_bytes do general = registers.general_block
+	case .Copy:
+		if convention.no_simd || function.operand_c[value] > registers.block_inline_bytes || (function.operand_c[value] & 3) != 0 do general = registers.general_block
+	}
+	return general, 0, false
+}
+
+// The values of one walk: the value that holds each register of each class, and whether each value is live.
+@(private = "file")
+Verify_Walk :: struct {
+	function: ^ir.Ir_Function,
+	alloc:    ^Register_Allocation,
+	general:  [REGISTER_LIMIT]ir.Value_Id,
+	float:    [REGISTER_LIMIT]ir.Value_Id,
+	live:     []bool,
+}
+
+// Makes `value` live, and gives the fault when a live value holds its register.
+@(private = "file")
+verify_live_add :: proc(walk: ^Verify_Walk, value: ir.Value_Id) -> Allocation_Fault #no_bounds_check {
+	if walk.live[value] do return {}
+	register := walk.alloc.value_reg[value]
+	float := ir.ir_type_in_float_register(walk.function.types[value])
+	holders := &walk.float if float else &walk.general
+	if holder := holders[register]; holder != ir.NO_VALUE do return verify_fault(.Shared, value, holder, register, float)
+	holders[register] = value
+	walk.live[value] = true
+	return {}
+}
+
+@(private = "file")
+verify_live_remove :: proc(walk: ^Verify_Walk, value: ir.Value_Id) #no_bounds_check {
+	if !walk.live[value] do return
+	walk.live[value] = false
+	holders := &walk.float if ir.ir_type_in_float_register(walk.function.types[value]) else &walk.general
+	holders[walk.alloc.value_reg[value]] = ir.NO_VALUE
+}
+
+// Checks `alloc`, the allocation of `function` under `convention` on `machine`, and gives its first fault in the order
+// of the blocks of the allocation. `ok` is false when `arena` has no room for the work.
+allocation_verify :: proc(function: ^ir.Ir_Function, alloc: ^Register_Allocation, convention: ^Register_Convention, machine: ^Machine, arena: ^memory.Arena) -> (fault: Allocation_Fault, ok: bool) #no_bounds_check {
+	registers := &machine.registers
+	value_count := function.value_count
+	block_count := function.block_count
+	raw_order, order_ok := memory.arena_allocate_bytes(arena, int(block_count + 1), 1)
+	raw_definitions, definitions_ok := memory.arena_allocate_bytes_uninitialized(arena, int(value_count + 1) * size_of(ir.Block_Id), align_of(ir.Block_Id))
+	if !order_ok || !definitions_ok do return {}, false
+	in_order := ([^]bool)(raw_data(raw_order))[:block_count + 1]
+	definitions := ([^]ir.Block_Id)(raw_data(raw_definitions))[:value_count + 1]
+	for value in u32(0) ..< value_count do definitions[value] = ir.NO_BLOCK
+
+	// The block of each value in the blocks of the allocation. The values of the other blocks never run.
+	has_call := false
+	for order_index in u32(0) ..< alloc.block_order_count {
+		block := alloc.block_order[order_index]
+		in_order[block] = true
+		list := &function.block_instructions[block]
+		for k in u32(0) ..< list.count {
+			value := list.items[k]
+			if function.ops[value] == .Nop do continue
+			definitions[value] = block
+			if ir.ir_op_is_call(function.ops[value]) do has_call = true
+		}
+	}
+
+	// The rules of one value: the class of its register, and the save of a register that the procedure keeps.
+	general_given := u32(0)
+	for index in 0 ..< int(registers.general_count) do general_given |= u32(1) << registers.general_unsaved[index]
+	if function.uses_context || function.debug_checks_use_context || has_call do general_given &~= u32(1) << registers.context_register
+	float_given := u32(0)
+	for index in 0 ..< int(registers.float_count) do float_given |= u32(1) << registers.float_order[index]
+	saved_general := u32(0)
+	for index in u32(0) ..< alloc.saved_general_count do saved_general |= u32(1) << alloc.saved_general[index]
+	saved_float := u32(0)
+	for index in u32(0) ..< alloc.saved_float_count do saved_float |= u32(1) << alloc.saved_float[index]
+	// A register that holds the result at the epilogue is not restored, and the allocation never saves the frame.
+	kept_general := convention.preserved_general &~ convention.return_general &~ registers.general_frame
+	kept_float := convention.preserved_float &~ convention.return_float
+	for value in u32(0) ..< value_count {
+		if definitions[value] == ir.NO_BLOCK || !verify_holds_register(function, alloc, ir.Value_Id(value)) do continue
+		register := alloc.value_reg[value]
+		float := ir.ir_type_in_float_register(function.types[value])
+		given := float_given if float else general_given
+		if register >= REGISTER_LIMIT || (given & (u32(1) << register)) == 0 do return verify_fault(.Class, ir.Value_Id(value), ir.NO_VALUE, register, float), true
+		kept := kept_float if float else kept_general
+		saved := saved_float if float else saved_general
+		if (kept & (u32(1) << register)) != 0 && (saved & (u32(1) << register)) == 0 do return verify_fault(.Unsaved, ir.Value_Id(value), ir.NO_VALUE, register, float), true
+	}
+
+	// The uses of each value in a register, grouped by value: the block of a use, or the block at the end of which a phi
+	// reads it, the predecessor of its operand. The first pass counts, the second writes.
+	operand_storage: [ir.IR_MAX_OPERANDS]ir.Value_Id = ---
+	operands := ir.ir_operand_buffer(function, &operand_storage)
+	defer ir.ir_operand_buffer_end(function)
+	raw_starts, starts_ok := memory.arena_allocate_bytes(arena, int(value_count + 2) * size_of(u32), align_of(u32))
+	if !starts_ok do return {}, false
+	use_starts := ([^]u32)(raw_data(raw_starts))[:value_count + 2]
+	uses: []u32
+	for pass in 0 ..< 2 {
+		if pass == 1 {
+			// The counts become the starts, and each start moves past its uses as the pass writes them.
+			total := u32(0)
+			for value in u32(0) ..= value_count {
+				count := use_starts[value]
+				use_starts[value] = total
+				total += count
+			}
+			raw_uses, uses_ok := memory.arena_allocate_bytes_uninitialized(arena, int(total + 1) * size_of(u32), align_of(u32))
+			if !uses_ok do return {}, false
+			uses = ([^]u32)(raw_data(raw_uses))[:total + 1]
+		}
+		for order_index in u32(0) ..< alloc.block_order_count {
+			block := alloc.block_order[order_index]
+			list := &function.block_instructions[block]
+			for k in u32(0) ..< list.count {
+				value := list.items[k]
+				op := function.ops[value]
+				if op == .Nop do continue
+				if op == .Phi {
+					list_at := function.operand_c[value]
+					if list_at == u32(ir.NO_VALUE) do continue
+					predecessors := &function.block_predecessors[block]
+					for index in u32(0) ..< function.extra.items[list_at] {
+						raw := function.extra.items[list_at + 1 + index]
+						if raw == u32(ir.NO_VALUE) || raw >= value_count || index >= predecessors.count do continue
+						used := ir.ir_operand(function, ir.Value_Id(raw))
+						predecessor := predecessors.items[index]
+						if !in_order[predecessor] do continue
+						if pass == 0 && (u32(used) >= value_count || function.ops[used] == .Nop || (definitions[used] == ir.NO_BLOCK && !verify_value_blockless(function, used))) {
+							return verify_fault(.Undefined, used, value, 0, false), true
+						}
+						if !verify_holds_register(function, alloc, used) do continue
+						if pass == 1 do uses[use_starts[used]] = u32(predecessor) | VERIFY_USE_AT_END
+						use_starts[used] += 1
+					}
+					continue
+				}
+				count := ir.ir_value_operands(function, value, operands)
+				for index in u32(0) ..< count {
+					used := operands[index]
+					if pass == 0 && (u32(used) >= value_count || function.ops[used] == .Nop || (definitions[used] == ir.NO_BLOCK && !verify_value_blockless(function, used))) {
+						return verify_fault(.Undefined, used, value, 0, false), true
+					}
+					if !verify_holds_register(function, alloc, used) do continue
+					if pass == 1 do uses[use_starts[used]] = u32(block)
+					use_starts[used] += 1
+				}
+			}
+		}
+	}
+	// Each start now holds the end of its uses: the uses of `value` run from its start to the next start.
+	for value := value_count + 1; value > 0; value -= 1 do use_starts[value] = use_starts[value - 1]
+	use_starts[0] = 0
+	return verify_liveness(function, alloc, convention, machine, arena, definitions, in_order, use_starts, uses, operands)
+}
+
+// Computes the values in registers that are live at the end of each block, by a walk up from each use to the definition
+// of its value, then walks each block up from its end and checks the rules of the values live at each point.
+@(private = "file")
+verify_liveness :: proc(function: ^ir.Ir_Function, alloc: ^Register_Allocation, convention: ^Register_Convention, machine: ^Machine, arena: ^memory.Arena, definitions: []ir.Block_Id, in_order: []bool, use_starts: []u32, uses: []u32, operands: [^]ir.Value_Id) -> (fault: Allocation_Fault, ok: bool) #no_bounds_check {
+	registers := &machine.registers
+	value_count := function.value_count
+	block_count := function.block_count
+	raw_in, in_ok := memory.arena_allocate_bytes(arena, int(block_count + 1) * size_of(u32), align_of(u32))
+	raw_out, out_ok := memory.arena_allocate_bytes(arena, int(block_count + 1) * size_of(u32), align_of(u32))
+	raw_stack, stack_ok := memory.arena_allocate_bytes_uninitialized(arena, int(block_count + 1) * size_of(ir.Block_Id), align_of(ir.Block_Id))
+	raw_ends, ends_ok := memory.arena_allocate_bytes(arena, int(block_count + 2) * size_of(u32), align_of(u32))
+	if !in_ok || !out_ok || !stack_ok || !ends_ok do return {}, false
+	// The value plus one that is live into, or out of, each block: a walk marks each block once for each value.
+	marked_in := ([^]u32)(raw_data(raw_in))[:block_count + 1]
+	marked_out := ([^]u32)(raw_data(raw_out))[:block_count + 1]
+	stack := ([^]ir.Block_Id)(raw_data(raw_stack))[:block_count + 1]
+	end_starts := ([^]u32)(raw_data(raw_ends))[:block_count + 2]
+	// The pairs of a block and a value live at its end, in the order of the walks.
+	pairs := ir.U32_List{}
+	for value in u32(0) ..< value_count {
+		if use_starts[value] == use_starts[value + 1] do continue
+		definition := definitions[value]
+		mark := value + 1
+		top := 0
+		for index in use_starts[value] ..< use_starts[value + 1] {
+			block := ir.Block_Id(uses[index] &~ VERIFY_USE_AT_END)
+			if (uses[index] & VERIFY_USE_AT_END) != 0 && marked_out[block] != mark {
+				marked_out[block] = mark
+				ir.u32_list_push(arena, &pairs, u32(block))
+				ir.u32_list_push(arena, &pairs, value)
+			}
+			if block != definition && marked_in[block] != mark {
+				marked_in[block] = mark
+				stack[top] = block
+				top += 1
+			}
+		}
+		for top > 0 {
+			top -= 1
+			predecessors := &function.block_predecessors[stack[top]]
+			for index in u32(0) ..< predecessors.count {
+				predecessor := predecessors.items[index]
+				if !in_order[predecessor] do continue
+				if marked_out[predecessor] != mark {
+					marked_out[predecessor] = mark
+					ir.u32_list_push(arena, &pairs, u32(predecessor))
+					ir.u32_list_push(arena, &pairs, value)
+				}
+				if predecessor != definition && marked_in[predecessor] != mark {
+					marked_in[predecessor] = mark
+					stack[top] = predecessor
+					top += 1
+				}
+			}
+		}
+	}
+	// The values live at the end of each block, grouped by block.
+	pair_count := pairs.count / 2
+	raw_ending, ending_ok := memory.arena_allocate_bytes_uninitialized(arena, int(pair_count + 1) * size_of(ir.Value_Id), align_of(ir.Value_Id))
+	raw_live, live_ok := memory.arena_allocate_bytes(arena, int(value_count + 1), 1)
+	if !ending_ok || !live_ok do return {}, false
+	ending := ([^]ir.Value_Id)(raw_data(raw_ending))[:pair_count + 1]
+	for pair in u32(0) ..< pair_count do end_starts[pairs.items[2 * pair] + 1] += 1
+	for block in u32(0) ..< block_count do end_starts[block + 1] += end_starts[block]
+	for pair in u32(0) ..< pair_count {
+		block := pairs.items[2 * pair]
+		ending[end_starts[block]] = ir.Value_Id(pairs.items[2 * pair + 1])
+		end_starts[block] += 1
+	}
+	for block := block_count; block > 0; block -= 1 do end_starts[block] = end_starts[block - 1]
+	end_starts[0] = 0
+
+	walk := Verify_Walk{function = function, alloc = alloc, live = ([^]bool)(raw_data(raw_live))[:value_count + 1]}
+	for register in 0 ..< REGISTER_LIMIT {
+		walk.general[register] = ir.NO_VALUE
+		walk.float[register] = ir.NO_VALUE
+	}
+	for order_index in u32(0) ..< alloc.block_order_count {
+		block := alloc.block_order[order_index]
+		for index in end_starts[block] ..< end_starts[block + 1] {
+			if added := verify_live_add(&walk, ending[index]); added.rule != .None do return added, true
+		}
+		list := &function.block_instructions[block]
+		for k := int(list.count) - 1; k >= 0; k -= 1 {
+			value := list.items[k]
+			op := function.ops[value]
+			if op == .Nop || op == .Phi || op == .Parameter do continue
+			// The values live after the operation, but its own, keep their registers across it.
+			general, float, call := operation_destroys(function, value, convention, machine)
+			for mask := general; mask != 0; mask &= mask - 1 {
+				register := u8(intrinsics.count_trailing_zeros(u64(mask)))
+				if holder := walk.general[register]; holder != ir.NO_VALUE && holder != value do return verify_fault(.Destroyed, holder, value, register, false), true
+			}
+			for mask := float; mask != 0; mask &= mask - 1 {
+				register := u8(intrinsics.count_trailing_zeros(u64(mask)))
+				if holder := walk.float[register]; holder != ir.NO_VALUE && holder != value do return verify_fault(.Destroyed, holder, value, register, true), true
+			}
+			if call {
+				// A callee keeps only the low bytes of a float register that it keeps.
+				for register in u8(0) ..< REGISTER_LIMIT {
+					holder := walk.float[register]
+					if holder != ir.NO_VALUE && holder != value && value_register_bytes(function.types[holder]) > registers.float_call_preserved_bytes do return verify_fault(.Destroyed, holder, value, register, true), true
+				}
+			}
+			if verify_holds_register(function, alloc, value) {
+				register := alloc.value_reg[value]
+				float_value := ir.ir_type_in_float_register(function.types[value])
+				holder := walk.float[register] if float_value else walk.general[register]
+				// A value that no operation reads still writes its register.
+				if holder != ir.NO_VALUE && holder != value do return verify_fault(.Shared, value, holder, register, float_value), true
+				verify_live_remove(&walk, value)
+			}
+			count := ir.ir_value_operands(function, value, operands)
+			for index in u32(0) ..< count {
+				used := operands[index]
+				if !verify_holds_register(function, alloc, used) do continue
+				if added := verify_live_add(&walk, used); added.rule != .None do return added, true
+			}
+		}
+		// The phis of the block, and the parameters of the entry, take their values at once, at its start: each holds a
+		// register that no other value live there holds.
+		for k in u32(0) ..< list.count {
+			value := list.items[k]
+			op := function.ops[value]
+			if (op == .Phi || op == .Parameter) && verify_holds_register(function, alloc, value) do verify_live_remove(&walk, value)
+		}
+		at_start: [2][REGISTER_LIMIT]ir.Value_Id
+		for register in 0 ..< REGISTER_LIMIT {
+			at_start[0][register] = ir.NO_VALUE
+			at_start[1][register] = ir.NO_VALUE
+		}
+		for k in u32(0) ..< list.count {
+			value := list.items[k]
+			op := function.ops[value]
+			if (op != .Phi && op != .Parameter) || !verify_holds_register(function, alloc, value) do continue
+			register := alloc.value_reg[value]
+			float_value := ir.ir_type_in_float_register(function.types[value])
+			holder := walk.float[register] if float_value else walk.general[register]
+			if holder != ir.NO_VALUE do return verify_fault(.Shared, value, holder, register, float_value), true
+			starts := &at_start[1] if float_value else &at_start[0]
+			if starts[register] != ir.NO_VALUE do return verify_fault(.Shared, value, starts[register], register, float_value), true
+			starts[register] = value
+		}
+		// The values live into the block: the next block starts with its own.
+		for register in 0 ..< REGISTER_LIMIT {
+			if walk.general[register] != ir.NO_VALUE do verify_live_remove(&walk, walk.general[register])
+			if walk.float[register] != ir.NO_VALUE do verify_live_remove(&walk, walk.float[register])
+		}
+	}
+	return {}, true
+}
+
+@(private = "file")
+fault_value_write :: proc(builder: ^strings.Builder, value: ir.Value_Id) {
+	_ = strings.builder_write_byte(builder, 'v')
+	_, _ = strings.builder_write_i64(builder, i64(value))
+}
+
+@(private = "file")
+fault_register_write :: proc(builder: ^strings.Builder, fault: ^Allocation_Fault) {
+	_, _ = strings.builder_write_string(builder, "the float register " if fault.float else "the general register ")
+	_, _ = strings.builder_write_i64(builder, i64(fault.register))
+}
+
+// Writes `fault` for a developer of formula, with the values as `formula ir` names them: `v12 and v9 hold the general
+// register 9 at one point`.
+allocation_fault_text :: proc(builder: ^strings.Builder, fault: ^Allocation_Fault) {
+	fault_value_write(builder, fault.value)
+	switch fault.rule {
+	case .None:
+	case .Class:
+		_, _ = strings.builder_write_string(builder, " holds ")
+		fault_register_write(builder, fault)
+		_, _ = strings.builder_write_string(builder, ", which the machine does not give it")
+	case .Shared:
+		_, _ = strings.builder_write_string(builder, " and ")
+		fault_value_write(builder, fault.other)
+		_, _ = strings.builder_write_string(builder, " hold ")
+		fault_register_write(builder, fault)
+		_, _ = strings.builder_write_string(builder, " at one point")
+	case .Destroyed:
+		_, _ = strings.builder_write_string(builder, " holds ")
+		fault_register_write(builder, fault)
+		_, _ = strings.builder_write_string(builder, " across ")
+		fault_value_write(builder, fault.other)
+		_, _ = strings.builder_write_string(builder, ", which destroys it")
+	case .Unsaved:
+		_, _ = strings.builder_write_string(builder, " holds ")
+		fault_register_write(builder, fault)
+		_, _ = strings.builder_write_string(builder, ", which the procedure keeps, and the allocation does not save it")
+	case .Undefined:
+		_, _ = strings.builder_write_string(builder, " is read by ")
+		fault_value_write(builder, fault.other)
+		_, _ = strings.builder_write_string(builder, ", and no block of the procedure defines it")
+	}
+}

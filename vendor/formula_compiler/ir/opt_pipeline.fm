@@ -1,0 +1,391 @@
+#module ir
+
+// The fusion of the operations that the machine has, and the top-level `--release` optimizer pipeline.
+
+#import "std:memory"
+#import "std:strings"
+#import "../checker"
+#import "../backend"
+
+// Fuses the operations that the machine computes in one instruction (`Machine.operations`), before the register
+// allocation:
+// - with `Fused_Multiply_Add`, a float `Multiply` + `Add`/`Subtract`, scalar or of vector lanes -> `Fma`
+// - with `And_Not`, `Bit_And(Bit_Not(a), b)` on 64- and 32-bit integers -> `And_Not(a, b)`
+opt_operations_fuse :: proc(function: ^Ir_Function, operations: backend.Operations) -> bool #no_bounds_check {
+	fuse_multiply_add := .Fused_Multiply_Add in operations
+	fuse_and_not := .And_Not in operations
+	vcount := function.value_count
+	if vcount == 0 do return false
+	raw_uses, ok := memory.arena_allocate_bytes(function.arena, int(vcount + 1) * 4, 4)
+	if !ok do return false
+	uses := ([^]u32)(raw_data(raw_uses))
+
+	ops_buf: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &ops_buf)
+	defer ir_operand_buffer_end(function)
+	for blk in u32(0) ..< function.block_count {
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			if function.ops[v] == .Nop do continue
+			operand_count := ir_value_operands(function, v, operands)
+			for oi in u32(0) ..< operand_count {
+				u := operands[oi]
+				if u32(u) < vcount do uses[u] += 1
+			}
+		}
+	}
+
+	changed := false
+	for blk_i in u32(0) ..< function.block_count {
+		blk := Block_Id(blk_i)
+		list := &function.block_instructions[blk]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			op := function.ops[v]
+			kind := function.types[v]
+
+			if fuse_multiply_add && (op == .Add || op == .Subtract) && ir_type_is_float(kind) {
+				a := ir_operand(function, Value_Id(function.operand_a[v]))
+				b := ir_operand(function, Value_Id(function.operand_b[v]))
+				a_mul := u32(a) < vcount && function.ops[a] == .Multiply && function.types[a] == kind && uses[a] == 1 && function.blocks[a] == blk
+				b_mul := u32(b) < vcount && function.ops[b] == .Multiply && function.types[b] == kind && uses[b] == 1 && function.blocks[b] == blk
+				if op == .Add {
+					if b_mul {
+						function.ops[v] = .Fma
+						function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[b])))
+						function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[b])))
+						function.operand_c[v] = u32(a)
+						function.flags[v] = FMA_ADD
+						function.constants[v] = 0
+						uses[b] = 0
+						changed = true
+					} else if a_mul {
+						function.ops[v] = .Fma
+						function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[a])))
+						function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[a])))
+						function.operand_c[v] = u32(b)
+						function.flags[v] = FMA_ADD
+						function.constants[v] = 0
+						uses[a] = 0
+						changed = true
+					}
+				} else {
+					if a_mul {
+						function.ops[v] = .Fma
+						function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[a])))
+						function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[a])))
+						function.operand_c[v] = u32(b)
+						function.flags[v] = FMA_SUB
+						function.constants[v] = 0
+						uses[a] = 0
+						changed = true
+					} else if b_mul {
+						function.ops[v] = .Fma
+						function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[b])))
+						function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[b])))
+						function.operand_c[v] = u32(a)
+						function.flags[v] = FNMA_ADD
+						function.constants[v] = 0
+						uses[b] = 0
+						changed = true
+					}
+				}
+			} else if fuse_multiply_add && op == .Vector_Value && ir_type_is_vector(kind) {
+				lane := Ir_Type(function.operand_c[v])
+				vop := Vector_Op(function.flags[v])
+				if (lane == .Float_64 || lane == .Float_32) && (vop == .Add || vop == .Subtract) {
+					a := ir_operand(function, Value_Id(function.operand_a[v]))
+					b := ir_operand(function, Value_Id(function.operand_b[v]))
+					a_mul := u32(a) < vcount && function.ops[a] == .Vector_Value && function.types[a] == kind &&
+						Ir_Type(function.operand_c[a]) == lane && Vector_Op(function.flags[a]) == .Multiply &&
+						uses[a] == 1 && function.blocks[a] == blk
+					b_mul := u32(b) < vcount && function.ops[b] == .Vector_Value && function.types[b] == kind &&
+						Ir_Type(function.operand_c[b]) == lane && Vector_Op(function.flags[b]) == .Multiply &&
+						uses[b] == 1 && function.blocks[b] == blk
+					if vop == .Add {
+						if b_mul {
+							function.ops[v] = .Fma
+							function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[b])))
+							function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[b])))
+							function.operand_c[v] = u32(a)
+							function.flags[v] = FMA_ADD
+							function.constants[v] = i64(lane)
+							uses[b] = 0
+							changed = true
+						} else if a_mul {
+							function.ops[v] = .Fma
+							function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[a])))
+							function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[a])))
+							function.operand_c[v] = u32(b)
+							function.flags[v] = FMA_ADD
+							function.constants[v] = i64(lane)
+							uses[a] = 0
+							changed = true
+						}
+					} else {
+						if a_mul {
+							function.ops[v] = .Fma
+							function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[a])))
+							function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[a])))
+							function.operand_c[v] = u32(b)
+							function.flags[v] = FMA_SUB
+							function.constants[v] = i64(lane)
+							uses[a] = 0
+							changed = true
+						} else if b_mul {
+							function.ops[v] = .Fma
+							function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[b])))
+							function.operand_b[v] = u32(ir_operand(function, Value_Id(function.operand_b[b])))
+							function.operand_c[v] = u32(a)
+							function.flags[v] = FNMA_ADD
+							function.constants[v] = i64(lane)
+							uses[b] = 0
+							changed = true
+						}
+					}
+				}
+			} else if fuse_and_not && op == .Bit_And && (kind == .Integer_64 || kind == .Unsigned_32) {
+				a := ir_operand(function, Value_Id(function.operand_a[v]))
+				b := ir_operand(function, Value_Id(function.operand_b[v]))
+				if u32(a) < vcount && function.ops[a] == .Bit_Not && function.types[a] == kind && uses[a] == 1 && !ir_is_constant(function, b) {
+					function.ops[v] = .And_Not
+					function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[a])))
+					function.operand_b[v] = u32(b)
+					function.operand_c[v] = u32(NO_VALUE)
+					function.flags[v] = 0
+					uses[a] = 0
+					changed = true
+				} else if u32(b) < vcount && function.ops[b] == .Bit_Not && function.types[b] == kind && uses[b] == 1 && !ir_is_constant(function, a) {
+					function.ops[v] = .And_Not
+					function.operand_a[v] = u32(ir_operand(function, Value_Id(function.operand_a[b])))
+					function.operand_b[v] = u32(a)
+					function.operand_c[v] = u32(NO_VALUE)
+					function.flags[v] = 0
+					uses[b] = 0
+					changed = true
+				}
+			}
+		}
+	}
+	return changed
+}
+
+// ============================================================================
+// 10. Top-Level Release Optimizer Pipeline
+// ============================================================================
+
+// When set, `optimize_release` writes the IR after each phase to it. Only `formula ir` sets it, on one thread.
+optimize_trace_builder: ^strings.Builder
+
+@(private = "file")
+optimize_trace :: proc(function: ^Ir_Function, phase: string) {
+	if optimize_trace_builder == nil do return
+	_, _ = strings.builder_write_string(optimize_trace_builder, "  after ")
+	_, _ = strings.builder_write_string(optimize_trace_builder, phase)
+	_, _ = strings.builder_write_string(optimize_trace_builder, ":\n")
+	ir_print(optimize_trace_builder, function)
+}
+
+// The first pass of release: each check that only debug keeps (an `Ir_Op.Trap` with `FLAG_TRAP_DEBUG`) goes, so the lowering
+// emits the same IR in each mode (src/md/infrastructure/one_ir.md, "Decisions"). The branch to its trap block becomes a
+// jump to the other target; the trap block has no predecessor left and the values of the condition have no use, so the
+// CFG cleanup and the dead-code pass of phase A remove them. With each check gone, the reports of the checks need the
+// context no more (`debug_checks_use_context`).
+opt_debug_checks_remove :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	removed := false
+	reachable_check := false
+	for block in u32(0) ..< function.block_count {
+		list := &function.block_instructions[block]
+		if list.count == 0 do continue
+		trap := list.items[list.count - 1]
+		if function.ops[trap] != .Trap || (function.flags[trap] & FLAG_TRAP_DEBUG) == 0 do continue
+		predecessors := &function.block_predecessors[block]
+		kept := u32(0)
+		for index in u32(0) ..< predecessors.count {
+			from := predecessors.items[index]
+			branch := ir_terminator(function, from)
+			if branch == NO_VALUE || function.ops[branch] != .Branch || function.operand_b[branch] == function.operand_c[branch] {
+				predecessors.items[kept] = from
+				kept += 1
+				continue
+			}
+			other := function.operand_c[branch] if function.operand_b[branch] == block else function.operand_b[branch]
+			function.ops[branch] = .Jump
+			function.operand_a[branch] = other
+			function.operand_b[branch] = u32(NO_VALUE)
+			function.operand_c[branch] = u32(NO_VALUE)
+			function.flags[branch] = 0
+			removed = true
+		}
+		predecessors.count = kept
+		if kept > 0 do reachable_check = true
+	}
+	if !reachable_check do function.debug_checks_use_context = false
+	return removed
+}
+
+// `function` is legalized for `program.machine` (`backend.legalize`), and each pass keeps it so.
+optimize_release :: proc(function: ^Ir_Function, program: ^checker.Program, no_simd: bool, inline_cache: ^Inline_Cache = nil) {
+	machine := program.machine
+	_ = opt_debug_checks_remove(function)
+	// Phase A: Pre-inlining SROA, scalar folding, and indirect-call devirtualization.
+	_ = sroa_promote(function)
+	_ = opt_fold_and_cfg(function, false, merge_chains = true)
+	_ = opt_devirtualize_calls(function, program)
+	optimize_trace(function, "phase A: SROA, folding, devirtualization")
+
+	// Phase B: SSA inlining of small callees, then SROA + devirtualization + re-inlining + tail recursion + if-conversion.
+	inlined_any := false
+	for _ in 0 ..< 3 {
+		if !opt_inline_calls(function, program, inline_cache) do break
+		inlined_any = true
+		_ = sroa_promote(function)
+		_ = opt_fold_and_cfg(function, true)
+		if !opt_devirtualize_calls(function, program) do break
+	}
+	if !inlined_any && function.block_count >= 3 {
+		// Folding and CFG cleanup already reached a fixed point in Phase A;
+		// only test if-conversion, and re-fold only if it modified the IR.
+		if opt_if_convert(function) {
+			ir_resolve_operands(function)
+			_ = opt_dead_remove(function)
+			_ = opt_fold_and_cfg(function, true)
+		}
+	}
+	if opt_tail_recursion(function) {
+		_ = opt_fold_and_cfg(function, true)
+	}
+	if opt_field_writes(function) {
+		ir_resolve_operands(function)
+		_ = opt_dead_remove(function)
+	}
+	optimize_trace(function, "phase B: inlining, if-conversion, tail recursion, field writes")
+
+	// Phase C: Shared CFG passes (preheaders -> load fwd -> GVN -> [loop LICM/BCE/IVSR] -> rot -> addr fold -> [load fwd]).
+	has_loops := false
+	phase_c_changed := false
+	if cfg, ok := ir_cfg_compute(function, function.arena); ok {
+		has_loops = cfg.loop_count > 0
+		if has_loops && opt_insert_loop_preheaders(function, &cfg) {
+			if cfg_new, ok_new := ir_cfg_compute(function, function.arena); ok_new {
+				cfg = cfg_new
+				has_loops = cfg.loop_count > 0
+			}
+		}
+		// The facts hold until a pass makes values: the strength reduction makes pointers, so the readers after it
+		// take the facts of the current epoch.
+		alias_facts: Opt_Alias_Info
+		if opt_loads_forward(function, program, &cfg, opt_alias_current(function, &cfg, &alias_facts)) do phase_c_changed = true
+		gvn_changed := opt_values_number(function, &cfg)
+		if gvn_changed do phase_c_changed = true
+		loop_changed := false
+		if has_loops {
+			if opt_invariants_hoist(function, program, &cfg, opt_alias_current(function, &cfg, &alias_facts)) {
+				loop_changed = true
+				phase_c_changed = true
+				_ = opt_values_number(function, &cfg)
+			}
+		}
+		if opt_bounds_eliminate(function, &cfg) {
+			phase_c_changed = true
+		}
+		if has_loops {
+			if opt_ivs_strength_reduce(function, &cfg) {
+				loop_changed = true
+				phase_c_changed = true
+				_ = opt_dead_remove(function)
+				// IVSR only adds instructions/phis to existing blocks; `cfg` remains valid.
+				_ = opt_values_number(function, &cfg)
+				_ = opt_invariants_hoist(function, program, &cfg, opt_alias_current(function, &cfg, &alias_facts))
+			}
+		}
+		if opt_rotations_fold(function) do phase_c_changed = true
+		addr_changed := opt_addresses_fold(function)
+		if addr_changed do phase_c_changed = true
+		if gvn_changed || loop_changed || addr_changed {
+			if opt_loads_forward(function, program, &cfg, opt_alias_current(function, &cfg, &alias_facts)) {
+				phase_c_changed = true
+				_ = opt_dead_remove(function)
+			}
+		}
+		if phase_c_changed && opt_thread_known_branches(function, &cfg) {
+			_ = opt_cfg_cleanup(function)
+			ir_resolve_operands(function)
+		}
+	} else {
+		if opt_rotations_fold(function) do phase_c_changed = true
+		if opt_addresses_fold(function) do phase_c_changed = true
+	}
+
+	if phase_c_changed {
+		if opt_fold_and_cfg(function, true) {
+			_ = opt_rotations_fold(function)
+			_ = opt_addresses_fold(function)
+			if has_loops {
+				if cfg_d, ok_d := ir_cfg_compute(function, function.arena); ok_d {
+					_ = opt_insert_loop_preheaders(function, &cfg_d)
+				}
+			}
+		}
+	}
+
+	optimize_trace(function, "phase C: preheaders, load forwarding, GVN, LICM, bounds, IVSR, folding")
+
+	// Phase D: loop auto-vectorization at the width of the machine + f64 SLP pairing + scalar inner loop unrolling.
+	ran_phase_d := false
+	if !no_simd {
+		if has_loops {
+			loops_vectorize(function, machine)
+			ran_phase_d = true
+		}
+		has_f64 := false
+		for v in u32(0) ..< function.value_count {
+			if function.types[v] == .Float_64 && function.ops[v] != .Nop {
+				has_f64 = true
+				break
+			}
+		}
+		if has_f64 {
+			values_pair(function, machine)
+			ran_phase_d = true
+		}
+	}
+
+	optimize_trace(function, "phase D: vectorization and pairing")
+
+	if has_loops && opt_loops_unroll(function) {
+		ran_phase_d = true
+		if opt_fold_instructions(function) {
+			ir_resolve_operands(function)
+		}
+		_ = opt_cfg_cleanup(function)
+		ir_resolve_operands(function)
+		_ = opt_addresses_fold(function)
+		if cfg2, ok2 := ir_cfg_compute(function, function.arena); ok2 {
+			_ = opt_loads_forward(function, program, &cfg2)
+		}
+		if opt_fold_instructions(function) {
+			ir_resolve_operands(function)
+		}
+	}
+
+	if (.Fused_Multiply_Add in machine.operations || .And_Not in machine.operations) && !no_simd {
+		if opt_operations_fuse(function, machine.operations) {
+			ran_phase_d = true
+		}
+	}
+
+	optimize_trace(function, "phase D: unrolling and fusion")
+
+	// Phase E: Final DCE, operand resolution, and dense IR compaction before register allocation, then each
+	// comparison next to the select or the branch that reads it.
+	if phase_c_changed || ran_phase_d {
+		_ = opt_dead_remove(function)
+		ir_resolve_operands(function)
+	}
+	// Only inlining puts the reader of an argument on another path than its stores, where the move saves work.
+	if inlined_any do _ = opt_slot_stores_sink(function)
+	ir_compact(function)
+	opt_compares_sink(function)
+}

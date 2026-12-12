@@ -1,0 +1,2814 @@
+#module ir
+
+// The interpreter of the IR for `#run` (src/md/infrastructure/one_ir.md, "Step 5: `#run` on the IR"), sub-step 1: the
+// memory of bytes with the addresses of the target, the frames as a list, and the scalar and memory operations. A run
+// gives up on each other operation, on a fault and at the end of its budget, and the interpreter of the AST runs the
+// same call again (`checker.run_on_ir`); compile-time code is pure, so a run that gave up changed nothing.
+
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:strings"
+#import "std:memory"
+#import "std:os"
+#import "std:lang/parser"
+#import "../checker"
+
+// The first address of the frames of a run: nil and the small integers are no address. The frames go back at each
+// return, so the data that lives for the whole run (strings, constants, arguments, the result) is in a second region.
+INTERPRET_MEMORY_BASE :: u64(0x10000)
+INTERPRET_DATA_BASE   :: u64(0x1_0000_0000)
+// The address of the procedure of symbol `s` is `INTERPRET_PROCEDURE_BASE + 16 * s`, past each address of the memory.
+INTERPRET_PROCEDURE_BASE :: u64(0x7F00_0000_0000)
+// The address of the allocator of a run (`interpret_run_allocator`), a procedure of the host below those of the program.
+INTERPRET_RUN_ALLOCATOR :: INTERPRET_PROCEDURE_BASE - 16
+// The address space of the memory of a run, and of the lowered procedures of a compile; the pages come as a run uses
+// them.
+INTERPRET_MEMORY_SIZE :: 4 * 1024 * 1024 * 1024
+INTERPRET_ARENA_SIZE  :: 4 * 1024 * 1024 * 1024
+// The address space of the expression of a run, lowered for that run only.
+INTERPRET_EXPRESSION_SIZE :: 256 * 1024 * 1024
+// The operations of a run, as the budget of the interpreter of the AST counts its steps (`checker.COMPTIME_MAX_STEPS`).
+INTERPRET_STEP_BUDGET :: u64(1) << 32
+// Maximum nesting of an IR `#run` triggered on demand (such as a constant/global `#run` initializer) inside an outer run.
+INTERPRET_MAX_NESTED :: u32(8)
+
+Interpret_Saved_Symbol :: struct {
+	symbol:  u32,
+	address: u64,
+	run:     u32,
+}
+
+Interpret_Allocation :: struct {
+	start:         u64,
+	size:          u32,
+	align:         u32,
+	global_symbol: u32,
+}
+
+// A procedure as the interpreter runs it: its IR, lowered once for the compile, and the values that do not change
+// within one run (constants and addresses), made again in each run.
+Interpret_Function :: struct {
+	function:      Ir_Function,
+	refused:       bool,   // its lowering refused it, or it holds an operation that the interpreter does not run
+	frame_size:    u32,    // the bytes of its slots
+	frame_align:   u32,
+	slot_offsets:  [^]u32, // for each value: the offset of its slot in the frame, for a `Slot`
+	statics:       [^]u64, // for each value: its value when it is a constant or an address of the run
+	statics_run:   u32,    // the run whose addresses `statics` holds
+	returns_in_memory: bool,
+	// A value of a vector type has a place in the frame (`slot_offsets`), and its register holds the address of the place.
+	has_vectors:   bool,
+}
+
+// A call in progress: its procedure, the base of its values, its place in its blocks, and the value of the caller
+// that takes its result.
+Interpret_Frame :: struct {
+	procedure:      ^Interpret_Function,
+	values:         u32,
+	block:          Block_Id,
+	index:          u32,
+	memory_mark:    memory.Arena_Mark,
+	result:         Value_Id,
+}
+
+Interpreter :: struct {
+	program:   ^checker.Program,
+	arena:     memory.Arena,  // the procedures that the interpreter lowered, for the whole compile
+	memory:    memory.Arena,  // the frames of the run that runs
+	data:      memory.Arena,  // the data of the run that runs, which lives to its end
+	expression: memory.Arena, // the expression of the run that runs, lowered for it only
+	procedures: [^]^Interpret_Function,
+	procedure_count: u32,
+	registers: [^]u64,
+	register_capacity: u32,
+	register_count: u32,
+	frames:       collections.Stack(Interpret_Frame),
+	run:          u32,
+	next_run:     u32,
+	nested_depth: u32,
+	steps:        u64,
+	// Symbols whose `symbol_addresses`/`symbol_runs` were overwritten during a nested run, restored when it returns.
+	symbol_journal:       [64]Interpret_Saved_Symbol,
+	symbol_journal_count: u32,
+	// The evaluation that the run serves, which gives the initial value of a global, and whether the run owns the
+	// globals (`checker.Comptime_Eval.ir_whole_run`).
+	evaluation:   ^checker.Comptime_Eval,
+	owns_globals: bool,
+	// A procedure that the run calls has an error in its body, which its check reported: the run fails, and the
+	// interpreter of the AST does not run it again, which would check the body again and report the error twice.
+	failed:       bool,
+	// For each symbol of a constant or a global that a run reads: its address in the data of the run whose number
+	// `symbol_runs` holds.
+	symbol_addresses: [^]u64,
+	symbol_runs:      [^]u32,
+	symbol_capacity:  u32,
+	// Sorted log of every `interpreter.data` allocation during the current run, for O(log N) relocation during commit.
+	data_allocations:      []Interpret_Allocation,
+	data_allocation_count: u32,
+	// The address of the context of the run, as the register of the code holds it, and of its default record; 0 until
+	// the first use in the run (`interpret_context_ready`).
+	context_address: u64,
+	default_context: u64,
+	// The values of `Allocator_Mode` and `Allocator_Error` of `std:memory`, in the order of `Run_Allocator_Mode` and
+	// `Run_Allocator_Error`, read by name at the first call of the allocator of a run.
+	allocator_modes:  [8]i64,
+	allocator_errors: [4]i64,
+	allocator_names:  bool,
+}
+
+// The modes and the errors of `Allocator_Proc` that the allocator of a run answers, by their names in `std:memory`.
+RUN_ALLOCATOR_MODE_NAMES :: [8]string{"Allocate", "Allocate_Non_Zeroed", "Resize", "Resize_Non_Zeroed", "Free", "Free_All", "Query_Features", "Query_Info"}
+RUN_ALLOCATOR_ERROR_NAMES :: [4]string{"None", "Out_Of_Memory", "Invalid_Argument", "Mode_Not_Implemented"}
+RUN_ALLOCATOR_ALLOCATE            :: 0
+RUN_ALLOCATOR_ALLOCATE_NON_ZEROED :: 1
+RUN_ALLOCATOR_RESIZE              :: 2
+RUN_ALLOCATOR_RESIZE_NON_ZEROED   :: 3
+RUN_ALLOCATOR_FREE                :: 4
+RUN_ALLOCATOR_FREE_ALL            :: 5
+RUN_ALLOCATOR_QUERY_FEATURES      :: 6
+RUN_ALLOCATOR_NONE                 :: 0
+RUN_ALLOCATOR_OUT_OF_MEMORY        :: 1
+RUN_ALLOCATOR_INVALID_ARGUMENT     :: 2
+RUN_ALLOCATOR_MODE_NOT_IMPLEMENTED :: 3
+
+// Gives the interpreter of `program`, made at its first run; nil without the address space for it.
+interpreter_of :: proc(program: ^checker.Program) -> ^Interpreter {
+	if program.run_interpreter != nil do return (^Interpreter)(program.run_interpreter)
+	arena, arena_ok := checker.scratch_reserve(program, INTERPRET_ARENA_SIZE)
+	if !arena_ok do return nil
+	run_memory, memory_ok := checker.scratch_reserve(program, INTERPRET_MEMORY_SIZE)
+	run_data, data_ok := checker.scratch_reserve(program, INTERPRET_MEMORY_SIZE)
+	expression, expression_ok := checker.scratch_reserve(program, INTERPRET_EXPRESSION_SIZE)
+	if !memory_ok || !data_ok || !expression_ok {
+		os.arena_release(arena)
+		os.arena_release(run_memory)
+		os.arena_release(run_data)
+		os.arena_release(expression)
+		return nil
+	}
+	raw, ok := memory.arena_allocate_bytes(&arena, size_of(Interpreter), align_of(Interpreter))
+	if !ok do return nil
+	interpreter := (^Interpreter)(raw_data(raw))
+	interpreter.program = program
+	interpreter.arena = arena
+	interpreter.memory = run_memory
+	interpreter.data = run_data
+	interpreter.expression = expression
+	interpreter.frames = collections.stack_make([]Interpret_Frame{}, memory.arena_allocator(&interpreter.arena))
+	program.run_interpreter = rawptr(interpreter)
+	program.run_reservations = {arena, run_memory, run_data, expression}
+	return interpreter
+}
+
+// `checker.run_on_ir`: calls `callee` with `arguments`, or runs the expression `node` with `callee` 0, and gives the
+// result as a value of the interpreter of the AST.
+interpret_run :: proc(ev: ^checker.Comptime_Eval, file_index: checker.File_Id, node: u32, callee: u32, arguments: []checker.Comptime_Value, result_type: checker.Type_Id) -> (value: checker.Comptime_Value, outcome: checker.Run_On_Ir_Outcome) {
+	program := ev.program
+	interpreter := interpreter_of(program)
+	if interpreter == nil do return {}, .Gave_Up
+	nested := interpreter.evaluation != nil
+	if nested && interpreter.nested_depth >= INTERPRET_MAX_NESTED do return {}, .Gave_Up
+	// Save outer run state and arena marks when a constant/global `#run` initializer triggers inside an active run.
+	saved_run := interpreter.run
+	saved_eval := interpreter.evaluation
+	saved_owns := interpreter.owns_globals
+	saved_failed := interpreter.failed
+	saved_context := interpreter.context_address
+	saved_default_context := interpreter.default_context
+	saved_steps := interpreter.steps
+	saved_reg_count := interpreter.register_count
+	saved_frames := interpreter.frames
+	saved_journal_count := interpreter.symbol_journal_count
+	saved_alloc_count := interpreter.data_allocation_count
+	saved_mem_mark := memory.arena_mark(&interpreter.memory)
+	saved_data_mark := memory.arena_mark(&interpreter.data)
+	saved_expr_mark := memory.arena_mark(&interpreter.expression)
+	nested_frame_storage: [16]Interpret_Frame = ---
+	interpreter.next_run += 1
+	interpreter.run = interpreter.next_run
+	interpreter.evaluation = ev
+	interpreter.owns_globals = ev.ir_whole_run
+	interpreter.failed = false
+	interpreter.context_address = 0
+	interpreter.default_context = 0
+	interpreter.steps = 0
+	if nested {
+		interpreter.nested_depth += 1
+		interpreter.frames = collections.stack_make(nested_frame_storage[:], memory.arena_allocator(&interpreter.expression))
+	} else {
+		interpreter.register_count = 0
+		interpreter.frames.count = 0
+		interpreter.symbol_journal_count = 0
+		interpreter.data_allocation_count = 0
+		memory.arena_reset(&interpreter.memory, memory.Arena_Mark{used = 0})
+		interpreter.memory = os.arena_discard(interpreter.memory)
+		memory.arena_reset(&interpreter.data, memory.Arena_Mark{used = 0})
+		interpreter.data = os.arena_discard(interpreter.data)
+		memory.arena_reset(&interpreter.expression, memory.Arena_Mark{used = 0})
+	}
+	defer {
+		if nested {
+			for interpreter.symbol_journal_count > saved_journal_count {
+				interpreter.symbol_journal_count -= 1
+				saved := interpreter.symbol_journal[interpreter.symbol_journal_count]
+				interpreter.symbol_addresses[saved.symbol] = saved.address
+				interpreter.symbol_runs[saved.symbol] = saved.run
+			}
+			memory.arena_reset(&interpreter.memory, saved_mem_mark)
+			interpreter.data_allocation_count = saved_alloc_count
+			memory.arena_reset(&interpreter.data, saved_data_mark)
+			memory.arena_reset(&interpreter.expression, saved_expr_mark)
+			interpreter.frames = saved_frames
+			interpreter.register_count = saved_reg_count
+			interpreter.steps = saved_steps
+			interpreter.context_address = saved_context
+			interpreter.default_context = saved_default_context
+			interpreter.failed = saved_failed
+			interpreter.owns_globals = saved_owns
+			interpreter.run = saved_run
+			interpreter.evaluation = saved_eval
+			interpreter.nested_depth -= 1
+		} else {
+			interpreter.evaluation = nil
+		}
+	}
+	procedure: ^Interpret_Function
+	if callee == 0 {
+		loaded := false
+		procedure, loaded = interpret_expression(interpreter, file_index, node, result_type)
+		if !loaded do return {}, .Gave_Up
+	} else {
+		loaded: checker.Run_On_Ir_Outcome
+		procedure, loaded = interpret_procedure(interpreter, callee, file_index, program.files[file_index].ast.nodes[node].token)
+		if loaded == .Failed do return {}, .Failed
+		if loaded != .Done do return {}, .Gave_Up
+	}
+	// The arguments in the memory of the run: a scalar of at most 8 bytes is a value, a wider type (`i128`, `u128`,
+	// 16-byte `bit_set`/`bit_field`) or aggregate is passed by its address, matching `lower_procedure`.
+	argument_values: [16]u64
+	for argument, index in arguments {
+		procedure_type := &program.types[program.symbols[callee].type_id]
+		parameter_type := program.fields[procedure_type.first_field + u32(index)].type_id
+		parameter_size := program.types[checker.type_unwrap_distinct(program, parameter_type)].size
+		if checker.type_is_register_kind(program, parameter_type) && parameter_size <= 8 {
+			bits, scalar_ok := interpret_scalar_for_run(interpreter, parameter_type, argument)
+			if !scalar_ok do return {}, .Gave_Up
+			argument_values[index] = bits
+		} else {
+			address, allocated := interpret_allocate(interpreter, max(parameter_size, 1), 16, true)
+			if !allocated || !interpret_write_value(interpreter, address, parameter_type, argument) do return {}, .Gave_Up
+			argument_values[index] = address
+		}
+	}
+	return_buffer := u64(0)
+	if procedure.returns_in_memory {
+		size := program.types[checker.type_unwrap_distinct(program, result_type)].size
+		address, allocated := interpret_allocate(interpreter, max(size, 1), 16, true)
+		if !allocated do return {}, .Gave_Up
+		return_buffer = address
+	}
+	if !interpret_enter(interpreter, procedure, argument_values[:len(arguments)], return_buffer, NO_VALUE, file_index, program.files[file_index].ast.nodes[node].token, callee) do return {}, .Failed if interpreter.failed else .Gave_Up
+	result, finished := interpret_loop(interpreter)
+	if !finished do return {}, .Failed if interpreter.failed else .Gave_Up
+	if result_type == checker.TYPE_INVALID || result_type == checker.TYPE_VOID || program.types[result_type].kind == .Void {
+		return checker.Comptime_Value{kind = .Int, type_id = checker.TYPE_VOID}, .Done
+	}
+	if procedure.returns_in_memory {
+		converted, converted_ok := interpret_read_value(interpreter, ev, return_buffer, result_type)
+		if !converted_ok do return {}, .Failed if interpreter.failed else .Gave_Up
+		return converted, .Done
+	}
+	// A vector result is at the address that the return gives.
+	if program.types[checker.type_unwrap_distinct(program, result_type)].kind == .Simd {
+		converted, converted_ok := interpret_read_value(interpreter, ev, result, result_type)
+		if !converted_ok do return {}, .Failed if interpreter.failed else .Gave_Up
+		return converted, .Done
+	}
+	converted, converted_ok := interpret_read_scalar_result(interpreter, ev, result_type, result)
+	if !converted_ok do return {}, .Failed if interpreter.failed else .Gave_Up
+	return converted, .Done
+}
+
+// `checker.run_modify_on_ir`: lowers and executes a `#modify` block on the IR interpreter, updating `values` in place
+// and returning `(ok_bool, err_msg, ran_ok)`.
+interpret_run_modify :: proc(program: ^checker.Program, file_index: checker.File_Id, block_node: u32, first_local: u32, local_count: u32, param_count: u32, values: []checker.Comptime_Value, call_file: checker.File_Id, call_tok: u32) -> (ok_bool: bool, err_msg: string, ran_ok: bool) {
+	interpreter := interpreter_of(program)
+	if interpreter == nil do return false, "", false
+	nested := interpreter.evaluation != nil
+	if nested && interpreter.nested_depth >= INTERPRET_MAX_NESTED do return false, "", false
+	ev := checker.Comptime_Eval{
+		program        = program,
+		forbid_globals = true,
+		run_placed     = true,
+		run_file       = call_file,
+		run_token      = call_tok,
+	}
+	saved_run := interpreter.run
+	saved_eval := interpreter.evaluation
+	saved_owns := interpreter.owns_globals
+	saved_failed := interpreter.failed
+	saved_context := interpreter.context_address
+	saved_default_context := interpreter.default_context
+	saved_steps := interpreter.steps
+	saved_reg_count := interpreter.register_count
+	saved_frames := interpreter.frames
+	saved_journal_count := interpreter.symbol_journal_count
+	saved_alloc_count := interpreter.data_allocation_count
+	saved_mem_mark := memory.arena_mark(&interpreter.memory)
+	saved_data_mark := memory.arena_mark(&interpreter.data)
+	saved_expr_mark := memory.arena_mark(&interpreter.expression)
+	nested_frame_storage: [16]Interpret_Frame = ---
+	interpreter.next_run += 1
+	interpreter.run = interpreter.next_run
+	interpreter.evaluation = &ev
+	interpreter.owns_globals = false
+	interpreter.failed = false
+	interpreter.context_address = 0
+	interpreter.default_context = 0
+	interpreter.steps = 0
+	if nested {
+		interpreter.nested_depth += 1
+		interpreter.frames = collections.stack_make(nested_frame_storage[:], memory.arena_allocator(&interpreter.expression))
+	} else {
+		interpreter.register_count = 0
+		interpreter.frames.count = 0
+		interpreter.symbol_journal_count = 0
+		interpreter.data_allocation_count = 0
+		memory.arena_reset(&interpreter.memory, memory.Arena_Mark{used = 0})
+		interpreter.memory = os.arena_discard(interpreter.memory)
+		memory.arena_reset(&interpreter.data, memory.Arena_Mark{used = 0})
+		interpreter.data = os.arena_discard(interpreter.data)
+		memory.arena_reset(&interpreter.expression, memory.Arena_Mark{used = 0})
+	}
+	defer {
+		if nested {
+			for interpreter.symbol_journal_count > saved_journal_count {
+				interpreter.symbol_journal_count -= 1
+				saved := interpreter.symbol_journal[interpreter.symbol_journal_count]
+				interpreter.symbol_addresses[saved.symbol] = saved.address
+				interpreter.symbol_runs[saved.symbol] = saved.run
+			}
+			memory.arena_reset(&interpreter.memory, saved_mem_mark)
+			interpreter.data_allocation_count = saved_alloc_count
+			memory.arena_reset(&interpreter.data, saved_data_mark)
+			memory.arena_reset(&interpreter.expression, saved_expr_mark)
+			interpreter.frames = saved_frames
+			interpreter.register_count = saved_reg_count
+			interpreter.steps = saved_steps
+			interpreter.context_address = saved_context
+			interpreter.default_context = saved_default_context
+			interpreter.failed = saved_failed
+			interpreter.owns_globals = saved_owns
+			interpreter.run = saved_run
+			interpreter.evaluation = saved_eval
+			interpreter.nested_depth -= 1
+		} else {
+			interpreter.evaluation = nil
+		}
+	}
+	raw, allocated := memory.arena_allocate_bytes(&interpreter.expression, size_of(Interpret_Function), align_of(Interpret_Function))
+	if !allocated do return false, "", false
+	procedure := (^Interpret_Function)(raw_data(raw))
+	saved_in_codegen := program.in_codegen
+	program.in_codegen = true
+	program.lowering_for_run = true
+	function, failure := lower_modify_block(&interpreter.expression, program, file_index, block_node, first_local, local_count, param_count)
+	program.in_codegen = saved_in_codegen
+	program.lowering_for_run = false
+	if failure.refused do return false, "", false
+	procedure.function = function
+	if !interpret_prepare(interpreter, procedure, &interpreter.expression) do return false, "", false
+
+	param_ptrs: [checker.MAX_POLY_PARAMS]u64
+	for i in u32(0) ..< param_count {
+		lt := program.locals[first_local + i].type_id
+		lsize := program.types[checker.type_unwrap_distinct(program, lt)].size
+		addr, aok := interpret_allocate(interpreter, max(lsize, 1), 16, true)
+		if !aok || !interpret_write_value(interpreter, addr, lt, values[i]) do return false, "", false
+		param_ptrs[i] = addr
+	}
+	return_buffer, rb_ok := interpret_allocate(interpreter, 24, 8, true)
+	if !rb_ok do return false, "", false
+	if !interpret_enter(interpreter, procedure, param_ptrs[:param_count], return_buffer, NO_VALUE, call_file, call_tok, 0) do return false, "", false
+	_, finished := interpret_loop(interpreter)
+	if !finished do return false, "", false
+
+	ok_bits, ok_loaded := interpret_load(interpreter, return_buffer, .Unsigned_8)
+	if !ok_loaded do return false, "", false
+	msg_val, msg_loaded := interpret_read_value(interpreter, &ev, return_buffer + 8, checker.TYPE_STRING)
+	if !msg_loaded do return false, "", false
+	for i in u32(0) ..< param_count {
+		lt := program.locals[first_local + i].type_id
+		updated, uok := interpret_read_value(interpreter, &ev, param_ptrs[i], lt)
+		if !uok do return false, "", false
+		values[i] = updated
+	}
+	return ok_bits != 0, msg_val.str_val, true
+}
+
+// Evaluates a `#context_default`, constant, or global initializer into `dst_addr` without using `comptime_eval_expr`:
+// folds constants directly via `constant_value_fold`, and runs non-constant expressions on the IR interpreter.
+interpret_eval_init :: proc(interpreter: ^Interpreter, file_index: checker.File_Id, node: u32, target_type: checker.Type_Id, dst_addr: u64, allow_run: bool) -> bool {
+	program := interpreter.program
+	ev := interpreter.evaluation
+	if ev == nil do return false
+	scratch := ev^
+	scratch.constant_value = !allow_run
+	val, folded := checker.constant_value_fold(&scratch, file_index, node, target_type)
+	if folded && !scratch.had_error {
+		val = checker.comptime_coerce(&scratch, val, target_type, file_index, program.files[file_index].ast.nodes[node].token)
+		if !scratch.had_error {
+			ev.steps = scratch.steps
+			return interpret_write_value(interpreter, dst_addr, target_type, val)
+		}
+	}
+	if !allow_run do return false
+	if !checker.check_run_operand(program, file_index, node, target_type, nil) do return false
+	res, outcome := interpret_run(ev, file_index, node, 0, nil, target_type)
+	if outcome != .Done do return false
+	return interpret_write_value(interpreter, dst_addr, target_type, res)
+}
+
+// Gives the procedure of `symbol`, lowered at its first call: its body is checked first, as the interpreter of the AST
+// checks it. `.Failed` when the body has an error, which the check reported; `.Gave_Up` when it cannot run here.
+interpret_procedure :: proc(interpreter: ^Interpreter, symbol: u32, call_file: checker.File_Id, call_token: u32) -> (procedure: ^Interpret_Function, outcome: checker.Run_On_Ir_Outcome) {
+	program := interpreter.program
+	if symbol == 0 || symbol >= program.symbol_count do return nil, .Gave_Up
+	if symbol >= interpreter.procedure_count {
+		count := max(program.symbol_count, symbol + 1) + 256
+		raw, ok := memory.arena_allocate_bytes(&interpreter.arena, int(count) * size_of(^Interpret_Function), align_of(^Interpret_Function))
+		if !ok do return nil, .Gave_Up
+		grown := ([^]^Interpret_Function)(raw_data(raw))
+		for index in u32(0) ..< interpreter.procedure_count do grown[index] = interpreter.procedures[index]
+		interpreter.procedures = grown
+		interpreter.procedure_count = count
+	}
+	if cached := interpreter.procedures[symbol]; cached != nil {
+		if cached.refused do return nil, .Gave_Up
+		return cached, .Done
+	}
+	sym := &program.symbols[symbol]
+	if sym.kind != .Proc || sym.is_polymorphic || sym.is_expand || sym.alias_target != 0 do return nil, .Gave_Up
+	if sym.is_foreign {
+		if ev := interpreter.evaluation; ev != nil {
+			checker.comptime_fail_subject(ev, call_file, call_token, "`#run` cannot call ", sym.name, ", a foreign procedure", checker.COMPTIME_IMPURE_HELP)
+			checker.comptime_error_report(program, ev)
+			ev.error_reported = true
+		}
+		interpreter.failed = true
+		return nil, .Failed
+	}
+	if sym.is_asm {
+		if ev := interpreter.evaluation; ev != nil {
+			checker.comptime_fail_subject(ev, call_file, call_token, "`#run` cannot call ", sym.name, ", an `#asm` procedure", "")
+			checker.comptime_error_report(program, ev)
+			ev.error_reported = true
+		}
+		interpreter.failed = true
+		return nil, .Failed
+	}
+	if program.modify_mode && program.waiting_mode && !sym.wave_closed && !sym.is_foreign && !sym.is_polymorphic {
+		program.waiting_hit = true
+		return nil, .Failed
+	}
+	if !sym.checked {
+		// A procedure whose check runs (a `#run` in its body calls it): report the cycle directly.
+		if sym.body_checking {
+			if ev := interpreter.evaluation; ev != nil {
+				checker.comptime_fail_run_cycle(ev, call_file, call_token, sym.name)
+				checker.comptime_error_report(program, ev)
+				ev.error_reported = true
+			}
+			interpreter.failed = true
+			return nil, .Failed
+		}
+		errors_before := program.error_count
+		checker.check_single_proc_body(program, symbol)
+		if program.waiting_mode && program.waiting_hit do return nil, .Failed
+		if program.error_count > errors_before do return nil, .Failed
+		if !program.symbols[symbol].checked do return nil, .Gave_Up
+	}
+	raw, ok := memory.arena_allocate_bytes(&interpreter.arena, size_of(Interpret_Function), align_of(Interpret_Function))
+	if !ok do return nil, .Gave_Up
+	procedure := (^Interpret_Function)(raw_data(raw))
+	interpreter.procedures[symbol] = procedure
+	saved_in_codegen := program.in_codegen
+	program.in_codegen = true
+	program.lowering_for_run = true
+	function, failure := lower_procedure(&interpreter.arena, program, symbol)
+	program.in_codegen = saved_in_codegen
+	program.lowering_for_run = false
+	if failure.refused {
+		procedure.refused = true
+		return nil, .Gave_Up
+	}
+	procedure.function = function
+	if !interpret_prepare(interpreter, procedure, &interpreter.arena) {
+		procedure.refused = true
+		return nil, .Gave_Up
+	}
+	return procedure, .Done
+}
+
+// The expression `node` of a `#run` as a procedure of the run (`lower_run_expression`), lowered for this run only.
+interpret_expression :: proc(interpreter: ^Interpreter, file_index: checker.File_Id, node: u32, result_type: checker.Type_Id) -> (procedure: ^Interpret_Function, ok: bool) {
+	program := interpreter.program
+	raw, allocated := memory.arena_allocate_bytes(&interpreter.expression, size_of(Interpret_Function), align_of(Interpret_Function))
+	if !allocated do return nil, false
+	procedure = (^Interpret_Function)(raw_data(raw))
+	saved_in_codegen := program.in_codegen
+	program.in_codegen = true
+	program.lowering_for_run = true
+	function, failure := lower_run_expression(&interpreter.expression, program, file_index, node, result_type)
+	program.in_codegen = saved_in_codegen
+	program.lowering_for_run = false
+	if failure.refused do return nil, false
+	procedure.function = function
+	if !interpret_prepare(interpreter, procedure, &interpreter.expression) do return nil, false
+	return procedure, true
+}
+
+// Lays out the slots of `procedure` in a frame and checks that each operation is one that the interpreter runs. Its
+// tables go to `arena`, the arena of its lowering.
+interpret_prepare :: proc(interpreter: ^Interpreter, procedure: ^Interpret_Function, arena: ^memory.Arena) -> bool {
+	function := &procedure.function
+	count := int(function.value_count)
+	offsets, offsets_ok := memory.arena_allocate_bytes(arena, max(count, 1) * 4, 4)
+	statics, statics_ok := memory.arena_allocate_bytes(arena, max(count, 1) * 8, 8)
+	if !offsets_ok || !statics_ok do return false
+	procedure.slot_offsets = ([^]u32)(raw_data(offsets))
+	procedure.statics = ([^]u64)(raw_data(statics))
+	size := u32(0)
+	align := u32(16)
+	for index in 0 ..< count {
+		v := Value_Id(index)
+		op := function.ops[v]
+		#partial switch op {
+		case .Slot:
+			if (function.flags[v] & FLAG_SLOT_STATIC) != 0 do return false
+			slot_align := max(function.operand_b[v], 1)
+			size = (size + slot_align - 1) / slot_align * slot_align
+			procedure.slot_offsets[index] = size
+			size += max(function.operand_a[v], 1)
+			align = max(align, slot_align)
+		case .Parameter:
+			if (function.flags[v] & FLAG_PARAM_SRET) != 0 do procedure.returns_in_memory = true
+		case .Nop, .Constant, .Phi, .Add, .Subtract, .Multiply, .Divide, .Remainder, .Bit_And, .Bit_Or, .Bit_Xor, .Shift_Left, .Shift_Right, .Negate, .Bit_Not, .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal, .Convert, .Select, .Call, .Jump, .Branch, .Return, .Trap, .Copy, .Zero, .Bounds, .Rodata_Address, .Procedure_Address, .Bitcast, .Slot_End, .Move_Memory, .Fill_Zero, .Switch, .And_Not:
+		case .Load, .Store:
+			// A load or a store of a vector is the vector form, which has the same address: the scalar forms in the loop
+			// then test no kind. The IR is the interpreter's own copy (`interpret_procedure`).
+			moved := function.types[v] if op == .Load else function.types[ir_operand(function, Value_Id(function.operand_b[v]))]
+			if ir_type_is_vector(moved) do function.ops[v] = .Vector_Load if op == .Load else .Vector_Store
+		case .Sqrt, .Float_Min, .Float_Max, .Byte_Swap, .Count_Leading_Zeros, .Count_Trailing_Zeros, .Count_Ones, .Mul_High, .Add_Carry, .Rotate:
+		case .Context_Address, .Context_Set, .Context_Default_Address:
+		case .Vector_Load, .Vector_Store, .Vector_Value, .Vector_Broadcast, .Vector_Pair, .Vector_Extract:
+		case .Vector_Mask:
+			// The bits of the lanes of 16 bytes, as `Vector_Mask` reads them from a register of 16 bytes.
+			if function.types[ir_operand(function, Value_Id(function.operand_a[v]))] != .Vector_128 do return false
+		case .Intrinsic:
+			// Atomics validate their width here; host-reading intrinsics (syscall, rdtsc, cpuid, kernel instructions)
+			// report their error in `interpret_intrinsic` if execution actually reaches them.
+			#partial switch Intrinsic_Kind(function.operand_a[v]) {
+			case .Atomic_Exchange, .Atomic_Add, .Atomic_Subtract, .Atomic_And, .Atomic_Or, .Atomic_Xor, .Atomic_Nand, .Atomic_Compare_Exchange:
+				if ir_type_is_float(function.types[v]) do return false
+				if function.constants[v] != 1 && function.constants[v] != 2 && function.constants[v] != 4 && function.constants[v] != 8 do return false
+			}
+		case .Global_Address:
+			// A constant and a global: the value is written at the first use in a run, which gives up on a value that it
+			// cannot write (an address of the interpreter of the AST).
+			symbol := function.operand_a[v]
+			if symbol == 0 || symbol >= interpreter.program.symbol_count do return false
+			s := &interpreter.program.symbols[symbol]
+			if s.kind == .Global {
+				// The initial value is written at the first use in a run, which gives up on a value that it cannot write.
+				if s.is_foreign do return false
+			} else if s.kind != .Const || !s.const_is_array {
+				return false
+			}
+		case:
+			return false
+		}
+		// A `Nop` keeps the type of the value that it replaced, and needs no place.
+		if ir_type_is_vector(function.types[v]) && op != .Nop {
+			#partial switch op {
+			case .Load, .Phi, .Select, .Bit_Not, .Parameter, .Call, .Vector_Load, .Vector_Value, .Vector_Broadcast, .Vector_Pair:
+			case:
+				return false
+			}
+			size = (size + 15) / 16 * 16
+			procedure.slot_offsets[index] = size
+			size += ir_type_size(function.types[v])
+			procedure.has_vectors = true
+		}
+	}
+	procedure.frame_size = size
+	procedure.frame_align = align
+	return true
+}
+
+// Makes the values of `procedure` that do not change within the run: its constants, and the addresses of its strings,
+// constants and procedures in the memory of the run.
+interpret_statics :: proc(interpreter: ^Interpreter, procedure: ^Interpret_Function) -> bool {
+	if procedure.statics_run == interpreter.run do return true
+	function := &procedure.function
+	for index in u32(0) ..< function.value_count {
+		v := Value_Id(index)
+		#partial switch function.ops[v] {
+		case .Constant:
+			procedure.statics[index] = u64(function.constants[v])
+		case .Rodata_Address:
+			string_index := function.operand_a[v]
+			if string_index >= function.string_count do return false
+			text := function.strings[string_index].text
+			address, allocated := interpret_allocate(interpreter, u32(len(text)) + 1, 1, true)
+			if !allocated do return false
+			if len(text) > 0 {
+				target, _ := interpret_host(interpreter, address, u32(len(text)))
+				_ = memory.bytes_copy(([^]u8)(target)[:len(text)], transmute([]u8)text)
+			}
+			procedure.statics[index] = address
+		case .Procedure_Address:
+			procedure.statics[index] = INTERPRET_PROCEDURE_BASE + 16 * u64(function.operand_a[v])
+		case .Global_Address:
+			address, ok := interpret_symbol_address(interpreter, function.operand_a[v])
+			if !ok do return false
+			procedure.statics[index] = address
+		}
+	}
+	procedure.statics_run = interpreter.run
+	return true
+}
+
+// Makes the default record of the context of the run at its first use, in the data of the run: the allocator of the run in
+// `allocator` and `temp_allocator`, and each other `#context_default` as the interpreter of the AST evaluates it
+// (`checker.comptime_default_context`). The context of the run starts there, as the entry of a program sets its register.
+interpret_context_ready :: proc(interpreter: ^Interpreter) -> bool {
+	if interpreter.default_context != 0 do return true
+	program := interpreter.program
+	ev := interpreter.evaluation
+	if ev == nil || program.context_type == checker.TYPE_INVALID do return false
+	record := &program.types[program.context_type]
+	address, allocated := interpret_allocate(interpreter, max(record.size, 1), 16, true)
+	if !allocated do return false
+	scratch := ev^
+	for index in 0 ..< int(program.context_default_count) {
+		default := program.context_defaults[index]
+		// The fields 0 and 1 are `allocator` and `temp_allocator` (`checker.check_add_context_decls`). Compile-time code
+		// has no handler of the system: its failed check is an error of the compiler (src/md/features/context.md).
+		if default.field_index < 2 || default.field_index >= record.field_count || default.system do continue
+		field := &program.fields[record.first_field + default.field_index]
+		if !interpret_eval_init(interpreter, default.file_index, default.value_node, field.type_id, address + u64(field.offset), true) do return false
+	}
+	_ = scratch
+	if !interpret_store(interpreter, address, .Integer_64, INTERPRET_RUN_ALLOCATOR) do return false
+	if !interpret_store(interpreter, address + u64(checker.CONTEXT_OFFSET_TEMP_ALLOCATOR), .Integer_64, INTERPRET_RUN_ALLOCATOR) do return false
+	interpreter.default_context = address
+	interpreter.context_address = address
+	return true
+}
+
+// Reads the values of `Allocator_Mode` and `Allocator_Error` of `std:memory` by their names.
+interpret_allocator_names :: proc(interpreter: ^Interpreter) -> bool {
+	if interpreter.allocator_names do return true
+	program := interpreter.program
+	module := checker.Module_Id(0)
+	found := false
+	for index in 0 ..< int(program.module_count) {
+		if program.modules[index].output_path == "std:memory" {
+			module = checker.Module_Id(index)
+			found = true
+			break
+		}
+	}
+	if !found do return false
+	mode_type := checker.type_unwrap_distinct(program, program.symbols[checker.lookup_module_symbol(program, module, "Allocator_Mode")].type_id)
+	error_type := checker.type_unwrap_distinct(program, program.symbols[checker.lookup_module_symbol(program, module, "Allocator_Error")].type_id)
+	if program.types[mode_type].kind != .Enum || program.types[error_type].kind != .Enum do return false
+	mode_names := RUN_ALLOCATOR_MODE_NAMES
+	for name, index in mode_names {
+		value, ok := interpret_enum_value(program, mode_type, name)
+		if !ok do return false
+		interpreter.allocator_modes[index] = value
+	}
+	error_names := RUN_ALLOCATOR_ERROR_NAMES
+	for name, index in error_names {
+		value, ok := interpret_enum_value(program, error_type, name)
+		if !ok do return false
+		interpreter.allocator_errors[index] = value
+	}
+	interpreter.allocator_names = true
+	return true
+}
+
+// The value of the member `name` of the enum `type_id`.
+interpret_enum_value :: proc(program: ^checker.Program, type_id: checker.Type_Id, name: string) -> (value: i64, ok: bool) {
+	t := &program.types[type_id]
+	for index in u32(0) ..< t.field_count {
+		member := &program.enum_values[t.first_field + index]
+		if member.name == name do return member.value, true
+	}
+	return 0, false
+}
+
+// The allocator of the context in a run (src/md/features/context.md): an arena of the data of the run, which goes at its
+// end. `arguments` are those of `Allocator_Proc`: the data of the allocator, the mode, the size, the alignment, the old
+// bytes and their count, the place of the call. Its two results, the bytes and the error, go to `return_buffer`.
+interpret_run_allocator :: proc(interpreter: ^Interpreter, arguments: []u64, return_buffer: u64) -> bool {
+	if len(arguments) < 7 || !interpret_allocator_names(interpreter) do return false
+	mode_value := i64(arguments[1])
+	mode := -1
+	for value, index in interpreter.allocator_modes {
+		if value == mode_value do mode = index
+	}
+	size := i64(arguments[2])
+	alignment := i64(arguments[3])
+	old_memory := arguments[4]
+	old_size := i64(arguments[5])
+	data := u64(0)
+	length := i64(0)
+	error := RUN_ALLOCATOR_NONE
+	switch mode {
+	case RUN_ALLOCATOR_ALLOCATE, RUN_ALLOCATOR_ALLOCATE_NON_ZEROED, RUN_ALLOCATOR_RESIZE, RUN_ALLOCATOR_RESIZE_NON_ZEROED:
+		if size < 0 || alignment <= 0 || (alignment & (alignment - 1)) != 0 || old_size < 0 {
+			error = RUN_ALLOCATOR_INVALID_ARGUMENT
+		} else if size > 1 << 32 {
+			error = RUN_ALLOCATOR_OUT_OF_MEMORY
+		} else if size > 0 {
+			allocated := false
+			data, allocated = interpret_allocate(interpreter, u32(size), u32(alignment), true)
+			if !allocated {
+				error = RUN_ALLOCATOR_OUT_OF_MEMORY
+				data = 0
+			} else {
+				length = size
+				resizing := mode == RUN_ALLOCATOR_RESIZE || mode == RUN_ALLOCATOR_RESIZE_NON_ZEROED
+				kept := min(old_size, size)
+				if resizing && old_memory != 0 && kept > 0 {
+					target, target_ok := interpret_host(interpreter, data, u32(kept))
+					source, source_ok := interpret_host(interpreter, old_memory, u32(kept))
+					if !target_ok || !source_ok do return false
+					_ = memory.bytes_copy(([^]u8)(target)[:kept], ([^]u8)(source)[:kept])
+				}
+			}
+		}
+	case RUN_ALLOCATOR_FREE, RUN_ALLOCATOR_FREE_ALL:
+	case RUN_ALLOCATOR_QUERY_FEATURES:
+		// `Allocator_Mode_Set`: a bit for each mode but `Query_Info`, at the place that `old_memory` gives.
+		if old_memory != 0 {
+			set := u64(0)
+			for value, index in interpreter.allocator_modes {
+				if index != len(RUN_ALLOCATOR_MODE_NAMES) - 1 do set |= u64(1) << u64(value)
+			}
+			if !interpret_store(interpreter, old_memory, .Unsigned_8, set) do return false
+		}
+	case:
+		error = RUN_ALLOCATOR_MODE_NOT_IMPLEMENTED
+	}
+	if !interpret_store(interpreter, return_buffer, .Integer_64, data) do return false
+	if !interpret_store(interpreter, return_buffer + 8, .Integer_64, u64(length)) do return false
+	return interpret_store(interpreter, return_buffer + 16, .Unsigned_8, u64(interpreter.allocator_errors[error]))
+}
+// The node of the initial value of the global `s`, as the lowering reads it (`lower_startup`): the third child of the
+// declaration of an `@(static)` local, the second of a global of a module.
+interpret_initial_value :: proc(program: ^checker.Program, s: ^checker.Symbol_Info) -> u32 {
+	declaration := program.files[s.file_index].ast.nodes[s.decl_node]
+	return declaration.c if s.is_static_local else declaration.b
+}
+
+// The address of the constant or the global `symbol` in the data of the run, made at its first use in the run: with the
+// value of the constant, or the initial value of the global as the interpreter of the AST evaluates it at its first use in
+// an evaluation (`checker.comptime_get_or_init_global`). Each procedure of the run reads and writes the same bytes.
+interpret_symbol_address :: proc(interpreter: ^Interpreter, symbol: u32) -> (address: u64, ok: bool) #no_bounds_check {
+	program := interpreter.program
+	if symbol == 0 || symbol >= program.symbol_count do return 0, false
+	if symbol >= interpreter.symbol_capacity {
+		capacity := max(program.symbol_count, interpreter.symbol_capacity * 2, 1024)
+		addresses, addresses_ok := memory.arena_allocate_bytes(&interpreter.arena, int(capacity) * 8, 8)
+		runs, runs_ok := memory.arena_allocate_bytes(&interpreter.arena, int(capacity) * 4, 4)
+		if !addresses_ok || !runs_ok do return 0, false
+		new_addresses := ([^]u64)(raw_data(addresses))
+		new_runs := ([^]u32)(raw_data(runs))
+		for index in 0 ..< interpreter.symbol_capacity {
+			new_addresses[index] = interpreter.symbol_addresses[index]
+			new_runs[index] = interpreter.symbol_runs[index]
+		}
+		interpreter.symbol_addresses = new_addresses
+		interpreter.symbol_runs = new_runs
+		interpreter.symbol_capacity = capacity
+	}
+	if interpreter.symbol_runs[symbol] == interpreter.run do return interpreter.symbol_addresses[symbol], true
+	s := &program.symbols[symbol]
+	size := program.types[checker.type_unwrap_distinct(program, s.type_id)].size
+	allocated := false
+	address, allocated = interpret_allocate(interpreter, max(size, 1), 16, true)
+	if !allocated do return 0, false
+	if s.kind == .Const && s.const_comptime_id != 0 {
+		if !interpret_write_value(interpreter, address, s.type_id, program.comptime_values[s.const_comptime_id]) do return 0, false
+	} else if s.kind == .Const {
+		initial := program.files[s.file_index].ast.nodes[s.decl_node].b
+		if !interpret_eval_init(interpreter, s.file_index, initial, s.type_id, address, false) do return 0, false
+	} else {
+		ev := interpreter.evaluation
+		if !interpreter.owns_globals || ev == nil do return 0, false
+		initial := interpret_initial_value(program, s)
+		// A global with no initial value is zero, as the bytes of the data are.
+		if initial != parser.NO_NODE {
+			if !interpret_eval_init(interpreter, s.file_index, initial, s.type_id, address, true) do return 0, false
+		}
+	}
+	if interpreter.nested_depth > 0 {
+		if int(interpreter.symbol_journal_count) >= len(interpreter.symbol_journal) do return 0, false
+		interpreter.symbol_journal[interpreter.symbol_journal_count] = Interpret_Saved_Symbol{
+			symbol  = symbol,
+			address = interpreter.symbol_addresses[symbol],
+			run     = interpreter.symbol_runs[symbol],
+		}
+		interpreter.symbol_journal_count += 1
+	}
+	interpreter.symbol_addresses[symbol] = address
+	interpreter.symbol_runs[symbol] = interpreter.run
+	return address, true
+}
+// Allocates `size` bytes in the frames of the run, or in its data with `data`.
+interpret_allocate :: proc(interpreter: ^Interpreter, size: u32, alignment: u32, data := false) -> (address: u64, ok: bool) {
+	region := &interpreter.data if data else &interpreter.memory
+	eff_size := max(size, 1)
+	eff_align := max(alignment, 1)
+	bytes, allocated := memory.arena_allocate_bytes(region, int(eff_size), int(eff_align))
+	if !allocated do return 0, false
+	base := INTERPRET_DATA_BASE if data else INTERPRET_MEMORY_BASE
+	address = base + u64(uintptr(raw_data(bytes)) - uintptr(raw_data(region.buffer)))
+	if data {
+		if int(interpreter.data_allocation_count) >= len(interpreter.data_allocations) {
+			capacity := max(2 * len(interpreter.data_allocations), 256)
+			raw, grow_ok := memory.arena_allocate_bytes_uninitialized(&interpreter.arena, capacity * size_of(Interpret_Allocation), align_of(Interpret_Allocation))
+			if !grow_ok do return 0, false
+			grown := ([^]Interpret_Allocation)(raw_data(raw))[:capacity]
+			for i in u32(0) ..< interpreter.data_allocation_count do grown[i] = interpreter.data_allocations[i]
+			interpreter.data_allocations = grown
+		}
+		interpreter.data_allocations[interpreter.data_allocation_count] = Interpret_Allocation{
+			start = address,
+			size  = eff_size,
+			align = eff_align,
+		}
+		interpreter.data_allocation_count += 1
+	}
+	return address, true
+}
+
+// The host place of `size` bytes at `address` of the run, when the whole range is in the used part of its region.
+interpret_host :: proc(interpreter: ^Interpreter, address: u64, size: u32) -> (place: rawptr, ok: bool) #no_bounds_check {
+	if address < INTERPRET_MEMORY_BASE do return nil, false
+	region := &interpreter.data if address >= INTERPRET_DATA_BASE else &interpreter.memory
+	offset := address - (INTERPRET_DATA_BASE if address >= INTERPRET_DATA_BASE else INTERPRET_MEMORY_BASE)
+	if offset + u64(size) > u64(region.used) || offset + u64(size) < offset do return nil, false
+	return rawptr(uintptr(raw_data(region.buffer)) + uintptr(offset)), true
+}
+
+// Starts a call of `procedure`: its frame, its slots, its constants and its parameters.
+interpret_enter :: proc(interpreter: ^Interpreter, procedure: ^Interpret_Function, arguments: []u64, return_buffer: u64, result: Value_Id, call_file: checker.File_Id, call_token: u32, symbol: u32) -> bool #no_bounds_check {
+	if !interpret_statics(interpreter, procedure) do return false
+	function := &procedure.function
+	base := interpreter.register_count
+	needed := base + function.value_count
+	if needed > interpreter.register_capacity {
+		capacity := max(needed, interpreter.register_capacity * 2, 1024)
+		raw, ok := memory.arena_allocate_bytes_uninitialized(&interpreter.arena, int(capacity) * 8, 8)
+		if !ok do return false
+		grown := ([^]u64)(raw_data(raw))
+		for index in u32(0) ..< interpreter.register_count do grown[index] = interpreter.registers[index]
+		interpreter.registers = grown
+		interpreter.register_capacity = capacity
+	}
+	registers := interpreter.registers[base:]
+	for index in u32(0) ..< function.value_count do registers[index] = procedure.statics[index]
+	mark := memory.arena_mark(&interpreter.memory)
+	vectors := procedure.has_vectors
+	if procedure.frame_size > 0 {
+		frame, allocated := interpret_allocate(interpreter, procedure.frame_size, procedure.frame_align)
+		if !allocated do return false
+		if vectors {
+			for index in u32(0) ..< function.value_count {
+				if function.ops[index] == .Slot || ir_type_is_vector(function.types[index]) do registers[index] = frame + u64(procedure.slot_offsets[index])
+			}
+		} else {
+			for index in u32(0) ..< function.value_count {
+				if function.ops[index] == .Slot do registers[index] = frame + u64(procedure.slot_offsets[index])
+			}
+		}
+	}
+	for index in u32(0) ..< function.value_count {
+		if function.ops[index] != .Parameter do continue
+		if (function.flags[index] & FLAG_PARAM_SRET) != 0 {
+			registers[index] = return_buffer
+			continue
+		}
+		// Any parameter beyond the supplied argument slice reads 0.
+		position := function.operand_a[index]
+		if vectors && ir_type_is_vector(function.types[index]) {
+			// The argument is the address of the place of the value in the caller.
+			if int(position) < len(arguments) && !interpret_move(interpreter, registers[index], arguments[position], ir_type_size(function.types[index])) do return false
+			continue
+		}
+		registers[index] = arguments[position] if int(position) < len(arguments) else 0
+	}
+	interpreter.register_count = needed
+	if interpreter.frames.count >= u32(checker.COMPTIME_MAX_DEPTH) {
+		if ev := interpreter.evaluation; ev != nil && symbol > 0 {
+			checker.comptime_fail_recursion(ev, call_file, call_token, symbol)
+			checker.comptime_error_report(interpreter.program, ev)
+			ev.error_reported = true
+		}
+		interpreter.failed = true
+		return false
+	}
+	return collections.stack_push(&interpreter.frames, Interpret_Frame{procedure = procedure, values = base, block = Block_Id(0), memory_mark = mark, result = result})
+}
+
+// Runs the frames until the first one returns: its scalar result, or false when the run gave up.
+interpret_loop :: proc(interpreter: ^Interpreter) -> (result: u64, finished: bool) #no_bounds_check {
+	program := interpreter.program
+	for interpreter.frames.count > 0 {
+		frame := &interpreter.frames.items[interpreter.frames.count - 1]
+		function := &frame.procedure.function
+		registers := interpreter.registers[frame.values:]
+		list := &function.block_instructions[frame.block]
+		if frame.index >= list.count do return 0, false
+		v := list.items[frame.index]
+		frame.index += 1
+		interpreter.steps += 1
+		if interpreter.steps > INTERPRET_STEP_BUDGET {
+			if ev := interpreter.evaluation; ev != nil {
+				checker.comptime_fail(ev, ev.run_file, ev.run_token, "#run exceeded compile-time step budget")
+				checker.comptime_error_report(program, ev)
+				ev.error_reported = true
+			}
+			interpreter.failed = true
+			return 0, false
+		}
+		kind := function.types[v]
+		a := Value_Id(function.operand_a[v])
+		b := Value_Id(function.operand_b[v])
+		read_a := registers[ir_operand(function, a)] if a != NO_VALUE && u32(a) < function.value_count else 0
+		read_b := registers[ir_operand(function, b)] if b != NO_VALUE && u32(b) < function.value_count else 0
+		#partial switch function.ops[v] {
+		case .Nop, .Constant, .Parameter, .Slot, .Rodata_Address, .Procedure_Address, .Global_Address, .Slot_End, .Phi:
+		case .Add, .Subtract, .Multiply, .Divide, .Remainder, .Bit_And, .Bit_Or, .Bit_Xor, .And_Not:
+			value, ok := interpret_binary(function.ops[v], kind, function.flags[v], read_a, read_b)
+			if !ok {
+				if function.ops[v] == .Divide || function.ops[v] == .Remainder do interpret_runtime_fault(interpreter, "division by zero during #run")
+				return 0, false
+			}
+			registers[v] = value
+		case .Shift_Left, .Shift_Right:
+			width := u64(function.operand_c[v])
+			signed := (function.flags[v] & FLAG_SIGNED) != 0
+			value: u64
+			if read_b >= width {
+				value = u64(i64(read_a) >> 63) if function.ops[v] == .Shift_Right && signed else 0
+			} else if function.ops[v] == .Shift_Left {
+				value = read_a << read_b
+			} else if signed {
+				value = u64(i64(read_a) >> read_b)
+			} else {
+				value = interpret_normalize(function.types[ir_operand(function, a)], read_a) >> read_b
+			}
+			registers[v] = interpret_normalize(kind, value)
+		case .Negate:
+			if ir_type_is_float(kind) {
+				registers[v] = read_a ~ (u64(1) << 31 if kind == .Float_32 else u64(1) << 63)
+			} else {
+				registers[v] = interpret_normalize(kind, u64(-i64(read_a)))
+			}
+		case .Bit_Not:
+			if frame.procedure.has_vectors && ir_type_is_vector(kind) {
+				if !interpret_vector_step(interpreter, function, registers, v) do return 0, false
+				break
+			}
+			registers[v] = interpret_normalize(kind, ~read_a)
+		case .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal:
+			registers[v] = 1 if interpret_compare(function.ops[v], function.types[ir_operand(function, a)], function.flags[v], read_a, read_b) else 0
+		case .Convert:
+			value, ok := interpret_convert(function.types[ir_operand(function, a)], kind, function.flags[v], read_a)
+			if !ok do return 0, false
+			registers[v] = value
+		case .Bitcast:
+			registers[v] = interpret_normalize(kind, read_a)
+		case .Sqrt:
+			registers[v] = interpret_f64_bits(intrinsics.sqrt(interpret_f64(read_a))) if kind == .Float_64 else interpret_f32_bits(intrinsics.sqrt(interpret_f32(read_a)))
+		case .Float_Min, .Float_Max:
+			// As the IR defines them, `a < b ? a : b`: the second operand when the two are equal or one is NaN.
+			first: bool
+			if kind == .Float_64 {
+				first = interpret_f64(read_a) < interpret_f64(read_b) if function.ops[v] == .Float_Min else interpret_f64(read_a) > interpret_f64(read_b)
+			} else {
+				first = interpret_f32(read_a) < interpret_f32(read_b) if function.ops[v] == .Float_Min else interpret_f32(read_a) > interpret_f32(read_b)
+			}
+			registers[v] = read_a if first else read_b
+		case .Byte_Swap:
+			bits := function.operand_c[v]
+			swapped := intrinsics.byte_swap(read_a)
+			if bits == 16 do swapped = u64(intrinsics.byte_swap(u16(read_a)))
+			if bits == 32 do swapped = u64(intrinsics.byte_swap(u32(read_a)))
+			registers[v] = interpret_normalize(kind, swapped)
+		case .Count_Leading_Zeros, .Count_Trailing_Zeros, .Count_Ones:
+			// Of the bits of the type only: the canonical form of a negative value repeats its sign above them.
+			bits := u64(function.operand_c[v])
+			value := read_a & (~u64(0) >> (64 - bits)) if bits > 0 && bits < 64 else read_a
+			count := u64(0)
+			if function.ops[v] == .Count_Ones {
+				count = u64(intrinsics.count_ones(value))
+			} else if value == 0 {
+				count = bits
+			} else if function.ops[v] == .Count_Leading_Zeros {
+				count = u64(intrinsics.count_leading_zeros(value)) - (64 - bits)
+			} else {
+				count = u64(intrinsics.count_trailing_zeros(value))
+			}
+			registers[v] = interpret_normalize(kind, count)
+		case .Mul_High:
+			registers[v] = interpret_multiply_high(read_a, read_b)
+		case .Add_Carry:
+			c := Value_Id(function.operand_c[v])
+			registers[v] = interpret_normalize(kind, read_a + (1 if read_b < registers[ir_operand(function, c)] else 0))
+		case .Rotate:
+			width := u64(function.operand_c[v])
+			amount := u64(function.constants[ir_operand(function, b)]) & (width - 1)
+			value := read_a & 0xFFFF_FFFF if width == 32 else read_a
+			if amount != 0 do value = ((value >> amount) | (value << (width - amount))) & (0xFFFF_FFFF if width == 32 else ~u64(0))
+			registers[v] = interpret_normalize(kind, value)
+		case .Intrinsic:
+			if !interpret_intrinsic(interpreter, function, registers, v) do return 0, false
+		case .Context_Address, .Context_Default_Address:
+			if !interpret_context_ready(interpreter) do return 0, false
+			registers[v] = interpreter.context_address if function.ops[v] == .Context_Address else interpreter.default_context
+		case .Context_Set:
+			if !interpret_context_ready(interpreter) do return 0, false
+			interpreter.context_address = read_a
+		case .Vector_Load, .Vector_Store, .Vector_Value, .Vector_Broadcast, .Vector_Pair, .Vector_Extract, .Vector_Mask:
+			if !interpret_vector_step(interpreter, function, registers, v) do return 0, false
+		case .Select:
+			c := Value_Id(function.operand_c[v])
+			if frame.procedure.has_vectors && ir_type_is_vector(kind) {
+				if !interpret_vector_step(interpreter, function, registers, v) do return 0, false
+				break
+			}
+			registers[v] = read_b if read_a != 0 else registers[ir_operand(function, c)]
+		case .Load:
+			address, ok := interpret_address(function, registers, v)
+			if !ok {
+				interpret_runtime_fault(interpreter, "#run read past valid memory")
+				return 0, false
+			}
+			value, loaded := interpret_load(interpreter, address, kind)
+			if !loaded {
+				interpret_runtime_fault(interpreter, "#run read past valid memory")
+				return 0, false
+			}
+			registers[v] = value
+		case .Store:
+			address, ok := interpret_address(function, registers, v)
+			if !ok {
+				interpret_runtime_fault(interpreter, "#run wrote past valid memory")
+				return 0, false
+			}
+			if !interpret_store(interpreter, address, function.types[ir_operand(function, b)], read_b) {
+				interpret_runtime_fault(interpreter, "#run wrote past valid memory")
+				return 0, false
+			}
+		case .Copy, .Move_Memory:
+			count := u64(function.operand_c[v]) if function.ops[v] == .Copy else registers[ir_operand(function, Value_Id(function.operand_c[v]))]
+			if count == 0 do break
+			if count > 1 << 32 {
+				interpret_runtime_fault(interpreter, "#run accessed past valid memory")
+				return 0, false
+			}
+			target, target_ok := interpret_host(interpreter, read_a, u32(count))
+			source, source_ok := interpret_host(interpreter, read_b, u32(count))
+			if !target_ok || !source_ok {
+				interpret_runtime_fault(interpreter, "#run accessed past valid memory")
+				return 0, false
+			}
+			_ = memory.bytes_copy(([^]u8)(target)[:count], ([^]u8)(source)[:count])
+		case .Zero, .Fill_Zero:
+			count := u64(function.operand_c[v]) if function.ops[v] == .Zero else read_b
+			if count == 0 do break
+			if count > 1 << 32 {
+				interpret_runtime_fault(interpreter, "#run accessed past valid memory")
+				return 0, false
+			}
+			target, target_ok := interpret_host(interpreter, read_a, u32(count))
+			if !target_ok {
+				interpret_runtime_fault(interpreter, "#run accessed past valid memory")
+				return 0, false
+			}
+			memory.bytes_zero(([^]u8)(target)[:count])
+		case .Bounds:
+			if read_a >= read_b {
+				interpret_bounds_fault(interpreter, function, v, read_a, read_b)
+				return 0, false
+			}
+		case .Trap:
+			interpret_trap_fault(interpreter, function, v)
+			return 0, false
+		case .Jump:
+			if !interpret_go(interpreter, frame, Block_Id(function.operand_a[v])) do return 0, false
+		case .Branch:
+			if !interpret_go(interpreter, frame, Block_Id(function.operand_b[v]) if read_a != 0 else Block_Id(function.operand_c[v])) do return 0, false
+		case .Switch:
+			targets := function.operand_c[v]
+			if targets == IR_NO_INDEX || targets >= function.extra.count do return 0, false
+			count := u64(function.extra.items[targets])
+			target := Block_Id(function.operand_b[v]) if read_a >= count else Block_Id(function.extra.items[targets + 1 + u32(read_a)])
+			if !interpret_go(interpreter, frame, target) do return 0, false
+		case .Call:
+			if !interpret_call(interpreter, frame, v) do return 0, false
+		case .Return:
+			value := read_a if a != NO_VALUE else 0
+			result_value := frame.result
+			// A vector goes from the place of the callee, which the return takes back, to the place of the result in the
+			// caller, or to the data of the run for the result of the run.
+			vector_size := u32(0)
+			if frame.procedure.has_vectors && a != NO_VALUE && ir_type_is_vector(function.types[ir_operand(function, a)]) do vector_size = ir_type_size(function.types[ir_operand(function, a)])
+			if vector_size > 0 {
+				target := u64(0)
+				if interpreter.frames.count == 1 {
+					allocated := false
+					target, allocated = interpret_allocate(interpreter, vector_size, 16, true)
+					if !allocated do return 0, false
+				} else if result_value != NO_VALUE {
+					target = interpreter.registers[interpreter.frames.items[interpreter.frames.count - 2].values + u32(result_value)]
+				}
+				if target != 0 && !interpret_move(interpreter, target, value, vector_size) do return 0, false
+				value = target
+			}
+			// Keep the top frame's stack memory readable until `interpret_read_value` copies out returned slices.
+			if interpreter.frames.count > 1 do memory.arena_reset(&interpreter.memory, frame.memory_mark)
+			interpreter.register_count = frame.values
+			interpreter.frames.count -= 1
+			if interpreter.frames.count == 0 do return value, true
+			caller := &interpreter.frames.items[interpreter.frames.count - 1]
+			if result_value != NO_VALUE && vector_size == 0 do interpreter.registers[caller.values + u32(result_value)] = interpret_normalize(caller.procedure.function.types[result_value], value)
+		case:
+			return 0, false
+		}
+		_ = program
+	}
+	return 0, false
+}
+
+// Reports a compile-time runtime fault during `#run` (such as an out-of-bounds memory access under `#no_bounds_check`
+// or division by zero) so `#run` always fails with a diagnostic instead of silently returning `.Gave_Up`.
+@(cold)
+interpret_runtime_fault :: proc(interpreter: ^Interpreter, message: string) {
+	if interpreter.failed do return
+	if ev := interpreter.evaluation; ev != nil && !ev.error_reported {
+		checker.comptime_fail(ev, ev.run_file, ev.run_token, message)
+		checker.comptime_error_report(interpreter.program, ev)
+		ev.error_reported = true
+	}
+	interpreter.failed = true
+}
+// The high 64 bits of the product of two unsigned 64-bit values, from four products of 32 bits.
+interpret_multiply_high :: proc "contextless" (a: u64, b: u64) -> u64 {
+	a_low := a & 0xFFFF_FFFF
+	a_high := a >> 32
+	b_low := b & 0xFFFF_FFFF
+	b_high := b >> 32
+	low_low := a_low * b_low
+	low_high := a_low * b_high
+	high_low := a_high * b_low
+	middle := (low_low >> 32) + (low_high & 0xFFFF_FFFF) + (high_low & 0xFFFF_FFFF)
+	return a_high * b_high + (low_high >> 32) + (high_low >> 32) + (middle >> 32)
+}
+
+// Invokes `context.assertion_failed(message, place)` on the IR interpreter when a handler is set. Returns true when
+// the handler itself faulted (and already reported its diagnostic), false when no handler was set or it returned.
+interpret_invoke_assertion_handler :: proc(interpreter: ^Interpreter, file_index: checker.File_Id, proc_sym: u32, token: u32, message: string, use_default_context: bool) -> bool {
+	program := interpreter.program
+	if program.context_type == checker.TYPE_INVALID || program.place_type == checker.TYPE_INVALID do return false
+	ctx_info := &program.types[program.context_type]
+	handler_offset := u32(0)
+	found_field := false
+	for i in u32(0) ..< ctx_info.field_count {
+		if program.fields[ctx_info.first_field + i].name == "assertion_failed" {
+			handler_offset = program.fields[ctx_info.first_field + i].offset
+			found_field = true
+			break
+		}
+	}
+	if !found_field do return false
+	ctx_addr := u64(0)
+	if use_default_context {
+		if !program.context_default_handler do return false
+		if !interpret_context_ready(interpreter) do return false
+		ctx_addr = interpreter.default_context
+	} else {
+		if interpreter.context_address == 0 {
+			if !interpret_context_ready(interpreter) do return false
+			interpreter.context_address = interpreter.default_context
+		}
+		ctx_addr = interpreter.context_address
+	}
+	if ctx_addr == 0 do return false
+	handler_addr, loaded := interpret_load(interpreter, ctx_addr + u64(handler_offset), .Integer_64)
+	if !loaded || handler_addr < INTERPRET_PROCEDURE_BASE || (handler_addr - INTERPRET_PROCEDURE_BASE) % 16 != 0 do return false
+	handler_sym := u32((handler_addr - INTERPRET_PROCEDURE_BASE) / 16)
+	procedure, outcome := interpret_procedure(interpreter, handler_sym, file_index, token)
+	if outcome != .Done do return false
+	// Allocate `message: string` and `place: Source_Place` in run data.
+	msg_addr, msg_ok := interpret_allocate(interpreter, 16, 8, true)
+	place_size := program.types[checker.type_unwrap_distinct(program, program.place_type)].size
+	place_addr, place_ok := interpret_allocate(interpreter, max(place_size, 1), 8, true)
+	if !msg_ok || !place_ok do return false
+	if !interpret_write_value(interpreter, msg_addr, checker.TYPE_STRING, checker.Comptime_Value{kind = .String, type_id = checker.TYPE_STRING, str_val = message}) do return false
+	// Fill `Source_Place{file, line, column, procedure}` by field offset.
+	path := ""
+	line := i64(1)
+	col := i64(1)
+	if u32(file_index) < program.file_count {
+		f := &program.files[file_index]
+		path = f.output_path
+		if int(token) < len(f.ast.tokens) {
+			loc := checker.file_location_of(program, file_index, f.ast.tokens[token].start)
+			line = i64(loc.line)
+			col = i64(loc.column)
+		}
+	}
+	proc_name := program.symbols[proc_sym].name if proc_sym > 0 && proc_sym < program.symbol_count else ""
+	place_info := &program.types[checker.type_unwrap_distinct(program, program.place_type)]
+	for fi in u32(0) ..< place_info.field_count {
+		fld := &program.fields[place_info.first_field + fi]
+		if fld.name == "file" {
+			_ = interpret_write_value(interpreter, place_addr + u64(fld.offset), checker.TYPE_STRING, checker.Comptime_Value{kind = .String, type_id = checker.TYPE_STRING, str_val = path})
+		} else if fld.name == "line" {
+			_ = interpret_store(interpreter, place_addr + u64(fld.offset), interpret_ir_kind(program, fld.type_id), u64(line))
+		} else if fld.name == "column" {
+			_ = interpret_store(interpreter, place_addr + u64(fld.offset), interpret_ir_kind(program, fld.type_id), u64(col))
+		} else if fld.name == "procedure" {
+			_ = interpret_write_value(interpreter, place_addr + u64(fld.offset), checker.TYPE_STRING, checker.Comptime_Value{kind = .String, type_id = checker.TYPE_STRING, str_val = proc_name})
+		}
+	}
+	// Run the handler on a fresh frame stack so `interpret_loop` returns cleanly when the handler finishes.
+	saved_frames := interpreter.frames
+	saved_reg_count := interpreter.register_count
+	handler_frame_storage: [16]Interpret_Frame = ---
+	interpreter.frames = collections.stack_make(handler_frame_storage[:], memory.arena_allocator(&interpreter.expression))
+	defer {
+		interpreter.frames = saved_frames
+		interpreter.register_count = saved_reg_count
+	}
+	args := [2]u64{msg_addr, place_addr}
+	if !interpret_enter(interpreter, procedure, args[:], 0, NO_VALUE, file_index, token, handler_sym) do return false
+	_, _ = interpret_loop(interpreter)
+	return interpreter.failed
+}
+
+// Reports a `#run` fault at its exact source place with Option A's subject-named message and a note naming the `#run`.
+interpret_report_fault :: proc(interpreter: ^Interpreter, file_index: checker.File_Id, token: u32, message: string) {
+	program := interpreter.program
+	ev := interpreter.evaluation
+	if ev == nil || ev.error_reported do return
+	target_file := file_index if u32(file_index) < program.file_count else ev.run_file
+	target_token := token if u32(file_index) < program.file_count && int(token) < len(program.files[target_file].ast.tokens) else ev.run_token
+	checker.program_error(program, target_file, target_token, message)
+	if u32(ev.run_file) < program.file_count && (target_file != ev.run_file || target_token != ev.run_token) {
+		rf := &program.files[ev.run_file]
+		if int(ev.run_token) < len(rf.ast.tokens) {
+			rloc := checker.file_location_of(program, ev.run_file, rf.ast.tokens[ev.run_token].start)
+			nb := strings.builder_make(0, memory.arena_allocator(program.arena))
+			_, _ = strings.builder_write_string(&nb, "reached from #run at ")
+			_, _ = strings.builder_write_string(&nb, rf.output_path)
+			_ = strings.builder_write_byte(&nb, ':')
+			_, _ = strings.builder_write_i64(&nb, i64(rloc.line))
+			checker.program_note(program, .Note, strings.to_string(&nb))
+		}
+	}
+	ev.had_error = true
+	ev.error_reported = true
+	interpreter.failed = true
+}
+
+interpret_bounds_fault :: proc(interpreter: ^Interpreter, function: ^Ir_Function, v: Value_Id, index: u64, limit: u64) {
+	program := interpreter.program
+	alloc := memory.arena_allocator(program.arena)
+	file_index := trap_place_file(function.constants[v])
+	proc_sym := trap_place_procedure(function.constants[v])
+	token := function.operand_c[v]
+	is_slice := (function.flags[v] & FLAG_BOUNDS_SLICE) != 0
+	use_default := (function.flags[v] & FLAG_CHECK_DEFAULT_CONTEXT) != 0
+	hb := strings.builder_make(0, alloc)
+	if is_slice {
+		_, _ = strings.builder_write_string(&hb, "slice bound ")
+		_, _ = strings.builder_write_i64(&hb, i64(index))
+		_, _ = strings.builder_write_string(&hb, " is out of the bounds 0..=")
+		_, _ = strings.builder_write_i64(&hb, i64(limit) - 1)
+	} else {
+		_, _ = strings.builder_write_string(&hb, "index ")
+		_, _ = strings.builder_write_i64(&hb, i64(index))
+		_, _ = strings.builder_write_string(&hb, " is out of the bounds 0..<")
+		_, _ = strings.builder_write_i64(&hb, i64(limit))
+	}
+	if interpret_invoke_assertion_handler(interpreter, file_index, proc_sym, token, strings.to_string(&hb), use_default) do return
+	eb := strings.builder_make(0, alloc)
+	if is_slice {
+		_, _ = strings.builder_write_string(&eb, "the slice bound `")
+		_, _ = strings.builder_write_i64(&eb, i64(index))
+		_, _ = strings.builder_write_string(&eb, "` is outside a length of `")
+		_, _ = strings.builder_write_i64(&eb, i64(limit) - 1)
+	} else {
+		_, _ = strings.builder_write_string(&eb, "the index `")
+		_, _ = strings.builder_write_i64(&eb, i64(index))
+		_, _ = strings.builder_write_string(&eb, "` is outside a length of `")
+		_, _ = strings.builder_write_i64(&eb, i64(limit))
+	}
+	_ = strings.builder_write_byte(&eb, '`')
+	interpret_report_fault(interpreter, file_index, token, strings.to_string(&eb))
+}
+
+interpret_trap_fault :: proc(interpreter: ^Interpreter, function: ^Ir_Function, v: Value_Id) {
+	program := interpreter.program
+	ev := interpreter.evaluation
+	file_index := ev.run_file if ev != nil else checker.File_Id(0)
+	proc_sym := u32(0)
+	token := ev.run_token if ev != nil else u32(0)
+	message := "trap during #run"
+	if function.operand_a[v] != u32(NO_VALUE) {
+		file_index = trap_place_file(function.constants[v])
+		proc_sym = trap_place_procedure(function.constants[v])
+		token = function.operand_c[v]
+		text_val := Value_Id(function.operand_a[v])
+		if u32(text_val) < function.value_count && function.ops[text_val] == .Rodata_Address {
+			str_idx := function.operand_a[text_val]
+			if str_idx < function.string_count {
+				src := function.strings[str_idx].text
+				// Copy into `program.arena` so the diagnostic string outlives the interpreter expression arena.
+				copy, ok := memory.arena_allocate_bytes_uninitialized(program.arena, len(src), 1)
+				if ok {
+					_ = memory.bytes_copy(copy, transmute([]u8)src)
+					message = string(copy)
+				}
+			}
+		}
+	}
+	if (function.flags[v] & FLAG_TRAP_HANDLER_CALLED) == 0 {
+		use_default := (function.flags[v] & FLAG_CHECK_DEFAULT_CONTEXT) != 0
+		if interpret_invoke_assertion_handler(interpreter, file_index, proc_sym, token, message, use_default) do return
+	}
+	interpret_report_fault(interpreter, file_index, token, message)
+}
+
+// Runs a `base:compiler` host builtin on the IR interpreter via `checker.eval_host_builtin_values`.
+interpret_host_builtin :: proc(interpreter: ^Interpreter, function: ^Ir_Function, registers: [^]u64, v: Value_Id, list: u32, count: u32) -> bool #no_bounds_check {
+	ev := interpreter.evaluation
+	if ev == nil || count < 3 do return false
+	program := interpreter.program
+	packed := u64(function.constants[v])
+	builtin_id := u32(packed & 0xFFFF_FFFF)
+	result_type := checker.Type_Id(packed >> 32)
+	file_index := checker.File_Id(registers[ir_operand(function, Value_Id(function.extra.items[list + 1]))])
+	tok := u32(registers[ir_operand(function, Value_Id(function.extra.items[list + 2]))])
+	dst_addr := registers[ir_operand(function, Value_Id(function.extra.items[list + 3]))]
+	if builtin_id == checker.BUILTIN_IMPORT_AVAILABLE {
+		res := checker.comptime_import_available(ev, file_index, tok)
+		if ev.had_error {
+			if !ev.error_reported {
+				checker.comptime_error_report(program, ev)
+				ev.error_reported = true
+			}
+			interpreter.failed = true
+			return false
+		}
+		registers[v] = u64(res.int_val)
+		return true
+	}
+	argc := int(count) - 3
+	if argc > checker.WS_MAX_BUILTIN_ARGS do return false
+	comptime_args: [checker.WS_MAX_BUILTIN_ARGS]checker.Comptime_Value
+	for index in 0 ..< argc {
+		raw := registers[ir_operand(function, Value_Id(function.extra.items[list + 4 + u32(index)]))]
+		param_type := checker.host_builtin_param_type(program, builtin_id, index)
+		if param_type == checker.TYPE_INVALID do return false
+		if type_is_scalar(program, param_type) {
+			val, ok := interpret_read_scalar_result(interpreter, ev, param_type, raw)
+			if !ok do return false
+			comptime_args[index] = val
+		} else {
+			val, ok := interpret_read_value(interpreter, ev, raw, param_type)
+			if !ok do return false
+			comptime_args[index] = val
+		}
+	}
+	res := checker.eval_host_builtin_values(ev, file_index, builtin_id, comptime_args[:argc], tok)
+	if ev.had_error {
+		if !(program.waiting_mode && program.waiting_hit) && !ev.error_reported {
+			checker.comptime_error_report(program, ev)
+			ev.error_reported = true
+		}
+		interpreter.failed = true
+		return false
+	}
+	if dst_addr != 0 {
+		if result_type == checker.TYPE_INVALID || result_type == checker.TYPE_VOID do return true
+		return interpret_write_value(interpreter, dst_addr, result_type, res)
+	}
+	if function.types[v] != .Void && result_type != checker.TYPE_INVALID && result_type != checker.TYPE_VOID {
+		bits, ok := interpret_scalar_for_run(interpreter, result_type, res)
+		if !ok do return false
+		registers[v] = bits
+	}
+	return true
+}
+
+@(cold)
+interpret_host_intrinsic_name :: proc "contextless" (kind: Intrinsic_Kind, extra: i64) -> string {
+	#partial switch kind {
+	case .Syscall:               return "syscall"
+	case .Cycle_Counter:         return "read_cycle_counter"
+	case .Cpuid:                 return "x86_cpuid"
+	case .Random:                return "x86_rdrand"
+	case .Random_Seed:           return "x86_rdseed"
+	case .Read_Extended_Control: return "x86_xgetbv"
+	case .Port_In:
+		if extra == 1 do return "x86_inb"
+		if extra == 2 do return "x86_inw"
+		return "x86_inl"
+	case .Port_Out:
+		if extra == 1 do return "x86_outb"
+		if extra == 2 do return "x86_outw"
+		return "x86_outl"
+	case .Read_Model_Specific:  return "x86_rdmsr"
+	case .Write_Model_Specific: return "x86_wrmsr"
+	case .Set_Extended_Control: return "x86_xsetbv"
+	case .Read_Control:         return "x86_read_cr"
+	case .Write_Control:        return "x86_write_cr"
+	case .Read_Debug:           return "x86_read_dr"
+	case .Write_Debug:          return "x86_write_dr"
+	case .Interrupts_Off:       return "x86_cli"
+	case .Interrupts_On:        return "x86_sti"
+	case .User_Access_On:       return "x86_stac"
+	case .User_Access_Off:      return "x86_clac"
+	case .Invalidate_Page:      return "x86_invlpg"
+	case .Flush_Cache_Line:     return "x86_clflush"
+	case .Load_Interrupt_Table: return "x86_lidt"
+	case .Load_Task_Register:   return "x86_ltr"
+	case .Load_Through_Gs:      return "x86_read_gs"
+	}
+	return "intrinsic"
+}
+
+// Runs the instruction `v` of the kinds that `interpret_prepare` accepts. A run has one thread, so an atomic operation
+// is its load and its store; a fence and `pause` order nothing.
+interpret_intrinsic :: proc(interpreter: ^Interpreter, function: ^Ir_Function, registers: [^]u64, v: Value_Id) -> bool #no_bounds_check {
+	list := function.operand_c[v]
+	if list == IR_NO_INDEX || list >= function.extra.count do return false
+	count := function.extra.items[list]
+	if list + count >= function.extra.count do return false
+	kind := Intrinsic_Kind(function.operand_a[v])
+	if kind == .Host_Builtin do return interpret_host_builtin(interpreter, function, registers, v, list, count)
+	arguments: [4]u64
+	for index in 0 ..< min(count, 4) do arguments[index] = registers[ir_operand(function, Value_Id(function.extra.items[list + 1 + index]))]
+	#partial switch kind {
+	case .Fence, .Pause:
+		return true
+	case .Repeat_Move_Bytes:
+		// The move goes one byte after the other upward, so a source below its destination repeats its bytes.
+		if count < 3 || arguments[2] > 1 << 32 do return false
+		if arguments[2] == 0 do return true
+		target, target_ok := interpret_host(interpreter, arguments[0], u32(arguments[2]))
+		source, source_ok := interpret_host(interpreter, arguments[1], u32(arguments[2]))
+		if !target_ok || !source_ok do return false
+		for index in 0 ..< arguments[2] do ([^]u8)(target)[index] = ([^]u8)(source)[index]
+		return true
+	case .Divide_Wide:
+		if count < 4 || arguments[2] == 0 || arguments[1] >= arguments[2] do return false
+		dividend := (u128(arguments[1]) << 64) | u128(arguments[0])
+		divisor := u128(arguments[2])
+		return interpret_store(interpreter, arguments[3], .Integer_64, u64(dividend / divisor)) && interpret_store(interpreter, arguments[3] + 8, .Integer_64, u64(dividend % divisor))
+	case .Syscall, .Cycle_Counter, .Cpuid, .Random, .Random_Seed, .Read_Extended_Control,
+	     .Port_In, .Port_Out, .Read_Model_Specific, .Write_Model_Specific, .Set_Extended_Control,
+	     .Read_Control, .Write_Control, .Read_Debug, .Write_Debug,
+	     .Interrupts_Off, .Interrupts_On, .User_Access_On, .User_Access_Off,
+	     .Invalidate_Page, .Flush_Cache_Line, .Load_Interrupt_Table, .Load_Task_Register, .Load_Through_Gs:
+		if ev := interpreter.evaluation; ev != nil {
+			place_file := ev.run_file
+			place_token := ev.run_token
+			if place, found := ir_vector_place(function, v); found {
+				place_file = place.file
+				place_token = place.token
+			}
+			help := checker.COMPTIME_IMPURE_HELP if kind == .Syscall else ""
+			checker.comptime_fail_subject(ev, place_file, place_token, "`#run` cannot execute ", interpret_host_intrinsic_name(kind, function.constants[v]), ", which reads the host", help)
+			checker.comptime_error_report(interpreter.program, ev)
+			ev.error_reported = true
+		}
+		interpreter.failed = true
+		return false
+	}
+	// The atomic operations, on the bytes that `constants` gives.
+	if count < 2 do return false
+	memory_kind: Ir_Type
+	switch function.constants[v] {
+	case 1: memory_kind = .Unsigned_8
+	case 2: memory_kind = .Unsigned_16
+	case 4: memory_kind = .Unsigned_32
+	case 8: memory_kind = .Integer_64
+	case: return false
+	}
+	old, loaded := interpret_load(interpreter, arguments[0], memory_kind)
+	if !loaded do return false
+	operand := interpret_normalize(memory_kind, arguments[1])
+	stored := old
+	#partial switch kind {
+	case .Atomic_Exchange: stored = operand
+	case .Atomic_Add:      stored = old + operand
+	case .Atomic_Subtract: stored = old - operand
+	case .Atomic_And:      stored = old & operand
+	case .Atomic_Or:       stored = old | operand
+	case .Atomic_Xor:      stored = old ~ operand
+	case .Atomic_Nand:     stored = ~(old & operand)
+	case .Atomic_Compare_Exchange:
+		if count < 3 do return false
+		if old == operand do stored = interpret_normalize(memory_kind, arguments[2])
+	case:
+		return false
+	}
+	if !interpret_store(interpreter, arguments[0], memory_kind, interpret_normalize(memory_kind, stored)) do return false
+	if function.types[v] != .Void do registers[v] = interpret_normalize(function.types[v], old)
+	return true
+}
+// Runs the operation `v` that moves or makes a vector: a vector operation (a load and a store of a vector are one since
+// `interpret_prepare`), a select or a negation of a vector, whose value has a place in the frame
+// (`Interpret_Function.has_vectors`). Out of `interpret_loop`, which
+// stays small for the scalar code.
+interpret_vector_step :: proc(interpreter: ^Interpreter, function: ^Ir_Function, registers: [^]u64, v: Value_Id) -> bool #no_bounds_check {
+	kind := function.types[v]
+	a := Value_Id(function.operand_a[v])
+	b := Value_Id(function.operand_b[v])
+	read_a := registers[ir_operand(function, a)] if a != NO_VALUE && u32(a) < function.value_count else 0
+	read_b := registers[ir_operand(function, b)] if b != NO_VALUE && u32(b) < function.value_count else 0
+	#partial switch function.ops[v] {
+	case .Vector_Load:
+		address, ok := interpret_address(function, registers, v)
+		return ok && interpret_move(interpreter, registers[v], address, ir_type_size(kind))
+	case .Vector_Store:
+		address, ok := interpret_address(function, registers, v)
+		return ok && interpret_move(interpreter, address, read_b, ir_type_size(function.types[ir_operand(function, b)]))
+	case .Select:
+		chosen := read_b if read_a != 0 else registers[ir_operand(function, Value_Id(function.operand_c[v]))]
+		return interpret_move(interpreter, registers[v], chosen, ir_type_size(kind))
+	case .Bit_Not:
+		return interpret_vector_not(interpreter, registers[v], read_a, ir_type_size(kind))	case .Vector_Value:
+		if !interpret_vector_value(interpreter, Vector_Op(function.flags[v]), Ir_Type(function.operand_c[v]), ir_type_size(kind), registers[v], read_a, read_b) do return false
+	case .Vector_Broadcast:
+		lane := Ir_Type(function.operand_c[v])
+		place, inside := interpret_host(interpreter, registers[v], ir_type_size(kind))
+		if !inside || ir_type_size(lane) == 0 do return false
+		for index in u32(0) ..< ir_type_size(kind) / ir_type_size(lane) do interpret_lane_write(([^]u8)(place), lane, index, read_a)
+	case .Vector_Pair:
+		place, inside := interpret_host(interpreter, registers[v], 16)
+		if !inside do return false
+		interpret_lane_write(([^]u8)(place), .Float_64, 0, read_a)
+		interpret_lane_write(([^]u8)(place), .Float_64, 1, read_b)
+	case .Vector_Extract:
+		place, inside := interpret_host(interpreter, read_a, 16)
+		if !inside || function.operand_c[v] > 1 do return false
+		registers[v] = interpret_lane_read(([^]u8)(place), .Float_64, function.operand_c[v])
+	case .Vector_Mask:
+		// The top bit of each lane, lane `i` in bit `i`.
+		lane := Ir_Type(function.operand_c[v])
+		place, inside := interpret_host(interpreter, read_a, 16)
+		if !inside || ir_type_size(lane) == 0 do return false
+		lane_bits := u64(ir_type_size(lane)) * 8
+		mask := u64(0)
+		for index in u32(0) ..< 16 / ir_type_size(lane) {
+			if (interpret_lane_read(([^]u8)(place), interpret_lane_unsigned(lane), index) >> (lane_bits - 1)) & 1 != 0 do mask |= u64(1) << u64(index)
+		}
+		registers[v] = interpret_normalize(kind, mask)
+	case:
+		return false
+	}
+	return true
+}
+
+// Copies `size` bytes from `source` to `target`, two addresses of the run.
+interpret_move :: proc(interpreter: ^Interpreter, target: u64, source: u64, size: u32) -> bool {
+	if size == 0 || target == source do return true
+	to, to_ok := interpret_host(interpreter, target, size)
+	from, from_ok := interpret_host(interpreter, source, size)
+	if !to_ok || !from_ok do return false
+	_ = memory.bytes_copy(([^]u8)(to)[:size], ([^]u8)(from)[:size])
+	return true
+}
+
+// The lane `index` of `lane` at `place`, as the IR keeps a scalar of that kind.
+interpret_lane_read :: proc(place: [^]u8, lane: Ir_Type, index: u32) -> u64 #no_bounds_check {
+	size := ir_type_size(lane)
+	value := u64(0)
+	for byte_index in u32(0) ..< size do value |= u64(place[index * size + byte_index]) << u64(byte_index * 8)
+	return interpret_normalize(lane, value)
+}
+
+interpret_lane_write :: proc(place: [^]u8, lane: Ir_Type, index: u32, value: u64) #no_bounds_check {
+	size := ir_type_size(lane)
+	for byte_index in u32(0) ..< size do place[index * size + byte_index] = u8(value >> u64(byte_index * 8))
+}
+
+// The unsigned lane of the size of `lane`, for its bits.
+interpret_lane_unsigned :: proc(lane: Ir_Type) -> Ir_Type {
+	switch ir_type_size(lane) {
+	case 1: return .Unsigned_8
+	case 2: return .Unsigned_16
+	case 4: return .Unsigned_32
+	}
+	return .Integer_64
+}
+
+interpret_vector_not :: proc(interpreter: ^Interpreter, target: u64, source: u64, size: u32) -> bool #no_bounds_check {
+	to, to_ok := interpret_host(interpreter, target, size)
+	from, from_ok := interpret_host(interpreter, source, size)
+	if !to_ok || !from_ok do return false
+	for index in u32(0) ..< size do ([^]u8)(to)[index] = ~([^]u8)(from)[index]
+	return true
+}
+
+// The lane-wise operation `operation` on `a` and `b` into `target`, vectors of `size` bytes with lanes of `lane`. The
+// lanes go to a buffer first, so the target can be an operand.
+interpret_vector_value :: proc(interpreter: ^Interpreter, operation: Vector_Op, lane: Ir_Type, size: u32, target: u64, a: u64, b: u64) -> bool #no_bounds_check {
+	lane_size := ir_type_size(lane)
+	if lane_size == 0 || size > 64 do return false
+	to, to_ok := interpret_host(interpreter, target, size)
+	left, left_ok := interpret_host(interpreter, a, size)
+	right, right_ok := interpret_host(interpreter, b, size)
+	if !to_ok || !left_ok || !right_ok do return false
+	lanes: [64]u8 = ---
+	float := ir_type_is_float(lane)
+	for index in u32(0) ..< size / lane_size {
+		x := interpret_lane_read(([^]u8)(left), lane, index)
+		y := interpret_lane_read(([^]u8)(right), lane, index)
+		value := u64(0)
+		ok := true
+		switch operation {
+		case .Add:      value, ok = interpret_binary(.Add, lane, 0, x, y)
+		case .Subtract: value, ok = interpret_binary(.Subtract, lane, 0, x, y)
+		case .Multiply: value, ok = interpret_binary(.Multiply, lane, 0, x, y)
+		case .Divide:
+			// No instruction divides lanes of integers: the lowering gives this to floats only.
+			if !float do return false
+			value, ok = interpret_binary(.Divide, lane, 0, x, y)
+		case .Bit_And:  value = x & y
+		case .Bit_Or:   value = x | y
+		case .Bit_Xor:  value = x ~ y
+		case .And_Not:  value = ~x & y
+		case .Equal:
+			if float do return false
+			value = ~u64(0) if x == y else 0
+		}
+		if !ok do return false
+		interpret_lane_write(([^]u8)(&lanes[0]), lane, index, value)
+	}
+	_ = memory.bytes_copy(([^]u8)(to)[:size], lanes[:size])
+	return true
+}
+// The address of the load or store `v`: its base, its index scaled, and its displacement.
+interpret_address :: proc(function: ^Ir_Function, registers: [^]u64, v: Value_Id) -> (address: u64, ok: bool) #no_bounds_check {
+	address = registers[ir_operand(function, Value_Id(function.operand_a[v]))] + u64(function.constants[v])
+	if index := Value_Id(function.operand_c[v]); index != NO_VALUE {
+		scale := u64(1) << ((function.flags[v] >> ADDRESS_SCALE_SHIFT) & ADDRESS_SCALE_MASK)
+		address += registers[ir_operand(function, index)] * scale
+	}
+	return address, true
+}
+
+// Goes from the block of `frame` to `target`: the phis of `target` take the values of the edge, all at once.
+interpret_go :: proc(interpreter: ^Interpreter, frame: ^Interpret_Frame, target: Block_Id) -> bool #no_bounds_check {
+	function := &frame.procedure.function
+	if u32(target) >= function.block_count do return false
+	from := frame.block
+	frame.block = target
+	frame.index = 0
+	list := &function.block_instructions[target]
+	if list.count == 0 || function.ops[list.items[0]] != .Phi do return true
+	predecessors := &function.block_predecessors[target]
+	edge := u32(0)
+	for edge < predecessors.count && predecessors.items[edge] != from do edge += 1
+	if edge == predecessors.count do return false
+	registers := interpreter.registers[frame.values:]
+	if frame.procedure.has_vectors do return interpret_go_vectors(interpreter, frame, list, edge)
+	// The values of the edge first, then the phis: a phi may read another phi of the block.
+	pending: [64]u64
+	count := u32(0)
+	for count < list.count && function.ops[list.items[count]] == .Phi {
+		if count == 64 do return false
+		phi := list.items[count]
+		operands := function.operand_c[phi]
+		if operands == IR_NO_INDEX || edge >= function.extra.items[operands] do return false
+		pending[count] = registers[ir_operand(function, Value_Id(function.extra.items[operands + 1 + edge]))]
+		count += 1
+	}
+	for index in u32(0) ..< count do registers[list.items[index]] = pending[index]
+	frame.index = count
+	return true
+}
+
+// `interpret_go` in a procedure with a vector value: a vector phi keeps its place and takes the bytes of its value, read,
+// as each value of the edge, before any phi of the block is written.
+interpret_go_vectors :: proc(interpreter: ^Interpreter, frame: ^Interpret_Frame, list: ^Value_List, edge: u32) -> bool #no_bounds_check {
+	function := &frame.procedure.function
+	registers := interpreter.registers[frame.values:]
+	pending: [64]u64
+	count := u32(0)
+	for count < list.count && function.ops[list.items[count]] == .Phi {
+		if count == 64 do return false
+		phi := list.items[count]
+		operands := function.operand_c[phi]
+		if operands == IR_NO_INDEX || edge >= function.extra.items[operands] do return false
+		pending[count] = registers[ir_operand(function, Value_Id(function.extra.items[operands + 1 + edge]))]
+		count += 1
+	}
+	vector_bytes: [64 * 16]u8 = ---
+	used := u32(0)
+	for index in u32(0) ..< count {
+		kind := function.types[list.items[index]]
+		if !ir_type_is_vector(kind) do continue
+		size := ir_type_size(kind)
+		if used + size > len(vector_bytes) do return false
+		from, inside := interpret_host(interpreter, pending[index], size)
+		if !inside do return false
+		_ = memory.bytes_copy(vector_bytes[used:used + size], ([^]u8)(from)[:size])
+		pending[index] = u64(used)
+		used += size
+	}
+	for index in u32(0) ..< count {
+		phi := list.items[index]
+		kind := function.types[phi]
+		if !ir_type_is_vector(kind) {
+			registers[phi] = pending[index]
+			continue
+		}
+		size := ir_type_size(kind)
+		to, inside := interpret_host(interpreter, registers[phi], size)
+		if !inside do return false
+		_ = memory.bytes_copy(([^]u8)(to)[:size], vector_bytes[pending[index]:pending[index] + u64(size)])
+	}
+	frame.index = count
+	return true
+}
+// Calls the procedure of the call `v` of `frame`: a direct call names its symbol, an indirect one gives its address as
+// its first argument.
+interpret_call :: proc(interpreter: ^Interpreter, frame: ^Interpret_Frame, v: Value_Id) -> bool #no_bounds_check {
+	function := &frame.procedure.function
+	registers := interpreter.registers[frame.values:]
+	list := function.operand_c[v]
+	if list == IR_NO_INDEX || list >= function.extra.count do return false
+	count := function.extra.items[list]
+	first := u32(0)
+	symbol := function.operand_a[v]
+	if (function.flags[v] & FLAG_CALL_INDIRECT) != 0 {
+		if count == 0 do return false
+		address := registers[ir_operand(function, Value_Id(function.extra.items[list + 1]))]
+		if address == INTERPRET_RUN_ALLOCATOR {
+			if count - 1 > 16 do return false
+			arguments: [16]u64
+			for index in 1 ..< count do arguments[index - 1] = registers[ir_operand(function, Value_Id(function.extra.items[list + 1 + index]))]
+			buffer := Value_Id(function.operand_b[v])
+			return buffer != NO_VALUE && interpret_run_allocator(interpreter, arguments[:count - 1], registers[ir_operand(function, buffer)])
+		}
+		if address < INTERPRET_PROCEDURE_BASE || (address - INTERPRET_PROCEDURE_BASE) % 16 != 0 do return false
+		symbol = u32((address - INTERPRET_PROCEDURE_BASE) / 16)
+		first = 1
+	}
+	arg_count := count - first
+	inline_arguments: [32]u64 = ---
+	arguments := inline_arguments[:arg_count] if arg_count <= len(inline_arguments) else nil
+	if arg_count > len(inline_arguments) {
+		raw, ok := memory.arena_allocate_bytes_uninitialized(&interpreter.expression, int(arg_count) * 8, 8)
+		if !ok do return false
+		arguments = ([^]u64)(raw_data(raw))[:arg_count]
+	}
+	for index in first ..< count do arguments[index - first] = registers[ir_operand(function, Value_Id(function.extra.items[list + 1 + index]))]
+	return_buffer := u64(0)
+	if buffer := Value_Id(function.operand_b[v]); buffer != NO_VALUE do return_buffer = registers[ir_operand(function, buffer)]
+	call_file := interpreter.evaluation.run_file if interpreter.evaluation != nil else checker.File_Id(0)
+	call_token := interpreter.evaluation.run_token if interpreter.evaluation != nil else u32(0)
+	if place, found := ir_vector_place(function, v); found {
+		call_file = place.file
+		call_token = place.token
+	}
+	procedure, outcome := interpret_procedure(interpreter, symbol, call_file, call_token)
+	if outcome == .Failed do interpreter.failed = true
+	if outcome != .Done do return false
+	result := v if function.types[v] != .Void else NO_VALUE
+	return interpret_enter(interpreter, procedure, arguments, return_buffer, result, call_file, call_token, symbol)
+}
+
+// Keeps a value of `kind` in 64 bits as the IR keeps it: sign-extended for a signed kind, zero-extended else.
+interpret_normalize :: proc "contextless" (kind: Ir_Type, value: u64) -> u64 {
+	#partial switch kind {
+	case .Signed_8:    return u64(i64(i8(value)))
+	case .Unsigned_8:  return value & 0xFF
+	case .Signed_16:   return u64(i64(i16(value)))
+	case .Unsigned_16: return value & 0xFFFF
+	case .Signed_32:   return u64(i64(i32(value)))
+	case .Unsigned_32, .Float_32: return value & 0xFFFF_FFFF
+	}
+	return value
+}
+
+interpret_f32 :: proc "contextless" (bits: u64) -> f32 { return transmute(f32)u32(bits) }
+interpret_f64 :: proc "contextless" (bits: u64) -> f64 { return transmute(f64)bits }
+interpret_f32_bits :: proc "contextless" (value: f32) -> u64 { return u64(transmute(u32)value) }
+interpret_f64_bits :: proc "contextless" (value: f64) -> u64 { return transmute(u64)value }
+
+interpret_binary :: proc(op: Ir_Op, kind: Ir_Type, flags: u8, a: u64, b: u64) -> (value: u64, ok: bool) {
+	if kind == .Float_64 {
+		x := interpret_f64(a)
+		y := interpret_f64(b)
+		#partial switch op {
+		case .Add:      return interpret_f64_bits(x + y), true
+		case .Subtract: return interpret_f64_bits(x - y), true
+		case .Multiply: return interpret_f64_bits(x * y), true
+		case .Divide:   return interpret_f64_bits(x / y), true
+		}
+		return 0, false
+	}
+	if kind == .Float_32 {
+		x := interpret_f32(a)
+		y := interpret_f32(b)
+		#partial switch op {
+		case .Add:      return interpret_f32_bits(x + y), true
+		case .Subtract: return interpret_f32_bits(x - y), true
+		case .Multiply: return interpret_f32_bits(x * y), true
+		case .Divide:   return interpret_f32_bits(x / y), true
+		}
+		return 0, false
+	}
+	signed := (flags & FLAG_SIGNED) != 0
+	#partial switch op {
+	case .Add:      return interpret_normalize(kind, a + b), true
+	case .Subtract: return interpret_normalize(kind, a - b), true
+	case .Multiply: return interpret_normalize(kind, a * b), true
+	case .Bit_And:  return a & b, true
+	case .Bit_Or:   return interpret_normalize(kind, a | b), true
+	case .Bit_Xor:  return interpret_normalize(kind, a ~ b), true
+	case .And_Not:  return interpret_normalize(kind, ~a & b), true
+	case .Divide, .Remainder:
+		// A divisor of 0, and the least value over -1, are the faults that the lowering checks before; the run
+		// gives up on them, so the interpreter of the AST reports them.
+		if b == 0 do return 0, false
+		if signed {
+			x := i64(interpret_normalize(kind, a))
+			y := i64(interpret_normalize(kind, b))
+			if y == -1 && x == checker_i64_min do return 0, false
+			return interpret_normalize(kind, u64(x / y if op == .Divide else x % y)), true
+		}
+		x := interpret_unsigned(kind, a)
+		y := interpret_unsigned(kind, b)
+		return interpret_normalize(kind, x / y if op == .Divide else x % y), true
+	}
+	return 0, false
+}
+
+checker_i64_min :: i64(-9223372036854775808)
+
+// The bits of a value of `kind` as an unsigned number of its width.
+interpret_unsigned :: proc "contextless" (kind: Ir_Type, value: u64) -> u64 {
+	#partial switch kind {
+	case .Signed_8, .Unsigned_8:   return value & 0xFF
+	case .Signed_16, .Unsigned_16: return value & 0xFFFF
+	case .Signed_32, .Unsigned_32: return value & 0xFFFF_FFFF
+	}
+	return value
+}
+
+interpret_compare :: proc(op: Ir_Op, operand_kind: Ir_Type, flags: u8, a: u64, b: u64) -> bool {
+	if operand_kind == .Float_64 || operand_kind == .Float_32 {
+		x := interpret_f64(a) if operand_kind == .Float_64 else f64(interpret_f32(a))
+		y := interpret_f64(b) if operand_kind == .Float_64 else f64(interpret_f32(b))
+		#partial switch op {
+		case .Equal:         return x == y
+		case .Not_Equal:     return x != y
+		case .Less:          return x < y
+		case .Less_Equal:    return x <= y
+		case .Greater:       return x > y
+		case .Greater_Equal: return x >= y
+		}
+		return false
+	}
+	if (flags & FLAG_SIGNED) != 0 {
+		x := i64(interpret_normalize(operand_kind, a))
+		y := i64(interpret_normalize(operand_kind, b))
+		#partial switch op {
+		case .Equal:         return x == y
+		case .Not_Equal:     return x != y
+		case .Less:          return x < y
+		case .Less_Equal:    return x <= y
+		case .Greater:       return x > y
+		case .Greater_Equal: return x >= y
+		}
+		return false
+	}
+	x := interpret_unsigned(operand_kind, a)
+	y := interpret_unsigned(operand_kind, b)
+	#partial switch op {
+	case .Equal:         return x == y
+	case .Not_Equal:     return x != y
+	case .Less:          return x < y
+	case .Less_Equal:    return x <= y
+	case .Greater:       return x > y
+	case .Greater_Equal: return x >= y
+	}
+	return false
+}
+
+// Converts `value` of `source` to `target`. A float that no integer of the target holds gives up, as its native
+// result is the indefinite integer of the processor.
+interpret_convert :: proc(source: Ir_Type, target: Ir_Type, flags: u8, value: u64) -> (result: u64, ok: bool) {
+	source_signed := (flags & FLAG_SIGNED) != 0
+	source_float := ir_type_is_float(source)
+	target_float := ir_type_is_float(target)
+	if !source_float && !target_float {
+		widened := u64(i64(interpret_normalize(source, value))) if source_signed else interpret_unsigned(source, value)
+		return interpret_normalize(target, widened), true
+	}
+	if !source_float && target_float {
+		number := f64(i64(interpret_normalize(source, value))) if source_signed else f64(interpret_unsigned(source, value))
+		if !source_signed && source == .Integer_64 do number = f64(value)
+		if source_signed && source == .Integer_64 do number = f64(i64(value))
+		if target == .Float_32 {
+			if source_signed do return interpret_f32_bits(f32(i64(interpret_normalize(source, value)))), true
+			return interpret_f32_bits(f32(interpret_unsigned(source, value))), true
+		}
+		return interpret_f64_bits(number), true
+	}
+	number := interpret_f64(value) if source == .Float_64 else f64(interpret_f32(value))
+	if target_float {
+		if target == .Float_32 do return interpret_f32_bits(f32(number)), true
+		return interpret_f64_bits(number), true
+	}
+	// 2^63 and -2^63 as IEEE-754 f64 bit patterns (avoids 19-digit float literal parsing in fm2).
+	if number != number || number >= transmute(f64)u64(0x43E0_0000_0000_0000) || number < transmute(f64)u64(0xC3E0_0000_0000_0000) do return 0, false
+	truncated := i64(number)
+	return interpret_normalize(target, u64(truncated)), true
+}
+
+interpret_load :: proc(interpreter: ^Interpreter, address: u64, kind: Ir_Type) -> (value: u64, ok: bool) #no_bounds_check {
+	size := ir_type_size(kind)
+	if size == 0 || size > 8 do return 0, false
+	place, inside := interpret_host(interpreter, address, size)
+	if !inside do return 0, false
+	bits: u64
+	switch size {
+	case 1: bits = u64((^u8)(place)^)
+	case 2: bits = u64(intrinsics.unaligned_load((^u16)(place)))
+	case 4: bits = u64(intrinsics.unaligned_load((^u32)(place)))
+	case 8: bits = intrinsics.unaligned_load((^u64)(place))
+	case:   return 0, false
+	}
+	return interpret_normalize(kind, bits), true
+}
+
+interpret_store :: proc(interpreter: ^Interpreter, address: u64, kind: Ir_Type, value: u64) -> bool #no_bounds_check {
+	size := ir_type_size(kind)
+	if size == 0 || size > 8 do return false
+	place, inside := interpret_host(interpreter, address, size)
+	if !inside do return false
+	switch size {
+	case 1: (^u8)(place)^ = u8(value)
+	case 2: intrinsics.unaligned_store((^u16)(place), u16(value))
+	case 4: intrinsics.unaligned_store((^u32)(place), u32(value))
+	case 8: intrinsics.unaligned_store((^u64)(place), value)
+	case:   return false
+	}
+	return true
+}
+
+// True when a value of `type_id` is bytes with no address: integers, floats, booleans, enumerations and records and
+// arrays of them, which the interpreter of the AST and the memory of the run hold the same way.
+interpret_type_is_data :: proc(program: ^checker.Program, type_id: checker.Type_Id) -> bool {
+	if type_id == checker.TYPE_INVALID do return false
+	t := &program.types[checker.type_unwrap_distinct(program, type_id)]
+	#partial switch t.kind {
+	case .Int, .Float, .Bool, .Enum:
+		return t.size <= 8 && t.size > 0
+	case .Array, .Simd:
+		return interpret_type_is_data(program, t.element_type)
+	case .Struct:
+		if t.field_count == 0 do return false
+		for index in u32(0) ..< t.field_count {
+			if !interpret_type_is_data(program, program.fields[t.first_field + index].type_id) do return false
+		}
+		return true
+	}
+	return false
+}
+
+// The bits in a register of a scalar value of the interpreter of the AST.
+interpret_scalar_of :: proc(program: ^checker.Program, type_id: checker.Type_Id, value: checker.Comptime_Value) -> (bits: u64, ok: bool) {
+	t := &program.types[checker.type_unwrap_distinct(program, type_id)]
+	#partial switch t.kind {
+	case .Int, .Bool, .Enum, .Bit_Set, .Bit_Field, .Typeid:
+		if value.kind != .Int || t.size > 8 do return 0, false
+		return interpret_normalize(interpret_ir_kind(program, type_id), u64(value.int_val)), true
+	case .Float:
+		if value.kind == .Float do return interpret_f32_bits(f32(value.float_val)) if t.size == 4 else interpret_f64_bits(value.float_val), true
+		if value.kind == .Int do return interpret_f32_bits(f32(value.int_val)) if t.size == 4 else interpret_f64_bits(f64(value.int_val)), true
+	case .Proc:
+		// The interpreter of the AST holds a procedure as its symbol.
+		if value.kind != .Int do return 0, false
+		symbol := u64(value.int_val)
+		if symbol == 0 do return 0, true
+		if symbol >= u64(program.symbol_count) || program.symbols[symbol].kind != .Proc do return 0, false
+		return INTERPRET_PROCEDURE_BASE + 16 * symbol, true
+	case .Rawptr, .Pointer:
+		// Nil only: an address of the interpreter of the AST is a cell of its pool.
+		if value.kind != .Int || value.int_val != 0 do return 0, false
+		return 0, true
+	}
+	return 0, false
+}
+
+interpret_ir_kind :: proc(program: ^checker.Program, type_id: checker.Type_Id) -> Ir_Type {
+	kind, ok := ir_type_from_checker(program, type_id)
+	return kind if ok else .Integer_64
+}
+
+// Converts a scalar `Comptime_Value` (including `.Object` pointers/cstrings) into its 64-bit register value for `#run`.
+interpret_scalar_for_run :: proc(interpreter: ^Interpreter, type_id: checker.Type_Id, value: checker.Comptime_Value) -> (bits: u64, ok: bool) {
+	program := interpreter.program
+	if value.kind == .Object {
+		tmp, allocated := interpret_allocate(interpreter, 8, 8, true)
+		if !allocated do return 0, false
+		if !interpret_write_object_slice(interpreter, tmp, value.object_id, value.byte_offset, 8) do return 0, false
+		return interpret_load(interpreter, tmp, .Integer_64)
+	}
+	t := &program.types[checker.type_unwrap_distinct(program, type_id)]
+	if t.kind == .Cstring && (value.kind == .String || value.kind == .Bytes) {
+		text := value.str_val
+		data, allocated := interpret_allocate(interpreter, u32(len(text)) + 1, 1, true)
+		if !allocated do return 0, false
+		if len(text) > 0 {
+			place, inside := interpret_host(interpreter, data, u32(len(text)))
+			if !inside do return 0, false
+			_ = memory.bytes_copy(([^]u8)(place)[:len(text)], transmute([]u8)text)
+		}
+		return data, true
+	}
+	return interpret_scalar_of(program, type_id, value)
+}
+
+// Iteratively materializes `size` bytes from `Program.constant_objects[root_obj_id]` at `root_off` into `dst_addr`,
+// copying referenced child objects into `interpreter.data` once each and patching all relocations (handles cycles).
+interpret_write_object_slice :: proc(interpreter: ^Interpreter, dst_addr: u64, root_obj_id: u32, root_off: u32, size: u32) -> bool #no_bounds_check {
+	program := interpreter.program
+	if root_obj_id == 0 || root_obj_id >= program.constant_object_count do return false
+	if size == 0 do return true
+	root := &program.constant_objects[root_obj_id]
+	if int(root_off + size) > len(root.bytes) do return false
+	dst_host, inside := interpret_host(interpreter, dst_addr, size)
+	if !inside do return false
+	_ = memory.bytes_copy(([^]u8)(dst_host)[:size], root.bytes[root_off : root_off + size])
+	if root.reloc_count == 0 do return true
+
+	Obj_Addr_Entry :: struct {
+		obj_id:  u32,
+		address: u64,
+	}
+	Patch_Job :: struct {
+		obj_id:   u32,
+		src_off:  u32,
+		src_size: u32,
+		dst_addr: u64,
+	}
+	mark := memory.arena_mark(&interpreter.expression)
+	defer memory.arena_reset(&interpreter.expression, mark)
+
+	map_inline: [64]Obj_Addr_Entry
+	map_items := map_inline[:]
+	map_count := 0
+	queue_inline: [64]Patch_Job
+	queue := queue_inline[:]
+	q_head := 0
+	q_tail := 1
+	queue[0] = Patch_Job{obj_id = root_obj_id, src_off = root_off, src_size = size, dst_addr = dst_addr}
+
+	for q_head < q_tail {
+		job := queue[q_head]
+		q_head += 1
+		obj := &program.constant_objects[job.obj_id]
+		src_end := job.src_off + job.src_size
+		for ri in u32(0) ..< obj.reloc_count {
+			rel := obj.relocs[ri]
+			if rel.offset < job.src_off || rel.offset >= src_end do continue
+			patch_addr := job.dst_addr + u64(rel.offset - job.src_off)
+			target_addr := u64(0)
+			switch rel.kind {
+			case .Procedure:
+				if rel.target == 0 || rel.target >= program.symbol_count || program.symbols[rel.target].kind != .Proc do return false
+				target_addr = INTERPRET_PROCEDURE_BASE + 16 * u64(rel.target)
+			case .Global:
+				base, gok := interpret_symbol_address(interpreter, rel.target)
+				if !gok do return false
+				target_addr = base + u64(rel.addend)
+			case .Object:
+				if rel.target == 0 || rel.target >= program.constant_object_count do return false
+				found := false
+				for mi in 0 ..< map_count {
+					if map_items[mi].obj_id == rel.target {
+						target_addr = map_items[mi].address + u64(rel.addend)
+						found = true
+						break
+					}
+				}
+				if !found {
+					child := &program.constant_objects[rel.target]
+					csize := u32(len(child.bytes))
+					caddr, alloc_ok := interpret_allocate(interpreter, max(csize, 1), max(child.align, 1), true)
+					if !alloc_ok do return false
+					if csize > 0 {
+						chost, ch_ok := interpret_host(interpreter, caddr, csize)
+						if !ch_ok do return false
+						_ = memory.bytes_copy(([^]u8)(chost)[:csize], child.bytes)
+					}
+					if map_count >= len(map_items) {
+						nc := len(map_items) * 2
+						raw, gok := memory.arena_allocate_bytes_uninitialized(&interpreter.expression, nc * size_of(Obj_Addr_Entry), align_of(Obj_Addr_Entry))
+						if !gok do return false
+						grown := ([^]Obj_Addr_Entry)(raw_data(raw))[:nc]
+						for mi in 0 ..< map_count do grown[mi] = map_items[mi]
+						map_items = grown
+					}
+					map_items[map_count] = Obj_Addr_Entry{obj_id = rel.target, address = caddr}
+					map_count += 1
+					if child.reloc_count > 0 {
+						if q_tail >= len(queue) {
+							nc := len(queue) * 2
+							raw, gok := memory.arena_allocate_bytes_uninitialized(&interpreter.expression, nc * size_of(Patch_Job), align_of(Patch_Job))
+							if !gok do return false
+							grown := ([^]Patch_Job)(raw_data(raw))[:nc]
+							for qi in 0 ..< q_tail do grown[qi] = queue[qi]
+							queue = grown
+						}
+						queue[q_tail] = Patch_Job{obj_id = rel.target, src_off = 0, src_size = csize, dst_addr = caddr}
+						q_tail += 1
+					}
+					target_addr = caddr + u64(rel.addend)
+				}
+			}
+			if !interpret_store(interpreter, patch_addr, .Integer_64, target_addr) do return false
+		}
+	}
+	return true
+}
+
+// Writes `value` of `type_id` at `address` in the memory of the run.
+interpret_write_value :: proc(interpreter: ^Interpreter, address: u64, type_id: checker.Type_Id, value: checker.Comptime_Value) -> bool {
+	program := interpreter.program
+	cur := checker.type_unwrap_distinct(program, type_id)
+	t := &program.types[cur]
+	if value.kind == .Object {
+		if t.size == 0 do return true
+		return interpret_write_object_slice(interpreter, address, value.object_id, value.byte_offset, t.size)
+	}
+	#partial switch t.kind {
+	case .String:
+		if value.kind != .String && value.kind != .Bytes do return false
+		text := value.str_val
+		data := u64(0)
+		if len(text) > 0 {
+			allocated := false
+			data, allocated = interpret_allocate(interpreter, u32(len(text)) + 1, 1, true)
+			if !allocated do return false
+			place, _ := interpret_host(interpreter, data, u32(len(text)))
+			_ = memory.bytes_copy(([^]u8)(place)[:len(text)], transmute([]u8)text)
+		}
+		return interpret_store(interpreter, address, .Integer_64, data) && interpret_store(interpreter, address + 8, .Integer_64, u64(len(text)))
+	case .Cstring:
+		if value.kind == .String || value.kind == .Bytes {
+			bits, ok := interpret_scalar_for_run(interpreter, type_id, value)
+			if !ok do return false
+			return interpret_store(interpreter, address, .Integer_64, bits)
+		}
+		if value.kind != .Int do return false
+		return interpret_store(interpreter, address, .Integer_64, u64(value.int_val))
+	case .Int, .Bool, .Enum, .Float, .Bit_Set, .Bit_Field, .Typeid:
+		if t.size == 16 && t.kind != .Float {
+			if value.kind != .Int do return false
+			return interpret_store(interpreter, address, .Integer_64, u64(value.int_val)) && interpret_store(interpreter, address + 8, .Integer_64, value.int_hi)
+		}
+		bits, ok := interpret_scalar_of(program, type_id, value)
+		if !ok do return false
+		return interpret_store(interpreter, address, interpret_ir_kind(program, type_id), bits)
+	case .Slice:
+		if value.kind == .Int && value.int_val == 0 {
+			return interpret_store(interpreter, address, .Integer_64, 0) && interpret_store(interpreter, address + 8, .Integer_64, 0)
+		}
+		if (value.kind == .Bytes || value.kind == .String) && checker.type_unwrap_distinct(program, t.element_type) == checker.TYPE_U8 {
+			bytes := u64(0)
+			if len(value.str_val) > 0 {
+				allocated := false
+				bytes, allocated = interpret_allocate(interpreter, u32(len(value.str_val)), 1, true)
+				if !allocated do return false
+				place, _ := interpret_host(interpreter, bytes, u32(len(value.str_val)))
+				_ = memory.bytes_copy(([^]u8)(place)[:len(value.str_val)], transmute([]u8)value.str_val)
+			}
+			return interpret_store(interpreter, address, .Integer_64, bytes) && interpret_store(interpreter, address + 8, .Integer_64, u64(len(value.str_val)))
+		}
+		return false
+	case .Union:
+		if t.tag_size > 8 do return false
+		if value.kind == .Int && value.int_val == 0 && !t.is_no_nil {
+			target, inside := interpret_host(interpreter, address, t.size)
+			if !inside do return false
+			memory.bytes_zero(([^]u8)(target)[:t.size])
+			return true
+		}
+		return false
+	case .Proc:
+		if value.kind != .Int do return false
+		symbol := u64(value.int_val)
+		if symbol == 0 do return interpret_store(interpreter, address, .Integer_64, 0)
+		if symbol >= u64(program.symbol_count) || program.symbols[symbol].kind != .Proc do return false
+		return interpret_store(interpreter, address, .Integer_64, INTERPRET_PROCEDURE_BASE + 16 * symbol)
+	case .Rawptr, .Pointer:
+		if value.kind != .Int do return false
+		return interpret_store(interpreter, address, .Integer_64, u64(value.int_val))
+	case .Array:
+		if (value.kind == .Bytes || value.kind == .String) && checker.type_unwrap_distinct(program, t.element_type) == checker.TYPE_U8 {
+			raw := transmute([]u8)value.str_val
+			n := min(len(raw), int(t.size))
+			target, inside := interpret_host(interpreter, address, t.size)
+			if !inside do return false
+			memory.bytes_zero(([^]u8)(target)[:t.size])
+			if n > 0 do _ = memory.bytes_copy(([^]u8)(target)[:n], raw[:n])
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// ============================================================================
+// Iterative commit of `#run` results into `Program.constant_objects`
+// ============================================================================
+
+@(private = "file")
+Commit_Work :: struct {
+	object_id: u32,
+	offset:    u32,
+	type_id:   checker.Type_Id,
+	count:     u32,
+}
+
+@(private = "file")
+Commit_Slice_Entry :: struct {
+	addr:   u64,
+	size:   u32,
+	obj_id: u32,
+}
+
+@(private = "file")
+Commit_Visit_Entry :: struct {
+	object_id: u32,
+	offset:    u32,
+	type_id:   checker.Type_Id,
+	occupied:  bool,
+}
+
+@(private = "file")
+Commit_State :: struct {
+	interpreter:  ^Interpreter,
+	ev:           ^checker.Comptime_Eval,
+	alloc_to_obj: []u32, // indexed by `data_allocations` index
+	slice_table:  []Commit_Slice_Entry,
+	slice_count:  u32,
+	visit_table:  []Commit_Visit_Entry,
+	visit_count:  u32,
+	work:         []Commit_Work,
+	work_head:    u32,
+	work_tail:    u32,
+}
+
+@(private = "file")
+commit_hash_u64 :: proc "contextless" (x: u64) -> u64 {
+	h := x ~ (x >> 30)
+	h *= 0xbf58476d1ce4e5b9
+	h = h ~ (h >> 27)
+	h *= 0x94d049bb133111eb
+	return h ~ (h >> 31)
+}
+
+@(private = "file")
+commit_find_data_alloc :: proc "contextless" (interpreter: ^Interpreter, addr: u64) -> (idx: u32, found: bool) #no_bounds_check {
+	count := interpreter.data_allocation_count
+	if count == 0 || addr < INTERPRET_DATA_BASE || addr >= INTERPRET_PROCEDURE_BASE do return 0, false
+	lo := u32(0)
+	hi := count
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		if interpreter.data_allocations[mid].start <= addr {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo == 0 do return 0, false
+	cand := lo - 1
+	a := &interpreter.data_allocations[cand]
+	if addr >= a.start && addr < a.start + u64(a.size) do return cand, true
+	return 0, false
+}
+
+@(private = "file")
+commit_work_push :: proc(state: ^Commit_State, item: Commit_Work) -> bool #no_bounds_check {
+	if int(state.work_tail) >= len(state.work) {
+		nc := max(len(state.work) * 2, 128)
+		raw, ok := memory.arena_allocate_bytes_uninitialized(&state.interpreter.expression, nc * size_of(Commit_Work), align_of(Commit_Work))
+		if !ok do return false
+		grown := ([^]Commit_Work)(raw_data(raw))[:nc]
+		for i in state.work_head ..< state.work_tail do grown[i - state.work_head] = state.work[i]
+		state.work_tail -= state.work_head
+		state.work_head = 0
+		state.work = grown
+	}
+	state.work[state.work_tail] = item
+	state.work_tail += 1
+	return true
+}
+
+@(private = "file")
+commit_mark_visited :: proc(state: ^Commit_State, object_id: u32, offset: u32, type_id: checker.Type_Id) -> (already: bool, ok: bool) #no_bounds_check {
+	if len(state.visit_table) == 0 || int(state.visit_count) * 2 >= len(state.visit_table) {
+		nc := max(len(state.visit_table) * 2, 128)
+		raw, aok := memory.arena_allocate_bytes(&state.interpreter.expression, nc * size_of(Commit_Visit_Entry), align_of(Commit_Visit_Entry))
+		if !aok do return false, false
+		grown := ([^]Commit_Visit_Entry)(raw_data(raw))[:nc]
+		mask := u64(nc - 1)
+		for entry in state.visit_table {
+			if !entry.occupied do continue
+			h := commit_hash_u64((u64(entry.object_id) << 32) | u64(entry.offset) ~ (u64(entry.type_id) * 0x9e3779b97f4a7c15))
+			slot := h & mask
+			for grown[slot].occupied do slot = (slot + 1) & mask
+			grown[slot] = entry
+		}
+		state.visit_table = grown
+	}
+	mask := u64(len(state.visit_table) - 1)
+	h := commit_hash_u64((u64(object_id) << 32) | u64(offset) ~ (u64(type_id) * 0x9e3779b97f4a7c15))
+	slot := h & mask
+	for state.visit_table[slot].occupied {
+		e := state.visit_table[slot]
+		if e.object_id == object_id && e.offset == offset && e.type_id == type_id do return true, true
+		slot = (slot + 1) & mask
+	}
+	state.visit_table[slot] = Commit_Visit_Entry{object_id = object_id, offset = offset, type_id = type_id, occupied = true}
+	state.visit_count += 1
+	return false, true
+}
+
+@(private = "file")
+commit_slice_lookup_or_create :: proc(state: ^Commit_State, addr: u64, copy_len: u32, align: u32, nul_terminated: bool) -> (obj_id: u32, ok: bool) #no_bounds_check {
+	if len(state.slice_table) == 0 || int(state.slice_count) * 2 >= len(state.slice_table) {
+		nc := max(len(state.slice_table) * 2, 64)
+		raw, aok := memory.arena_allocate_bytes(&state.interpreter.expression, nc * size_of(Commit_Slice_Entry), align_of(Commit_Slice_Entry))
+		if !aok do return 0, false
+		grown := ([^]Commit_Slice_Entry)(raw_data(raw))[:nc]
+		mask := u64(nc - 1)
+		for entry in state.slice_table {
+			if entry.obj_id == 0 do continue
+			h := commit_hash_u64(entry.addr ~ (u64(entry.size) * 0x9e3779b97f4a7c15))
+			slot := h & mask
+			for grown[slot].obj_id != 0 do slot = (slot + 1) & mask
+			grown[slot] = entry
+		}
+		state.slice_table = grown
+	}
+	mask := u64(len(state.slice_table) - 1)
+	key_size := copy_len | (u32(1) << 31 if nul_terminated else u32(0))
+	h := commit_hash_u64(addr ~ (u64(key_size) * 0x9e3779b97f4a7c15))
+	slot := h & mask
+	for state.slice_table[slot].obj_id != 0 {
+		e := state.slice_table[slot]
+		if e.addr == addr && e.size == key_size do return e.obj_id, true
+		slot = (slot + 1) & mask
+	}
+	place, inside := interpret_host(state.interpreter, addr, copy_len)
+	if !inside do return 0, false
+	new_id, new_ok := checker.constant_object_from_bytes(state.interpreter.program, ([^]u8)(place)[:copy_len], align, nul_terminated)
+	if !new_ok do return 0, false
+	state.slice_table[slot] = Commit_Slice_Entry{addr = addr, size = key_size, obj_id = new_id}
+	state.slice_count += 1
+	return new_id, true
+}
+
+@(private = "file")
+commit_fail_pointer :: proc(state: ^Commit_State, reason: string) {
+	if state.ev != nil && !state.ev.error_reported {
+		checker.comptime_fail(state.ev, state.ev.run_file, state.ev.run_token, reason)
+		checker.comptime_error_report(state.interpreter.program, state.ev)
+		state.ev.error_reported = true
+	}
+	state.interpreter.failed = true
+}
+
+// Relocates an interpreter virtual address into either a `Constant_Object` (`target_obj`, `addend`) or a global symbol
+// (`global_sym`, `addend`). When `tight_len > 0` and the target is a large data allocation (e.g. a substring sliced from
+// `#load`), copies only `tight_len` bytes instead of embedding the entire backing buffer.
+@(private = "file")
+commit_relocate_address :: proc(state: ^Commit_State, addr: u64, tight_len: u32, align: u32, nul_terminated: bool, min_bytes: u32) -> (target_obj: u32, addend: u32, global_sym: u32, ok: bool) #no_bounds_check {
+	interpreter := state.interpreter
+	program := interpreter.program
+	if addr == 0 do return 0, 0, 0, true
+	if addr >= INTERPRET_DATA_BASE && addr < INTERPRET_PROCEDURE_BASE {
+		alloc_idx, found := commit_find_data_alloc(interpreter, addr)
+		if !found {
+			commit_fail_pointer(state, "`#run` result holds an address outside live compile-time memory")
+			return 0, 0, 0, false
+		}
+		alloc := &interpreter.data_allocations[alloc_idx]
+		if alloc.global_symbol != 0 {
+			return 0, u32(addr - alloc.start), alloc.global_symbol, true
+		}
+		if tight_len > 0 && alloc.size > tight_len + 64 {
+			if addr + u64(tight_len) > alloc.start + u64(alloc.size) {
+				commit_fail_pointer(state, "`#run` result holds a slice past the end of its allocation")
+				return 0, 0, 0, false
+			}
+			sid, sok := commit_slice_lookup_or_create(state, addr, tight_len, align, nul_terminated)
+			if !sok do return 0, 0, 0, false
+			return sid, 0, 0, true
+		}
+		if len(state.alloc_to_obj) == 0 {
+			raw, aok := memory.arena_allocate_bytes(&interpreter.expression, int(interpreter.data_allocation_count) * size_of(u32), align_of(u32))
+			if !aok do return 0, 0, 0, false
+			state.alloc_to_obj = ([^]u32)(raw_data(raw))[:interpreter.data_allocation_count]
+		}
+		oid := state.alloc_to_obj[alloc_idx]
+		if oid == 0 {
+			place, inside := interpret_host(interpreter, alloc.start, alloc.size)
+			if !inside do return 0, 0, 0, false
+			new_id, nok := checker.constant_object_from_bytes(program, ([^]u8)(place)[:alloc.size], alloc.align, nul_terminated && addr == alloc.start && alloc.size == tight_len)
+			if !nok do return 0, 0, 0, false
+			state.alloc_to_obj[alloc_idx] = new_id
+			oid = new_id
+		}
+		return oid, u32(addr - alloc.start), 0, true
+	}
+	if addr >= INTERPRET_MEMORY_BASE && addr < INTERPRET_DATA_BASE {
+		copy_len := tight_len if tight_len > 0 else max(min_bytes, 1)
+		if _, inside := interpret_host(interpreter, addr, copy_len); !inside {
+			commit_fail_pointer(state, "`#run` result holds a pointer into a popped stack frame")
+			return 0, 0, 0, false
+		}
+		sid, sok := commit_slice_lookup_or_create(state, addr, copy_len, align, nul_terminated)
+		if !sok do return 0, 0, 0, false
+		return sid, 0, 0, true
+	}
+	commit_fail_pointer(state, "`#run` result holds an invalid address")
+	return 0, 0, 0, false
+}
+
+// Commits `t.size` bytes of type `type_id` at `address` into `Program.constant_objects` via an iterative worklist.
+interpret_commit_object :: proc(interpreter: ^Interpreter, ev: ^checker.Comptime_Eval, address: u64, type_id: checker.Type_Id) -> (value: checker.Comptime_Value, ok: bool) #no_bounds_check {
+	program := interpreter.program
+	cur := checker.type_unwrap_distinct(program, type_id)
+	checker.ensure_type_layout(program, cur)
+	t := &program.types[cur]
+	root_size := t.size
+	root_align := t.align if t.align >= 1 else u32(1)
+	root_id, rok := checker.constant_object_new(program, root_size, root_align)
+	if !rok do return {}, false
+	if root_size > 0 {
+		place, inside := interpret_host(interpreter, address, root_size)
+		if !inside do return {}, false
+		_ = memory.bytes_copy(program.constant_objects[root_id].bytes[:root_size], ([^]u8)(place)[:root_size])
+	}
+	if !checker.type_needs_object_scan(program, type_id) {
+		return checker.Comptime_Value{kind = .Object, type_id = type_id, object_id = root_id, byte_offset = 0}, true
+	}
+
+	mark := memory.arena_mark(&interpreter.expression)
+	defer memory.arena_reset(&interpreter.expression, mark)
+
+	state := Commit_State{
+		interpreter = interpreter,
+		ev          = ev,
+	}
+	if !commit_work_push(&state, Commit_Work{object_id = root_id, offset = 0, type_id = type_id, count = 1}) do return {}, false
+
+	for state.work_head < state.work_tail {
+		item := state.work[state.work_head]
+		state.work_head += 1
+		icur := checker.type_unwrap_distinct(program, item.type_id)
+		checker.ensure_type_layout(program, icur)
+		it := &program.types[icur]
+		elem_size := it.size
+		for idx in u32(0) ..< item.count {
+			at := item.offset + idx * elem_size
+			obj := &program.constant_objects[item.object_id]
+			if int(at + elem_size) > len(obj.bytes) do return {}, false
+
+			#partial switch it.kind {
+			case .Typeid:
+				raw_tid := checker.constant_object_get_u64(obj.bytes, at)
+				if raw_tid > 0 && raw_tid < u64(program.type_count) {
+					checker.constant_typeid_record(program, checker.Type_Id(raw_tid))
+				}
+			case .Proc:
+				bits := checker.constant_object_get_u64(obj.bytes, at)
+				if bits == 0 do continue
+				if bits < INTERPRET_PROCEDURE_BASE || (bits - INTERPRET_PROCEDURE_BASE) % 16 != 0 {
+					commit_fail_pointer(&state, "`#run` result holds an invalid procedure address")
+					return {}, false
+				}
+				sym := (bits - INTERPRET_PROCEDURE_BASE) / 16
+				if sym >= u64(program.symbol_count) || program.symbols[sym].kind != .Proc {
+					commit_fail_pointer(&state, "`#run` result holds an invalid procedure address")
+					return {}, false
+				}
+				checker.constant_object_put_u64(obj.bytes, at, 0)
+				if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = u32(sym), addend = 0, kind = .Procedure}) do return {}, false
+			case .String:
+				ptr := checker.constant_object_get_u64(obj.bytes, at)
+				length := checker.constant_object_get_u64(obj.bytes, at + 8)
+				if length > 1 << 31 do return {}, false
+				if length == 0 {
+					checker.constant_object_put_u64(obj.bytes, at, 0)
+					continue
+				}
+				tobj, addend, gsym, ok_r := commit_relocate_address(&state, ptr, u32(length), 1, true, u32(length))
+				if !ok_r do return {}, false
+				checker.constant_object_put_u64(program.constant_objects[item.object_id].bytes, at, 0)
+				if gsym != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = gsym, addend = addend, kind = .Global}) do return {}, false
+				} else if tobj != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = tobj, addend = addend, kind = .Object}) do return {}, false
+				}
+			case .Cstring:
+				ptr := checker.constant_object_get_u64(obj.bytes, at)
+				if ptr == 0 || ptr < INTERPRET_MEMORY_BASE do continue
+				// Measure NUL-terminated length within the containing allocation/region.
+				clen := u32(0)
+				max_scan := u32(1 << 24)
+				if alloc_idx, found := commit_find_data_alloc(interpreter, ptr); found {
+					a := &interpreter.data_allocations[alloc_idx]
+					max_scan = u32(a.start + u64(a.size) - ptr)
+				} else if ptr >= INTERPRET_MEMORY_BASE && ptr < INTERPRET_DATA_BASE {
+					off_m := ptr - INTERPRET_MEMORY_BASE
+					if off_m < u64(interpreter.memory.used) do max_scan = u32(u64(interpreter.memory.used) - off_m)
+					else do max_scan = 0
+				}
+				cplace, cinside := interpret_host(interpreter, ptr, min(max_scan, 1))
+				if !cinside {
+					commit_fail_pointer(&state, "`#run` result holds an invalid cstring pointer")
+					return {}, false
+				}
+				cbytes := ([^]u8)(cplace)
+				for clen < max_scan && cbytes[clen] != 0 do clen += 1
+				tobj, addend, gsym, ok_r := commit_relocate_address(&state, ptr, clen + 1, 1, true, clen + 1)
+				if !ok_r do return {}, false
+				checker.constant_object_put_u64(program.constant_objects[item.object_id].bytes, at, 0)
+				if gsym != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = gsym, addend = addend, kind = .Global}) do return {}, false
+				} else if tobj != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = tobj, addend = addend, kind = .Object}) do return {}, false
+				}
+			case .Slice:
+				ptr := checker.constant_object_get_u64(obj.bytes, at)
+				length := checker.constant_object_get_u64(obj.bytes, at + 8)
+				if length > 1 << 28 do return {}, false
+				if length == 0 {
+					checker.constant_object_put_u64(obj.bytes, at, 0)
+					continue
+				}
+				ecur := checker.type_unwrap_distinct(program, it.element_type)
+				checker.ensure_type_layout(program, ecur)
+				et := &program.types[ecur]
+				byte_len := length * u64(et.size)
+				if byte_len > 1 << 31 do return {}, false
+				// Use tight copy only for element types without pointers when slicing a much larger buffer, or for stack slices.
+				tight := u32(byte_len) if (!checker.type_needs_object_scan(program, it.element_type) || ptr < INTERPRET_DATA_BASE) else u32(0)
+				tobj, addend, gsym, ok_r := commit_relocate_address(&state, ptr, tight, max(et.align, 1), false, max(u32(byte_len), 1))
+				if !ok_r do return {}, false
+				checker.constant_object_put_u64(program.constant_objects[item.object_id].bytes, at, 0)
+				if gsym != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = gsym, addend = addend, kind = .Global}) do return {}, false
+				} else if tobj != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = tobj, addend = addend, kind = .Object}) do return {}, false
+					if checker.type_needs_object_scan(program, it.element_type) {
+						already, vok := commit_mark_visited(&state, tobj, addend, it.element_type)
+						if !vok do return {}, false
+						if !already {
+							if !commit_work_push(&state, Commit_Work{object_id = tobj, offset = addend, type_id = it.element_type, count = u32(length)}) do return {}, false
+						}
+					}
+				}
+			case .Pointer, .Rawptr:
+				ptr := checker.constant_object_get_u64(obj.bytes, at)
+				if ptr == 0 || ptr < INTERPRET_MEMORY_BASE do continue
+				if ptr >= INTERPRET_PROCEDURE_BASE {
+					if (ptr - INTERPRET_PROCEDURE_BASE) % 16 != 0 {
+						commit_fail_pointer(&state, "`#run` result holds an invalid procedure address")
+						return {}, false
+					}
+					sym := (ptr - INTERPRET_PROCEDURE_BASE) / 16
+					if sym >= u64(program.symbol_count) || program.symbols[sym].kind != .Proc {
+						commit_fail_pointer(&state, "`#run` result holds an invalid procedure address")
+						return {}, false
+					}
+					checker.constant_object_put_u64(obj.bytes, at, 0)
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = u32(sym), addend = 0, kind = .Procedure}) do return {}, false
+					continue
+				}
+				min_bytes := u32(1)
+				ealign := u32(1)
+				if it.kind == .Pointer && it.element_type != checker.TYPE_INVALID {
+					ecur := checker.type_unwrap_distinct(program, it.element_type)
+					checker.ensure_type_layout(program, ecur)
+					min_bytes = max(program.types[ecur].size, 1)
+					ealign = max(program.types[ecur].align, 1)
+				}
+				tobj, addend, gsym, ok_r := commit_relocate_address(&state, ptr, 0, ealign, false, min_bytes)
+				if !ok_r do return {}, false
+				checker.constant_object_put_u64(program.constant_objects[item.object_id].bytes, at, 0)
+				if gsym != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = gsym, addend = addend, kind = .Global}) do return {}, false
+				} else if tobj != 0 {
+					if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = tobj, addend = addend, kind = .Object}) do return {}, false
+					if it.kind == .Pointer && it.element_type != checker.TYPE_INVALID && checker.type_needs_object_scan(program, it.element_type) {
+						already, vok := commit_mark_visited(&state, tobj, addend, it.element_type)
+						if !vok do return {}, false
+						if !already {
+							scan_count := u32(1)
+							if it.is_multi {
+								rem := u32(len(program.constant_objects[tobj].bytes)) - addend
+								scan_count = rem / max(min_bytes, 1)
+							}
+							if scan_count > 0 {
+								if !commit_work_push(&state, Commit_Work{object_id = tobj, offset = addend, type_id = it.element_type, count = scan_count}) do return {}, false
+							}
+						}
+					}
+				}
+			case .Any:
+				data_ptr := checker.constant_object_get_u64(obj.bytes, at)
+				raw_tid := checker.constant_object_get_u64(obj.bytes, at + 8)
+				if raw_tid > 0 && raw_tid < u64(program.type_count) {
+					concrete := checker.Type_Id(raw_tid)
+					checker.constant_typeid_record(program, concrete)
+					if data_ptr != 0 && data_ptr >= INTERPRET_MEMORY_BASE {
+						ccur := checker.type_unwrap_distinct(program, concrete)
+						checker.ensure_type_layout(program, ccur)
+						ct := &program.types[ccur]
+						tobj, addend, gsym, ok_r := commit_relocate_address(&state, data_ptr, 0, max(ct.align, 1), false, max(ct.size, 1))
+						if !ok_r do return {}, false
+						checker.constant_object_put_u64(program.constant_objects[item.object_id].bytes, at, 0)
+						if gsym != 0 {
+							if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = gsym, addend = addend, kind = .Global}) do return {}, false
+						} else if tobj != 0 {
+							if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = tobj, addend = addend, kind = .Object}) do return {}, false
+							if checker.type_needs_object_scan(program, concrete) {
+								already, vok := commit_mark_visited(&state, tobj, addend, concrete)
+								if !vok do return {}, false
+								if !already {
+									if !commit_work_push(&state, Commit_Work{object_id = tobj, offset = addend, type_id = concrete, count = 1}) do return {}, false
+								}
+							}
+						}
+					}
+				}
+			case .Closure:
+				proc_ptr := checker.constant_object_get_u64(obj.bytes, at)
+				if proc_ptr >= INTERPRET_PROCEDURE_BASE && (proc_ptr - INTERPRET_PROCEDURE_BASE) % 16 == 0 {
+					sym := (proc_ptr - INTERPRET_PROCEDURE_BASE) / 16
+					if sym < u64(program.symbol_count) && program.symbols[sym].kind == .Proc {
+						checker.constant_object_put_u64(obj.bytes, at, 0)
+						if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at, target = u32(sym), addend = 0, kind = .Procedure}) do return {}, false
+					}
+				}
+				env_ptr := checker.constant_object_get_u64(program.constant_objects[item.object_id].bytes, at + 8)
+				if env_ptr != 0 && env_ptr >= INTERPRET_MEMORY_BASE && env_ptr < INTERPRET_PROCEDURE_BASE {
+					tobj, addend, gsym, ok_r := commit_relocate_address(&state, env_ptr, 0, 8, false, 8)
+					if !ok_r do return {}, false
+					checker.constant_object_put_u64(program.constant_objects[item.object_id].bytes, at + 8, 0)
+					if gsym != 0 {
+						if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at + 8, target = gsym, addend = addend, kind = .Global}) do return {}, false
+					} else if tobj != 0 {
+						if !checker.constant_object_reloc_add(program, item.object_id, checker.Constant_Reloc{offset = at + 8, target = tobj, addend = addend, kind = .Object}) do return {}, false
+					}
+				}
+			case .Union:
+				if it.tag_size > 8 do return {}, false
+				variant := u64(0)
+				has_variant := true
+				if it.tag_size == 0 {
+					if it.field_count != 1 do return {}, false
+					if !it.is_no_nil && checker.constant_object_get_u64(obj.bytes, at) == 0 do has_variant = false
+				} else {
+					tag, _ := checker.constant_object_get_scalar(obj.bytes, at + it.tag_offset, it.tag_size)
+					if !it.is_no_nil && tag == 0 {
+						has_variant = false
+					} else {
+						variant = tag if it.is_no_nil else tag - 1
+						if variant >= u64(it.field_count) do return {}, false
+					}
+				}
+				if has_variant {
+					vtid := program.fields[it.first_field + u32(variant)].type_id
+					if checker.type_needs_object_scan(program, vtid) {
+						if !commit_work_push(&state, Commit_Work{object_id = item.object_id, offset = at, type_id = vtid, count = 1}) do return {}, false
+					}
+				}
+			case .Array:
+				if it.array_length > 0 && checker.type_needs_object_scan(program, it.element_type) {
+					if !commit_work_push(&state, Commit_Work{object_id = item.object_id, offset = at, type_id = it.element_type, count = it.array_length}) do return {}, false
+				}
+			case .Struct, .Tuple:
+				for fi in u32(0) ..< it.field_count {
+					fld := &program.fields[it.first_field + fi]
+					if it.kind == .Struct && fld.is_placed do continue
+					if checker.type_needs_object_scan(program, fld.type_id) {
+						if !commit_work_push(&state, Commit_Work{object_id = item.object_id, offset = at + fld.offset, type_id = fld.type_id, count = 1}) do return {}, false
+					}
+				}
+			}
+		}
+	}
+	return checker.Comptime_Value{kind = .Object, type_id = type_id, object_id = root_id, byte_offset = 0}, true
+}
+
+// Commits a scalar result returned in a register (`!returns_in_memory`), supporting arbitrary pointers via `Constant_Object`.
+interpret_read_scalar_result :: proc(interpreter: ^Interpreter, ev: ^checker.Comptime_Eval, type_id: checker.Type_Id, bits: u64) -> (value: checker.Comptime_Value, ok: bool) {
+	program := interpreter.program
+	t := &program.types[checker.type_unwrap_distinct(program, type_id)]
+	#partial switch t.kind {
+	case .Int, .Bool, .Enum, .Bit_Set, .Bit_Field, .Typeid:
+		if t.size > 8 do return {}, false
+		return checker.Comptime_Value{kind = .Int, type_id = type_id, int_val = i64(interpret_normalize(interpret_ir_kind(program, type_id), bits))}, true
+	case .Float:
+		number := f64(interpret_f32(bits)) if t.size == 4 else interpret_f64(bits)
+		return checker.Comptime_Value{kind = .Float, type_id = type_id, float_val = number}, true
+	case .Proc:
+		if bits == 0 do return checker.Comptime_Value{kind = .Int, type_id = type_id}, true
+		if bits < INTERPRET_PROCEDURE_BASE || (bits - INTERPRET_PROCEDURE_BASE) % 16 != 0 do return {}, false
+		symbol := (bits - INTERPRET_PROCEDURE_BASE) / 16
+		if symbol >= u64(program.symbol_count) || program.symbols[symbol].kind != .Proc do return {}, false
+		return checker.Comptime_Value{kind = .Int, type_id = type_id, int_val = i64(symbol)}, true
+	case .Pointer, .Rawptr, .Cstring:
+		if bits == 0 || bits < INTERPRET_MEMORY_BASE {
+			return checker.Comptime_Value{kind = .Int, type_id = type_id, int_val = i64(bits)}, true
+		}
+		tmp, allocated := interpret_allocate(interpreter, 8, 8, true)
+		if !allocated || !interpret_store(interpreter, tmp, .Integer_64, bits) do return {}, false
+		return interpret_commit_object(interpreter, ev, tmp, type_id)
+	}
+	return {}, false
+}
+
+// Reads the result of `type_id` at `address` in the memory of the run. Pure scalars, strings, and byte slices unpack
+// directly; all aggregates and relocated pointers commit iteratively into `Program.constant_objects`.
+interpret_read_value :: proc(interpreter: ^Interpreter, ev: ^checker.Comptime_Eval, address: u64, type_id: checker.Type_Id) -> (value: checker.Comptime_Value, ok: bool) {
+	program := interpreter.program
+	t := &program.types[checker.type_unwrap_distinct(program, type_id)]
+	#partial switch t.kind {
+	case .Int, .Bool, .Enum, .Float, .Bit_Set, .Bit_Field, .Typeid, .Proc, .Pointer, .Rawptr, .Cstring:
+		if t.size == 16 && t.kind != .Float {
+			low, low_ok := interpret_load(interpreter, address, .Integer_64)
+			high, high_ok := interpret_load(interpreter, address + 8, .Integer_64)
+			if !low_ok || !high_ok do return {}, false
+			return checker.Comptime_Value{kind = .Int, type_id = type_id, int_val = i64(low), int_hi = high}, true
+		}
+		bits, loaded := interpret_load(interpreter, address, interpret_ir_kind(program, type_id))
+		if !loaded do return {}, false
+		return interpret_read_scalar_result(interpreter, ev, type_id, bits)
+	case .String:
+		data, data_ok := interpret_load(interpreter, address, .Integer_64)
+		length, length_ok := interpret_load(interpreter, address + 8, .Integer_64)
+		if !data_ok || !length_ok || length > 1 << 31 do return {}, false
+		if length == 0 do return checker.Comptime_Value{kind = .String, type_id = type_id}, true
+		place, inside := interpret_host(interpreter, data, u32(length))
+		if !inside do return {}, false
+		copy, copy_ok := memory.arena_allocate_bytes_uninitialized(program.arena, int(length), 1)
+		if !copy_ok do return {}, false
+		_ = memory.bytes_copy(copy, ([^]u8)(place)[:length])
+		return checker.Comptime_Value{kind = .String, type_id = type_id, str_val = string(copy)}, true
+	case .Slice:
+		if checker.type_unwrap_distinct(program, t.element_type) == checker.TYPE_U8 {
+			data, data_ok := interpret_load(interpreter, address, .Integer_64)
+			length, length_ok := interpret_load(interpreter, address + 8, .Integer_64)
+			if !data_ok || !length_ok || length > 1 << 28 do return {}, false
+			if length == 0 do return checker.Comptime_Value{kind = .Bytes, type_id = type_id}, true
+			place, inside := interpret_host(interpreter, data, u32(length))
+			if !inside do return {}, false
+			copy, copy_ok := memory.arena_allocate_bytes_uninitialized(program.arena, int(length), 1)
+			if !copy_ok do return {}, false
+			_ = memory.bytes_copy(copy, ([^]u8)(place)[:length])
+			return checker.Comptime_Value{kind = .Bytes, type_id = type_id, str_val = string(copy)}, true
+		}
+		return interpret_commit_object(interpreter, ev, address, type_id)
+	case .Union, .Array, .Simd, .Struct, .Tuple, .Any, .Closure:
+		return interpret_commit_object(interpreter, ev, address, type_id)
+	}
+	return {}, false
+}

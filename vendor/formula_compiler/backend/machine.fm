@@ -1,0 +1,144 @@
+#module backend
+
+// The machine of a target, as data that the shared stages ask (src/md/infrastructure/backends.md, "The `Machine`
+// table"). The lowering reads none of it but the widest vector; the legalization, the vectorizer, the fusion pass, the
+// register allocator and the checker read it, and the backend of each architecture holds the values.
+
+#import "../ir"
+
+Architecture :: enum u8 {
+	amd64     = 0,
+	arm64     = 1,
+	wasm64p32 = 2,
+}
+
+// A set of lane types, which `Ir_Type` names.
+Lanes :: bit_set[ir.Ir_Type; u16]
+
+// The scalar forms that a pass may write or that the allocator must know, where a machine has one instruction for them.
+Operation :: enum u8 {
+	Count_Ones         = 0, // `Count_Ones` in one instruction; without it the selection writes a longer sequence
+	Fused_Multiply_Add = 1, // `Fma` on float scalars and float lanes
+	And_Not            = 2, // `And_Not` on integer scalars
+}
+
+Operations :: bit_set[Operation; u8]
+
+// The count of `ir.Vector_Op`: the seed compiler has no array indexed by an enumeration, so the table counts its rows.
+VECTOR_OPERATION_COUNT :: 9
+
+// The widths of `Machine.vector_operations`: 16, 32 and 64 bytes.
+VECTOR_WIDTH_COUNT :: 3
+
+// The bound of the registers of one class: a mask of registers is a `u32`, and the lists below hold at most this many.
+// arm64 has 31 general and 32 float registers.
+REGISTER_LIMIT :: 32
+
+// The registers of a register machine, as the register allocator reads them (src/md/infrastructure/backends.md, "Step 4:
+// the modules as built"). A register is its number in the encoding of its machine; a mask has the bit `n` for the
+// register `n`. Each class has its own numbers: the general registers, and the float registers that also hold vectors.
+// A machine with no registers (WASM) leaves the counts at zero.
+Registers :: struct {
+	// The general registers that the allocator gives, in the order that it tries them: first the ones of
+	// `general_unsaved` that the procedure need not preserve, then the ones of `general_saved` that it must preserve.
+	// Each list holds the same `general_count` registers, in two orders.
+	general_unsaved:          [REGISTER_LIMIT]u8,
+	general_saved:            [REGISTER_LIMIT]u8,
+	general_count:            u8,
+	// The float registers that the allocator gives, in order.
+	float_order:              [REGISTER_LIMIT]u8,
+	float_count:              u8,
+	// The order in which a prologue saves the general registers that the procedure must preserve.
+	save_order:               [REGISTER_LIMIT]u8,
+	save_count:               u8,
+	// The register that passes the context to a callee. The allocator gives it last, and never to a procedure that
+	// reads the context or makes a call.
+	context_register:         u8,
+	general_all:              u32,
+	float_all:                u32,
+	// The registers that the selection writes outside the allocation, in any instruction.
+	general_scratch:          u32,
+	float_scratch:            u32,
+	// The stack pointer and the frame pointer: the allocation neither gives nor saves them.
+	general_frame:            u32,
+	// The registers that a division, a remainder and a high product write, and a count of ones on a machine without
+	// `.Count_Ones`. A value that lives across one of them takes none of these.
+	general_wide_result:      u32,
+	// The registers of a block copy or a block fill that the selection does not write inline. A value that lives across
+	// such an operation, or across a call, takes none of these.
+	general_block:            u32,
+	// A copy of at most this many bytes, in a multiple of 4, or a fill of zeros of at most this many bytes, is inline.
+	block_inline_bytes:       u32,
+	// The convention of a procedure whose convention the allocator does not know: what a call keeps, and where a result is.
+	general_call_preserved:   u32,
+	general_return:           u32,
+	float_return:             u32,
+	// A callee that keeps a float register keeps at most its low bytes, this many.
+	float_call_preserved_bytes: u32,
+}
+
+Machine :: struct {
+	architecture:      Architecture,
+	// The level of the instruction set in its architecture. Only the backend of the architecture reads it.
+	level:             u8,
+	// The widest vector register, in bytes: the lanes of `#simd[auto]`, the width of the vectorizer, and the widest
+	// `#simd` that is an IR value.
+	vector_bytes:      u32,
+	// For vectors of 16, 32 and 64 bytes and each `Vector_Op`: the lane types for which the selection computes a
+	// `Vector_Value` in registers, in one instruction or in a fixed sequence with no slot and no branch.
+	vector_operations: [VECTOR_WIDTH_COUNT][VECTOR_OPERATION_COUNT]Lanes,
+	// The lane types that the loop vectorizer takes: its cost model.
+	vectorizer_lanes:  Lanes,
+	operations:        Operations,
+	// The names that `has_target_feature` accepts, separated by spaces.
+	features:          string,
+	registers:         Registers,
+	// The options of the command line that chose this machine (`--cpu baseline`, `--target wasm64p32`), which a report
+	// of an internal error names in the words of the user; "" when no command chose it.
+	choice:            string,
+}
+
+// The index of a vector type in `Machine.vector_operations`, or `VECTOR_WIDTH_COUNT` for a type that is no vector.
+vector_width_index :: proc "contextless" (kind: ir.Ir_Type) -> int {
+	#partial switch kind {
+	case .Vector_128: return 0
+	case .Vector_256: return 1
+	case .Vector_512: return 2
+	}
+	return VECTOR_WIDTH_COUNT
+}
+
+// True when the selection computes `operation` on the lanes `lane` of a vector of type `kind` in registers. The
+// legalization expands each other `Vector_Value`, and the vectorizer writes only these.
+machine_vector_native :: proc "contextless" (machine: ^Machine, operation: ir.Vector_Op, lane: ir.Ir_Type, kind: ir.Ir_Type) -> bool {
+	width := vector_width_index(kind)
+	if width >= VECTOR_WIDTH_COUNT || int(operation) >= VECTOR_OPERATION_COUNT do return false
+	return lane in machine.vector_operations[width][int(operation)]
+}
+
+// The widest vector register of the machine, in bytes; 16 when no machine is chosen yet.
+machine_vector_bytes :: proc "contextless" (machine: ^Machine) -> u32 {
+	if machine == nil do return 16
+	return machine.vector_bytes
+}
+
+// The vector type of the widest register of the machine.
+machine_vector_type :: proc "contextless" (machine: ^Machine) -> ir.Ir_Type {
+	if machine.vector_bytes >= 64 do return .Vector_512
+	if machine.vector_bytes >= 32 do return .Vector_256
+	return .Vector_128
+}
+
+// True when `name` is one of the features of the machine.
+machine_has_feature :: proc "contextless" (machine: ^Machine, name: string) -> bool {
+	if machine == nil || len(name) == 0 do return false
+	features := machine.features
+	start := 0
+	for start < len(features) {
+		end := start
+		for end < len(features) && features[end] != ' ' do end += 1
+		if features[start:end] == name do return true
+		start = end + 1
+	}
+	return false
+}

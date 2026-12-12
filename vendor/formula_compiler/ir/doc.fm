@@ -1,0 +1,79 @@
+#module ir
+
+/*
+The SSA intermediate representation of Formula: the lowering from the typed AST, the release passes, auto-vectorization, and the amd64 register allocator and frame layout.
+
+The `ir` module is the one code generator of each mode (src/md/infrastructure/one_ir.md). The lowering gives the same `Ir_Function` in debug and in release; debug selects it as lowered, and release runs `optimize_release` first. The module imports no OS or file modules and allocates all per-procedure state from a caller-provided `memory.Arena`, which the caller resets after each procedure.
+
+## Architecture
+
+### Braun SSA IR (`ir.fm`, `cfg.fm`)
+
+- **Structure-of-arrays function storage**: `Ir_Function` stores values in parallel arrays (`ops`, `types`, `flags`, `operand_a`, `operand_b`, `operand_c`, `constants`, `blocks`, `replacements`) indexed by dense `u32` value IDs.
+- **Machine value types**: `Ir_Type` models signed and unsigned integers (8, 16, 32, and 64 bits kept canonical in 64-bit registers), `.Float_32`, `.Float_64`, `.Vector_128`, `.Vector_256` and `.Vector_512`.
+- **Opcode metadata and helpers**: `IR_OP_INFOS` and `ir_op_info` describe operand field kinds and result, effect, terminator, and call flags. `ir_value_operands` (into the buffer that `ir_operand_buffer` sizes once for a pass), `ir_resolve_operands`, and `ir_compact` provide uniform operand traversal, replacement forwarding, and in-place compaction.
+- **Checks with a place**: `Ir_Op.Bounds` and a reported `Ir_Op.Trap` keep their token and their place (`trap_place`: the file and the procedure that the source names), so a check that the inliner moves into another procedure reports its own source. A reported `Ir_Op.Trap` also names its message, a string in read-only data.
+- **Shared CFG analysis**: `ir_cfg_compute` computes reverse postorder (`order`, `rpo`), Cooper-Harvey-Kennedy immediate dominators (`idom`), and natural loops (`loop_headers`, `loop_outside`, `loop_members`, `block_depths`, `block_cyclic`).
+
+### Lowering (`lower*.fm`)
+
+- **On-the-fly Braun SSA (`lower.fm`)**: `lower_procedure` pre-scans locals for address-taken and written flags, emits entry `.Parameter` and `.Slot` instructions, and builds SSA with `lower_write_variable`, `lower_read_variable`, `lower_seal_block`, and `lower_try_remove_trivial_phi`. The stacks of loops, defers, `#expand` frames, switches and `#soa` references grow in the arena, so no count of a valid program is a limit. Any construct with no form sets `failed = true`; the code generator then stops with an internal error that names the procedure and the construct.
+- **Expressions (`lower_expr.fm`)**: Scalar, floating-point, aggregate, scalarized 128-bit integer, and SIMD expressions, lvalue addresses, builtins, intrinsics, direct and indirect calls, and the reported traps (`lower_trap_report`).
+- **Statements (`lower_stmt.fm`)**: Blocks, assignments, `if`, `for`, `defer`, `push_context` and `context = value` (`Ir_Op.Context_Set`, restored at each exit as a defer), `fallthrough`, `#insert`, and `return`, whose results one writer gives for a procedure and for an `#expand` frame (`lower_return_results`).
+- **Aggregates (`lower_aggregate.fm`)**: The equality of aggregates and the order of strings, element-wise operators of arrays and vectors, slice literals, `#soa` elements and slices, and the builtins whose value is a tuple.
+- **Arithmetic (`lower_arithmetic.fm`)**: The checked integer division (`lower_checked_division`), `%%`, the saturating operators, the `overflow_*` builtins, and the builtins on 128-bit integers.
+- **Vectors (`lower_vector.fm`)**: `#simd` vectors: one vector operation where the IR has one, which the legalization of the machine expands when it has no instruction for it (`backend.legalize`), and lane forms through a slot.
+- **Forms that fail (`lower_fallible.fm`)**: Type assertions `u.(T)` and `m.?` (a reported trap on another variant), comma-ok forms, checked arithmetic `a +? b`, and `or_else`, `or_return`, `or_break`, `or_continue`, `or { ... }`.
+- **Patterns (`lower_pattern.fm`)**: The chain of tests of a pattern, its bindings, the equality of a constant aggregate, and `x is P`.
+- **Switches (`lower_switch.fm`)**: Type switches, value switches (a jump table or a chain of tests, on integers, strings and 128-bit integers), and switches with patterns and guards; `fallthrough` joins the next case.
+- **Counted loops (`lower_loop.fm`)**: `for` over a range (and `#reverse`), and `for in` over slices, arrays, enumerated arrays, strings (UTF-8 runes), bit sets, enumeration types and iterator procedures; the step block exists only when a `continue` needs it.
+
+### Release passes (`opt_*.fm`)
+
+`optimize_release` (`opt_pipeline.fm`) first removes the checks that only debug keeps (`opt_debug_checks_remove`), then runs five ordered phases on each lowered and legalized `Ir_Function` (src/md/infrastructure/backends.md, "The legalization"):
+
+1. **Phase A (Pre-inlining cleanup)**: `sroa_promote` (`opt_sroa.fm`) promotes non-address-taken aggregate slots into SSA registers, followed by `opt_fold_and_cfg` (`opt_fold_cfg.fm`), whose first round merges each chain of comparisons of one value with constants into one test (`opt_compare_chains` in `opt_chains.fm`), and `opt_devirtualize_calls`.
+2. **Phase B (Inlining and control-flow simplification)**: `opt_inline_calls` (`opt_inline.fm`) inlines small callees, each lowered and optimized once for a worker of the code generation (`Inline_Cache`). Post-inline passes run SROA, `opt_if_convert`, `opt_tail_recursion` (`opt_loops.fm`), and `opt_fold_and_cfg`; then `opt_field_writes` (`opt_fields.fm`) gives the writes of the fields of a word one mask.
+3. **Phase C (Shared CFG and loop passes)**: Computes `Ir_Cfg` and `Opt_Alias_Info` (`opt_alias_analyze` in `opt_alias_loads.fm`), then runs dominator load/store forwarding (`opt_loads_forward`), dominator GVN (`opt_values_number` in `opt_gvn.fm`), LICM (`opt_invariants_hoist`), bounds-check elimination (`opt_bounds_eliminate` in `opt_loops.fm`), induction-variable strength reduction (`opt_ivs_strength_reduce`), rotation folding (`opt_rotations_fold`), and SIB address folding (`opt_addresses_fold`).
+4. **Phase D (Vectorization, unrolling, and fusion)**: Runs loop auto-vectorization (`vectorize.fm`), `f64` SLP pairing (`slp.fm`), inner-loop unrolling (`opt_loops_unroll`), and the fusion of the multiply-add and the and-not that the machine has (`opt_operations_fuse`, `Machine.operations`).
+5. **Phase E (Final compaction)**: Runs `opt_dead_remove`, `ir_resolve_operands`, and `ir_compact` before register allocation.
+
+### Auto-Vectorization and SLP (`vectorize.fm`, `slp.fm`)
+
+- **Loop auto-vectorization (`vectorize.fm`)**: `loops_vectorize` transforms counted single-body loops over `f64`, `f32`, 64-bit, and 32-bit arrays or slices into a 4x-unrolled vector loop, a 1x vector loop, and a scalar tail guarded by runtime pointer-overlap checks. The machine gives the width (`Machine.vector_bytes`), the lane types (`Machine.vectorizer_lanes`) and the operations that its selection computes in registers (`machine_vector_native`).
+- **Superword-level parallelism (`slp.fm`)**: `values_pair` pairs independent `f64` chains within a basic block into vector operations of 16 bytes that the machine computes in one instruction.
+
+The register allocation and the places of the stack slots in the frame are in `formula:backend` (`src/backend/register_allocate.fm`, `stack_slots.fm`), a library of the register machines.
+
+### Text form (`print.fm`)
+
+`formula ir` prints each value, block by block, with its constants and slots in place, the message of a reported trap, and the register or the frame slot that the allocator gave it.
+
+## File Layout
+
+- `doc.fm`: Module overview and architecture documentation.
+- `ir.fm`: `Ir_Function`, `Ir_Op`, `Ir_Type`, `IR_OP_INFOS`, `trap_place`, operand helpers, and compaction.
+- `cfg.fm`: Reverse postorder, dominator tree, and natural loop analysis.
+- `lower.fm`: `Lowerer` state and its growing stacks, type gating, Braun SSA helpers, the startup, and `lower_procedure`.
+- `lower_expr.fm`: Scalar, aggregate, float, 128-bit, SIMD, builtin, call expression lowering, and the reported traps.
+- `lower_stmt.fm`: Statements, control flow, `defer`, `push_context`, and the writer of the results of `return`.
+- `lower_aggregate.fm`: Aggregate equality, string order, element-wise operators, slice literals, `#soa`, tuple builtins.
+- `lower_arithmetic.fm`: Checked division, `%%`, saturating and `overflow_*` arithmetic, 128-bit builtins.
+- `lower_vector.fm`: `#simd` vectors, native and lane forms.
+- `lower_fallible.fm`: Type assertions, comma-ok forms, checked arithmetic, and the `or_*` forms.
+- `lower_pattern.fm`: Pattern tests, bindings, constant aggregate equality, and `x is P`.
+- `lower_switch.fm`: Type, value, and pattern switches with `fallthrough`.
+- `lower_loop.fm`: Range and `for in` loops, UTF-8 rune decoding.
+- `opt_sroa.fm`: Small-copy splitting and SROA slot promotion.
+- `opt_fold_cfg.fm`: Constant/algebraic folding, CFG cleanup, if-conversion, and DCE.
+- `opt_chains.fm`: Chains of comparisons of one value with constants as one test: an interval, a pair, or the bits of a mask.
+- `opt_fields.fm`: The writes of the fields of one word with one mask, and the reads of a field from the word before the writes.
+- `opt_inline.fm`: SSA procedure inlining and callee caches.
+- `opt_gvn.fm`: Rotation folding, dominator GVN, and SIB address folding.
+- `opt_alias_loads.fm`: Base-pointer/slot alias analysis, load/store forwarding, and LICM.
+- `opt_loops.fm`: Loop preheaders, IV strength reduction, tail-recursion elimination, BCE, and loop unrolling.
+- `opt_pipeline.fm`: The removal of the debug checks, the fusion of the operations that the machine has, and the `optimize_release` pipeline.
+- `vectorize.fm`: Counted-loop auto-vectorization at the width of the machine.
+- `slp.fm`: `f64` superword-level parallelism pairing.
+- `print.fm`: The text form of the IR for `formula ir`.
+*/

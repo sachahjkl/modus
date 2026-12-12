@@ -1,0 +1,215 @@
+#module checker
+
+// The order of each atomic operation (src/md/features/language.md, "Atomics and volatile access"): a constant member of
+// `Atomic_Memory_Order` that the operation takes. The rules are those of C11.
+
+#import "std:lang/parser"
+
+// What an operation does with its order, which decides the orders that it takes.
+Atomic_Order_Use :: enum u8 {
+	Load,
+	Store,
+	Modify, // a read-modify-write, and the success of a compare-exchange
+	Fence,
+}
+
+// The orders that each success order of a compare-exchange takes for its failure, one bit for each value of
+// `Atomic_Memory_Order` from the low bit (`.Relaxed` to `.Seq_Cst`): a failure only reads, and no more than the success.
+@(private = "file")
+ATOMIC_FAILURE_ORDERS :: [6]u8{0b000001, 0b000011, 0b000111, 0b000001, 0b000111, 0b100111}
+
+// The orders that `use` takes, one bit for each value of `Atomic_Memory_Order` from the low bit.
+@(private = "file")
+atomic_orders_taken :: proc(use: Atomic_Order_Use) -> u8 {
+	switch use {
+	case .Load:   return 0b100111 // a load does not release
+	case .Store:  return 0b101001 // a store does not acquire
+	case .Modify: return 0b111111
+	case .Fence:  return 0b111100 // a relaxed fence orders nothing
+	}
+	return 0
+}
+
+@(private = "file")
+atomic_use_refuses :: proc(use: Atomic_Order_Use) -> string {
+	switch use {
+	case .Load:   return "a load takes no "
+	case .Store:  return "a store takes no "
+	case .Modify: return "a read-modify-write takes no "
+	case .Fence:  return "a fence takes no "
+	}
+	return ""
+}
+
+// The name of the member of `Atomic_Memory_Order` whose value is `order`.
+@(private = "file")
+atomic_order_name :: proc(p: ^Program, order: i64) -> string {
+	return p.enum_values[int(p.types[TYPE_ATOMIC_ORDER].first_field) + int(order)].name
+}
+
+// The value of the order `node`, whose type is `Atomic_Memory_Order`: a member, `.Release` or
+// `Atomic_Memory_Order.Release`, which the constant evaluator does not read, or another constant.
+@(private = "file")
+atomic_order_value :: proc(p: ^Program, file_index: File_Id, node: u32) -> (order: i64, known: bool) {
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if n.kind == .Expr_Selector && (n.a == parser.NO_NODE || f.node_types[n.a] == TYPE_INVALID || node_sym_is_type(f.node_symbols[n.a])) {
+		order, known = lookup_enum_member(p, TYPE_ATOMIC_ORDER, node_tok_text(p, file_index, n.token))
+		if known do return order, true
+	}
+	return eval_const_int(p, file_index, node)
+}
+
+// Checks the order `node` of an atomic operation: a constant member of `Atomic_Memory_Order` that `use` takes. Returns
+// the order, or -1 after the error of a node that is no such order.
+check_atomic_order :: proc(bc: ^Body_Checker, node: u32, use: Atomic_Order_Use) -> i64 {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	n := f.ast.nodes[node]
+	// `.Bogus`: `check_expr` would name the type, where the reader wrote no type.
+	if n.kind == .Expr_Selector && n.a == parser.NO_NODE {
+		member := node_tok_text(p, bc.file_index, n.token)
+		if _, found := lookup_enum_member(p, TYPE_ATOMIC_ORDER, member); !found {
+			program_error_message(p, bc.file_index, n.token, message_one("", subject_member(member), " is not an atomic order"))
+			return -1
+		}
+	}
+	order_type := check_expr(bc, node, TYPE_ATOMIC_ORDER)
+	if order_type == TYPE_INVALID do return -1
+	if order_type != TYPE_ATOMIC_ORDER {
+		program_error_message(p, bc.file_index, n.token, message_two("an atomic order has the type ", subject_type(TYPE_ATOMIC_ORDER), ", not ", subject_type(order_type), ""))
+		return -1
+	}
+	order, known := atomic_order_value(p, bc.file_index, node)
+	if !known {
+		subject := subject_construct(n.kind)
+		if n.kind == .Expr_Ident || n.kind == .Expr_Selector do subject = subject_name(node_tok_text(p, bc.file_index, n.token))
+		program_error_message(p, bc.file_index, n.token, message_one("", subject, " is not a constant atomic order"))
+		return -1
+	}
+	if order < 0 || order >= i64(p.types[TYPE_ATOMIC_ORDER].field_count) {
+		program_error_message(p, bc.file_index, n.token, message_one("", subject_value(order), " is not an atomic order"))
+		return -1
+	}
+	if (atomic_orders_taken(use) >> u64(order)) & 1 == 0 {
+		program_error_message(p, bc.file_index, n.token, message_one(atomic_use_refuses(use), subject_member(atomic_order_name(p, order)), " order"))
+		return -1
+	}
+	return order
+}
+
+// Checks the failure order `node` of a compare-exchange whose success order is `success`, -1 when it has none.
+check_atomic_failure_order :: proc(bc: ^Body_Checker, node: u32, success: i64) {
+	failure := check_atomic_order(bc, node, .Modify)
+	if failure < 0 || success < 0 || (ATOMIC_FAILURE_ORDERS[success] >> u64(failure)) & 1 != 0 do return
+	p := bc.program
+	parts := message_two("a compare-exchange with the success order ", subject_member(atomic_order_name(p, success)), " takes no ", subject_member(atomic_order_name(p, failure)), " failure order")
+	program_error_message(p, bc.file_index, error_place_node(node), parts)
+}
+
+// The form of an atomic intrinsic: its name, the name of the other form of its pair, the arguments of its operation and
+// the orders that it takes (none for the plain form, which is sequentially consistent).
+@(private = "file")
+Atomic_Form :: struct {
+	name:      string,
+	other:     string,
+	arguments: u32,
+	orders:    u32,
+}
+
+// The form of the intrinsic `builtin`, or no name when it has no plain and explicit pair.
+@(private = "file")
+atomic_form :: proc(builtin: u32) -> Atomic_Form {
+	switch builtin {
+	case BUILTIN_ATOMIC_LOAD:              return {"atomic_load", "atomic_load_explicit", 1, 0}
+	case BUILTIN_ATOMIC_LOAD_EXPLICIT:     return {"atomic_load_explicit", "atomic_load", 1, 1}
+	case BUILTIN_ATOMIC_STORE:             return {"atomic_store", "atomic_store_explicit", 2, 0}
+	case BUILTIN_ATOMIC_STORE_EXPLICIT:    return {"atomic_store_explicit", "atomic_store", 2, 1}
+	case BUILTIN_ATOMIC_ADD:               return {"atomic_add", "atomic_add_explicit", 2, 0}
+	case BUILTIN_ATOMIC_ADD_EXPLICIT:      return {"atomic_add_explicit", "atomic_add", 2, 1}
+	case BUILTIN_ATOMIC_SUB:               return {"atomic_sub", "atomic_sub_explicit", 2, 0}
+	case BUILTIN_ATOMIC_SUB_EXPLICIT:      return {"atomic_sub_explicit", "atomic_sub", 2, 1}
+	case BUILTIN_ATOMIC_AND:               return {"atomic_and", "atomic_and_explicit", 2, 0}
+	case BUILTIN_ATOMIC_AND_EXPLICIT:      return {"atomic_and_explicit", "atomic_and", 2, 1}
+	case BUILTIN_ATOMIC_OR:                return {"atomic_or", "atomic_or_explicit", 2, 0}
+	case BUILTIN_ATOMIC_OR_EXPLICIT:       return {"atomic_or_explicit", "atomic_or", 2, 1}
+	case BUILTIN_ATOMIC_XOR:               return {"atomic_xor", "atomic_xor_explicit", 2, 0}
+	case BUILTIN_ATOMIC_XOR_EXPLICIT:      return {"atomic_xor_explicit", "atomic_xor", 2, 1}
+	case BUILTIN_ATOMIC_NAND:              return {"atomic_nand", "atomic_nand_explicit", 2, 0}
+	case BUILTIN_ATOMIC_NAND_EXPLICIT:     return {"atomic_nand_explicit", "atomic_nand", 2, 1}
+	case BUILTIN_ATOMIC_EXCHANGE:          return {"atomic_exchange", "atomic_exchange_explicit", 2, 0}
+	case BUILTIN_ATOMIC_EXCHANGE_EXPLICIT: return {"atomic_exchange_explicit", "atomic_exchange", 2, 1}
+	case BUILTIN_ATOMIC_CAS:               return {"atomic_compare_exchange_strong", "atomic_compare_exchange_strong_explicit", 3, 0}
+	case BUILTIN_ATOMIC_CAS_EXPLICIT:      return {"atomic_compare_exchange_strong_explicit", "atomic_compare_exchange_strong", 3, 2}
+	case BUILTIN_ATOMIC_CAS_WEAK:          return {"atomic_compare_exchange_weak", "atomic_compare_exchange_weak_explicit", 3, 0}
+	case BUILTIN_ATOMIC_CAS_WEAK_EXPLICIT: return {"atomic_compare_exchange_weak_explicit", "atomic_compare_exchange_weak", 3, 2}
+	}
+	return {}
+}
+
+// The operation of the intrinsic `builtin`: an explicit form, or the weak compare-exchange, is the operation of the
+// plain form of its pair, which the later stages read. Any other intrinsic is its own operation.
+atomic_operation :: proc(builtin: u32) -> u32 {
+	switch builtin {
+	case BUILTIN_ATOMIC_LOAD_EXPLICIT:     return BUILTIN_ATOMIC_LOAD
+	case BUILTIN_ATOMIC_STORE_EXPLICIT:    return BUILTIN_ATOMIC_STORE
+	case BUILTIN_ATOMIC_ADD_EXPLICIT:      return BUILTIN_ATOMIC_ADD
+	case BUILTIN_ATOMIC_SUB_EXPLICIT:      return BUILTIN_ATOMIC_SUB
+	case BUILTIN_ATOMIC_AND_EXPLICIT:      return BUILTIN_ATOMIC_AND
+	case BUILTIN_ATOMIC_OR_EXPLICIT:       return BUILTIN_ATOMIC_OR
+	case BUILTIN_ATOMIC_XOR_EXPLICIT:      return BUILTIN_ATOMIC_XOR
+	case BUILTIN_ATOMIC_NAND_EXPLICIT:     return BUILTIN_ATOMIC_NAND
+	case BUILTIN_ATOMIC_EXCHANGE_EXPLICIT: return BUILTIN_ATOMIC_EXCHANGE
+	case BUILTIN_ATOMIC_CAS_EXPLICIT, BUILTIN_ATOMIC_CAS_WEAK, BUILTIN_ATOMIC_CAS_WEAK_EXPLICIT:
+		return BUILTIN_ATOMIC_CAS
+	}
+	return builtin
+}
+
+// Checks the arguments of the call `node` of the intrinsic `builtin` against its form: the plain form takes no order,
+// and the explicit form takes each of its orders. True when they agree, or when the intrinsic has no such pair.
+check_atomic_form :: proc(bc: ^Body_Checker, node: u32, builtin: u32) -> bool {
+	form := atomic_form(builtin)
+	if form.name == "" do return true
+	p := bc.program
+	f := &p.files[bc.file_index]
+	count := u32(0)
+	first_order := parser.NO_NODE
+	for argument := f.ast.nodes[node].b; argument != parser.NO_NODE; argument = f.ast.nodes[argument].next {
+		count += 1
+		if count == form.arguments + 1 do first_order = argument
+	}
+	if count == form.arguments + form.orders do return true
+	token := f.ast.nodes[node].token
+	if form.orders == 0 && first_order != parser.NO_NODE && count <= form.arguments + atomic_form(atomic_other_form(builtin)).orders {
+		program_error_message(p, bc.file_index, error_place_node(first_order), message_two("", subject_name(form.name), " takes no order: use ", subject_name(form.other), ""))
+	} else if form.orders == 1 && count == form.arguments {
+		program_error_message(p, bc.file_index, token, message_two("", subject_name(form.name), " needs an order: use ", subject_name(form.other), ""))
+	} else if form.orders == 2 && count >= form.arguments && count < form.arguments + 2 {
+		program_error_message(p, bc.file_index, token, message_two("", subject_name(form.name), " needs a success and a failure order: use ", subject_name(form.other), ""))
+	} else if count < form.arguments {
+		program_error_named(p, bc.file_index, token, "too few arguments in the call of ", form.name, "")
+	} else {
+		program_error_named(p, bc.file_index, token, "too many arguments in the call of ", form.name, "")
+	}
+	return false
+}
+
+// The intrinsic of the other form of the pair of `builtin`.
+@(private = "file")
+atomic_other_form :: proc(builtin: u32) -> u32 {
+	switch builtin {
+	case BUILTIN_ATOMIC_LOAD:      return BUILTIN_ATOMIC_LOAD_EXPLICIT
+	case BUILTIN_ATOMIC_STORE:     return BUILTIN_ATOMIC_STORE_EXPLICIT
+	case BUILTIN_ATOMIC_ADD:       return BUILTIN_ATOMIC_ADD_EXPLICIT
+	case BUILTIN_ATOMIC_SUB:       return BUILTIN_ATOMIC_SUB_EXPLICIT
+	case BUILTIN_ATOMIC_AND:       return BUILTIN_ATOMIC_AND_EXPLICIT
+	case BUILTIN_ATOMIC_OR:        return BUILTIN_ATOMIC_OR_EXPLICIT
+	case BUILTIN_ATOMIC_XOR:       return BUILTIN_ATOMIC_XOR_EXPLICIT
+	case BUILTIN_ATOMIC_NAND:      return BUILTIN_ATOMIC_NAND_EXPLICIT
+	case BUILTIN_ATOMIC_EXCHANGE:  return BUILTIN_ATOMIC_EXCHANGE_EXPLICIT
+	case BUILTIN_ATOMIC_CAS:       return BUILTIN_ATOMIC_CAS_EXPLICIT
+	case BUILTIN_ATOMIC_CAS_WEAK:  return BUILTIN_ATOMIC_CAS_WEAK_EXPLICIT
+	}
+	return builtin
+}

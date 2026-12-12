@@ -1,0 +1,120 @@
+#module bootstrap
+
+// The minimal command line of the bootstrap compiler that the zero-C seed builds (src/md/infrastructure/bootstrap_seed.md).
+// The seed compiler compiles no `#for` and no `#run`, and the command line of `src/driver` needs both (`std:command_line`
+// reads its records with `#for`, `std:term` builds its tables with `#run`). So the seed builds this entry point: it accepts
+// the minimal `build` command needed to build `src/driver` and calls the same `commands.build`.
+//
+//     bootstrap [--threads N] build <root> -o <path> [-O] [--cache <mode>] [--collection name=dir]
+
+#import "base:target"
+#import "std:command_line"
+#import "std:os"
+#import "std:strings"
+#import "std:sys/windows"
+#import "../checker"
+#import "../commands"
+#import "../ir"
+
+MAX_ARGUMENTS     :: 256
+MAX_COLLECTIONS   :: 8
+ARGUMENTS_RESERVE :: 64 * commands.MIB
+
+USAGE :: "usage: bootstrap [--threads N] build <root> -o <path> [-O] [--cache <mode>] [--collection name=dir]\n"
+
+#if target.OS == .Windows {
+	main :: proc() -> int {
+		arena, ok := os.arena_reserve(ARGUMENTS_RESERVE)
+		if !ok do return 1
+		text, text_ok := checker.win_utf16_to_utf8(&arena, windows.GetCommandLineW())
+		if !text_ok do return 1
+		return run_with_allocators(commands.win_parse_command_line(&arena, text, MAX_ARGUMENTS))
+	}
+} else {
+	main :: proc(argument_count: int, argument_values: [^][^]u8) -> int {
+		arguments: [MAX_ARGUMENTS]string
+		count := min(argument_count, MAX_ARGUMENTS)
+		for index in 0 ..< count {
+			arguments[index] = commands.cstr_to_string(argument_values[index])
+		}
+		return run_with_allocators(arguments[:count])
+	}
+}
+
+// Runs the build on the main thread, with the allocators of the compiler: the seed compiler gives the context no default. A walk of
+// the compiler whose depth the program controls keeps its pending work in a list, so the stack that the system gives
+// the main thread is enough (src/md/infrastructure/compiler_architecture.md, "The job system").
+run_with_allocators :: proc(arguments: []string) -> int {
+	status := 0
+	push_context(allocator = os.heap_allocator(), temp_allocator = os.temp_allocator()) {
+		status = run(arguments)
+		os.temp_allocator_destroy_thread()
+	}
+	return status
+}
+
+refuse :: proc(word: string) -> int {
+	checker.sys_write_fd(commands.STDERR_FD, "error: ")
+	checker.sys_write_fd(commands.STDERR_FD, word)
+	checker.sys_write_fd(commands.STDERR_FD, " is not accepted by bootstrap\n")
+	checker.sys_write_fd(commands.STDERR_FD, USAGE)
+	return 2
+}
+
+run :: proc(arguments: []string) -> int {
+	checker.run_on_ir = ir.interpret_run
+	checker.run_modify_on_ir = ir.interpret_run_modify
+	options: commands.Build_Options
+	options.target.target = commands.default_target()
+	collections: [MAX_COLLECTIONS]command_line.Pair
+	collection_count := 0
+	seen_build := false
+	index := 1
+	for index < len(arguments) {
+		word := arguments[index]
+		index += 1
+		value := ""
+		takes_value := word == "--threads" || word == "-o" || word == "--out" || word == "--cache" || word == "--collection"
+		if takes_value {
+			if index >= len(arguments) do return refuse(word)
+			value = arguments[index]
+			index += 1
+		}
+		if word == "--threads" {
+			threads_count := 0
+			for digit in transmute([]u8)value {
+				if digit < '0' || digit > '9' do return refuse(value)
+				threads_count = threads_count * 10 + int(digit - '0')
+			}
+			options.schedule.threads = threads_count
+		} else if !seen_build {
+			if word != "build" do return refuse(word)
+			seen_build = true
+		} else if word == "-o" || word == "--out" {
+			options.out = value
+		} else if word == "-O" || word == "--release" {
+			options.optimization.release = true
+		} else if word == "--cache" {
+			if value == "auto" do options.cache = .Auto
+			else if value == "always" do options.cache = .Always
+			else if value == "never" do options.cache = .Never
+			else if value == "verify" do options.cache = .Verify
+			else do return refuse(value)
+		} else if word == "--collection" {
+			name, folder, found := strings.cut_byte(value, '=')
+			if !found || collection_count >= MAX_COLLECTIONS do return refuse(value)
+			collections[collection_count] = command_line.Pair{name = name, value = folder}
+			collection_count += 1
+		} else if len(word) > 0 && word[0] != '-' && len(options.root) == 0 {
+			options.root = word
+		} else {
+			return refuse(word)
+		}
+	}
+	if !seen_build || len(options.root) == 0 || len(options.out) == 0 {
+		checker.sys_write_fd(commands.STDERR_FD, USAGE)
+		return 2
+	}
+	options.modules.collection = collections[:collection_count]
+	return commands.build(options, commands.Streams{}).exit_code
+}

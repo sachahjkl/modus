@@ -1,0 +1,448 @@
+#module amd64
+
+// The procedures of `#asm`: their constraints, the registers of their parameters and results, the callee-saved
+// registers that they keep, and the marshaling of their parameters and results by the convention of the target. The
+// instructions of the body go through the assembler of `std:arch/amd64`.
+
+#import "std:lang/lexer"
+encoder :: #import "std:arch/amd64"
+#import "../../backend"
+#import "../../checker"
+
+ASM_MAX_IO        :: 16
+ASM_SCRATCH_BYTES :: u32(160)
+
+Asm_Bind :: struct {
+	pinned_reg:   u8,
+	assigned_reg: u8,
+	reg_width:    u8,
+	flag_cc:      u8, // encoder.NO_REGISTER if not a flag output
+	tied_to:      u8, // partner param/result index or encoder.NO_REGISTER
+}
+
+asm_find_param :: proc(p: ^checker.Program, pt: checker.Type_Info, name: string) -> i32 {
+	for i in u32(0) ..< pt.field_count {
+		if p.fields[pt.first_field + i].name == name do return i32(i)
+	}
+	return -1
+}
+
+asm_find_result :: proc(p: ^checker.Program, pt: checker.Type_Info, name: string) -> i32 {
+	for i in u32(0) ..< pt.return_count {
+		if p.fields[pt.first_return + i].name == name do return i32(i)
+	}
+	return -1
+}
+
+// Emits a complete x86-64 inline `asm(...)` procedure for `sym_id`.
+emit_asm_procedure :: proc(cg: ^backend.Codegen, sym_id: u32) {
+	p := cg.program
+	sym := &p.symbols[sym_id]
+	fi := sym.file_index
+	f := &p.files[fi]
+	decl := f.ast.nodes[sym.decl_node]
+	asm_node := f.ast.nodes[decl.c]
+	pt := p.types[sym.type_id]
+
+	proc_start := cg.code.length
+	sym.code_offset = proc_start
+
+	pbinds: [ASM_MAX_IO]Asm_Bind
+	rbinds: [ASM_MAX_IO]Asm_Bind
+	for i in 0 ..< ASM_MAX_IO {
+		pbinds[i] = Asm_Bind{pinned_reg = encoder.NO_REGISTER, assigned_reg = encoder.NO_REGISTER, flag_cc = encoder.NO_REGISTER, tied_to = encoder.NO_REGISTER}
+		rbinds[i] = Asm_Bind{pinned_reg = encoder.NO_REGISTER, assigned_reg = encoder.NO_REGISTER, flag_cc = encoder.NO_REGISTER, tied_to = encoder.NO_REGISTER}
+	}
+
+	clobber_mask := u32(0)
+	touched_mask := u32(0)
+	rax_width := u8(0)
+
+	// 1. Parse constraint list `[c_start ..< c_end]`.
+	cur := asm_node.a
+	for cur < asm_node.b {
+		tok := f.ast.tokens[cur]
+		if tok.kind == .Comma {
+			cur += 1
+			continue
+		}
+		if tok.kind == .Directive {
+			dname := lexer.token_text(f.ast.source, tok)
+			cur += 1
+			if dname == "#clobber" && cur < asm_node.b {
+				if f.ast.tokens[cur].kind == .Percent && cur + 1 < asm_node.b {
+					rname := lexer.token_text(f.ast.source, f.ast.tokens[cur + 1])
+					if gpr, _, gok := encoder.assembler_general_register_parse(rname); gok {
+						clobber_mask |= u32(1) << gpr
+					}
+					cur += 2
+				} else {
+					cur += 1
+				}
+			}
+			continue
+		}
+		if tok.kind == .Identifier {
+			first_name := lexer.token_text(f.ast.source, tok)
+			cur += 1
+			second_name := ""
+			has_tie := false
+			if cur < asm_node.b && f.ast.tokens[cur].kind == .Arrow {
+				cur += 1
+				if cur < asm_node.b && f.ast.tokens[cur].kind == .Identifier {
+					second_name = lexer.token_text(f.ast.source, f.ast.tokens[cur])
+					has_tie = true
+					cur += 1
+				}
+			}
+			if cur < asm_node.b && f.ast.tokens[cur].kind == .Assign {
+				cur += 1
+				if cur < asm_node.b && f.ast.tokens[cur].kind == .Percent {
+					cur += 1
+					if cur < asm_node.b {
+						rname := lexer.token_text(f.ast.source, f.ast.tokens[cur])
+						cur += 1
+						if encoder.assembler_name_equal(rname, "flags") && cur + 1 < asm_node.b && f.ast.tokens[cur].kind == .Dot {
+							cc_name := lexer.token_text(f.ast.source, f.ast.tokens[cur + 1])
+							cur += 2
+							if cc, cok := encoder.assembler_condition_parse(cc_name); cok {
+								ri := asm_find_result(p, pt, first_name)
+								if ri >= 0 && ri < ASM_MAX_IO {
+									rbinds[ri].flag_cc = cc
+								}
+							}
+						} else if gpr, rw, gok := encoder.assembler_general_register_parse(rname); gok {
+							if gpr == encoder.RAX && rw != 0 do rax_width = rw
+							touched_mask |= u32(1) << gpr
+							if has_tie {
+								pi := asm_find_param(p, pt, first_name)
+								ri := asm_find_result(p, pt, second_name)
+								if pi >= 0 && pi < ASM_MAX_IO {
+									pbinds[pi].pinned_reg = gpr
+									pbinds[pi].reg_width = rw
+									if ri >= 0 && ri < ASM_MAX_IO do pbinds[pi].tied_to = u8(ri)
+								}
+								if ri >= 0 && ri < ASM_MAX_IO {
+									rbinds[ri].pinned_reg = gpr
+									rbinds[ri].reg_width = rw
+									if pi >= 0 && pi < ASM_MAX_IO do rbinds[ri].tied_to = u8(pi)
+								}
+							} else {
+								pi := asm_find_param(p, pt, first_name)
+								if pi >= 0 && pi < ASM_MAX_IO {
+									pbinds[pi].pinned_reg = gpr
+									pbinds[pi].reg_width = rw
+								} else {
+									ri := asm_find_result(p, pt, first_name)
+									if ri >= 0 && ri < ASM_MAX_IO {
+										rbinds[ri].pinned_reg = gpr
+										rbinds[ri].reg_width = rw
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+			continue
+		}
+		cur += 1
+	}
+
+	// 2. Pre-scan body tokens `[b_start ..< b_end]` for implicit & explicit physical register clobbers.
+	scan := asm_node.c
+	for scan < asm_node.d {
+		st := f.ast.tokens[scan]
+		if st.kind == .Percent && scan + 1 < asm_node.d {
+			rname := lexer.token_text(f.ast.source, f.ast.tokens[scan + 1])
+			if gpr, rw, gok := encoder.assembler_general_register_parse(rname); gok {
+				touched_mask |= u32(1) << gpr
+				if gpr == encoder.RAX && rax_width == 0 do rax_width = rw
+			}
+			scan += 2
+			continue
+		}
+		if encoder.assembler_is_word(st.kind) {
+			w := lexer.token_text(f.ast.source, st)
+			if encoder.assembler_name_equal(w, "cpuid") {
+				touched_mask |= (u32(1) << encoder.RAX) | (u32(1) << encoder.RBX) | (u32(1) << encoder.RCX) | (u32(1) << encoder.RDX)
+			} else if encoder.assembler_name_equal(w, "rdtsc") || encoder.assembler_name_equal(w, "in") || encoder.assembler_name_equal(w, "out") || encoder.assembler_name_equal(w, "div") || encoder.assembler_name_equal(w, "idiv") || encoder.assembler_name_equal(w, "mul") {
+				touched_mask |= (u32(1) << encoder.RAX) | (u32(1) << encoder.RDX)
+			} else if encoder.assembler_name_equal(w, "rdtscp") || encoder.assembler_name_equal(w, "rdmsr") || encoder.assembler_name_equal(w, "wrmsr") || encoder.assembler_name_equal(w, "xgetbv") || encoder.assembler_name_equal(w, "xsetbv") {
+				touched_mask |= (u32(1) << encoder.RAX) | (u32(1) << encoder.RCX) | (u32(1) << encoder.RDX)
+			} else if encoder.assembler_name_equal(w, "movsb") || encoder.assembler_name_equal(w, "movsw") || encoder.assembler_name_equal(w, "movsd") || encoder.assembler_name_equal(w, "movsq") ||
+			          encoder.assembler_name_equal(w, "stosb") || encoder.assembler_name_equal(w, "stosw") || encoder.assembler_name_equal(w, "stosd") || encoder.assembler_name_equal(w, "stosq") ||
+			          encoder.assembler_name_equal(w, "lodsb") || encoder.assembler_name_equal(w, "lodsw") || encoder.assembler_name_equal(w, "lodsd") || encoder.assembler_name_equal(w, "lodsq") {
+				touched_mask |= (u32(1) << encoder.RAX) | (u32(1) << encoder.RCX) | (u32(1) << encoder.RSI) | (u32(1) << encoder.RDI)
+			}
+		}
+		scan += 1
+	}
+
+	// 3. Assign GPRs deterministically to all parameters and results.
+	pool := [14]u8{encoder.RAX, encoder.RCX, encoder.RDX, encoder.RSI, encoder.RDI, encoder.R8, encoder.R9, encoder.R10, encoder.R11, encoder.RBX, encoder.R12, encoder.R13, encoder.R14, encoder.R15}
+	used_mask := touched_mask | clobber_mask
+
+	for pi in u32(0) ..< pt.field_count {
+		if pi >= ASM_MAX_IO do break
+		if pbinds[pi].pinned_reg != encoder.NO_REGISTER {
+			pbinds[pi].assigned_reg = pbinds[pi].pinned_reg
+			used_mask |= u32(1) << pbinds[pi].assigned_reg
+		}
+	}
+	for ri in u32(0) ..< pt.return_count {
+		if ri >= ASM_MAX_IO do break
+		if rbinds[ri].pinned_reg != encoder.NO_REGISTER {
+			rbinds[ri].assigned_reg = rbinds[ri].pinned_reg
+			used_mask |= u32(1) << rbinds[ri].assigned_reg
+		}
+	}
+	for pi in u32(0) ..< pt.field_count {
+		if pi >= ASM_MAX_IO do break
+		if pbinds[pi].assigned_reg == encoder.NO_REGISTER {
+			for r in pool {
+				if (used_mask & (u32(1) << r)) == 0 {
+					pbinds[pi].assigned_reg = r
+					used_mask |= u32(1) << r
+					break
+				}
+			}
+		}
+	}
+	for ri in u32(0) ..< pt.return_count {
+		if ri >= ASM_MAX_IO do break
+		if rbinds[ri].assigned_reg == encoder.NO_REGISTER {
+			for r in pool {
+				if (used_mask & (u32(1) << r)) == 0 {
+					rbinds[ri].assigned_reg = r
+					used_mask |= u32(1) << r
+					break
+				}
+			}
+		}
+	}
+
+	// 4. Determine callee-saved registers to preserve across the asm body.
+	proc_abi := abi_descriptor_for_proc_type(cg, sym.type_id)
+	is_naked := proc_abi.return_kind == .Naked
+	callee_regs: [16]u8
+	callee_count := u32(0)
+	scratch_bytes := ASM_SCRATCH_BYTES
+	if !is_naked {
+		callee_check_order := [14]u8{
+			encoder.RDI, encoder.RSI, encoder.RBX, encoder.R12, encoder.R13, encoder.R14, encoder.R15,
+			encoder.RAX, encoder.RCX, encoder.RDX, encoder.R8, encoder.R9, encoder.R10, encoder.R11,
+		}
+		active_ret := encoder.NO_REGISTER
+		if proc_abi.integer_return_count > 0 && pt.return_count > 0 {
+			active_ret = register_hardware_index(proc_abi.integer_returns[0])
+		}
+		for cr in callee_check_order {
+			if abi_preserves_gpr(&proc_abi, cr) && cr != active_ret && ((used_mask & (u32(1) << cr)) != 0 || proc_abi.return_kind == .Interrupt_Return) {
+				callee_regs[callee_count] = cr
+				callee_count += 1
+			}
+		}
+
+		// Reserve scratch frame: `[rbp - 8]` = return buffer ptr, `[rbp - 16 .. -144]` = temp param/result slots.
+		encoder.emit_push(&cg.code, encoder.RBP)
+		encoder.emit_mov(&cg.code, encoder.RBP, encoder.RSP)
+		encoder.emit_sub_immediate(&cg.code, encoder.RSP, i32(scratch_bytes))
+		for ci in u32(0) ..< callee_count {
+			encoder.emit_push(&cg.code, callee_regs[ci])
+		}
+		if (callee_count & 1) != 0 {
+			encoder.emit_sub_immediate(&cg.code, encoder.RSP, 8)
+		}
+
+		// Marshal incoming ABI parameters into their assigned registers.
+		if abi_uses_register_arguments(&proc_abi) {
+			uses_sret := abi_uses_indirect_return(p, &proc_abi, sym.type_id)
+			first_slot := u32(1) if uses_sret else u32(0)
+			reg_count := u32(proc_abi.integer_argument_count)
+			if uses_sret {
+				encoder.emit_store(&cg.code, encoder.RBP, -8, abi_integer_argument_register(&proc_abi, 0), 8)
+			}
+			// Spill incoming register arguments into scratch frame first to avoid register-move cycles.
+			for ri in u32(0) ..< reg_count {
+				encoder.emit_store(&cg.code, encoder.RBP, -i32(16 + ri * 8), abi_integer_argument_register(&proc_abi, ri), 8)
+			}
+			for pi in u32(0) ..< pt.field_count {
+				if pi >= ASM_MAX_IO do break
+				pf := p.fields[pt.first_field + pi]
+				sz := p.types[pf.type_id].size
+				slot := first_slot + pi
+				if slot < reg_count {
+					encoder.emit_load(&cg.code, pbinds[pi].assigned_reg, encoder.RBP, -i32(16 + slot * 8), sz, backend.scalar_load_signed(p, pf.type_id))
+				} else {
+					stack_off := i32(16 + u32(proc_abi.shadow_space) + (slot - reg_count) * 8)
+					encoder.emit_load(&cg.code, pbinds[pi].assigned_reg, encoder.RBP, stack_off, sz, backend.scalar_load_signed(p, pf.type_id))
+				}
+			}
+		} else {
+			if abi_uses_indirect_return(p, &proc_abi, sym.type_id) {
+				encoder.emit_store(&cg.code, encoder.RBP, -8, register_hardware_index(proc_abi.indirect_return_register), 8)
+			}
+			for pi in u32(0) ..< pt.field_count {
+				if pi >= ASM_MAX_IO do break
+				pf := p.fields[pt.first_field + pi]
+				off := backend.param_block_offset(p, sym.type_id, pi)
+				encoder.emit_load(&cg.code, pbinds[pi].assigned_reg, encoder.RBP, 16 + i32(off), p.types[pf.type_id].size, backend.scalar_load_signed(p, pf.type_id))
+			}
+		}
+	}
+
+	// The names that the operands of the body read as registers: the parameters, then the results.
+	names: [2 * ASM_MAX_IO]encoder.Assembler_Name
+	name_count := 0
+	for pi in u32(0) ..< pt.field_count {
+		if pi >= ASM_MAX_IO do break
+		field := p.fields[pt.first_field + pi]
+		width := pbinds[pi].reg_width
+		if width == 0 do width = u8(p.types[field.type_id].size)
+		names[name_count] = encoder.Assembler_Name{name = field.name, register = pbinds[pi].assigned_reg, width = width}
+		name_count += 1
+	}
+	for ri in u32(0) ..< pt.return_count {
+		if ri >= ASM_MAX_IO do break
+		field := p.fields[pt.first_return + ri]
+		width := rbinds[ri].reg_width
+		if width == 0 do width = u8(p.types[field.type_id].size)
+		names[name_count] = encoder.Assembler_Name{name = field.name, register = rbinds[ri].assigned_reg, width = width}
+		name_count += 1
+	}
+
+	// 5. Emit x86-64 instructions from body `[b_start ..< b_end]`.
+	ic := asm_node.c
+	for ic < asm_node.d {
+		if f.ast.tokens[ic].kind == .Semicolon {
+			ic += 1
+			continue
+		}
+		// Find end of this instruction (semicolon or newline).
+		line_end := ic + 1
+		for line_end < asm_node.d {
+			if f.ast.tokens[line_end].kind == .Semicolon do break
+			if encoder.assembler_newline_between(f.ast.source, f.ast.tokens[line_end - 1], f.ast.tokens[line_end]) do break
+			line_end += 1
+		}
+		// Emit any inline prefixes (`rep`, `repne`, `lock`) on the same line.
+		for ic < line_end && f.ast.tokens[ic].kind == .Identifier {
+			w := lexer.token_text(f.ast.source, f.ast.tokens[ic])
+			if encoder.assembler_name_equal(w, "rep") {
+				encoder.emit_u8(&cg.code, encoder.PREFIX_REPE)
+				ic += 1
+			} else if encoder.assembler_name_equal(w, "repne") {
+				encoder.emit_u8(&cg.code, encoder.PREFIX_REPNE)
+				ic += 1
+			} else if encoder.assembler_name_equal(w, "lock") {
+				encoder.emit_u8(&cg.code, encoder.PREFIX_LOCK)
+				ic += 1
+			} else {
+				break
+			}
+		}
+		if ic < line_end && encoder.assembler_is_word(f.ast.tokens[ic].kind) {
+			mnem := lexer.token_text(f.ast.source, f.ast.tokens[ic])
+			ic += 1
+			op0 := encoder.Assembler_Operand{}
+			op1 := encoder.Assembler_Operand{}
+			op_count := 0
+			if ic < line_end {
+				o0, ok0 := encoder.assembler_operand_parse(f.ast.tokens, f.ast.source, names[:name_count], &ic, line_end)
+				if ok0 {
+					op0 = o0
+					op_count = 1
+				}
+			}
+			if ic < line_end && f.ast.tokens[ic].kind == .Comma {
+				ic += 1
+				o1, ok1 := encoder.assembler_operand_parse(f.ast.tokens, f.ast.source, names[:name_count], &ic, line_end)
+				if ok1 {
+					op1 = o1
+					op_count = 2
+				}
+			}
+			encoder.assembler_emit_instruction(&cg.code, mnem, op_count, op0, op1, rax_width)
+		}
+		ic = line_end
+		if ic < asm_node.d && f.ast.tokens[ic].kind == .Semicolon {
+			ic += 1
+		}
+	}
+
+	// 6. Capture any `%flags.<cc>` outputs immediately before any flag-modifying instructions.
+	for ri in u32(0) ..< pt.return_count {
+		if ri >= ASM_MAX_IO do break
+		if rbinds[ri].flag_cc != encoder.NO_REGISTER {
+			r := rbinds[ri].assigned_reg
+			if r >= 4 do encoder.emit_rex_force(&cg.code, false, 0, 0, r)
+			encoder.emit_u8(&cg.code, encoder.OPCODE_ESCAPE)
+			encoder.emit_u8(&cg.code, encoder.OPCODE_0F_SETCC + rbinds[ri].flag_cc)
+			encoder.emit_modrm(&cg.code, 3, 0, r)
+			encoder.emit_rex_force(&cg.code, false, r, 0, r)
+			encoder.emit_u8(&cg.code, encoder.OPCODE_ESCAPE)
+			encoder.emit_u8(&cg.code, encoder.OPCODE_0F_MOVZX8)
+			encoder.emit_modrm(&cg.code, 3, r, r)
+		}
+	}
+
+	// Spill all result registers into `[rbp - 16 - ri*8]` (zero register clobbers!).
+	if is_naked {
+		sym.code_size = cg.code.length - sym.code_offset
+		return
+	}
+
+	for ri in u32(0) ..< pt.return_count {
+		if ri >= ASM_MAX_IO do break
+		encoder.emit_store(&cg.code, encoder.RBP, -i32(16 + ri * 8), rbinds[ri].assigned_reg, 8)
+	}
+
+	// Write results to caller's return buffer (or return register for register-return ABIs).
+	is_reg_abi := proc_abi.integer_return_count > 0
+	if is_reg_abi && pt.return_count == 1 && backend.is_scalar_type(p, pt.return_type) {
+		rf := p.fields[pt.first_return]
+		int_ret_reg := register_hardware_index(proc_abi.integer_returns[0])
+		encoder.emit_load(&cg.code, int_ret_reg, encoder.RBP, -16, p.types[rf.type_id].size, backend.scalar_load_signed(p, rf.type_id))
+	} else if pt.return_count == 1 {
+		rf := p.fields[pt.first_return]
+		sz := p.types[rf.type_id].size
+		encoder.emit_load(&cg.code, encoder.RDI, encoder.RBP, -8, 8, false)
+		encoder.emit_load(&cg.code, encoder.RAX, encoder.RBP, -16, sz, backend.scalar_load_signed(p, rf.type_id))
+		encoder.emit_store(&cg.code, encoder.RDI, 0, encoder.RAX, sz)
+		if proc_abi.indirect_return_in_return_register {
+			encoder.emit_mov(&cg.code, register_hardware_index(proc_abi.integer_returns[0]), encoder.RDI)
+		}
+	} else if pt.return_count > 1 {
+		tup := p.types[pt.return_type]
+		encoder.emit_load(&cg.code, encoder.RDI, encoder.RBP, -8, 8, false)
+		for ri in u32(0) ..< pt.return_count {
+			if ri >= ASM_MAX_IO do break
+			fld := p.fields[tup.first_field + ri]
+			sz := p.types[fld.type_id].size
+			encoder.emit_load(&cg.code, encoder.RAX, encoder.RBP, -i32(16 + ri * 8), sz, backend.scalar_load_signed(p, fld.type_id))
+			encoder.emit_store(&cg.code, encoder.RDI, i32(fld.offset), encoder.RAX, sz)
+		}
+		if is_reg_abi do encoder.emit_mov(&cg.code, encoder.RAX, encoder.RDI)
+	}
+
+	// 7. Restore callee-saved registers and return.
+	if callee_count > 0 {
+		encoder.emit_lea(&cg.code, encoder.RSP, encoder.RBP, -i32(scratch_bytes + callee_count * 8))
+		for ci := int(callee_count) - 1; ci >= 0; ci -= 1 {
+			encoder.emit_pop(&cg.code, callee_regs[ci])
+		}
+	}
+	encoder.emit_mov(&cg.code, encoder.RSP, encoder.RBP)
+	encoder.emit_pop(&cg.code, encoder.RBP)
+	switch proc_abi.return_kind {
+	case .Return:
+		encoder.emit_ret(&cg.code)
+	case .Interrupt_Return:
+		encoder.emit_iretq(&cg.code)
+	case .Syscall_Return:
+		encoder.emit_sysretq(&cg.code)
+	case .Naked:
+	}
+	sym.code_size = cg.code.length - sym.code_offset
+}

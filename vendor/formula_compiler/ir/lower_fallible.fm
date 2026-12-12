@@ -1,0 +1,567 @@
+#module ir
+
+// The forms that can fail and say so: a type assertion `u.(T)` and `m.?` (a trap on another variant), their comma-ok
+// forms `v, ok := u.(T)`, the checked arithmetic `a +? b`, and `or_else`, `or_return`, `or_break`, `or_continue`.
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/parser"
+#import "../checker"
+
+// The address of the union that a type assertion or `.?` reads, and the union type. An operand that no variable holds
+// goes to a slot of its own.
+lower_union_operand :: proc(lower: ^Lowerer, operand: u32) -> (address: Value_Id, union_type: checker.Type_Id) #no_bounds_check {
+	p := lower.program
+	f := &p.files[lower.file_index]
+	operand_type := checker.type_unwrap_distinct(p, f.node_types[operand])
+	info := &p.types[operand_type]
+	if info.kind == .Pointer || info.kind == .Rel_Pointer {
+		return lower_expr_scalar(lower, operand), checker.type_unwrap_distinct(p, info.element_type)
+	}
+	if checker.expr_is_lvalue(p, lower.file_index, operand) {
+		return lower_address(lower, operand), operand_type
+	}
+	return lower_value_copy(lower, operand, operand_type), operand_type
+}
+
+// The tag that a type assertion or `.?` expects: 1 for `.?`, else the tag of the target variant. The checker keeps
+// the tag on the node, or a temporary local when the operand is no variable.
+lower_union_expected_tag :: proc(lower: ^Lowerer, node: u32, union_type: checker.Type_Id) -> u32 #no_bounds_check {
+	p := lower.program
+	f := &p.files[lower.file_index]
+	n := f.ast.nodes[node]
+	if n.kind == .Expr_Maybe_Unwrap do return 1
+	symbol := f.node_symbols[node]
+	if symbol < checker.LOCAL_SYMBOL_BASE do return symbol
+	target := f.node_types[node]
+	if (n.flags & parser.NODE_FLAG_OK_ASSERT) != 0 && target != checker.TYPE_INVALID && p.types[target].kind == .Tuple {
+		target = p.fields[p.types[target].first_field].type_id
+	}
+	variant, _, _ := checker.union_find_variant(p, union_type, target)
+	return checker.union_variant_tag(p, union_type, variant)
+}
+
+// True (`Unsigned_8`) when the union at `address` holds the variant of `tag` (0: nil). A union with no tag holds one
+// variant: a `#no_nil` one always holds it, and any other holds a pointer, with nil as its empty state.
+lower_union_holds :: proc(lower: ^Lowerer, address: Value_Id, union_type: checker.Type_Id, tag: u32) -> Value_Id #no_bounds_check {
+	info := &lower.program.types[union_type]
+	if info.tag_size == 0 && info.is_no_nil do return ir_constant_new(lower.function, .Unsigned_8, 0 if tag == 0 else 1)
+	if info.tag_size == 0 {
+		payload := lower_load(lower, address, .Integer_64, 0)
+		return lower_binary(lower, .Equal if tag == 0 else .Not_Equal, .Unsigned_8, payload, ir_constant_new(lower.function, .Integer_64, 0))
+	}
+	tag_kind := union_tag_ir_type(info.tag_size)
+	stored := lower_load(lower, address, tag_kind, i64(info.tag_offset))
+	return lower_binary(lower, .Equal, .Unsigned_8, stored, ir_constant_new(lower.function, tag_kind, i64(tag)))
+}
+
+// The payload of variant `variant_type` of the union at `address`, a scalar. A union whose variants are all scalars
+// keeps its payload as 64 bits at offset 0, so SROA can give the whole union registers: it is read the same way.
+lower_union_payload_load :: proc(lower: ^Lowerer, address: Value_Id, union_type: checker.Type_Id, variant_type: checker.Type_Id) -> Value_Id #no_bounds_check {
+	p := lower.program
+	kind, ok := ir_type_from_checker(p, variant_type)
+	if !ok do return lower_fail(lower)
+	if !union_is_scalar_payload_8(p, union_type) do return lower_load(lower, address, kind, 0)
+	raw := lower_load(lower, address, .Integer_64, 0)
+	if kind == .Integer_64 do return raw
+	if kind == .Float_64 {
+		bits := lower_emit(lower, .Bitcast, .Float_64)
+		lower.function.operand_a[bits] = u32(raw)
+		return bits
+	}
+	if kind == .Float_32 {
+		low_bits := lower_convert(lower, raw, checker.TYPE_U64, checker.TYPE_U32)
+		bits := lower_emit(lower, .Bitcast, .Float_32)
+		lower.function.operand_a[bits] = u32(low_bits)
+		return bits
+	}
+	return lower_convert(lower, raw, checker.TYPE_U64, variant_type)
+}
+
+// The address of the payload of `u.(T)` or `m.?`, after the check that reports another variant and traps. The payload
+// is at offset 0 of the union.
+lower_union_variant_address :: proc(lower: ^Lowerer, node: u32) -> (address: Value_Id, union_type: checker.Type_Id) #no_bounds_check {
+	n := lower.program.files[lower.file_index].ast.nodes[node]
+	address, union_type = lower_union_operand(lower, n.a)
+	if lower.failed do return NO_VALUE, union_type
+	message := TRAP_UNION_EMPTY_MESSAGE if n.kind == .Expr_Maybe_Unwrap else lower_union_variant_message(lower, node)
+	lower_trap_unless(lower, lower_union_holds(lower, address, union_type, lower_union_expected_tag(lower, node, union_type)), message, n.token)
+	return address, union_type
+}
+
+// "the union does not hold T" for `u.(T)`. The text lives in the arena of the lowering: the selector copies it into
+// read-only data before the arena is reset.
+lower_union_variant_message :: proc(lower: ^Lowerer, node: u32) -> string #no_bounds_check {
+	builder := strings.builder_make(0, memory.arena_allocator(lower.arena))
+	_, _ = strings.builder_write_string(&builder, TRAP_UNION_VARIANT_PREFIX)
+	checker.append_program_type_name(lower.program, &builder, lower.program.files[lower.file_index].node_types[node])
+	return strings.to_string(&builder)
+}
+
+// `u.(T)` or `m.?` as a scalar.
+lower_union_variant_scalar :: proc(lower: ^Lowerer, node: u32) -> Value_Id #no_bounds_check {
+	address, union_type := lower_union_variant_address(lower, node)
+	if lower.failed do return NO_VALUE
+	return lower_union_payload_load(lower, address, union_type, lower.program.files[lower.file_index].node_types[node])
+}
+
+// True when `node` is a comma-ok form: `u.(T)`, `m.?` or the address of one, which the checker typed `(T, bool)`.
+lower_is_ok_assertion :: proc(lower: ^Lowerer, node: u32) -> bool #no_bounds_check {
+	f := &lower.program.files[lower.file_index]
+	n := f.ast.nodes[node]
+	return (n.flags & parser.NODE_FLAG_OK_ASSERT) != 0 && checker.is_ok_assert_expr(f, node)
+}
+
+// `v, ok := u.(T)`, `v, ok := m.?` and their `&` forms into the tuple `(T, bool)` at `dst_addr`: the payload (or its
+// address) and true when the union holds the variant, else zero and false.
+lower_ok_assertion_into :: proc(lower: ^Lowerer, node: u32, dst_addr: Value_Id, tuple_type: checker.Type_Id) #no_bounds_check {
+	p := lower.program
+	f := &p.files[lower.file_index]
+	assertion := node
+	by_address := false
+	if f.ast.nodes[node].kind == .Expr_Unary {
+		assertion = f.ast.nodes[node].a
+		by_address = true
+	}
+	tuple_info := &p.types[checker.type_unwrap_distinct(p, tuple_type)]
+	value_field := &p.fields[tuple_info.first_field]
+	ok_field := &p.fields[tuple_info.first_field + 1]
+	address, union_type := lower_union_operand(lower, f.ast.nodes[assertion].a)
+	if lower.failed do return
+	zero := lower_emit(lower, .Zero, .Void)
+	lower.function.operand_a[zero] = u32(dst_addr)
+	lower.function.operand_c[zero] = tuple_info.size
+	holds := lower_union_holds(lower, address, union_type, lower_union_expected_tag(lower, assertion, union_type))
+	hit_block := lower_block_new(lower)
+	done_block := lower_block_new(lower)
+	lower_emit_branch(lower, holds, hit_block, done_block)
+	lower_seal_block(lower, hit_block)
+	lower.current_block = hit_block
+	value_address := lower_add_offset(lower, dst_addr, i64(value_field.offset))
+	if by_address {
+		lower_store(lower, value_address, address)
+	} else if type_is_scalar(p, value_field.type_id) {
+		lower_store(lower, value_address, lower_union_payload_load(lower, address, union_type, value_field.type_id))
+	} else {
+		lower_copy_aggregate(lower, value_address, address, value_field.type_id)
+	}
+	lower_store(lower, dst_addr, ir_constant_new(lower.function, .Unsigned_8, 1), i64(ok_field.offset))
+	lower_emit_jump(lower, done_block)
+	lower_seal_block(lower, done_block)
+	lower.current_block = done_block
+}
+
+// `a +? b`, `a -? b`, `a *? b` into the tuple `(T, bool)` at `dst_addr`: the wrapped result, and true when the exact
+// result fits `T`.
+lower_checked_arithmetic_into :: proc(lower: ^Lowerer, node: u32, dst_addr: Value_Id, tuple_type: checker.Type_Id) #no_bounds_check {
+	p := lower.program
+	f := &p.files[lower.file_index]
+	n := f.ast.nodes[node]
+	operator := f.ast.tokens[n.token].kind
+	tuple_info := &p.types[checker.type_unwrap_distinct(p, tuple_type)]
+	value_field := &p.fields[tuple_info.first_field]
+	ok_field := &p.fields[tuple_info.first_field + 1]
+	value_type := value_field.type_id
+	kind, kind_ok := ir_type_from_checker(p, value_type)
+	if !kind_ok || ir_type_is_float(kind) || ir_type_is_vector(kind) || type_is_big_endian(p, value_type) {
+		lower_reject(lower, node)
+		return
+	}
+	if operator != .Plus_Question && operator != .Minus_Question && operator != .Star_Question {
+		lower_reject(lower, node)
+		return
+	}
+	signed := checker.type_is_signed(p, value_type)
+	left := lower_convert(lower, lower_expr_scalar(lower, n.a), f.node_types[n.a], value_type)
+	right := lower_convert(lower, lower_expr_scalar(lower, n.b), f.node_types[n.b], value_type)
+	if lower.failed do return
+	op := Ir_Op.Add if operator == .Plus_Question else (Ir_Op.Subtract if operator == .Minus_Question else Ir_Op.Multiply)
+	zero := ir_constant_new(lower.function, .Integer_64, 0)
+	result: Value_Id
+	fits: Value_Id
+	if ir_type_size(kind) < 8 {
+		// The exact result fits 64 bits: compute it there, then compare it with the bounds of `T`.
+		wide_type := checker.TYPE_I64 if signed else checker.TYPE_U64
+		wide := lower_binary(lower, op, .Integer_64, lower_convert(lower, left, value_type, wide_type), lower_convert(lower, right, value_type, wide_type))
+		low, _ := checker.eval_type_min_max(p, value_type, false)
+		high, _ := checker.eval_type_min_max(p, value_type, true)
+		above := lower_binary(lower, .Greater_Equal, .Unsigned_8, wide, ir_constant_new(lower.function, .Integer_64, low), FLAG_SIGNED)
+		below := lower_binary(lower, .Less_Equal, .Unsigned_8, wide, ir_constant_new(lower.function, .Integer_64, high), FLAG_SIGNED)
+		fits = lower_binary(lower, .Bit_And, .Unsigned_8, above, below)
+		result = lower_convert(lower, wide, wide_type, value_type)
+	} else if op == .Multiply {
+		// The high half of the 128-bit product: unsigned, it must be zero; signed, it must repeat the sign of the low half.
+		low_half, high_half := lower_i128_mul(lower, left, zero, right, zero)
+		result = low_half
+		if signed {
+			sixty_three := ir_constant_new(lower.function, .Integer_64, 63)
+			left_sign := lower_binary(lower, .Shift_Right, .Integer_64, left, sixty_three, FLAG_SIGNED | FLAG_SHIFT_IN_RANGE, 64)
+			right_sign := lower_binary(lower, .Shift_Right, .Integer_64, right, sixty_three, FLAG_SIGNED | FLAG_SHIFT_IN_RANGE, 64)
+			high_half = lower_binary(lower, .Subtract, .Integer_64, high_half, lower_binary(lower, .Bit_And, .Integer_64, left_sign, right))
+			high_half = lower_binary(lower, .Subtract, .Integer_64, high_half, lower_binary(lower, .Bit_And, .Integer_64, right_sign, left))
+			result_sign := lower_binary(lower, .Shift_Right, .Integer_64, low_half, sixty_three, FLAG_SIGNED | FLAG_SHIFT_IN_RANGE, 64)
+			fits = lower_binary(lower, .Equal, .Unsigned_8, high_half, result_sign)
+		} else {
+			fits = lower_binary(lower, .Equal, .Unsigned_8, high_half, zero)
+		}
+	} else {
+		result = lower_binary(lower, op, .Integer_64, left, right)
+		if !signed {
+			// No carry out of an addition, no borrow out of a subtraction.
+			if op == .Add do fits = lower_binary(lower, .Greater_Equal, .Unsigned_8, result, left)
+			else do fits = lower_binary(lower, .Greater_Equal, .Unsigned_8, left, right)
+		} else {
+			// Signed overflow: the operands that decide the sign agree with each other and not with the result.
+			sign_test: Value_Id
+			if op == .Add {
+				sign_test = lower_binary(lower, .Bit_And, .Integer_64, lower_binary(lower, .Bit_Xor, .Integer_64, left, result), lower_binary(lower, .Bit_Xor, .Integer_64, right, result))
+			} else {
+				sign_test = lower_binary(lower, .Bit_And, .Integer_64, lower_binary(lower, .Bit_Xor, .Integer_64, left, right), lower_binary(lower, .Bit_Xor, .Integer_64, left, result))
+			}
+			fits = lower_binary(lower, .Greater_Equal, .Unsigned_8, sign_test, zero, FLAG_SIGNED)
+		}
+	}
+	if lower.failed do return
+	lower_store(lower, dst_addr, result, i64(value_field.offset))
+	lower_store(lower, dst_addr, fits, i64(ok_field.offset))
+}
+
+// True (`Unsigned_8`) when the failure value at `address` says success: a true `bool`, a nil union, or a zero error.
+lower_failure_is_success :: proc(lower: ^Lowerer, address: Value_Id, failure_type: checker.Type_Id) -> Value_Id #no_bounds_check {
+	p := lower.program
+	info := &p.types[checker.type_unwrap_distinct(p, failure_type)]
+	if info.kind == .Bool || info.kind == .Untyped_Bool {
+		value := lower_load(lower, address, union_tag_ir_type(info.size), 0)
+		return lower_binary(lower, .Not_Equal, .Unsigned_8, value, ir_constant_new(lower.function, ir_value_type(lower.function, value), 0))
+	}
+	if info.kind == .Union {
+		if info.tag_size == 0 {
+			payload := lower_load(lower, address, .Integer_64, 0)
+			return lower_binary(lower, .Equal, .Unsigned_8, payload, ir_constant_new(lower.function, .Integer_64, 0))
+		}
+		tag_kind := union_tag_ir_type(info.tag_size)
+		tag := lower_load(lower, address, tag_kind, i64(info.tag_offset))
+		return lower_binary(lower, .Equal, .Unsigned_8, tag, ir_constant_new(lower.function, tag_kind, 0))
+	}
+	kind, ok := ir_type_from_checker(p, failure_type)
+	if !ok do return lower_fail(lower)
+	value := lower_load(lower, address, kind, 0)
+	return lower_binary(lower, .Equal, .Unsigned_8, value, ir_constant_new(lower.function, kind, 0))
+}
+
+// True (`Unsigned_8`) when the failure value at `address` says error: a false `bool`, a non-nil union, or a non-zero error.
+lower_failure_is_error :: proc(lower: ^Lowerer, address: Value_Id, failure_type: checker.Type_Id) -> Value_Id #no_bounds_check {
+	p := lower.program
+	info := &p.types[checker.type_unwrap_distinct(p, failure_type)]
+	if info.kind == .Bool || info.kind == .Untyped_Bool {
+		value := lower_load(lower, address, union_tag_ir_type(info.size), 0)
+		return lower_binary(lower, .Equal, .Unsigned_8, value, ir_constant_new(lower.function, ir_value_type(lower.function, value), 0))
+	}
+	if info.kind == .Union {
+		if info.tag_size == 0 {
+			payload := lower_load(lower, address, .Integer_64, 0)
+			return lower_binary(lower, .Not_Equal, .Unsigned_8, payload, ir_constant_new(lower.function, .Integer_64, 0))
+		}
+		tag_kind := union_tag_ir_type(info.tag_size)
+		tag := lower_load(lower, address, tag_kind, i64(info.tag_offset))
+		return lower_binary(lower, .Not_Equal, .Unsigned_8, tag, ir_constant_new(lower.function, tag_kind, 0))
+	}
+	kind, ok := ir_type_from_checker(p, failure_type)
+	if !ok do return lower_fail(lower)
+	value := lower_load(lower, address, kind, 0)
+	return lower_binary(lower, .Not_Equal, .Unsigned_8, value, ir_constant_new(lower.function, kind, 0))
+}
+
+// `or_else`, `or_return`, `or_break` and `or_continue`. The operand goes to a slot; its last result (or the operand
+// itself, for a single failure value) tells success. On success, the value is the operand without its last result:
+// scalar, the result of this procedure, or with `dst_addr`, written there. On failure, `or_else` takes its fallback,
+// and the other forms leave by their exit, after the defers that it crosses.
+lower_or_expression :: proc(lower: ^Lowerer, node: u32, dst_addr: Value_Id) -> Value_Id #no_bounds_check {
+	p := lower.program
+	f := &p.files[lower.file_index]
+	n := f.ast.nodes[node]
+	result_type := f.node_types[node]
+	operand_type := f.node_types[n.a]
+	is_single := (n.flags & parser.NODE_FLAG_OR_SINGLE) != 0
+	operand_slot := lower_value_copy(lower, n.a, operand_type)
+	if lower.failed do return NO_VALUE
+	failure_offset := u32(0)
+	failure_type := operand_type
+	if !is_single {
+		tuple_info := &p.types[checker.type_unwrap_distinct(p, operand_type)]
+		last := &p.fields[tuple_info.first_field + tuple_info.field_count - 1]
+		failure_offset = last.offset
+		failure_type = last.type_id
+	}
+	failure_address := lower_add_offset(lower, operand_slot, i64(failure_offset))
+	success := lower_failure_is_success(lower, failure_address, failure_type)
+	if lower.failed do return NO_VALUE
+	success_block := lower_block_new(lower)
+	failure_block := lower_block_new(lower)
+	lower_emit_branch(lower, success, success_block, failure_block)
+	lower_seal_block(lower, success_block)
+	lower_seal_block(lower, failure_block)
+
+	if n.kind == .Expr_Or_Else {
+		join_block := lower_block_new(lower)
+		lower.current_block = success_block
+		success_value := NO_VALUE
+		if dst_addr != NO_VALUE {
+			lower_copy_aggregate(lower, dst_addr, operand_slot, result_type)
+		} else {
+			success_value = lower_load_of_type(lower, operand_slot, result_type)
+		}
+		success_end := lower.current_block
+		lower_emit_jump(lower, join_block)
+		lower.current_block = failure_block
+		fallback_value := NO_VALUE
+		if dst_addr != NO_VALUE {
+			lower_expr_into(lower, n.b, dst_addr, result_type)
+		} else {
+			fallback_value = lower_convert(lower, lower_expr_scalar(lower, n.b), f.node_types[n.b], result_type)
+		}
+		fallback_end := lower.current_block
+		lower_emit_jump(lower, join_block)
+		lower_seal_block(lower, join_block)
+		lower.current_block = join_block
+		if lower.failed || dst_addr != NO_VALUE do return NO_VALUE
+		return lower_join_two(lower, join_block, success_end, success_value, fallback_end, fallback_value)
+	}
+
+	lower.current_block = failure_block
+	if n.kind == .Expr_Or_Return {
+		lower_or_return_failure(lower, failure_address, failure_type)
+	} else if n.kind == .Expr_Or_Block {
+		lower.scope_depth += 1
+		if sym := f.node_symbols[node]; sym >= checker.LOCAL_SYMBOL_BASE {
+			lid := sym - checker.LOCAL_SYMBOL_BASE
+			if lid < lower.first_local || lid >= lower.first_local + lower.local_count {
+				lower.scope_depth -= 1
+				return lower_fail(lower, node)
+			}
+			rel := lid - lower.first_local
+			loc := &p.locals[lid]
+			lower_scope_slot_record(lower, rel)
+			if lower.local_is_slot[rel] {
+				lower_copy_aggregate(lower, lower.local_slots[rel], failure_address, loc.type_id)
+			} else if lower.local_is_i128[rel] {
+				lo := lower_load(lower, failure_address, .Integer_64, 0)
+				hi := lower_load(lower, failure_address, .Integer_64, 8)
+				lower_write_variable(lower, rel, lower.current_block, lo)
+				lower_write_variable(lower, lower.local_hi_idx[rel], lower.current_block, hi)
+			} else {
+				val := lower_load_of_type(lower, failure_address, failure_type)
+				val = lower_convert(lower, val, failure_type, loc.type_id)
+				lower_write_variable(lower, rel, lower.current_block, val)
+			}
+		}
+		if !lower.failed do lower_stmt(lower, n.b)
+		if !lower.failed && !lower_block_terminated(lower, lower.current_block) {
+			_ = lower_emit(lower, .Trap, .Void)
+		}
+		lower_scope_slots_end(lower, lower.scope_depth, false)
+		lower.scope_depth -= 1
+	} else {
+		lower_or_loop_exit(lower, n.kind == .Expr_Or_Break)
+	}
+	if lower.failed do return NO_VALUE
+	lower.current_block = success_block
+	if is_single do return ir_constant_new(lower.function, .Integer_64, 0)
+	if dst_addr != NO_VALUE {
+		lower_copy_aggregate(lower, dst_addr, operand_slot, result_type)
+		return NO_VALUE
+	}
+	return lower_load_of_type(lower, operand_slot, result_type)
+}
+
+// A load of a scalar of `type_id`.
+lower_load_of_type :: proc(lower: ^Lowerer, address: Value_Id, type_id: checker.Type_Id) -> Value_Id #no_bounds_check {
+	kind, ok := ir_type_from_checker(lower.program, type_id)
+	if !ok do return lower_fail(lower)
+	return lower_load(lower, address, kind, 0)
+}
+
+// The value at the join of two paths: `first` from the block `first_end`, `second` from the other predecessor.
+lower_join_two :: proc(lower: ^Lowerer, join_block: Block_Id, first_end: Block_Id, first: Value_Id, second_end: Block_Id, second: Value_Id) -> Value_Id #no_bounds_check {
+	predecessors := &lower.function.block_predecessors[join_block]
+	if predecessors.count == 1 do return first if predecessors.items[0] == first_end else second
+	if predecessors.count != 2 do return lower_fail(lower)
+	phi := lower_phi_new(lower, ir_value_type(lower.function, first), join_block)
+	list := ir_list_add(lower.function, 2)
+	lower.function.operand_c[phi] = list
+	first_index := u32(0) if predecessors.items[0] == first_end else 1
+	lower.function.extra.items[list + 1 + first_index] = u32(first)
+	lower.function.extra.items[list + 2 - first_index] = u32(second)
+	lower_mark_phi_user(lower, first, phi)
+	lower_mark_phi_user(lower, second, phi)
+	return lower_try_remove_trivial_phi(lower, phi)
+}
+
+// The failure path of `or_return`: the procedure returns its named results with the failure as its last result
+// (false for a `bool`), after the defers. The named results see the returned values, as after `return`. Inside an
+// `#expand` body, `or_return` leaves the expansion as `return` does (`lower_or_return_from_expansion`).
+lower_or_return_failure :: proc(lower: ^Lowerer, failure_address: Value_Id, failure_type: checker.Type_Id) #no_bounds_check {
+	p := lower.program
+	if lower.expand_frames.count > 0 {
+		lower_or_return_from_expansion(lower, failure_address, failure_type)
+		return
+	}
+	procedure_type := &p.types[lower.proc_type]
+	last_type := p.fields[procedure_type.first_return + procedure_type.return_count - 1].type_id
+	if lower.function.return_slot == NO_VALUE {
+		value := lower_failure_value(lower, failure_address, failure_type, last_type)
+		lower_sync_named_returns_before_defer(lower, value)
+		lower_emit_defers_down_to(lower, 0, false, Defer_Error_State{mode = .Always_Error})
+		if lower.failed || lower_block_terminated(lower, lower.current_block) do return
+		ret := lower_emit(lower, .Return, .Void)
+		lower.function.operand_a[ret] = u32(value)
+		return
+	}
+	lower_named_returns_to_buffer(lower, true)
+	last_offset := u32(0)
+	if procedure_type.return_count > 1 {
+		tuple_info := &p.types[procedure_type.return_type]
+		last_offset = p.fields[tuple_info.first_field + procedure_type.return_count - 1].offset
+	}
+	lower_failure_into(lower, lower_add_offset(lower, lower.function.return_slot, i64(last_offset)), last_type, failure_address, failure_type)
+	lower_sync_named_returns_before_defer(lower, NO_VALUE)
+	lower_emit_defers_down_to(lower, 0, false, Defer_Error_State{mode = .Always_Error})
+	if lower.failed || lower_block_terminated(lower, lower.current_block) do return
+	ret := lower_emit(lower, .Return, .Void)
+	lower.function.operand_a[ret] = u32(NO_VALUE)
+}
+
+// `or_return` inside an `#expand` body: the checker types it against the results of the `#expand` procedure, so it
+// leaves the expansion with the failure as the last result of the expansion, as `return` in the body does: the named
+// results but the last, the others zero, then the defers of the blocks of the body.
+lower_or_return_from_expansion :: proc(lower: ^Lowerer, failure_address: Value_Id, failure_type: checker.Type_Id) #no_bounds_check {
+	p := lower.program
+	// A copy: the defers below can push frames, and the stack then moves.
+	frame := lower.expand_frames.items[lower.expand_frames.count - 1]
+	expand_type := &p.types[frame.proc_type]
+	if expand_type.return_count == 0 {
+		lower_reject(lower)
+		return
+	}
+	last_type := p.fields[expand_type.first_return + expand_type.return_count - 1].type_id
+	if frame.is_scalar_ret {
+		lower_store(lower, frame.ret_slot, lower_failure_value(lower, failure_address, failure_type, last_type), 0)
+	} else if expand_type.return_count == 1 {
+		lower_failure_into(lower, frame.ret_slot, last_type, failure_address, failure_type)
+	} else {
+		tuple_info := &p.types[expand_type.return_type]
+		zero := lower_emit(lower, .Zero, .Void)
+		lower.function.operand_a[zero] = u32(frame.ret_slot)
+		lower.function.operand_c[zero] = tuple_info.size
+		named := frame.first_named_ret
+		for index in u32(0) ..< expand_type.return_count - 1 {
+			if len(p.fields[expand_type.first_return + index].name) == 0 do continue
+			field := &p.fields[tuple_info.first_field + index]
+			if named < lower.first_local || named >= lower.first_local + lower.local_count {
+				lower_reject(lower)
+				return
+			}
+			lower_local_to_memory(lower, named - lower.first_local, lower_add_offset(lower, frame.ret_slot, i64(field.offset)), field.type_id)
+			named += 1
+		}
+		last_offset := p.fields[tuple_info.first_field + expand_type.return_count - 1].offset
+		lower_failure_into(lower, lower_add_offset(lower, frame.ret_slot, i64(last_offset)), last_type, failure_address, failure_type)
+	}
+	lower_emit_defers_down_to(lower, frame.entry_scope_depth + 1, false, Defer_Error_State{mode = .Always_Error})
+	if lower.failed || lower_block_terminated(lower, lower.current_block) do return
+	lower_emit_jump(lower, frame.exit_block)
+}
+
+// The failure as a scalar result of `result_type`: false for a `bool`, else the failure value.
+lower_failure_value :: proc(lower: ^Lowerer, failure_address: Value_Id, failure_type: checker.Type_Id, result_type: checker.Type_Id) -> Value_Id #no_bounds_check {
+	p := lower.program
+	kind, ok := ir_type_from_checker(p, result_type)
+	if !ok do return lower_fail(lower)
+	failure_info := &p.types[checker.type_unwrap_distinct(p, failure_type)]
+	if failure_info.kind == .Bool || failure_info.kind == .Untyped_Bool do return ir_constant_new(lower.function, kind, 0)
+	return lower_convert(lower, lower_load_of_type(lower, failure_address, failure_type), failure_type, result_type)
+}
+
+// Writes the failure as the result of `result_type` at `address`: false for a `bool`, the failure packed as its
+// variant when the result is a union, else a copy.
+lower_failure_into :: proc(lower: ^Lowerer, address: Value_Id, result_type: checker.Type_Id, failure_address: Value_Id, failure_type: checker.Type_Id) #no_bounds_check {
+	p := lower.program
+	failure_info := &p.types[checker.type_unwrap_distinct(p, failure_type)]
+	result := checker.type_unwrap_distinct(p, result_type)
+	result_info := &p.types[result]
+	if failure_info.kind == .Bool || failure_info.kind == .Untyped_Bool {
+		lower_store(lower, address, ir_constant_new(lower.function, union_tag_ir_type(result_info.size), 0))
+	} else if result_info.kind == .Union && result != checker.type_unwrap_distinct(p, failure_type) {
+		variant, _, _ := checker.union_find_variant(p, result, failure_type)
+		zero := lower_emit(lower, .Zero, .Void)
+		lower.function.operand_a[zero] = u32(address)
+		lower.function.operand_c[zero] = result_info.size
+		lower_copy_aggregate(lower, address, failure_address, failure_type)
+		if result_info.tag_size > 0 {
+			tag := checker.union_variant_tag(p, result, variant)
+			lower_store(lower, address, ir_constant_new(lower.function, union_tag_ir_type(result_info.tag_size), i64(tag)), i64(result_info.tag_offset))
+		}
+	} else {
+		lower_copy_aggregate(lower, address, failure_address, failure_type)
+	}
+}
+
+// The failure path of `or_break` (the innermost loop or switch) and `or_continue` (the innermost loop), as `break` and
+// `continue` without a label.
+lower_or_loop_exit :: proc(lower: ^Lowerer, is_break: bool) #no_bounds_check {
+	index := int(lower.loops.count) - 1
+	if !is_break {
+		for index >= 0 && lower.loops.items[index].is_switch do index -= 1
+	}
+	if index < 0 {
+		lower_reject(lower)
+		return
+	}
+	destination := lower.loops.items[index].break_block if is_break else lower_continue_block(lower, index)
+	if destination == NO_BLOCK {
+		lower_reject(lower)
+		return
+	}
+	lower_emit_defers_down_to(lower, lower.loops.items[index].defer_depth, false)
+	if lower.failed || lower_block_terminated(lower, lower.current_block) do return
+	lower_emit_jump(lower, destination)
+}
+
+// Writes the named results into the return buffer, the others zero; with `skip_last`, the last result stays for the
+// caller to write.
+lower_named_returns_to_buffer :: proc(lower: ^Lowerer, skip_last: bool) #no_bounds_check {
+	p := lower.program
+	procedure_type := &p.types[lower.proc_type]
+	if procedure_type.return_count == 1 {
+		if skip_last do return
+		field := &p.fields[procedure_type.first_return]
+		if len(field.name) == 0 do return
+		rel := procedure_type.field_count
+		lower_local_to_memory(lower, rel, lower.function.return_slot, procedure_type.return_type)
+		return
+	}
+	tuple_info := &p.types[procedure_type.return_type]
+	zero := lower_emit(lower, .Zero, .Void)
+	lower.function.operand_a[zero] = u32(lower.function.return_slot)
+	lower.function.operand_c[zero] = tuple_info.size
+	named := procedure_type.field_count
+	limit := procedure_type.return_count - 1 if skip_last else procedure_type.return_count
+	for index in u32(0) ..< limit {
+		if len(p.fields[procedure_type.first_return + index].name) == 0 do continue
+		field := &p.fields[tuple_info.first_field + index]
+		lower_local_to_memory(lower, named, lower_add_offset(lower, lower.function.return_slot, i64(field.offset)), field.type_id)
+		named += 1
+	}
+}
+
+// Writes the value of local `rel`, of `type_id`, at `address`.
+lower_local_to_memory :: proc(lower: ^Lowerer, rel: u32, address: Value_Id, type_id: checker.Type_Id) #no_bounds_check {
+	if lower.local_is_slot[rel] {
+		lower_copy_aggregate(lower, address, lower_local_addr(lower, rel), type_id)
+	} else if lower.local_is_i128[rel] {
+		lower_store(lower, address, lower_read_variable(lower, rel, lower.current_block), 0)
+		lower_store(lower, address, lower_read_variable(lower, lower.local_hi_idx[rel], lower.current_block), 8)
+	} else {
+		lower_store(lower, address, lower_read_variable(lower, rel, lower.current_block), 0)
+	}
+}

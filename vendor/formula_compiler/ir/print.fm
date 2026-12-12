@@ -1,0 +1,234 @@
+#module ir
+
+// A text form of the IR for `formula ir`: one line for each value, block by block, with the
+// register or the frame slot that the allocator gave it. It is for a reader; nothing parses it.
+
+#import "std:strings"
+#import "../backend"
+
+ir_op_name :: proc(op: Ir_Op) -> string {
+	result := "?"
+	switch op {
+	case .Nop:                   result = "Nop"
+	case .Constant:              result = "Constant"
+	case .Parameter:             result = "Parameter"
+	case .Phi:                   result = "Phi"
+	case .Add:                   result = "Add"
+	case .Subtract:              result = "Subtract"
+	case .Multiply:              result = "Multiply"
+	case .Divide:                result = "Divide"
+	case .Remainder:             result = "Remainder"
+	case .Bit_And:               result = "Bit_And"
+	case .Bit_Or:                result = "Bit_Or"
+	case .Bit_Xor:               result = "Bit_Xor"
+	case .Shift_Left:            result = "Shift_Left"
+	case .Shift_Right:           result = "Shift_Right"
+	case .Negate:                result = "Negate"
+	case .Bit_Not:               result = "Bit_Not"
+	case .Equal:                 result = "Equal"
+	case .Not_Equal:             result = "Not_Equal"
+	case .Less:                  result = "Less"
+	case .Less_Equal:            result = "Less_Equal"
+	case .Greater:               result = "Greater"
+	case .Greater_Equal:         result = "Greater_Equal"
+	case .Convert:               result = "Convert"
+	case .Select:                result = "Select"
+	case .Slot:                  result = "Slot"
+	case .Load:                  result = "Load"
+	case .Store:                 result = "Store"
+	case .Call:                  result = "Call"
+	case .Jump:                  result = "Jump"
+	case .Branch:                result = "Branch"
+	case .Return:                result = "Return"
+	case .Trap:                  result = "Trap"
+	case .Copy:                  result = "Copy"
+	case .Zero:                  result = "Zero"
+	case .Bounds:                result = "Bounds"
+	case .Global_Address:        result = "Global_Address"
+	case .Rodata_Address:        result = "Rodata_Address"
+	case .Procedure_Address:     result = "Procedure_Address"
+	case .Sqrt:                  result = "Sqrt"
+	case .Rotate:                result = "Rotate"
+	case .Float_Min:             result = "Float_Min"
+	case .Float_Max:             result = "Float_Max"
+	case .Byte_Swap:             result = "Byte_Swap"
+	case .Count_Leading_Zeros:   result = "Count_Leading_Zeros"
+	case .Count_Trailing_Zeros:  result = "Count_Trailing_Zeros"
+	case .Bitcast:               result = "Bitcast"
+	case .Vector_Load:           result = "Vector_Load"
+	case .Vector_Store:          result = "Vector_Store"
+	case .Vector_Value:          result = "Vector_Value"
+	case .Vector_Broadcast:      result = "Vector_Broadcast"
+	case .Vector_Pair:           result = "Vector_Pair"
+	case .Vector_Extract:        result = "Vector_Extract"
+	case .Slot_End:              result = "Slot_End"
+	case .Move_Memory:           result = "Move_Memory"
+	case .Fill_Zero:             result = "Fill_Zero"
+	case .Mul_High:              result = "Mul_High"
+	case .Add_Carry:             result = "Add_Carry"
+	case .Count_Ones:            result = "Count_Ones"
+	case .Switch:                result = "Switch"
+	case .Fma:                   result = "Fma"
+	case .And_Not:               result = "And_Not"
+	case .Intrinsic:             result = "Intrinsic"
+	case .Context_Address:       result = "Context_Address"
+	case .Vector_Mask:           result = "Vector_Mask"
+	case .Context_Set:           result = "Context_Set"
+	case .Context_Default_Address: result = "Context_Default_Address"
+	}
+	return result
+}
+
+ir_type_name :: proc(kind: Ir_Type) -> string {
+	result := "?"
+	switch kind {
+	case .Void:          result = "Void"
+	case .Signed_8:      result = "Signed_8"
+	case .Unsigned_8:    result = "Unsigned_8"
+	case .Signed_16:     result = "Signed_16"
+	case .Unsigned_16:   result = "Unsigned_16"
+	case .Signed_32:     result = "Signed_32"
+	case .Unsigned_32:   result = "Unsigned_32"
+	case .Integer_64:    result = "Integer_64"
+	case .Float_32:      result = "Float_32"
+	case .Float_64:      result = "Float_64"
+	case .Vector_128:    result = "Vector_128"
+	case .Vector_256:    result = "Vector_256"
+	case .Vector_512:    result = "Vector_512"
+	}
+	return result
+}
+
+PRINT_STRING_MOST_BYTES :: 48
+
+// A constant lives in no block, so an operand shows its value; a slot shows its size, and a string in read-only data
+// its first bytes (the message of a reported trap).
+@(private = "file")
+print_operand_value :: proc(builder: ^strings.Builder, function: ^Ir_Function, value: u32) {
+	if Value_Id(value) != NO_VALUE && value < function.value_count && function.ops[value] == .Rodata_Address && function.operand_a[value] < function.string_count {
+		text := function.strings[function.operand_a[value]].text
+		_ = strings.builder_write_byte(builder, '"')
+		for index in 0 ..< min(len(text), PRINT_STRING_MOST_BYTES) {
+			character := text[index]
+			_ = strings.builder_write_byte(builder, character if character >= ' ' && character < 0x7F && character != '"' else '.')
+		}
+		if len(text) > PRINT_STRING_MOST_BYTES do _, _ = strings.builder_write_string(builder, "...")
+		_ = strings.builder_write_byte(builder, '"')
+		return
+	}
+	if Value_Id(value) != NO_VALUE && value < function.value_count && function.ops[value] == .Constant {
+		_, _ = strings.builder_write_string(builder, "#")
+		_, _ = strings.builder_write_i64(builder, function.constants[value])
+		return
+	}
+	if Value_Id(value) != NO_VALUE && value < function.value_count && function.ops[value] == .Slot {
+		_, _ = strings.builder_write_string(builder, "static" if (function.flags[value] & FLAG_SLOT_STATIC) != 0 else "slot")
+		_, _ = strings.builder_write_u64(builder, u64(value))
+		_, _ = strings.builder_write_string(builder, "[")
+		_, _ = strings.builder_write_u64(builder, u64(function.operand_a[value]))
+		_, _ = strings.builder_write_string(builder, "]")
+		return
+	}
+	print_value(builder, value)
+}
+
+@(private = "file")
+print_value :: proc(builder: ^strings.Builder, value: u32) {
+	if Value_Id(value) == NO_VALUE {
+		_, _ = strings.builder_write_string(builder, "_")
+	} else {
+		_, _ = strings.builder_write_string(builder, "v")
+		_, _ = strings.builder_write_u64(builder, u64(value))
+	}
+}
+
+@(private = "file")
+print_operand :: proc(builder: ^strings.Builder, function: ^Ir_Function, kind: Ir_Field_Kind, operand: u32) {
+	switch kind {
+	case .None:
+		return
+	case .Value:
+		print_operand_value(builder, function, u32(ir_operand(function, Value_Id(operand))) if Value_Id(operand) != NO_VALUE else operand)
+	case .Block:
+		_, _ = strings.builder_write_string(builder, "b")
+		_, _ = strings.builder_write_u64(builder, u64(operand))
+	case .Imm:
+		_, _ = strings.builder_write_i64(builder, i64(i32(operand)))
+	case .List, .Block_List:
+		_, _ = strings.builder_write_string(builder, "[")
+		if operand != u32(NO_VALUE) {
+			count := function.extra.items[operand]
+			for i in u32(0) ..< count {
+				if i > 0 do _, _ = strings.builder_write_string(builder, ", ")
+				item := function.extra.items[operand + 1 + i]
+				if kind == .Block_List {
+					_, _ = strings.builder_write_string(builder, "b")
+					_, _ = strings.builder_write_u64(builder, u64(item))
+				} else {
+					print_operand_value(builder, function, u32(ir_operand(function, Value_Id(item))) if Value_Id(item) != NO_VALUE else item)
+				}
+			}
+		}
+		_, _ = strings.builder_write_string(builder, "]")
+	}
+	_, _ = strings.builder_write_string(builder, " ")
+}
+
+// Writes each block with its predecessors, then its values. `value_reg` and `value_slot` come from the allocator;
+// pass nil before allocation.
+ir_print :: proc(builder: ^strings.Builder, function: ^Ir_Function, value_reg: []u8 = nil, value_slot: []i32 = nil) {
+	for block in u32(0) ..< function.block_count {
+		list := &function.block_instructions[block]
+		preds := &function.block_predecessors[block]
+		if list.count == 0 && preds.count == 0 && block != 0 do continue
+		_, _ = strings.builder_write_string(builder, "b")
+		_, _ = strings.builder_write_u64(builder, u64(block))
+		_, _ = strings.builder_write_string(builder, ":  preds [")
+		for i in u32(0) ..< preds.count {
+			if i > 0 do _, _ = strings.builder_write_string(builder, ", ")
+			_, _ = strings.builder_write_string(builder, "b")
+			_, _ = strings.builder_write_u64(builder, u64(preds.items[i]))
+		}
+		_, _ = strings.builder_write_string(builder, "]\n")
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			op := function.ops[v]
+			if op == .Nop do continue
+			_, _ = strings.builder_write_string(builder, "  ")
+			print_value(builder, u32(v))
+			_, _ = strings.builder_write_string(builder, ": ")
+			_, _ = strings.builder_write_string(builder, ir_type_name(function.types[v]))
+			_, _ = strings.builder_write_string(builder, " = ")
+			_, _ = strings.builder_write_string(builder, ir_op_name(op))
+			_, _ = strings.builder_write_string(builder, " ")
+			info := ir_op_info(op)
+			print_operand(builder, function, info.field_a, function.operand_a[v])
+			print_operand(builder, function, info.field_b, function.operand_b[v])
+			print_operand(builder, function, info.field_c, function.operand_c[v])
+			if function.constants[v] != 0 {
+				_, _ = strings.builder_write_string(builder, "#")
+				_, _ = strings.builder_write_i64(builder, function.constants[v])
+				_, _ = strings.builder_write_string(builder, " ")
+			}
+			if function.flags[v] != 0 {
+				_, _ = strings.builder_write_string(builder, "flags=")
+				_, _ = strings.builder_write_u64(builder, u64(function.flags[v]))
+				_, _ = strings.builder_write_string(builder, " ")
+			}
+			if int(v) < len(value_reg) {
+				if value_reg[v] != backend.SPILLED {
+					_, _ = strings.builder_write_string(builder, "@r")
+					_, _ = strings.builder_write_u64(builder, u64(value_reg[v]))
+				} else if int(v) < len(value_slot) {
+					_, _ = strings.builder_write_string(builder, "@[frame")
+					_, _ = strings.builder_write_i64(builder, i64(value_slot[v]))
+					_, _ = strings.builder_write_string(builder, "]")
+				}
+			}
+			if ir_type_bits(function.types[v]) < 64 && ir_value_keeps_bits(function, v) {
+				_, _ = strings.builder_write_string(builder, " keeps-bits")
+			}
+			_, _ = strings.builder_write_string(builder, "\n")
+		}
+	}
+}

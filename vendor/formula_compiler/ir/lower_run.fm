@@ -1,0 +1,124 @@
+#module ir
+
+// Lowers the expression of a `#run` or a `#modify` block as one procedure for `src/ir/interpret.fm`
+// (src/md/infrastructure/one_ir.md, "Step 5: `#run` on the IR").
+
+#import "std:memory"
+#import "../checker"
+
+// Lowers `node` of `file_index`, whose type is `result_type`, into a procedure with no parameters that returns the
+// value of `node`. The procedure lives in `arena` for the run only, and has no symbol in the program.
+lower_run_expression :: proc(arena: ^memory.Arena, program: ^checker.Program, file_index: checker.File_Id, node: u32, result_type: checker.Type_Id) -> (function: Ir_Function, failure: Lower_Failure) #no_bounds_check {
+	is_void := result_type == checker.TYPE_VOID || (result_type != checker.TYPE_INVALID && program.types[result_type].kind == .Void)
+	if result_type == checker.TYPE_INVALID || (!is_void && !type_is_supported(program, result_type)) do return lower_refuse()
+	function = ir_function_init(arena, 0, checker.TYPE_INVALID, false)
+	lower, lower_ok := lowerer_make(arena, program, &function, file_index, 0, checker.TYPE_INVALID, false, 0, 0, 0)
+	if !lower_ok do return lower_refuse()
+	entry := lower_block_new(&lower)
+	lower.current_block = entry
+	lower_seal_block(&lower, entry)
+	if is_void {
+		lower_expr_discard(&lower, node)
+		if lower.failed do return Ir_Function{}, lower.failure
+		result := lower_emit(&lower, .Return, .Void)
+		function.operand_a[result] = u32(NO_VALUE)
+	} else if type_is_register_value(program, result_type) {
+		value := lower_expr_scalar(&lower, node)
+		if lower.failed do return Ir_Function{}, lower.failure
+		result := lower_emit(&lower, .Return, .Void)
+		function.operand_a[result] = u32(value)
+	} else {
+		buffer := lower_emit(&lower, .Parameter, .Integer_64)
+		function.operand_a[buffer] = 0
+		function.flags[buffer] = FLAG_PARAM_SRET
+		function.return_slot = buffer
+		lower_expr_into(&lower, node, buffer, result_type)
+		if lower.failed do return Ir_Function{}, lower.failure
+		result := lower_emit(&lower, .Return, .Void)
+		function.operand_a[result] = u32(NO_VALUE)
+	}
+	for block in u32(0) ..< function.block_count do lower_seal_block(&lower, Block_Id(block))
+	if lower.failed do return Ir_Function{}, lower.failure
+	ir_resolve_operands(&function)
+	return function, Lower_Failure{}
+}
+
+// Lowers a `#modify` block into a procedure for the IR interpreter.
+// The return buffer (`FLAG_PARAM_SRET`, 24 bytes) holds `{ok: bool (+0), msg: string (+8)}`, initialized to `{true, ""}`.
+// Parameters `0 ..< param_count` are pointers to caller-allocated slots for the polymorphic `$T`/`$N` locals so writes
+// inside `#modify` update them directly.
+lower_modify_block :: proc(arena: ^memory.Arena, program: ^checker.Program, file_index: checker.File_Id, block_node: u32, first_local: u32, local_count: u32, param_count: u32) -> (function: Ir_Function, failure: Lower_Failure) #no_bounds_check {
+	for i in u32(0) ..< local_count {
+		if !type_is_supported(program, program.locals[first_local + i].type_id) do return lower_refuse()
+	}
+	function = ir_function_init(arena, 0, checker.TYPE_INVALID, false)
+	lower, lower_ok := lowerer_make(arena, program, &function, file_index, 0, checker.TYPE_INVALID, false, 0, first_local, local_count)
+	if !lower_ok do return lower_refuse()
+	lower_prescan_node(&lower, block_node, false, false)
+	if lower.failed do return Ir_Function{}, lower.failure
+
+	entry := lower_block_new(&lower)
+	lower.current_block = entry
+	lower_seal_block(&lower, entry)
+
+	ret_ptr := lower_emit(&lower, .Parameter, .Integer_64)
+	function.operand_a[ret_ptr] = 0
+	function.flags[ret_ptr] = FLAG_PARAM_SRET
+	function.return_slot = ret_ptr
+	lower_store(&lower, ret_ptr, ir_constant_new(&function, .Unsigned_8, 1), 0)
+	lower_store(&lower, ret_ptr, ir_constant_new(&function, .Integer_64, 0), 8)
+	lower_store(&lower, ret_ptr, ir_constant_new(&function, .Integer_64, 0), 16)
+
+	for i in u32(0) ..< local_count {
+		loc := &program.locals[first_local + i]
+		ir_t, is_sc := ir_type_from_checker(program, loc.type_id)
+		lower.local_types[i] = ir_t
+		if i < param_count {
+			param_v := lower_emit(&lower, .Parameter, .Integer_64)
+			function.operand_a[param_v] = i
+			lower.local_is_slot[i] = true
+			lower.local_slots[i] = param_v
+			continue
+		}
+		if loc.is_ref {
+			lower.local_is_slot[i] = true
+			lower.local_types[i] = .Integer_64
+			lower.local_slots[i] = NO_VALUE
+			continue
+		}
+		if type_is_int128(program, loc.type_id) && !lower.local_addr_taken[i] {
+			hi_idx := lower_scratch_variable(&lower, .Integer_64)
+			if lower.failed do return Ir_Function{}, lower.failure
+			lower.local_is_i128[i] = true
+			lower.local_is_slot[i] = false
+			lower.local_types[i] = .Integer_64
+			lower.local_hi_idx[i] = hi_idx
+			continue
+		}
+		is_rel_ptr_loc := program.types[checker.type_unwrap_distinct(program, loc.type_id)].kind == .Rel_Pointer
+		if !is_sc || lower.local_addr_taken[i] || is_rel_ptr_loc {
+			lower.local_is_slot[i] = true
+			tinfo := &program.types[checker.type_unwrap_distinct(program, loc.type_id)]
+			slot := ir_value_new(&function, .Slot, .Integer_64, NO_BLOCK)
+			function.operand_a[slot] = tinfo.size
+			function.operand_b[slot] = tinfo.align if tinfo.align > 0 else 8
+			lower.local_slots[i] = slot
+		} else {
+			lower.local_is_slot[i] = false
+		}
+	}
+
+	lower_stmt(&lower, block_node)
+	if lower.failed do return Ir_Function{}, lower.failure
+	if !lower_block_terminated(&lower, lower.current_block) {
+		lower_emit_defers_down_to(&lower, 0, false)
+		if !lower.failed && !lower_block_terminated(&lower, lower.current_block) {
+			ret := lower_emit(&lower, .Return, .Void)
+			function.operand_a[ret] = u32(NO_VALUE)
+		}
+	}
+	for block in u32(0) ..< function.block_count do lower_seal_block(&lower, Block_Id(block))
+	if lower.failed do return Ir_Function{}, lower.failure
+	ir_resolve_operands(&function)
+	return function, Lower_Failure{}
+}

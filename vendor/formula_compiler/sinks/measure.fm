@@ -1,0 +1,217 @@
+#module sinks
+
+// The measure sink: it sums the spans of a measure (its phases, and the generation of each procedure with its parts)
+// into the table of scene 7 of src/md/features/recordings.md, which the display draws in its form.
+
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../trace"
+
+@(private)
+MEASURE_NAME_COLUMNS :: 13
+@(private)
+MEASURE_TIME_COLUMNS :: 9
+@(private)
+MEASURE_BAR_WIDTH :: 20
+// The procedures that the table names as the slowest.
+@(private)
+MEASURE_SLOWEST_COUNT :: 3
+
+// One phase of the table, or a part of the phase above it.
+Measure_Row :: struct {
+	name:        string,
+	nanoseconds: i64,
+	part:        bool, // a part of the phase above
+}
+
+// A procedure and the time of its generation.
+Measure_Procedure :: struct {
+	name:        string,
+	nanoseconds: i64,
+}
+
+// The table of a measure.
+Measure_Table :: struct {
+	root:        string,
+	mode:        string,
+	threads:     int,
+	lines:       int,
+	nanoseconds: i64, // load, check and generate
+	rows:        []Measure_Row,
+	slowest:     []Measure_Procedure,
+}
+
+// The sums of a measure, which the display draws when the measure ends.
+Measure :: struct {
+	display:   ^Display,
+	build:     trace.Build,
+	phases:    [trace.PHASE_COUNT]i64,
+	parts:     [4]i64, // by `trace.Part`
+	lines:     int,
+	slowest:   [MEASURE_SLOWEST_COUNT]Measure_Procedure,
+	rows:      [7]Measure_Row,
+}
+
+measure_make :: proc(display: ^Display) -> Measure {
+	return Measure{display = display}
+}
+
+// The sink of a measure: its build, its phases, its procedures and their parts, and the lines of the program.
+measure_sink :: proc(measure: ^Measure) -> trace.Sink {
+	kinds := trace.kind_bit(.Build) | trace.kind_bit(.Phase) | trace.kind_bit(.Procedure) | trace.kind_bit(.Procedure_Part) | trace.kind_bit(.Lines)
+	return trace.Sink{kinds = kinds, receive = measure_receive, data = measure}
+}
+
+@(private)
+measure_receive :: proc(data: rawptr, record: ^trace.Record) {
+	measure := (^Measure)(data)
+	switch trace.Kind(record.kind) {
+	case .Build:
+		if record.phase == .Begin {
+			build := (^trace.Build)(record.fields)^
+			measure^ = Measure{display = measure.display, build = build}
+		} else if record.phase == .End && measure.build.measure && (^trace.Build_Result)(record.fields).succeeded {
+			measure_draw(measure)
+		}
+	case .Phase:
+		phase := (^trace.Phase_Result)(record.fields).phase
+		if record.phase != .Begin && int(phase) < trace.PHASE_COUNT do measure.phases[phase] = i64(record.duration)
+	case .Procedure:
+		// The slowest procedures in order: a new one takes its place and pushes the others down; a tie keeps the first.
+		spent := i64(record.duration)
+		for rank in 0 ..< MEASURE_SLOWEST_COUNT {
+			if spent <= measure.slowest[rank].nanoseconds do continue
+			for moved := MEASURE_SLOWEST_COUNT - 1; moved > rank; moved -= 1 do measure.slowest[moved] = measure.slowest[moved - 1]
+			measure.slowest[rank] = Measure_Procedure{name = (^trace.Procedure)(record.fields).name, nanoseconds = spent}
+			break
+		}
+	case .Procedure_Part:
+		measure.parts[(^trace.Procedure_Part)(record.fields).part] += i64(record.duration)
+	case .Lines:
+		measure.lines = (^trace.Lines)(record.fields).lines
+	case .Counter, .Check_Pass, .Diagnostic, .Internal_Error, .Test_Run, .Test_File, .Reduction, .Reduction_Try:
+	}
+}
+
+// The table of the sums: the three phases, then the parts of the generation (optimize in release only), and the
+// slowest procedures.
+@(private)
+measure_draw :: proc(measure: ^Measure) {
+	count := 0
+	measure.rows[0] = Measure_Row{name = "load", nanoseconds = measure.phases[trace.Phase.Load]}
+	measure.rows[1] = Measure_Row{name = "check", nanoseconds = measure.phases[trace.Phase.Check]}
+	measure.rows[2] = Measure_Row{name = "generate", nanoseconds = measure.phases[trace.Phase.Generate]}
+	count = 3
+	if measure.parts[trace.Part.Lower] > 0 || measure.parts[trace.Part.Allocate] > 0 {
+		measure.rows[count] = Measure_Row{name = "lower", nanoseconds = measure.parts[trace.Part.Lower], part = true}
+		count += 1
+		if measure.build.mode == "release" {
+			measure.rows[count] = Measure_Row{name = "optimize", nanoseconds = measure.parts[trace.Part.Optimize], part = true}
+			count += 1
+		}
+		measure.rows[count] = Measure_Row{name = "allocate", nanoseconds = measure.parts[trace.Part.Allocate], part = true}
+		measure.rows[count + 1] = Measure_Row{name = "select", nanoseconds = measure.parts[trace.Part.Select], part = true}
+		count += 2
+	}
+	slowest_count := 0
+	for slowest_count < MEASURE_SLOWEST_COUNT && measure.slowest[slowest_count].nanoseconds > 0 do slowest_count += 1
+	table := Measure_Table{
+		root        = measure.build.root,
+		mode        = measure.build.mode,
+		threads     = measure.build.threads,
+		lines       = measure.lines,
+		nanoseconds = measure.phases[trace.Phase.Load] + measure.phases[trace.Phase.Check] + measure.phases[trace.Phase.Generate],
+		rows        = measure.rows[:count],
+		slowest     = measure.slowest[:slowest_count],
+	}
+	if measure.display.form == .Json {
+		json_measure(measure.display, table)
+	} else {
+		measure_write(measure.display, table)
+	}
+}
+// The table of the phases (the time, a bar and the share of each; the parts indented and muted), then the slowest
+// procedures.
+@(private)
+measure_write :: proc(display: ^Display, measure: Measure_Table) {
+	capabilities := text_capabilities(display)
+	theme := display.theme
+	output := line_begin(display)
+	// src/driver  ·  debug  ·  1 thread  ·  160,501 lines  ·  415 ms  (387 k lines/s)
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.strong, measure.root, capabilities)
+	details: Number_Text
+	number_add(&details, widgets.SEPARATOR)
+	number_add(&details, measure.mode)
+	number_add(&details, widgets.SEPARATOR)
+	counted_text(&details, measure.threads, "thread")
+	number_add(&details, widgets.SEPARATOR)
+	counted_text(&details, measure.lines, "line")
+	number_add(&details, "  ·")
+	style.output_span(&output, theme.muted, number_string(&details), capabilities)
+	style.output_write(&output, "  ")
+	total: Number_Text
+	milliseconds_text(&total, measure.nanoseconds)
+	style.output_span(&output, theme.number, number_string(&total), capabilities)
+	style.output_write(&output, "  ")
+	rate: Number_Text
+	number_add(&rate, "(")
+	rate_text(&rate, measure.lines, measure.nanoseconds)
+	number_add(&rate, ")")
+	style.output_span(&output, theme.muted, number_string(&rate), capabilities)
+	style.output_write(&output, "\n\n ")
+
+	heading: Number_Text
+	number_add(&heading, "phase")
+	for _ in 0 ..< MEASURE_NAME_COLUMNS + MEASURE_TIME_COLUMNS - len("phase") - len("time") do number_add(&heading, " ")
+	number_add(&heading, "time   share")
+	style.output_span(&output, theme.muted, number_string(&heading), capabilities)
+	style.output_write(&output, "\n")
+	whole := max(measure.nanoseconds, 1)
+	for row in measure.rows {
+		style.output_write(&output, " ")
+		name: Number_Text
+		if row.part do number_add(&name, "  ")
+		number_add(&name, row.name)
+		for name.length < MEASURE_NAME_COLUMNS do number_add(&name, " ")
+		style.output_span(&output, theme.muted if row.part else style.Style{}, number_string(&name), capabilities)
+		time: Number_Text
+		tenths_text(&time, row.nanoseconds)
+		padded: Number_Text
+		for _ in 0 ..< MEASURE_TIME_COLUMNS - time.length do number_add(&padded, " ")
+		number_add(&padded, number_string(&time))
+		style.output_span(&output, theme.number, number_string(&padded), capabilities)
+		style.output_write(&output, "   ")
+		fill := style.Style{foreground = theme.path.foreground} if row.part else theme.accent
+		widgets.output_bar(&output, row.nanoseconds, whole, MEASURE_BAR_WIDTH, .Blocks, fill, theme, capabilities)
+		share: Number_Text
+		percent := (row.nanoseconds * 100 + whole / 2) / whole
+		if percent < 100 do number_add(&share, " ")
+		if percent < 10 do number_add(&share, " ")
+		number_add_unsigned(&share, percent)
+		number_add(&share, " %")
+		style.output_write(&output, " ")
+		style.output_span(&output, theme.muted, number_string(&share), capabilities)
+		style.output_write(&output, "\n")
+	}
+	// slowest procedures  check_expr 9.1 ms · lower_expr_scalar 6.4 ms · ssa_emit_value 5.8 ms
+	if len(measure.slowest) > 0 {
+		style.output_write(&output, "\n ")
+		style.output_span(&output, theme.muted, "slowest procedures", capabilities)
+		style.output_write(&output, " ")
+		for procedure, index in measure.slowest {
+			if index > 0 {
+				style.output_write(&output, " ")
+				style.output_span(&output, theme.muted, "·", capabilities)
+			}
+			style.output_write(&output, " ")
+			style.output_write(&output, procedure.name)
+			style.output_write(&output, " ")
+			time: Number_Text
+			tenths_text(&time, procedure.nanoseconds)
+			style.output_span(&output, theme.number, number_string(&time), capabilities)
+		}
+		style.output_write(&output, "\n")
+	}
+	line_emit(display, .Output)
+}

@@ -1,0 +1,27 @@
+#module commands
+
+// The executable of the compiler on Linux, for its identity (src/md/features/modules.md, "The identity of the
+// compiler").
+
+#import "std:os"
+#import "std:sys/linux"
+
+// Opens the file that runs, not its path: an executable renamed over the path while this one runs is another file.
+executable_open :: proc() -> (file: os.File, ok: bool) {
+	opened, error := os.open("/proc/self/exe")
+	return opened, error == .None
+}
+
+// The file status of the open executable.
+executable_status :: proc(file: os.File) -> (status: Executable_Status, ok: bool) {
+	raw: linux.File_Status
+	if linux.file_status_fd(file.descriptor, &raw) < 0 do return Executable_Status{}, false
+	status = Executable_Status{
+		device       = raw.device,
+		inode        = raw.inode,
+		size         = raw.size,
+		modification = raw.modification_seconds * 1_000_000_000 + raw.modification_nanoseconds,
+		change       = raw.change_seconds * 1_000_000_000 + raw.change_nanoseconds,
+	}
+	return status, true
+}

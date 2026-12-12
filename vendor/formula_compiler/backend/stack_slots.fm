@@ -1,0 +1,690 @@
+#module backend
+
+// The places of the stack slots in the frame (src/md/infrastructure/ir_stack_slots.md). Each slot that an instruction
+// reads or writes gets an interval on the positions of the linear order, and two slots whose intervals do not meet can
+// share one place. A slot that no instruction reads or writes gets no place.
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:sort"
+#import "../ir"
+
+// What one instruction does with the bytes of one slot.
+Slot_Event :: enum u8 {
+	None,   // derives an address of the slot by an offset
+	Use,    // reads the bytes, or writes a part of them
+	Define, // writes each byte
+	End,    // `Slot_End`: the scope of the local ends
+	Escape, // takes the address where the analysis cannot follow it
+}
+
+// The value of field `raw` of an instruction when the operation gives that field a value, else `ir.NO_VALUE`.
+slot_field_value :: proc(function: ^ir.Ir_Function, kind: ir.Ir_Field_Kind, raw: u32) -> ir.Value_Id {
+	result := ir.NO_VALUE
+	if kind == .Value && raw != u32(ir.NO_VALUE) && raw < function.value_count {
+		result = ir.ir_operand(function, ir.Value_Id(raw))
+	}
+	return result
+}
+
+// The origin of a value is the slot whose address the value holds, through `Add` and `Subtract` of an offset and
+// through the replacement of a value, or `ir.NO_VALUE`. `SLOT_ORIGIN_UNKNOWN` marks a value whose operand has no origin
+// yet: the walk over the values meets it before that operand.
+SLOT_ORIGIN_UNKNOWN :: ir.Value_Id(0xFFFF_FFFE)
+
+// The origin of operand `raw` when each value below `known_below` has its origin.
+slot_origin_read :: proc(origin: [^]ir.Value_Id, known_below: u32, value_count: u32, raw: u32) -> ir.Value_Id #no_bounds_check {
+	if raw < known_below do return origin[raw]
+	return SLOT_ORIGIN_UNKNOWN if raw < value_count else ir.NO_VALUE
+}
+
+// The origin of value `v` from the origins of its operands: an offset from a slot keeps the slot.
+slot_origin_step :: proc(function: ^ir.Ir_Function, origin: [^]ir.Value_Id, v: ir.Value_Id, known_below: u32) -> ir.Value_Id #no_bounds_check {
+	op := function.ops[v]
+	value_count := function.value_count
+	result := ir.NO_VALUE
+	if op == .Slot {
+		result = v
+	} else if op == .Nop {
+		result = slot_origin_read(origin, known_below, value_count, u32(function.replacements[v]))
+	} else if op == .Add || op == .Subtract {
+		from_a := slot_origin_read(origin, known_below, value_count, function.operand_a[v])
+		from_b := slot_origin_read(origin, known_below, value_count, function.operand_b[v])
+		if from_a == SLOT_ORIGIN_UNKNOWN || from_b == SLOT_ORIGIN_UNKNOWN {
+			result = SLOT_ORIGIN_UNKNOWN
+		} else if from_a != ir.NO_VALUE && from_b == ir.NO_VALUE {
+			result = from_a
+		} else if op == .Add && from_b != ir.NO_VALUE && from_a == ir.NO_VALUE {
+			result = from_b
+		}
+	}
+	return result
+}
+
+// Gives its origin to each value that waits for an operand after it, which a pass can make. Such values form chains
+// through their operands; an explicit stack follows each chain, so its length is bounded by memory, not by the stack of
+// a thread. The values with no `Phi` between them form no cycle, so each value enters the stack once.
+slot_origins_resolve :: proc(function: ^ir.Ir_Function, origin: [^]ir.Value_Id, arena: ^memory.Arena) -> bool #no_bounds_check {
+	value_count := function.value_count
+	raw_stack, ok_stack := memory.arena_allocate_bytes_uninitialized(arena, int(value_count + 1) * size_of(ir.Value_Id), align_of(ir.Value_Id))
+	if !ok_stack do return false
+	stack := ([^]ir.Value_Id)(raw_data(raw_stack))
+	for v in u32(0) ..< value_count {
+		if origin[v] != SLOT_ORIGIN_UNKNOWN do continue
+		stack[0] = ir.Value_Id(v)
+		top := u32(1)
+		for top > 0 {
+			current := stack[top - 1]
+			result := slot_origin_step(function, origin, current, value_count)
+			if result != SLOT_ORIGIN_UNKNOWN {
+				origin[current] = result
+				top -= 1
+				continue
+			}
+			if top > value_count do return false
+			// The first operand that waits: the replacement, else operand `a`, else operand `b`.
+			waiting := u32(function.replacements[current]) if function.ops[current] == .Nop else function.operand_a[current]
+			if slot_origin_read(origin, value_count, value_count, waiting) != SLOT_ORIGIN_UNKNOWN do waiting = function.operand_b[current]
+			stack[top] = ir.Value_Id(waiting)
+			top += 1
+		}
+	}
+	return true
+}
+
+// The slot that the value `raw` of an operand addresses, or `ir.NO_VALUE`, once each value has its origin.
+slot_origin_raw :: proc(origin: [^]ir.Value_Id, value_count: u32, raw: u32) -> ir.Value_Id #no_bounds_check {
+	return origin[raw] if raw < value_count else ir.NO_VALUE
+}
+
+// The value operands of one instruction in its fields `a`, `b` and `c` (`ir.NO_VALUE` for a field with no value), and
+// the slot that each of them addresses.
+Slot_Fields :: struct {
+	a:        ir.Value_Id,
+	b:        ir.Value_Id,
+	c:        ir.Value_Id,
+	origin_a: ir.Value_Id,
+	origin_b: ir.Value_Id,
+	origin_c: ir.Value_Id,
+}
+
+// What instruction `v` does with the bytes of `slot`, which one of its operands addresses. `call_result_bytes` gives the
+// bytes that each call writes to its result buffer (`Register_Convention`); with no entry, a call writes a part of a slot.
+slot_event_of :: proc(function: ^ir.Ir_Function, origin: [^]ir.Value_Id, v: ir.Value_Id, op: ir.Ir_Op, fields: ^Slot_Fields, slot: ir.Value_Id, call_result_bytes: []u32) -> Slot_Event #no_bounds_check {
+	from_a := fields.origin_a == slot
+	from_b := fields.origin_b == slot
+	from_c := fields.origin_c == slot
+	slot_size := function.operand_a[slot]
+	result := Slot_Event.Escape
+	#partial switch op {
+	case .Add, .Subtract:
+		if origin[v] == slot do result = .None
+	case .Load, .Vector_Load:
+		if from_a && !from_c do result = .Use
+	case .Store, .Vector_Store:
+		if from_a && !from_b && !from_c do result = .Use
+	case .Zero:
+		if from_a {
+			result = .Define if fields.a == slot && function.operand_c[v] >= slot_size else .Use
+		}
+	case .Copy:
+		if from_a && !from_b {
+			result = .Define if fields.a == slot && function.operand_c[v] >= slot_size else .Use
+		} else if from_b {
+			result = .Use
+		}
+	case .Move_Memory:
+		if !from_c do result = .Use
+	case .Fill_Zero:
+		if !from_b do result = .Use
+	case .Call:
+		// The callee writes its result into the buffer and keeps no pointer to it. An argument that addresses the slot
+		// makes it escape; no source gives that form today, so no run test reaches it (tests_as_code.md). The lowering
+		// gives a call the base of a larger slot as its buffer: a variant into a union, the first field of a literal.
+		// Such a call writes a part of the slot, so the bytes after its result stay live before it.
+		if from_b && fields.b == slot && !slot_call_argument_from(function, origin, v, slot) {
+			writes_all := int(v) < len(call_result_bytes) && call_result_bytes[v] >= slot_size
+			result = .Define if writes_all else .Use
+		}
+	case .Slot_End:
+		if fields.a == slot do result = .End
+	}
+	return result
+}
+
+slot_call_argument_from :: proc(function: ^ir.Ir_Function, origin: [^]ir.Value_Id, v: ir.Value_Id, slot: ir.Value_Id) -> bool #no_bounds_check {
+	result := false
+	list_at := function.operand_c[v]
+	if list_at != u32(ir.NO_VALUE) {
+		count := function.extra.items[list_at]
+		for i in u32(0) ..< count {
+			if slot_origin_raw(origin, function.value_count, function.extra.items[list_at + 1 + i]) == slot {
+				result = true
+				break
+			}
+		}
+	}
+	return result
+}
+
+// The events of one slot in one block. The records of one slot form a list, from the last block of the order that has
+// an event of the slot.
+Slot_Record :: struct {
+	block:     ir.Block_Id,
+	next:      u32,  // the record of the same slot in an earlier block, or `ir.IR_NO_INDEX`
+	first_use: bool, // the first event of the block reads the bytes
+	last_end:  bool, // the last event of the block is a `Slot_End`
+}
+
+// The analysis of the slots of the frame. A candidate is a slot of the frame, numbered in the order of the values.
+Slot_Analysis :: struct {
+	// With fewer than two candidates nothing can share: the analysis records nothing.
+	active:            bool,
+	candidate_count:   u32,
+	static_used:       u32,            // the bytes of the static slots
+	origin:            [^]ir.Value_Id, // the origin of each value
+	candidate_of:      [^]u32,         // the candidate of each `Slot` value, `ir.IR_NO_INDEX` for a static slot
+	call_result_bytes: []u32,
+	slot:              [^]ir.Value_Id, // the `Slot` value of each candidate
+	low:               [^]u32,         // the interval, on the positions of the linear order
+	high:              [^]u32,
+	end_low:           [^]u32,         // the least and the greatest position of the `Slot_End` markers of the slot
+	end_high:          [^]u32,
+	last_record:       [^]u32,         // the record of the last block with an event of the slot, or `ir.IR_NO_INDEX`
+	noted:             [^]u32,         // the last instruction whose event is recorded, so each instruction counts once
+	escapes:           [^]bool,
+	referenced:        [^]bool,        // an instruction reads or writes the slot
+	records:           [^]Slot_Record,
+	record_count:      u32,
+	record_capacity:   u32,
+}
+
+// Starts the analysis before the register allocator walks the instructions. One walk over the values gives the origin
+// of each value and numbers the candidates, and each static slot takes its own place in one block of static data, in
+// the order of the values: `vslot` holds its offset in that block.
+slot_analysis_begin :: proc(function: ^ir.Ir_Function, arena: ^memory.Arena, vslot: []i32, call_result_bytes: []u32) -> (analysis: Slot_Analysis, ok: bool) #no_bounds_check {
+	value_count := function.value_count
+	raw_values, ok_values := memory.arena_allocate_bytes_uninitialized(arena, int(value_count + 1) * 4 * 3, 4)
+	if !ok_values do return Slot_Analysis{}, false
+	values := ([^]u32)(raw_data(raw_values))
+	origin := ([^]ir.Value_Id)(values)
+	candidate_of := values[value_count + 1:]
+	slot := ([^]ir.Value_Id)(values[(value_count + 1) * 2:])
+	candidate_count := u32(0)
+	static_used := u32(0)
+	unknown := false
+	ops := function.ops
+	op_a := function.operand_a
+	op_b := function.operand_b
+	repl := function.replacements
+	flags := function.flags
+	for v in u32(0) ..< value_count {
+		op := ops[v]
+		result := ir.NO_VALUE
+		if op == .Slot {
+			result = ir.Value_Id(v)
+			if (flags[v] & ir.FLAG_SLOT_STATIC) != 0 {
+				size, align := slot_size_align(function, ir.Value_Id(v))
+				static_used = u32(memory.align_forward(int(static_used), int(align)))
+				vslot[v] = i32(static_used)
+				static_used += size
+				candidate_of[v] = ir.IR_NO_INDEX
+			} else {
+				candidate_of[v] = candidate_count
+				slot[candidate_count] = ir.Value_Id(v)
+				candidate_count += 1
+			}
+		} else if op == .Add || op == .Subtract {
+			raw_a := op_a[v]
+			raw_b := op_b[v]
+			from_a := origin[raw_a] if raw_a < v else (SLOT_ORIGIN_UNKNOWN if raw_a < value_count else ir.NO_VALUE)
+			from_b := origin[raw_b] if raw_b < v else (SLOT_ORIGIN_UNKNOWN if raw_b < value_count else ir.NO_VALUE)
+			if from_a == SLOT_ORIGIN_UNKNOWN || from_b == SLOT_ORIGIN_UNKNOWN {
+				result = SLOT_ORIGIN_UNKNOWN
+				unknown = true
+			} else if from_a != ir.NO_VALUE && from_b == ir.NO_VALUE {
+				result = from_a
+			} else if op == .Add && from_b != ir.NO_VALUE && from_a == ir.NO_VALUE {
+				result = from_b
+			}
+		} else if op == .Nop {
+			raw_r := u32(repl[v])
+			if raw_r < v {
+				result = origin[raw_r]
+			} else if raw_r < value_count {
+				result = SLOT_ORIGIN_UNKNOWN
+				unknown = true
+			}
+		}
+		origin[v] = result
+	}
+	analysis = Slot_Analysis{
+		active            = candidate_count >= 2,
+		candidate_count   = candidate_count,
+		static_used       = static_used,
+		origin            = origin,
+		candidate_of      = candidate_of,
+		call_result_bytes = call_result_bytes,
+		slot              = slot,
+	}
+	if !analysis.active do return analysis, true
+	if unknown && !slot_origins_resolve(function, origin, arena) do return Slot_Analysis{}, false
+
+	raw_positions, ok_positions := memory.arena_allocate_bytes_uninitialized(arena, int(candidate_count) * 4 * 6, 4)
+	raw_flags, ok_flags := memory.arena_allocate_bytes(arena, int(candidate_count) * 2, 1)
+	// Most slots have their events in one or two blocks.
+	record_capacity := candidate_count * 2 + 16
+	raw_records, ok_records := memory.arena_allocate_bytes_uninitialized(arena, int(record_capacity) * size_of(Slot_Record), align_of(Slot_Record))
+	if !ok_positions || !ok_flags || !ok_records do return Slot_Analysis{}, false
+	positions := ([^]u32)(raw_data(raw_positions))
+	flags := ([^]bool)(raw_data(raw_flags))
+	analysis.low = positions
+	analysis.high = positions[candidate_count:]
+	analysis.end_low = positions[candidate_count * 2:]
+	analysis.end_high = positions[candidate_count * 3:]
+	analysis.last_record = positions[candidate_count * 4:]
+	analysis.noted = positions[candidate_count * 5:]
+	analysis.escapes = flags
+	analysis.referenced = flags[candidate_count:]
+	analysis.records = ([^]Slot_Record)(raw_data(raw_records))
+	analysis.record_capacity = record_capacity
+	for i in u32(0) ..< candidate_count {
+		analysis.low[i] = RA_NO_POS
+		analysis.high[i] = 0
+		analysis.end_low[i] = RA_NO_POS
+		analysis.end_high[i] = 0
+		analysis.last_record[i] = ir.IR_NO_INDEX
+		analysis.noted[i] = ir.IR_NO_INDEX
+	}
+	return analysis, true
+}
+
+slot_widen :: proc(low: [^]u32, high: [^]u32, index: u32, position: u32) #no_bounds_check {
+	if position < low[index] do low[index] = position
+	if position > high[index] do high[index] = position
+}
+
+// Records what instruction `v` at `position` in `block` does with `slot`. The instructions come in the linear order,
+// so the events of one candidate in one block follow each other.
+slot_note :: proc(arena: ^memory.Arena, analysis: ^Slot_Analysis, function: ^ir.Ir_Function, v: ir.Value_Id, op: ir.Ir_Op, fields: ^Slot_Fields, slot: ir.Value_Id, block: ir.Block_Id, position: u32) -> bool #no_bounds_check {
+	candidate := analysis.candidate_of[slot]
+	if candidate == ir.IR_NO_INDEX || analysis.noted[candidate] == u32(v) do return true
+	analysis.noted[candidate] = u32(v)
+	event := slot_event_of(function, analysis.origin, v, op, fields, slot, analysis.call_result_bytes)
+	if event == .None do return true
+	if event == .Escape {
+		analysis.escapes[candidate] = true
+		event = .Use
+	}
+	if event == .End {
+		slot_widen(analysis.end_low, analysis.end_high, candidate, position)
+	} else {
+		analysis.referenced[candidate] = true
+		slot_widen(analysis.low, analysis.high, candidate, position)
+	}
+	record := analysis.last_record[candidate]
+	if record == ir.IR_NO_INDEX || analysis.records[record].block != block {
+		if analysis.record_count == analysis.record_capacity {
+			capacity := analysis.record_capacity * 2
+			raw, ok := memory.arena_allocate_bytes_uninitialized(arena, int(capacity) * size_of(Slot_Record), align_of(Slot_Record))
+			if !ok do return false
+			grown := ([^]Slot_Record)(raw_data(raw))
+			for i in u32(0) ..< analysis.record_count do grown[i] = analysis.records[i]
+			analysis.records = grown
+			analysis.record_capacity = capacity
+		}
+		record = analysis.record_count
+		analysis.record_count += 1
+		analysis.records[record] = Slot_Record{block = block, next = analysis.last_record[candidate], first_use = event == .Use}
+		analysis.last_record[candidate] = record
+	}
+	analysis.records[record].last_end = event == .End
+	return true
+}
+
+// Records what instruction `v` at `position` in `block` does with each slot that one of its operands addresses. The
+// register allocator calls it in its walk of the instructions, in the linear order, for each instruction with an
+// operand whose origin is a slot: the analysis adds no walk of its own over the instructions. The value operands of an
+// instruction are its fields `a`, `b` and `c`, and the list of a call, a `Phi` or an intrinsic.
+slot_note_instruction :: proc(arena: ^memory.Arena, analysis: ^Slot_Analysis, function: ^ir.Ir_Function, v: ir.Value_Id, block: ir.Block_Id, position: u32) -> bool #no_bounds_check {
+	origin := analysis.origin
+	value_count := function.value_count
+	op := function.ops[v]
+	info := ir.ir_op_info(op)
+	fields := Slot_Fields{
+		a = slot_field_value(function, info.field_a, function.operand_a[v]),
+		b = slot_field_value(function, info.field_b, function.operand_b[v]),
+		c = slot_field_value(function, info.field_c, function.operand_c[v]),
+	}
+	fields.origin_a = slot_origin_raw(origin, value_count, u32(fields.a))
+	fields.origin_b = slot_origin_raw(origin, value_count, u32(fields.b))
+	fields.origin_c = slot_origin_raw(origin, value_count, u32(fields.c))
+	if fields.origin_a != ir.NO_VALUE && !slot_note(arena, analysis, function, v, op, &fields, fields.origin_a, block, position) do return false
+	if fields.origin_b != ir.NO_VALUE && !slot_note(arena, analysis, function, v, op, &fields, fields.origin_b, block, position) do return false
+	if fields.origin_c != ir.NO_VALUE && !slot_note(arena, analysis, function, v, op, &fields, fields.origin_c, block, position) do return false
+	list_at := function.operand_c[v]
+	if info.field_c == .List && list_at != u32(ir.NO_VALUE) {
+		count := function.extra.items[list_at]
+		for i in u32(0) ..< count {
+			slot := slot_origin_raw(origin, value_count, function.extra.items[list_at + 1 + i])
+			if slot != ir.NO_VALUE && !slot_note(arena, analysis, function, v, op, &fields, slot, block, position) do return false
+		}
+	}
+	return true
+}
+
+// For each block, the least start and the greatest end of the blocks that its successors reach (`out_low`, `out_high`;
+// `RA_NO_POS` and 0 for a block with no successor). One pass in the reverse of the order follows each edge that goes
+// forward in the order, so the passes repeat only for the edges back to the head of a loop.
+slot_reach_compute :: proc(function: ^ir.Ir_Function, block_order: []ir.Block_Id, order_count: u32, bstart: [^]u32, bend: [^]u32, reach_low: [^]u32, reach_high: [^]u32, out_low: [^]u32, out_high: [^]u32) #no_bounds_check {
+	block_count := function.block_count
+	for oi in u32(0) ..< order_count {
+		block := block_order[oi]
+		reach_low[block] = bstart[block]
+		reach_high[block] = bend[block]
+		out_low[block] = RA_NO_POS
+		out_high[block] = 0
+	}
+	for changed := true; changed; {
+		changed = false
+		for oi := order_count; oi > 0; oi -= 1 {
+			block := block_order[oi - 1]
+			low := reach_low[block]
+			high := reach_high[block]
+			predecessors := &function.block_predecessors[block]
+			for i in u32(0) ..< predecessors.count {
+				previous := predecessors.items[i]
+				if u32(previous) >= block_count || bend[previous] == 0 do continue
+				if low < out_low[previous] do out_low[previous] = low
+				if high > out_high[previous] do out_high[previous] = high
+				if low < reach_low[previous] {
+					reach_low[previous] = low
+					changed = true
+				}
+				if high > reach_high[previous] {
+					reach_high[previous] = high
+					changed = true
+				}
+			}
+		}
+	}
+}
+
+// Adds to the interval of each referenced candidate the blocks where it lives.
+// - A slot that does not escape adds the blocks where its bytes are live: backward from each block whose first event
+//   reads them, up to the blocks whose first event writes each byte or ends the scope.
+// - A slot that escapes adds the blocks where its address can be read: forward from each block whose last event is an
+//   access, up to the blocks whose last event is a `Slot_End`. With no `Slot_End` (a temporary, or a local whose scope
+//   ends with a `return`), that is each block that the successors of the block reach, which `slot_reach_compute` gives
+//   once for the procedure.
+// Each candidate visits only the blocks where it lives, so the cost grows with the sum of the intervals, not with
+// blocks times slots. A block out of the order (unreachable) has `bend` 0 and adds nothing.
+slot_intervals_solve :: proc(arena: ^memory.Arena, function: ^ir.Ir_Function, analysis: ^Slot_Analysis, candidate_count: u32, block_order: []ir.Block_Id, order_count: u32, bstart: [^]u32, bend: [^]u32) -> bool #no_bounds_check {
+	block_count := function.block_count
+	raw_blocks, ok_blocks := memory.arena_allocate_bytes(arena, int(block_count + 1) * 4 * 2, 4)
+	raw_stack, ok_stack := memory.arena_allocate_bytes_uninitialized(arena, int(block_count + 1) * size_of(ir.Block_Id), align_of(ir.Block_Id))
+	if !ok_blocks || !ok_stack do return false
+	block_mark := ([^]u32)(raw_data(raw_blocks))
+	block_visit := block_mark[block_count + 1:]
+	stack := ([^]ir.Block_Id)(raw_data(raw_stack))
+	out_low: [^]u32
+	out_high: [^]u32
+	successors: [ir.IR_MAX_SUCCESSORS]ir.Block_Id = ---
+	low := analysis.low
+	high := analysis.high
+	for candidate in u32(0) ..< candidate_count {
+		if !analysis.referenced[candidate] do continue
+		escapes := analysis.escapes[candidate]
+		if escapes && analysis.end_low[candidate] == RA_NO_POS {
+			if out_low == nil {
+				raw_reach, ok_reach := memory.arena_allocate_bytes_uninitialized(arena, int(block_count + 1) * 4 * 4, 4)
+				if !ok_reach do return false
+				reach := ([^]u32)(raw_data(raw_reach))
+				out_low = reach[(block_count + 1) * 2:]
+				out_high = reach[(block_count + 1) * 3:]
+				slot_reach_compute(function, block_order, order_count, bstart, bend, reach, reach[block_count + 1:], out_low, out_high)
+			}
+			for record := analysis.last_record[candidate]; record != ir.IR_NO_INDEX; record = analysis.records[record].next {
+				block := analysis.records[record].block
+				slot_widen(low, high, candidate, bend[block])
+				if out_high[block] != 0 {
+					slot_widen(low, high, candidate, out_low[block])
+					slot_widen(low, high, candidate, out_high[block])
+				}
+			}
+			continue
+		}
+		// Each candidate stamps the blocks with its own number, so no array is cleared between two candidates.
+		epoch := candidate + 1
+		for record := analysis.last_record[candidate]; record != ir.IR_NO_INDEX; record = analysis.records[record].next {
+			block_mark[analysis.records[record].block] = epoch
+		}
+		top := u32(0)
+		if escapes {
+			for record := analysis.last_record[candidate]; record != ir.IR_NO_INDEX; record = analysis.records[record].next {
+				if analysis.records[record].last_end do continue
+				block := analysis.records[record].block
+				slot_widen(low, high, candidate, bend[block])
+				count := ir.ir_block_successors(function, block, &successors)
+				for i in u32(0) ..< count {
+					next := successors[i]
+					if u32(next) >= block_count || bend[next] == 0 || block_visit[next] == epoch do continue
+					block_visit[next] = epoch
+					stack[top] = next
+					top += 1
+				}
+			}
+			for top > 0 {
+				top -= 1
+				block := stack[top]
+				slot_widen(low, high, candidate, bstart[block])
+				// A block with an event either starts the walk or ends the scope.
+				if block_mark[block] == epoch do continue
+				slot_widen(low, high, candidate, bend[block])
+				count := ir.ir_block_successors(function, block, &successors)
+				for i in u32(0) ..< count {
+					next := successors[i]
+					if u32(next) >= block_count || bend[next] == 0 || block_visit[next] == epoch do continue
+					block_visit[next] = epoch
+					stack[top] = next
+					top += 1
+				}
+			}
+			slot_widen(low, high, candidate, analysis.end_low[candidate])
+			slot_widen(low, high, candidate, analysis.end_high[candidate])
+		} else {
+			for record := analysis.last_record[candidate]; record != ir.IR_NO_INDEX; record = analysis.records[record].next {
+				if !analysis.records[record].first_use do continue
+				block := analysis.records[record].block
+				slot_widen(low, high, candidate, bstart[block])
+				predecessors := &function.block_predecessors[block]
+				for i in u32(0) ..< predecessors.count {
+					previous := predecessors.items[i]
+					if u32(previous) >= block_count || bend[previous] == 0 || block_visit[previous] == epoch do continue
+					block_visit[previous] = epoch
+					stack[top] = previous
+					top += 1
+				}
+			}
+			for top > 0 {
+				top -= 1
+				block := stack[top]
+				slot_widen(low, high, candidate, bend[block])
+				// A block with an event either starts the walk or writes the bytes before it reads them.
+				if block_mark[block] == epoch do continue
+				slot_widen(low, high, candidate, bstart[block])
+				predecessors := &function.block_predecessors[block]
+				for i in u32(0) ..< predecessors.count {
+					previous := predecessors.items[i]
+					if u32(previous) >= block_count || bend[previous] == 0 || block_visit[previous] == epoch do continue
+					block_visit[previous] = epoch
+					stack[top] = previous
+					top += 1
+				}
+			}
+		}
+	}
+	return true
+}
+
+// Sorts keys `(position << 32) | candidate`: the order is a function of the positions and of the order of the values.
+slot_sort_keys :: proc(keys: []u64, scratch: []u64) #no_bounds_check {
+	if len(keys) > 32 {
+		sort.radix_sort_u64(keys, scratch)
+		return
+	}
+	// Most procedures have few slots, and their keys come almost in order.
+	for i in 1 ..< len(keys) {
+		key := keys[i]
+		j := i
+		for j > 0 && keys[j - 1] > key {
+			keys[j] = keys[j - 1]
+			j -= 1
+		}
+		keys[j] = key
+	}
+}
+
+SLOT_CLASS_COUNT :: u32(128)
+
+// The class of a place of `size` bytes in the lists of free places: one class for each 8 bytes up to 512 bytes, then
+// four classes for each power of two.
+slot_size_class :: proc(size: u32) -> u32 {
+	if size <= 512 do return (size + 7) / 8 - 1 if size > 0 else 0
+	bits := 31 - u32(intrinsics.count_leading_zeros(size - 1))
+	class := 64 + (bits - 9) * 4 + (((size - 1) >> (bits - 2)) & 3)
+	return class if class < SLOT_CLASS_COUNT else SLOT_CLASS_COUNT - 1
+}
+
+// The free places: one list for each class, and the classes whose list is not empty.
+Slot_Free_Places :: struct {
+	head: [SLOT_CLASS_COUNT]u32,
+	mask: [SLOT_CLASS_COUNT / 64]u64,
+	next: [^]u32,
+}
+
+slot_free_push :: proc(free: ^Slot_Free_Places, place: u32, class: u32) #no_bounds_check {
+	free.next[place] = free.head[class]
+	free.head[class] = place
+	free.mask[class / 64] |= u64(1) << (class % 64)
+}
+
+// A free place for a slot of `size` bytes, or `ir.IR_NO_INDEX`: a place of the same class, else of the least larger
+// class when the place has at most twice the size, else of the greatest smaller class (the place then grows). A small
+// slot never takes a much larger place: a large slot that starts while it lives would need a new place.
+slot_free_take :: proc(free: ^Slot_Free_Places, place_size: [^]u32, size: u32) -> u32 #no_bounds_check {
+	class := slot_size_class(size)
+	chosen := ir.IR_NO_INDEX
+	if free.head[class] != ir.IR_NO_INDEX {
+		chosen = class
+	} else {
+		for word := class / 64; word < SLOT_CLASS_COUNT / 64 && chosen == ir.IR_NO_INDEX; word += 1 {
+			bits := free.mask[word]
+			if word == class / 64 do bits &= ~((u64(2) << (class % 64)) - 1)
+			if bits != 0 {
+				larger := word * 64 + u32(intrinsics.count_trailing_zeros(bits))
+				if place_size[free.head[larger]] / 2 <= size do chosen = larger
+				break
+			}
+		}
+		for word := class / 64 + 1; word > 0 && chosen == ir.IR_NO_INDEX; word -= 1 {
+			bits := free.mask[word - 1]
+			if word - 1 == class / 64 do bits &= (u64(1) << (class % 64)) - 1
+			if bits != 0 do chosen = (word - 1) * 64 + 63 - u32(intrinsics.count_leading_zeros(bits))
+		}
+	}
+	if chosen == ir.IR_NO_INDEX do return ir.IR_NO_INDEX
+	place := free.head[chosen]
+	free.head[chosen] = free.next[place]
+	if free.head[chosen] == ir.IR_NO_INDEX do free.mask[chosen / 64] &~= u64(1) << (chosen % 64)
+	return place
+}
+
+// Gives each slot of the frame its offset from the frame pointer in `vslot`, below `frame_start` bytes, once the
+// register allocator has recorded the events (`slot_note_instruction`). With fewer than two slots in the frame, each slot
+// takes a place of its own. Else each slot that an instruction reads or writes gets an interval, and the slots take
+// places in the order of the starts of their intervals, ties in the order of the values: a slot takes a place whose
+// last slot has ended, or a new place.
+stack_slots_place :: proc(analysis: ^Slot_Analysis, function: ^ir.Ir_Function, arena: ^memory.Arena, block_order: []ir.Block_Id, order_count: u32, bstart: [^]u32, bend: [^]u32, vslot: []i32, frame_start: u32) -> (frame_used: u32, ok: bool) #no_bounds_check {
+	frame_used = frame_start
+	candidate_count := analysis.candidate_count
+	if !analysis.active {
+		for candidate in u32(0) ..< candidate_count {
+			slot := analysis.slot[candidate]
+			size, align := slot_size_align(function, slot)
+			frame_used = u32(memory.align_forward(int(frame_used + size), int(align)))
+			vslot[slot] = -i32(frame_used)
+		}
+		return frame_used, true
+	}
+	if !slot_intervals_solve(arena, function, analysis, candidate_count, block_order, order_count, bstart, bend) do return frame_used, false
+	// The referenced candidates, by the start and by the end of their intervals.
+	raw_keys, ok_keys := memory.arena_allocate_bytes_uninitialized(arena, int(candidate_count) * 8 * 3, 8)
+	raw_places, ok_places := memory.arena_allocate_bytes_uninitialized(arena, int(candidate_count) * 4 * 5, 4)
+	if !ok_keys || !ok_places do return frame_used, false
+	keys := ([^]u64)(raw_data(raw_keys))
+	by_start := keys[:candidate_count]
+	by_end := keys[candidate_count:candidate_count * 2]
+	scratch := keys[candidate_count * 2:candidate_count * 3]
+	placed_count := u32(0)
+	for candidate in u32(0) ..< candidate_count {
+		if !analysis.referenced[candidate] do continue
+		by_start[placed_count] = (u64(analysis.low[candidate]) << 32) | u64(candidate)
+		by_end[placed_count] = (u64(analysis.high[candidate]) << 32) | u64(candidate)
+		placed_count += 1
+	}
+	slot_sort_keys(by_start[:placed_count], scratch)
+	slot_sort_keys(by_end[:placed_count], scratch)
+
+	// One sweep over the starts. Before a slot takes a place, each slot whose interval ends before its start frees its
+	// place. A place holds one slot at a time, so its size and its alignment are the greatest of its slots, and the
+	// places take their offsets after the sweep, in the order in which the sweep made them.
+	places := ([^]u32)(raw_data(raw_places))
+	place_of := places
+	place_size := places[candidate_count:]
+	place_align := places[candidate_count * 2:]
+	place_offset := ([^]i32)(places[candidate_count * 3:])
+	free := Slot_Free_Places{next = places[candidate_count * 4:]}
+	for class in u32(0) ..< SLOT_CLASS_COUNT do free.head[class] = ir.IR_NO_INDEX
+	place_count := u32(0)
+	ended := u32(0)
+	for i in u32(0) ..< placed_count {
+		candidate := u32(by_start[i])
+		start := u32(by_start[i] >> 32)
+		for ended < placed_count && u32(by_end[ended] >> 32) < start {
+			place := place_of[u32(by_end[ended])]
+			ended += 1
+			slot_free_push(&free, place, slot_size_class(place_size[place]))
+		}
+		size, align := slot_size_align(function, analysis.slot[candidate])
+		place := slot_free_take(&free, place_size, size)
+		if place == ir.IR_NO_INDEX {
+			place = place_count
+			place_count += 1
+			place_size[place] = size
+			place_align[place] = align
+		} else {
+			if size > place_size[place] do place_size[place] = size
+			if align > place_align[place] do place_align[place] = align
+		}
+		place_of[candidate] = place
+	}
+	for place in u32(0) ..< place_count {
+		frame_used = u32(memory.align_forward(int(frame_used + place_size[place]), int(place_align[place])))
+		place_offset[place] = -i32(frame_used)
+	}
+	for candidate in u32(0) ..< candidate_count {
+		if analysis.referenced[candidate] do vslot[analysis.slot[candidate]] = place_offset[place_of[candidate]]
+	}
+	return frame_used, true
+}
+
+// The bytes and the alignment that the frame gives a slot: at least 8 of each, at most 16 of alignment.
+slot_size_align :: proc(function: ^ir.Ir_Function, slot: ir.Value_Id) -> (size: u32, align: u32) {
+	size = function.operand_a[slot]
+	align = function.operand_b[slot]
+	if size == 0 do size = 8
+	if align < 8 do align = 8
+	if align > 16 do align = 16
+	return size, align
+}

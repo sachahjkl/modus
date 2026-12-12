@@ -1,0 +1,1093 @@
+#module commands
+
+// Native Formula LPF v1.0 language provider (`formula lpf --lpf-fd <fd> --lpf-size <bytes>`
+// or `formula --lpf-fd <fd> --lpf-size <bytes>`).
+// Uses `std:devenv/lpf/wire` and `std:devenv/lpf/transport` for shared-memory framing,
+// Dekker doorbells, and document mirroring, wrapping Formula's real `checker` for live
+// diagnostics, semantic tokens, hover cards, go-to-definition, completions, signature
+// help, document symbols, and references.
+
+#import "std:devenv/lpf/transport"
+#import "std:devenv/lpf/wire"
+#import "std:lang/lexer"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "../checker"
+#import "../trace"
+
+@(private = "file") LPF_PROVIDER_NAME :: "formula-lpf"
+@(private = "file") LPF_PROVIDER_CAPS :: wire.CAP_DIAGNOSTICS | wire.CAP_TOKENS | wire.CAP_HOVER | wire.CAP_DEFINITION | wire.CAP_COMPLETION | wire.CAP_SIGNATURE | wire.CAP_SYMBOLS | wire.CAP_REFERENCES
+
+@(private = "file") LPF_MAX_DIRTY :: 64
+@(private = "file") LPF_MAX_DIAGS :: 128
+@(private = "file") LPF_MAX_COMPS :: 64
+@(private = "file") LPF_MAX_SYMS  :: 256
+@(private = "file") LPF_MAX_REFS  :: 256
+@(private = "file") LPF_MAX_TOKS  :: 4096
+
+@(private = "file") LPF_COLLECTIONS_ARENA_BYTES :: 64 * 1024
+@(private = "file") LPF_AST_CACHE_ARENA_BYTES   :: 64 * 1024 * 1024
+
+@(private = "file")
+Lpf_Server :: struct {
+	ch:         transport.Channel,
+	store:      transport.Store,
+	rx_scratch: []u8,
+	tx_scratch: []u8,
+	alloc:      Allocator,
+
+	dirty_docs:         [LPF_MAX_DIRTY]u32,
+	dirty_count:        int,
+	shutdown_requested: bool,
+	workspace_root:     string,
+
+	// Cached `build.fm` collection discovery (reset on directory change or `Doc_Save`).
+	collections_arena:           memory.Arena,
+	collections_mark:            memory.Arena_Mark,
+	collections_dir:             string,
+	discovered_collections:      []Cli_Pair,
+	settings:                    Compile_Settings, // the library and the threads; the collections come from each document
+
+	// Persistent cross-edit AST cache for imported files (64 MiB demand-paged arena).
+	ast_cache_arena: memory.Arena,
+	ast_cache:       checker.File_Ast_Cache,
+	ast_cache_ready: bool,
+
+	// Reusable demand-paged arena holding the most recently checked Formula program.
+	check_arena:          ^memory.Arena,
+	document_path:        string, // the normalized path of the document that the server checks, whose text overrides the file
+	check_mark:           memory.Arena_Mark,
+	checked_valid:        bool,
+	checked_doc_id:       u32,
+	checked_rev:          u64,
+	checked_content_hash: u64,
+	checked_content_len:  int,
+	checked_target:       checker.File_Id,
+	checked_program:      checker.Program,
+	diags:                [LPF_MAX_DIAGS]wire.Diagnostic_Input,
+	diag_count:           int,
+	tok_buf:              [LPF_MAX_TOKS]wire.Semantic_Token,
+	comp_buf:             [LPF_MAX_COMPS]wire.Completion_Input,
+	sym_buf:              [LPF_MAX_SYMS]wire.Symbol_Input,
+	ref_buf:              [LPF_MAX_REFS]wire.Location_Input,
+}
+
+@(private = "file")
+lpf_send :: proc "contextless" (s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) -> bool {
+	for _ in 0 ..< 2000 {
+		err := transport.provider_push(&s.ch, hdr, payload)
+		if err == .None do return true
+		if err != .Full do return false
+		hs := wire.Host_State(s.ch.ctrl.host_state.load(.Acquire))
+		if hs == .Closing || hs == .Closed || hs == .Dead do return false
+		transport.provider_wake_host(&s.ch)
+		_ = transport.provider_wait_readable(&s.ch, 1)
+	}
+	return false
+}
+
+@(private = "file")
+lpf_query_is_superseded :: proc "contextless" (s: ^Lpf_Server, slot: wire.Query_Slot, hdr: wire.Msg_Header) -> bool {
+	if wire.doc_is_stale(s.ch.ctrl, hdr.doc_id, hdr.rev) do return true
+	if wire.query_is_stale(s.ch.ctrl, slot, hdr.req_id) do return true
+	if wire.req_is_cancelled(s.ch.ctrl, hdr.req_id) do return true
+	return false
+}
+
+@(private = "file")
+lpf_mark_dirty :: proc(s: ^Lpf_Server, doc_id: u32) {
+	for i in 0 ..< s.dirty_count {
+		if s.dirty_docs[i] == doc_id do return
+	}
+	if s.dirty_count < LPF_MAX_DIRTY {
+		s.dirty_docs[s.dirty_count] = doc_id
+		s.dirty_count += 1
+	}
+}
+
+// ---- Formula real checker integration ----
+
+@(private = "file")
+lpf_hash_document :: proc "contextless" (path: string, src: string) -> u64 {
+	h := u64(14695981039346656037)
+	pbytes := transmute([]u8)path
+	for b in pbytes {
+		h = (h ~ u64(b)) * 1099511628211
+	}
+	h = (h ~ 0xFF) * 1099511628211
+	sbytes := transmute([]u8)src
+	for b in sbytes {
+		h = (h ~ u64(b)) * 1099511628211
+	}
+	return h
+}
+
+@(private = "file")
+lpf_copy_string :: proc(arena: ^memory.Arena, text: string) -> string {
+	if len(text) == 0 do return ""
+	buf, ok := memory.arena_allocate_bytes(arena, len(text), 1)
+	if !ok do return ""
+	_ = memory.bytes_copy(buf, transmute([]u8)text)
+	return transmute(string)buf
+}
+
+@(private = "file")
+lpf_resolve_collections :: proc(s: ^Lpf_Server, doc_path: string) -> []Cli_Pair {
+	search_path := doc_path if len(doc_path) > 0 else s.workspace_root
+	if len(search_path) == 0 do return nil
+
+	dir_key := search_path if os.is_dir(search_path) else checker.path_folder(search_path)
+	if dir_key == s.collections_dir && len(s.collections_dir) > 0 {
+		return s.discovered_collections
+	}
+
+	_ = s
+	_ = dir_key
+	return nil
+}
+
+@(private = "file")
+lpf_ensure_checked :: proc(s: ^Lpf_Server, doc: ^transport.Document) -> bool {
+	if s.checked_valid && s.checked_doc_id == doc.doc_id && s.checked_rev == doc.rev {
+		return true
+	}
+
+	eff_path := doc.path
+	if len(eff_path) == 0 do eff_path = "buffer.fm"
+	src := string(transport.store_text(doc))
+	content_hash := lpf_hash_document(eff_path, src)
+
+	// Skip redundant re-check when a revision bump carries identical path and content.
+	if s.checked_valid && s.checked_doc_id == doc.doc_id && s.checked_content_len == len(src) && s.checked_content_hash == content_hash {
+		s.checked_rev = doc.rev
+		return true
+	}
+
+	// The last checked program lives in this arena, but its tables do not.
+	checker.program_destroy(&s.checked_program)
+	memory.arena_reset(s.check_arena, s.check_mark)
+	s.checked_valid = false
+	s.diag_count = 0
+	s.checked_target = checker.NO_FILE
+
+	program := checker.program_create(s.check_arena) or_return
+	s.checked_program = program
+	p := &s.checked_program
+
+	// The program points at the machine of the settings, so they stay in the server, not in this frame.
+	s.settings.collections = lpf_resolve_collections(s, doc.path)
+	apply_cli_options(p, &s.settings)
+	p.thread_count = 1
+	if s.ast_cache_ready {
+		p.ast_cache = &s.ast_cache
+	}
+	norm_path := checker.path_normalize(s.check_arena, eff_path)
+	s.document_path = norm_path
+	overrides, overrides_error := memory.make_slice(checker.Source_Override, 1, memory.arena_allocator(s.check_arena))
+	if overrides_error != .None do return false
+	overrides[0] = checker.Source_Override{path = norm_path, source = src}
+	p.overrides = overrides
+
+	_ = checker.load_program(p, norm_path)
+	if p.file_count > 0 {
+		_ = checker.check_program(p)
+		for fi in u32(0) ..< p.file_count {
+			if p.files[fi].path == norm_path {
+				s.checked_target = checker.File_Id(fi)
+				break
+			}
+		}
+		if s.checked_target == checker.NO_FILE {
+			s.checked_target = 0
+		}
+	}
+	// The diagnostics reach the provider as each reader gets them: events of a trace, which its sink reads
+	// (src/md/infrastructure/trace.md, "Step 3 as built").
+	provider_trace := trace.trace_make()
+	_ = trace.add_sink(&provider_trace, trace.Sink{kinds = trace.kind_bit(.Diagnostic), receive = lpf_diagnostic_receive, data = s})
+	_, _, _ = report_errors(Streams{trace = &provider_trace}, p, "")
+	s.checked_doc_id = doc.doc_id
+	s.checked_rev = doc.rev
+	s.checked_content_hash = content_hash
+	s.checked_content_len = len(src)
+	s.checked_valid = true
+	return true
+}
+
+// The sink of the language provider: each diagnostic of the document that it checks becomes an input of the wire,
+// its notes in its detail, one on each line as the text of the command line writes them. A diagnostic of another file
+// is for the document of that file. A fault of a whole file that the loader does not read (`line` 0), and an error with no
+// file, stand at the start of the document, the path in the message.
+@(private = "file")
+lpf_diagnostic_receive :: proc(data: rawptr, record: ^trace.Record) {
+	s := (^Lpf_Server)(data)
+	if s.diag_count >= LPF_MAX_DIAGS do return
+	diagnostic := (^trace.Diagnostic)(record.fields)
+	allocator := memory.arena_allocator(s.check_arena)
+	input := wire.Diagnostic_Input{
+		severity = .Warning if diagnostic.severity == .Warning else .Error,
+		message  = diagnostic.message,
+	}
+	if len(diagnostic.path) > 0 {
+		if diagnostic.line == 0 {
+			message := strings.builder_make(0, allocator)
+			_, _ = strings.builder_write_string(&message, diagnostic.path)
+			_, _ = strings.builder_write_string(&message, ": ")
+			_, _ = strings.builder_write_string(&message, diagnostic.message)
+			input.message = strings.to_string(&message)
+		} else if diagnostic.path != s.document_path {
+			return
+		} else {
+			input.start = u32(diagnostic.offset)
+			input.len = u32(max(diagnostic.length, 1))
+		}
+	}
+	if len(diagnostic.notes) > 0 {
+		detail := strings.builder_make(0, allocator)
+		for index in 0 ..< len(diagnostic.notes) {
+			note := &diagnostic.notes[index]
+			if index > 0 do _ = strings.builder_write_byte(&detail, '\n')
+			_, _ = strings.builder_write_string(&detail, trace.note_kind_name(note.kind))
+			_, _ = strings.builder_write_string(&detail, ": ")
+			_, _ = strings.builder_write_string(&detail, note.message)
+			if note.declared_line > 0 {
+				_, _ = strings.builder_write_string(&detail, "  ")
+				trace.note_declaration_text(&detail, note)
+			}
+		}
+		input.detail = strings.to_string(&detail)
+	}
+	s.diags[s.diag_count] = input
+	s.diag_count += 1
+}
+
+@(private = "file")
+lpf_publish_diagnostics :: proc(s: ^Lpf_Server, doc_id: u32) {
+	doc := transport.store_get(&s.store, doc_id)
+	if doc == nil || !doc.complete do return
+	if wire.doc_is_stale(s.ch.ctrl, doc_id, doc.rev) do return
+
+	_ = lpf_ensure_checked(s, doc)
+	if wire.doc_is_stale(s.ch.ctrl, doc_id, doc.rev) do return
+
+	payload, enc_ok := wire.encode_diagnostics(s.tx_scratch, s.diags[:s.diag_count])
+	if !enc_ok {
+		payload, enc_ok = wire.encode_diagnostics(s.tx_scratch, nil)
+		if !enc_ok do return
+	}
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Diagnostics,
+		doc_id = doc_id,
+		req_id = 0,
+		rev    = doc.rev,
+	}, payload)
+}
+
+// ---- Word & symbol lookup helpers ----
+
+@(private = "file")
+lpf_word_at :: proc "contextless" (src: string, byte_offset: u32) -> (word: string, start: u32, wlen: u32, qual_mod: string) {
+	n := len(src)
+	if n == 0 do return "", 0, 0, ""
+	pos := int(byte_offset)
+	if pos > n do pos = n
+	if pos == n && pos > 0 && !is_ident_char(src[pos - 1]) do return "", byte_offset, 0, ""
+	if pos < n && !is_ident_char(src[pos]) {
+		if pos > 0 && is_ident_char(src[pos - 1]) {
+			pos -= 1
+		} else {
+			return "", byte_offset, 0, ""
+		}
+	}
+	s := pos
+	for s > 0 && is_ident_char(src[s - 1]) do s -= 1
+	e := pos
+	for e < n && is_ident_char(src[e]) do e += 1
+
+	// Check for `mod.ident` qualification immediately before `s`.
+	qmod := ""
+	if s >= 2 && src[s - 1] == '.' {
+		qe := s - 1
+		qs := qe
+		for qs > 0 && is_ident_char(src[qs - 1]) do qs -= 1
+		if qs < qe do qmod = src[qs:qe]
+	}
+	return src[s:e], u32(s), u32(e - s), qmod
+}
+
+@(private = "file")
+lpf_prefix_before :: proc "contextless" (src: string, byte_offset: u32) -> (prefix: string, start: u32, plen: u32, dot_mod: string) {
+	n := len(src)
+	pos := int(byte_offset)
+	if pos > n do pos = n
+	s := pos
+	for s > 0 && is_ident_char(src[s - 1]) do s -= 1
+	dmod := ""
+	if s >= 2 && src[s - 1] == '.' {
+		qe := s - 1
+		qs := qe
+		for qs > 0 && is_ident_char(src[qs - 1]) do qs -= 1
+		if qs < qe do dmod = src[qs:qe]
+	}
+	return src[s:pos], u32(s), u32(pos - s), dmod
+}
+
+@(private = "file")
+lpf_sym_kind :: proc "contextless" (p: ^checker.Program, sym: checker.Symbol_Info) -> wire.Symbol_Kind {
+	switch sym.kind {
+	case .Proc, .Proc_Group: return .Function
+	case .Const:             return .Constant
+	case .Global:            return .Variable
+	case .Module:            return .Module
+	case .Type:
+		if sym.type_id != checker.TYPE_INVALID && u32(sym.type_id) < p.type_count {
+			if p.types[sym.type_id].kind == .Enum do return .Enum
+		}
+		return .Struct
+	case .None:
+	}
+	return .Variable
+}
+
+@(private = "file")
+lpf_comp_kind :: proc "contextless" (p: ^checker.Program, sym: checker.Symbol_Info) -> wire.Completion_Kind {
+	switch sym.kind {
+	case .Proc, .Proc_Group: return .Function
+	case .Const:             return .Constant
+	case .Global:            return .Variable
+	case .Module:            return .Module
+	case .Type:              return .Type
+	case .None:
+	}
+	return .Text
+}
+
+@(private = "file")
+lpf_resolve_import_module :: proc(p: ^checker.Program, alias: string) -> (mod_id: checker.Module_Id, ok: bool) {
+	if len(alias) == 0 do return 0, false
+	for fi in u32(0) ..< p.file_count {
+		f := &p.files[fi]
+		if f.module_index != 0 do continue
+		end := f.first_import + f.import_count
+		for ii := f.first_import; ii < end; ii += 1 {
+			imp := p.imports[ii]
+			if imp.alias == alias {
+				return imp.target_module, true
+			}
+		}
+	}
+	return 0, false
+}
+
+@(private = "file")
+lpf_find_symbol :: proc(p: ^checker.Program, name: string, qual_mod: string) -> (sym_idx: u32, found: bool) {
+	if p.module_count == 0 do return 0, false
+
+	// If qualified (`mod.sym`), resolve `mod` via module 0's import bindings first.
+	if len(qual_mod) > 0 {
+		if target_mod, mok := lpf_resolve_import_module(p, qual_mod); mok {
+			for ti in u32(1) ..< p.symbol_count {
+				ts := p.symbols[ti]
+				if ts.module_index == target_mod && ts.name == name {
+					return ti, true
+				}
+			}
+		}
+	}
+
+	// Search module 0 declarations first.
+	for si in u32(1) ..< p.symbol_count {
+		sym := p.symbols[si]
+		if sym.module_index == 0 && sym.name == name {
+			return si, true
+		}
+	}
+	return 0, false
+}
+
+@(private = "file")
+lpf_symbol_signature :: proc(arena: ^memory.Arena, p: ^checker.Program, sym: checker.Symbol_Info) -> string {
+	if int(sym.file_index) < int(p.file_count) {
+		f := &p.files[sym.file_index]
+		if sym.decl_node != 0 && int(sym.decl_node) < len(f.ast.nodes) {
+			decl_tok := f.ast.nodes[sym.decl_node].token
+			if int(decl_tok) < len(f.ast.tokens) {
+				sig := extract_decl_signature(f.ast.source, f.ast.tokens[decl_tok].start)
+				if len(sig) > 0 do return sig
+			}
+		}
+	}
+	if sym.type_id != checker.TYPE_INVALID {
+		b := strings.builder_make(0, memory.arena_allocator(arena))
+		_, _ = strings.builder_write_string(&b, sym.name)
+		_, _ = strings.builder_write_string(&b, ": ")
+		append_type_display_name(p, &b, sym.type_id)
+		return strings.to_string(&b)
+	}
+	return sym.name
+}
+
+@(private = "file")
+lpf_symbol_span :: proc(p: ^checker.Program, sym: checker.Symbol_Info) -> (path: string, start: u32, slen: u32, ok: bool) {
+	if int(sym.file_index) >= int(p.file_count) do return "", 0, 0, false
+	f := &p.files[sym.file_index]
+	if sym.decl_node == 0 || int(sym.decl_node) >= len(f.ast.nodes) do return "", 0, 0, false
+	tok := f.ast.nodes[sym.decl_node].token
+	if int(tok) >= len(f.ast.tokens) do return "", 0, 0, false
+	t := f.ast.tokens[tok]
+	return f.path, t.start, t.length, true
+}
+
+// ---- Query handlers ----
+
+@(private = "file")
+lpf_handle_tokens :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Tokens, hdr) do return
+	q, qok := wire.decode_query_range(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	src := string(transport.store_text(doc))
+	range_end := u32(len(src))
+	if q.len > 0 && q.start + q.len < range_end {
+		range_end = q.start + q.len
+	}
+
+	// Reuse already-lexed tokens from the cached checked program when available.
+	tok_mark := memory.arena_mark(s.check_arena)
+	defer memory.arena_reset(s.check_arena, tok_mark)
+	token_slice: []lexer.Token = nil
+	if s.checked_valid && s.checked_doc_id == doc.doc_id && s.checked_rev == doc.rev && s.checked_target != checker.NO_FILE && int(s.checked_target) < int(s.checked_program.file_count) {
+		token_slice = s.checked_program.files[s.checked_target].ast.tokens
+	} else {
+		toks, ok := lexer.tokenize(src, memory.arena_allocator(s.check_arena))
+		if !ok do return
+		token_slice = toks.tokens
+	}
+
+	max_out := (len(s.tx_scratch) - size_of(wire.Tokens_Header)) / size_of(wire.Semantic_Token)
+	if max_out > LPF_MAX_TOKS do max_out = LPF_MAX_TOKS
+
+	out_count := 0
+	base_byte := u32(0)
+	prev_start := u32(0)
+	truncated := false
+	for tok in token_slice {
+		if tok.kind == .End_Of_File do break
+		if tok.start + tok.length <= q.start do continue
+		if tok.start >= range_end do break
+
+		kind := wire.Token_Kind.Plain
+		switch tok.kind {
+		case .Keyword_Proc, .Keyword_Struct, .Keyword_Enum, .Keyword_Union, .Keyword_Bit_Set,
+		     .Keyword_Bit_Field, .Keyword_Distinct, .Keyword_Return, .Keyword_If, .Keyword_Else,
+		     .Keyword_Do, .Keyword_For, .Keyword_In, .Keyword_Not_In, .Keyword_Break,
+		     .Keyword_Continue, .Keyword_Switch, .Keyword_Case, .Keyword_Fallthrough,
+		     .Keyword_Defer, .Keyword_True, .Keyword_False, .Keyword_Nil, .Keyword_Cast,
+		     .Keyword_Transmute, .Keyword_Using, .Keyword_Where, .Keyword_Context,
+		     .Keyword_Push_Context, .Keyword_Or_Else, .Keyword_Or_Return, .Keyword_Or_Break,
+		     .Keyword_Or_Continue:
+			kind = .Keyword
+		case .String_Literal, .Character_Literal:
+			kind = .Str
+		case .Integer, .Float:
+			kind = .Number
+		case .Directive, .At:
+			kind = .Directive
+		case .Identifier:
+			tname := src[tok.start : tok.start + tok.length]
+			if is_primitive_type_name(tname) || (len(tname) > 0 && tname[0] >= 'A' && tname[0] <= 'Z') {
+				kind = .Type
+			} else {
+				continue
+			}
+		case:
+			continue
+		}
+
+		if out_count >= max_out {
+			truncated = true
+			break
+		}
+		if out_count == 0 {
+			base_byte = tok.start
+			prev_start = tok.start
+		}
+		s.tok_buf[out_count] = wire.Semantic_Token{
+			delta_start = tok.start - prev_start,
+			len         = tok.length,
+			kind        = kind,
+		}
+		prev_start = tok.start
+		out_count += 1
+	}
+
+	out_pay, enc_ok := wire.encode_tokens(s.tx_scratch, base_byte, s.tok_buf[:out_count])
+	if !enc_ok do return
+	flags := u16(0)
+	if truncated do flags |= wire.FLAG_TRUNCATED
+	if q.len > 0 do flags |= wire.FLAG_PARTIAL
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Tokens_Result,
+		flags  = flags,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_hover :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Hover, hdr) do return
+	q, qok := wire.decode_query_pos(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_checked(s, doc)
+	query_mark := memory.arena_mark(s.check_arena)
+	defer memory.arena_reset(s.check_arena, query_mark)
+	src := string(transport.store_text(doc))
+	word, wstart, wlen, qmod := lpf_word_at(src, q.byte_offset)
+
+	hover_in := wire.Hover_Input{
+		start       = wstart,
+		len         = wlen,
+		symbol_kind = .Variable,
+		def_doc_id  = hdr.doc_id,
+	}
+
+	if len(word) > 0 && s.checked_valid {
+		p := &s.checked_program
+		if si, found := lpf_find_symbol(p, word, qmod); found {
+			sym := p.symbols[si]
+			hover_in.has_hover = true
+			hover_in.symbol_kind = lpf_sym_kind(p, sym)
+			hover_in.name = sym.name
+			hover_in.signature = lpf_symbol_signature(s.check_arena, p, sym)
+			if dp, ds, dl, sok := lpf_symbol_span(p, sym); sok {
+				hover_in.has_def = true
+				hover_in.def_start = ds
+				hover_in.def_len = dl
+				hover_in.def_path = dp
+				if dp != doc.path do hover_in.def_doc_id = 0
+				f := &p.files[sym.file_index]
+				hover_in.doc = extract_preceding_doc(s.check_arena, f.ast.source, ds)
+			}
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_hover(s.tx_scratch, hover_in)
+	if !enc_ok do return
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Hover_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_definition :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Definition, hdr) do return
+	q, qok := wire.decode_query_pos(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_checked(s, doc)
+	query_mark := memory.arena_mark(s.check_arena)
+	defer memory.arena_reset(s.check_arena, query_mark)
+	src := string(transport.store_text(doc))
+	word, _, _, qmod := lpf_word_at(src, q.byte_offset)
+
+	locs: [1]wire.Location_Input
+	count := 0
+
+	if len(word) > 0 && s.checked_valid {
+		p := &s.checked_program
+		if si, found := lpf_find_symbol(p, word, qmod); found {
+			sym := p.symbols[si]
+			if dp, ds, dl, sok := lpf_symbol_span(p, sym); sok {
+				def_doc_id := hdr.doc_id
+				if dp != doc.path do def_doc_id = 0
+				locs[0] = wire.Location_Input{
+					doc_id = def_doc_id,
+					start  = ds,
+					len    = dl,
+					path   = dp,
+				}
+				count = 1
+			}
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_locations(s.tx_scratch, locs[:count])
+	if !enc_ok do return
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Locations_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_completion :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Completion, hdr) do return
+	q, qok := wire.decode_query_completion(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_checked(s, doc)
+	query_mark := memory.arena_mark(s.check_arena)
+	defer memory.arena_reset(s.check_arena, query_mark)
+	src := string(transport.store_text(doc))
+	prefix, rep_start, rep_len, dot_mod := lpf_prefix_before(src, q.byte_offset)
+
+	comp_count := 0
+	if s.checked_valid {
+		p := &s.checked_program
+		target_mod := checker.Module_Id(0)
+		have_mod := true
+		if len(dot_mod) > 0 {
+			target_mod, have_mod = lpf_resolve_import_module(p, dot_mod)
+		}
+		if have_mod {
+			for si in u32(1) ..< p.symbol_count {
+				if comp_count >= LPF_MAX_COMPS do break
+				sym := p.symbols[si]
+				if sym.module_index != target_mod do continue
+				// A name that the compiler made (an instance, a lifted procedure literal) is no text to insert.
+				if !checker.name_is_written(sym.name) do continue
+				if len(prefix) > 0 && !strings.has_prefix(sym.name, prefix) do continue
+				score := u16(100)
+				if sym.name == prefix do score = 200
+				s.comp_buf[comp_count] = wire.Completion_Input{
+					kind        = lpf_comp_kind(p, sym),
+					score       = score,
+					label       = sym.name,
+					detail      = lpf_symbol_signature(s.check_arena, p, sym),
+					insert_text = sym.name,
+				}
+				comp_count += 1
+			}
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_completions(s.tx_scratch, rep_start, rep_len, s.comp_buf[:comp_count])
+	if !enc_ok {
+		out_pay, enc_ok = wire.encode_completions(s.tx_scratch, rep_start, rep_len, nil)
+		if !enc_ok do return
+	}
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Completion_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_signature :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Signature, hdr) do return
+	q, qok := wire.decode_query_pos(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_checked(s, doc)
+	query_mark := memory.arena_mark(s.check_arena)
+	defer memory.arena_reset(s.check_arena, query_mark)
+	src := string(transport.store_text(doc))
+	pos := int(q.byte_offset)
+	if pos > len(src) do pos = len(src)
+
+	// Scan backward from byte_offset to locate the enclosing call's '(' and active parameter index.
+	depth := 0
+	commas := u16(0)
+	open_paren := -1
+	i := pos - 1
+	for i >= 0 {
+		ch := src[i]
+		if ch == '"' || ch == '\'' {
+			quote := ch
+			i -= 1
+			for i >= 0 {
+				if src[i] == quote {
+					bs := 0
+					k := i - 1
+					for k >= 0 && src[k] == '\\' {
+						bs += 1
+						k -= 1
+					}
+					if (bs & 1) == 0 do break
+				}
+				i -= 1
+			}
+			i -= 1
+			continue
+		}
+		if ch == ')' {
+			depth += 1
+		} else if ch == '(' {
+			if depth == 0 {
+				open_paren = i
+				break
+			}
+			depth -= 1
+		} else if ch == ',' && depth == 0 {
+			commas += 1
+		}
+		i -= 1
+	}
+
+	sig_in := wire.Signature_Input{}
+
+	if open_paren > 0 && s.checked_valid {
+		ce := open_paren
+		for ce > 0 && (src[ce - 1] == ' ' || src[ce - 1] == '\t') {
+			ce -= 1
+		}
+		cs := ce
+		for cs > 0 && is_ident_char(src[cs - 1]) {
+			cs -= 1
+		}
+		callee := src[cs:ce]
+		qmod := ""
+		if cs >= 2 && src[cs - 1] == '.' {
+			qe := cs - 1
+			qs := qe
+			for qs > 0 && is_ident_char(src[qs - 1]) {
+				qs -= 1
+			}
+			if qs < qe do qmod = src[qs:qe]
+		}
+		if len(callee) > 0 {
+			p := &s.checked_program
+			if si, found := lpf_find_symbol(p, callee, qmod); found {
+				sym := p.symbols[si]
+				sig_in.has_sig = true
+				sig_in.active_param = commas
+				if sym.type_id != checker.TYPE_INVALID && u32(sym.type_id) < p.type_count {
+					t := p.types[sym.type_id]
+					if t.kind == .Proc {
+						pc := t.field_count
+						if pc > 255 do pc = 255
+						sig_in.param_count = u8(pc)
+					}
+				}
+				sig_in.label = lpf_symbol_signature(s.check_arena, p, sym)
+				if _, ds, _, sok := lpf_symbol_span(p, sym); sok {
+					f := &p.files[sym.file_index]
+					sig_in.doc = extract_preceding_doc(s.check_arena, f.ast.source, ds)
+				}
+			}
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_signature(s.tx_scratch, sig_in)
+	if !enc_ok do return
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Signature_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_symbols :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .Symbols, hdr) do return
+	query := ""
+	if len(payload) > 0 {
+		qstr, qok := wire.decode_query_symbols(payload)
+		if !qok do return
+		query = qstr
+	}
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_checked(s, doc)
+	query_mark := memory.arena_mark(s.check_arena)
+	defer memory.arena_reset(s.check_arena, query_mark)
+	sym_count := 0
+	if s.checked_valid {
+		p := &s.checked_program
+		for si in u32(1) ..< p.symbol_count {
+			if sym_count >= LPF_MAX_SYMS do break
+			sym := p.symbols[si]
+			if sym.module_index != 0 do continue
+			if len(sym.name) == 0 do continue
+			if len(query) > 0 && !strings.contains(sym.name, query) do continue
+			dp, ds, dl, sok := lpf_symbol_span(p, sym)
+			if !sok do continue
+			if len(s.document_path) > 0 && dp != s.document_path do continue
+			s.sym_buf[sym_count] = wire.Symbol_Input{
+				start      = ds,
+				len        = dl,
+				sel_start  = ds,
+				sel_len    = dl,
+				kind       = lpf_sym_kind(p, sym),
+				parent_idx = -1,
+				name       = sym.name,
+				detail     = lpf_symbol_signature(s.check_arena, p, sym),
+			}
+			sym_count += 1
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_symbols(s.tx_scratch, s.sym_buf[:sym_count])
+	if !enc_ok {
+		out_pay, enc_ok = wire.encode_symbols(s.tx_scratch, nil)
+		if !enc_ok do return
+	}
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Symbols_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_references :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	if lpf_query_is_superseded(s, .References, hdr) do return
+	q, qok := wire.decode_query_pos(payload)
+	if !qok do return
+	doc := transport.store_get(&s.store, hdr.doc_id)
+	if doc == nil || !doc.complete do return
+
+	_ = lpf_ensure_checked(s, doc)
+	query_mark := memory.arena_mark(s.check_arena)
+	defer memory.arena_reset(s.check_arena, query_mark)
+	src := string(transport.store_text(doc))
+	word, _, _, qmod := lpf_word_at(src, q.byte_offset)
+	include_decl := (q.aux & 1) != 0
+
+	ref_count := 0
+	if len(word) > 0 && s.checked_valid {
+		p := &s.checked_program
+		decl_path := ""
+		decl_start := u32(0)
+		decl_len := u32(0)
+		has_decl := false
+		if si, found := lpf_find_symbol(p, word, qmod); found {
+			sym := p.symbols[si]
+			if dp, ds, dl, sok := lpf_symbol_span(p, sym); sok {
+				decl_path = dp
+				decl_start = ds
+				decl_len = dl
+				has_decl = true
+			}
+		}
+
+		for fi in u32(0) ..< p.file_count {
+			if ref_count >= LPF_MAX_REFS do break
+			f := &p.files[fi]
+			if f.module_index != 0 do continue
+			fsrc := f.ast.source
+
+			is_active := false
+			if len(s.document_path) > 0 && f.path == s.document_path {
+				is_active = true
+			} else if f.path == doc.path {
+				is_active = true
+			}
+			loc_doc_id := u32(0)
+			if is_active do loc_doc_id = hdr.doc_id
+
+			for tok in f.ast.tokens {
+				if tok.kind == .End_Of_File do break
+				if tok.kind != .Identifier do continue
+				if fsrc[tok.start : tok.start + tok.length] != word do continue
+				if !include_decl && has_decl && f.path == decl_path && tok.start == decl_start && tok.length == decl_len {
+					continue
+				}
+				if ref_count >= LPF_MAX_REFS do break
+				s.ref_buf[ref_count] = wire.Location_Input{
+					doc_id = loc_doc_id,
+					start  = tok.start,
+					len    = tok.length,
+					path   = f.path,
+				}
+				ref_count += 1
+			}
+		}
+	}
+
+	out_pay, enc_ok := wire.encode_locations(s.tx_scratch, s.ref_buf[:ref_count])
+	if !enc_ok {
+		out_pay, enc_ok = wire.encode_locations(s.tx_scratch, nil)
+		if !enc_ok do return
+	}
+	_ = lpf_send(s, wire.Msg_Header{
+		kind   = .Locations_Result,
+		doc_id = hdr.doc_id,
+		req_id = hdr.req_id,
+		rev    = doc.rev,
+	}, out_pay)
+}
+
+@(private = "file")
+lpf_handle_message :: proc(s: ^Lpf_Server, hdr: wire.Msg_Header, payload: []u8) {
+	switch hdr.kind {
+	case .Hello:
+		if hello, hok := wire.decode_hello(payload); hok && len(hello.root_path) > 0 {
+			if len(s.workspace_root) > 0 {
+				memory.free(transmute([]u8)s.workspace_root, s.alloc)
+				s.workspace_root = ""
+			}
+			if root_copy, rerr := memory.make_slice(u8, len(hello.root_path), s.alloc); rerr == .None {
+				_ = memory.bytes_copy(root_copy, transmute([]u8)hello.root_path)
+				s.workspace_root = transmute(string)root_copy
+			}
+			s.collections_dir = ""
+		}
+		if out_pay, enc_ok := wire.encode_hello_ack(s.tx_scratch, LPF_PROVIDER_CAPS, LPF_PROVIDER_NAME); enc_ok {
+			_ = lpf_send(s, wire.Msg_Header{kind = .Hello_Ack, req_id = hdr.req_id}, out_pay)
+		}
+	case .Shutdown:
+		s.shutdown_requested = true
+		_ = lpf_send(s, wire.Msg_Header{kind = .Shutdown_Ack, req_id = hdr.req_id}, nil)
+	case .Doc_Open, .Doc_Sync:
+		if xfer, xok := wire.decode_doc_transfer(payload); xok {
+			complete, ok := transport.store_apply_transfer(&s.store, hdr.doc_id, hdr.rev, hdr.flags, xfer)
+			if ok && complete do lpf_mark_dirty(s, hdr.doc_id)
+		}
+	case .Doc_Edit:
+		if decoded, dok := wire.decode_doc_edits(payload); dok {
+			if transport.store_apply_edits(&s.store, hdr.doc_id, hdr.rev, decoded) {
+				lpf_mark_dirty(s, hdr.doc_id)
+			}
+		}
+	case .Doc_Close:
+		transport.store_close(&s.store, hdr.doc_id)
+		if s.checked_valid && s.checked_doc_id == hdr.doc_id {
+			s.checked_valid = false
+		}
+	case .Doc_Save:
+		// Refresh `build.fm` collection discovery on save in case the user edited `build.fm`.
+		s.collections_dir = ""
+	case .Cancel:
+	case .Query_Tokens:
+		lpf_handle_tokens(s, hdr, payload)
+	case .Query_Hover:
+		lpf_handle_hover(s, hdr, payload)
+	case .Query_Definition:
+		lpf_handle_definition(s, hdr, payload)
+	case .Query_Completion:
+		lpf_handle_completion(s, hdr, payload)
+	case .Query_Signature:
+		lpf_handle_signature(s, hdr, payload)
+	case .Query_Symbols:
+		lpf_handle_symbols(s, hdr, payload)
+	case .Query_References:
+		lpf_handle_references(s, hdr, payload)
+	case .Pad, .Hello_Ack, .Shutdown_Ack, .Error_Response, .Diagnostics,
+	     .Tokens_Result, .Hover_Result, .Locations_Result, .Completion_Result,
+	     .Symbols_Result, .Progress, .Signature_Result:
+	}
+}
+
+lpf_parse_u64 :: proc "contextless" (s: string) -> (val: u64, ok: bool) {
+	if len(s) == 0 do return 0, false
+	acc := u64(0)
+	for i in 0 ..< len(s) {
+		ch := s[i]
+		if ch < '0' || ch > '9' do return 0, false
+		acc = acc * 10 + u64(ch - '0')
+	}
+	return acc, true
+}
+
+// Entry point for `formula lpf --descriptor <fd> --size <bytes>`.
+command_lpf :: proc(arena: ^memory.Arena, fd: i32, shm_size: u64, settings: ^Compile_Settings) -> int {
+	if !wire.validate_layout() do return 10
+	if arena == nil || fd < 0 || shm_size < u64(wire.CONTROL_HEADER_SIZE) do return 2
+
+	ch, ch_ok := transport.channel_attach_shm(fd, shm_size)
+	if !ch_ok do return 3
+	defer transport.channel_destroy(&ch)
+
+	alloc := os.heap_allocator()
+	scratch_size := int(ch.geom.ed_cap / 2)
+	if int(ch.geom.prov_cap / 2) > scratch_size do scratch_size = int(ch.geom.prov_cap / 2)
+	if scratch_size < 4096 do scratch_size = 4096
+
+	rx, rx_err := memory.make_slice(u8, scratch_size, alloc)
+	if rx_err != .None do return 5
+	defer memory.free(rx, alloc)
+	tx, tx_err := memory.make_slice(u8, scratch_size, alloc)
+	if tx_err != .None do return 5
+	defer memory.free(tx, alloc)
+
+	srv, srv_err := memory.new(Lpf_Server, alloc)
+	if srv_err != .None do return 5
+	defer memory.free(srv, alloc)
+
+	col_slab, col_err := memory.make_slice(u8, LPF_COLLECTIONS_ARENA_BYTES, alloc)
+	if col_err != .None do return 5
+	defer memory.free(col_slab, alloc)
+	defer if len(srv.workspace_root) > 0 do memory.free(transmute([]u8)srv.workspace_root, alloc)
+
+	srv.ch = ch
+	transport.store_init(&srv.store, alloc)
+	defer transport.store_destroy(&srv.store)
+	srv.rx_scratch = rx
+	srv.tx_scratch = tx
+	srv.alloc = alloc
+	srv.collections_arena = memory.arena_make(col_slab)
+	srv.collections_mark = memory.arena_mark(&srv.collections_arena)
+	srv.check_arena = arena
+	srv.check_mark = memory.arena_mark(arena)
+	srv.settings = settings^
+
+	if ast_cache_arena, ast_cache_ok := os.arena_reserve(LPF_AST_CACHE_ARENA_BYTES); ast_cache_ok {
+		srv.ast_cache_arena = ast_cache_arena
+		srv.ast_cache, srv.ast_cache_ready = checker.file_ast_cache_init(&srv.ast_cache_arena)
+	}
+	defer os.arena_release(srv.ast_cache_arena)
+
+	transport.set_parent_death_signal()
+	srv.ch.ctrl.provider_pid.store(transport.current_pid(), .Release)
+	srv.ch.ctrl.provider_state.store(u32(wire.Provider_State.Ready), .Seq_Cst)
+	transport.provider_wake_host(&srv.ch)
+
+	for !srv.shutdown_requested {
+		for {
+			hdr, payload, pop_err := transport.provider_pop(&srv.ch, srv.rx_scratch)
+			if pop_err == .Empty do break
+			if pop_err != .None {
+				srv.ch.ctrl.provider_state.store(u32(wire.Provider_State.Crashed), .Seq_Cst)
+				transport.provider_wake_host(&srv.ch)
+				return 6
+			}
+			lpf_handle_message(srv, hdr, payload)
+			if srv.shutdown_requested do break
+		}
+		if srv.shutdown_requested do break
+
+		// Publish diagnostics for dirty documents when Ring_A is quiet.
+		for srv.dirty_count > 0 && !wire.ring_has_data(srv.ch.ed_ring) {
+			doc_id := srv.dirty_docs[0]
+			for k in 1 ..< srv.dirty_count {
+				srv.dirty_docs[k - 1] = srv.dirty_docs[k]
+			}
+			srv.dirty_count -= 1
+			lpf_publish_diagnostics(srv, doc_id)
+		}
+
+		hs := wire.Host_State(srv.ch.ctrl.host_state.load(.Acquire))
+		if hs == .Closing || hs == .Closed || hs == .Dead do break
+		if srv.dirty_count > 0 || wire.ring_has_data(srv.ch.ed_ring) do continue
+		_ = transport.provider_wait_readable(&srv.ch, 100)
+	}
+
+	srv.ch.ctrl.provider_state.store(u32(wire.Provider_State.Closed), .Seq_Cst)
+	transport.provider_wake_host(&srv.ch)
+	return 0
+}

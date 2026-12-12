@@ -1,0 +1,463 @@
+#module checker
+
+// The warnings of the checker (src/md/features/diagnostics.md, "Warnings"): one pass after the check of the bodies, on
+// the main thread. The check marks what a rule can warn about (a body with a statement after `return`, a variable that
+// an expression reads, an import that a name reads), so the pass reads the marks and walks a body only when a mark
+// asks. It sorts the warnings by their place in the source, so their order is the same for any count of threads.
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+
+// A warning that the pass found, before it sorts them by their place.
+@(private = "file")
+Found_Warning :: struct {
+	file_index: File_Id,
+	offset:     u32,
+	length:     u32,
+	message:    string,
+	note:       string, // a note of the kind Note, or ""
+}
+
+// The warnings that the pass found: few, in the arena of the program.
+@(private = "file")
+Found_Warnings :: struct {
+	program: ^Program,
+	items:   []Found_Warning,
+	count:   int,
+}
+
+// Gives the warnings of the code of the user, after the check of the bodies.
+check_warnings :: proc(p: ^Program) {
+	if p.parallel_mode || p.in_codegen do return
+	found := Found_Warnings{program = p}
+	marked := false
+	for file_index in u32(0) ..< p.file_count {
+		if p.files[file_index].marked_bodies.load(.Relaxed) != 0 {
+			marked = true
+			break
+		}
+	}
+	for sid := u32(1); marked && sid < p.symbol_count; sid += 1 {
+		sym := &p.symbols[sid]
+		// The marks first: few bodies have one.
+		if (sym.marks & SYMBOL_MARKS_OF_WARNINGS) == 0 do continue
+		if sym.kind != .Proc || !sym.checked || sym.is_polymorphic || sym.is_expand || sym.is_foreign || sym.is_asm || sym.alias_target != 0 do continue
+		if !symbol_gets_warnings(p, sym) do continue
+		if (sym.marks & SYMBOL_MARK_UNREAD_VARIABLE) != 0 do warn_unread_variables(&found, sym)
+		if (sym.marks & SYMBOL_MARK_DEAD_WRITE) != 0 do warn_dead_writes(&found, sym)
+		if (sym.marks & SYMBOL_MARK_STATEMENT_AFTER_END) != 0 {
+			body := p.files[sym.file_index].ast.nodes[sym.decl_node].c
+			if body != parser.NO_NODE do warn_statement(&found, sym.file_index, body)
+		}
+	}
+	warn_unused_imports(&found)
+	// The order of the source: by file, then by place in the file. A local of a procedure literal that the check of its
+	// outer body declared comes twice: once is enough.
+	items := found.items[:found.count]
+	for index in 1 ..< len(items) {
+		item := items[index]
+		at := index
+		for at > 0 && (items[at - 1].file_index > item.file_index || (items[at - 1].file_index == item.file_index && items[at - 1].offset > item.offset)) {
+			items[at] = items[at - 1]
+			at -= 1
+		}
+		items[at] = item
+	}
+	for item, index in items {
+		if index > 0 && items[index - 1].file_index == item.file_index && items[index - 1].offset == item.offset do continue
+		program_warning_span(p, item.file_index, int(item.offset), int(item.length), item.message)
+		if len(item.note) > 0 do program_note(p, .Note, item.note)
+	}
+}
+
+// Adds a warning at the bytes `offset ..< offset + length` of the file `file_index`.
+@(private = "file")
+found_add :: proc(found: ^Found_Warnings, file_index: File_Id, offset: u32, length: u32, message: string, note: string = "") {
+	p := found.program
+	if found.count == len(found.items) {
+		capacity := max(2 * len(found.items), 16)
+		raw, ok := memory.arena_allocate_bytes_uninitialized(p.arena, capacity * size_of(Found_Warning), align_of(Found_Warning))
+		if !ok do return
+		grown := ([^]Found_Warning)(raw_data(raw))[:capacity]
+		for index in 0 ..< found.count do grown[index] = found.items[index]
+		found.items = grown
+	}
+	found.items[found.count] = Found_Warning{file_index = file_index, offset = offset, length = max(length, 1), message = message, note = note}
+	found.count += 1
+}
+
+// A message that names its subject: `before`, the name between backticks, then `after`.
+@(private = "file")
+named_message :: proc(p: ^Program, before: string, name: string, after: string) -> string {
+	message := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&message, before)
+	_ = strings.builder_write_byte(&message, '`')
+	_, _ = strings.builder_write_string(&message, name)
+	_ = strings.builder_write_byte(&message, '`')
+	_, _ = strings.builder_write_string(&message, after)
+	return strings.to_string(&message)
+}
+
+// Marks the body that `bc` checks: a statement follows one that ends its list. A worker of the check marks the symbol
+// that it checks, which no other worker checks, and a mark that a body that leaves its wave keeps only makes the pass read
+// that body again.
+body_mark_statement_after_end :: proc(bc: ^Body_Checker) {
+	if bc.proc_symbol == 0 do return
+	bc.program.symbols[bc.proc_symbol].marks |= SYMBOL_MARK_STATEMENT_AFTER_END
+	bc.program.files[bc.file_index].marked_bodies.store(1, .Relaxed)
+}
+
+// Marks the body that `bc` checks: an `#if` of it skips a branch, which the check does not read.
+body_mark_skipped_branch :: proc(bc: ^Body_Checker) {
+	if bc.proc_symbol != 0 do bc.program.symbols[bc.proc_symbol].marks |= SYMBOL_MARK_SKIPPED_BRANCH
+}
+
+// True when the body of `sym` gets warnings: code of the user, written by its author.
+@(private = "file")
+symbol_gets_warnings :: proc(p: ^Program, sym: ^Symbol_Info) -> bool {
+	if int(sym.file_index) >= int(p.file_count) do return false
+	f := &p.files[sym.file_index]
+	// A file that `#insert`, `#for` or an instance wrote has another file as its origin: its author is a program, which
+	// the user cannot fix by hand. An instance of a polymorphic procedure (`swap$int`, `name$bake3`) and each literal of
+	// its body have the clone of the file of the template: an `#if` on a type parameter can make code dead in one
+	// instance and live in another. The file tells it, not a `$` in the name, which a lifted literal of the source has
+	// too (`main$literal120`).
+	if f.origin_file != sym.file_index do return false
+	return module_gets_warnings(p, f.module_index)
+}
+
+// Marks each module whose code gets warnings: code that the project owns. That is the root, and a collection that
+// `--collection` or `#collection` names, not `base:`, `std:` or `formula:`, and not a collection that a pin of
+// `--pins` verified, which the project does not own (src/md/features/diagnostics.md, "Warnings"). The loader verified
+// the pins, and the check of a body reads the mark.
+modules_mark_warnings :: proc(p: ^Program) {
+	for module_index in 0 ..< int(p.module_count) {
+		module := &p.modules[module_index]
+		module.warnings = module_owned(p, module.collection)
+	}
+}
+
+@(private = "file")
+module_owned :: proc(p: ^Program, collection: string) -> bool {
+	if len(collection) == 0 do return true
+	if collection == "base" || collection == "std" || collection == "formula" do return false
+	for index in 0 ..< int(p.collection_count) {
+		if p.collections[index].name == collection do return p.collections[index].origin != .Vendor
+	}
+	return true
+}
+
+// True when the code of the module `module_index` gets warnings (`modules_mark_warnings`).
+@(private = "file")
+module_gets_warnings :: proc(p: ^Program, module_index: Module_Id) -> bool {
+	return int(module_index) < int(p.module_count) && p.modules[module_index].warnings
+}
+
+// Gives "the variable `count` is never read" for each variable of the body of `sym` that no expression reads, at its
+// name. A variable that the compiler declared, in a file that `#insert` or `#for` wrote, has a name out of the file of
+// the body, and gets none.
+@(private = "file")
+warn_unread_variables :: proc(found: ^Found_Warnings, sym: ^Symbol_Info) {
+	p := found.program
+	f := &p.files[sym.file_index]
+	source := f.ast.source
+	start := uintptr(raw_data(source))
+	for lid := sym.first_local; lid < sym.first_local + sym.local_count; lid += 1 {
+		local := &p.locals[lid]
+		if !local.unread do continue
+		at := uintptr(raw_data(local.name))
+		if at < start || at + uintptr(len(local.name)) > start + uintptr(len(source)) do continue
+		offset := u32(at - start)
+		// A branch of an `#if` that the check skipped can read the variable in another build: the warning then needs a
+		// body that names the variable nowhere else.
+		if (sym.marks & SYMBOL_MARK_SKIPPED_BRANCH) != 0 && name_count_in_span(f, local.name, sym.span_start, sym.span_end) > 1 do continue
+		found_add(found, sym.file_index, offset, u32(len(local.name)), named_message(p, "the variable ", local.name, " is never read"))
+	}
+}
+
+// Gives "the value written to `flags` is never read" for each variable of the body of `sym` with a write that no path
+// reads (`Local_Info.dead_write`, src/checker/flow.fm), at the name that the write writes, with the line of the next
+// write of the variable when the body has one.
+@(private = "file")
+warn_dead_writes :: proc(found: ^Found_Warnings, sym: ^Symbol_Info) {
+	p := found.program
+	f := &p.files[sym.file_index]
+	for lid := sym.first_local; lid < sym.first_local + sym.local_count; lid += 1 {
+		local := &p.locals[lid]
+		if local.dead_write == 0 || int(local.dead_write) >= len(f.ast.nodes) do continue
+		// A pointer to the variable can read the write.
+		if variable_address_taken(f, local.name, sym.span_start, sym.span_end) do continue
+		token_index := f.ast.nodes[local.dead_write].token
+		if int(token_index) >= len(f.ast.tokens) do continue
+		token := f.ast.tokens[token_index]
+		note := ""
+		if next := next_write_token(f, token_index, local.name, sym.span_end); next != 0 {
+			note = line_note(p, "the next write is at line ", file_location_of(p, sym.file_index, f.ast.tokens[next].start).line)
+		}
+		found_add(found, sym.file_index, token.start, token.length, named_message(p, "the value written to ", local.name, " is never read"), note)
+	}
+}
+
+// `before`, then the number `line`.
+@(private = "file")
+line_note :: proc(p: ^Program, before: string, line: int) -> string {
+	digits: [20]u8
+	count := 0
+	for value := max(line, 0); count == 0 || value > 0; value /= 10 {
+		digits[len(digits) - 1 - count] = u8('0' + value % 10)
+		count += 1
+	}
+	note := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&note, before)
+	_, _ = strings.builder_write_bytes(&note, digits[len(digits) - count:])
+	return strings.to_string(&note)
+}
+
+// True when a token of the kind `kind` assigns the name before it: `=`, `+=` and the other compound assignments.
+@(private = "file")
+token_kind_assigns :: proc(kind: lexer.Token_Kind) -> bool {
+	#partial switch kind {
+	case .Assign, .Plus_Assign, .Minus_Assign, .Star_Assign, .Slash_Assign, .Percent_Assign, .Percent_Percent_Assign, .Ampersand_Assign, .Pipe_Assign, .Tilde_Assign, .Ampersand_Tilde_Assign, .Shift_Left_Assign, .Shift_Right_Assign, .Logical_And_Assign, .Logical_Or_Assign:
+		return true
+	}
+	return false
+}
+
+// The first token after `after` and before the byte `end` that names `name` as the target of an assignment
+// (`name =`, `name +=`), or 0. It reads the text: a variable of the same name in an inner scope can be the one.
+@(private = "file")
+next_write_token :: proc(file: ^Source_File, after: u32, name: string, end: u32) -> u32 {
+	tokens := file.ast.tokens
+	for index := int(after) + 1; index + 1 < len(tokens) && tokens[index].start < end; index += 1 {
+		token := tokens[index]
+		if token.kind != .Identifier || int(token.length) != len(name) || !token_kind_assigns(tokens[index + 1].kind) do continue
+		if file.ast.source[token.start:token.start + token.length] == name do return u32(index)
+	}
+	return 0
+}
+
+// The count of the names `name` in the tokens of `file` between the bytes `start` and `end`.
+@(private = "file")
+name_count_in_span :: proc(file: ^Source_File, name: string, start: u32, end: u32) -> int {
+	count := 0
+	for token in file.ast.tokens {
+		if token.start < start || token.start >= end || token.kind != .Identifier || int(token.length) != len(name) do continue
+		if file.ast.source[token.start:token.start + token.length] == name do count += 1
+	}
+	return count
+}
+
+// Gives "the import `os` is never used" for each import of a file of the user that no name of the file reads. The check
+// marks each import that it resolves (`lookup_import`); an import with no mark is read when a token of the file names it
+// before a `.`, as a branch of an `#if` that the check skipped does. An import whose module has an `@(init)` procedure
+// runs that procedure, and an import named `_` is there for it.
+@(private = "file")
+warn_unused_imports :: proc(found: ^Found_Warnings) {
+	p := found.program
+	for file_index in u32(0) ..< p.file_count {
+		f := &p.files[file_index]
+		for index in f.first_import ..< f.first_import + f.import_count {
+			imp := &p.imports[index]
+			if imp.used.load(.Relaxed) != 0 do continue
+			if f.origin_file != File_Id(file_index) || !module_gets_warnings(p, f.module_index) do break
+			if imp.alias == "_" || len(imp.alias) == 0 do continue
+			if file_names_import(f, imp.alias) || module_has_init(p, imp.target_module) do continue
+			if int(imp.token) >= len(f.ast.tokens) do continue
+			token := f.ast.tokens[imp.token]
+			found_add(found, File_Id(file_index), token.start, token.length, named_message(p, "the import ", imp.alias, " is never used"))
+		}
+	}
+}
+
+// True when the module `module_index` has an `@(init)` procedure.
+@(private = "file")
+module_has_init :: proc(p: ^Program, module_index: Module_Id) -> bool {
+	if int(module_index) >= int(p.module_count) do return false
+	for sid := p.modules[module_index].first_symbol; sid != 0; sid = p.symbols[sid].next_module_sym {
+		if p.symbols[sid].is_init do return true
+	}
+	return false
+}
+
+// True when a token of `file` names `alias` before a `.`. It reads each token of the file: a test of its kind first,
+// as a `.` is rarer than a name.
+@(private = "file")
+file_names_import :: proc(file: ^Source_File, alias: string) -> bool #no_bounds_check {
+	tokens := file.ast.tokens
+	source := file.ast.source
+	length := u32(len(alias))
+	for index in 1 ..< len(tokens) {
+		if tokens[index].kind != .Dot do continue
+		name := &tokens[index - 1]
+		if name.kind != .Identifier || name.length != length do continue
+		if source[name.start:name.start + length] == alias do return true
+	}
+	return false
+}
+
+// Walks the statements of `node` and gives the warnings of each list of statements in it. The nesting of statements has
+// a limit (`STATEMENT_NEST_LIMIT`), so the recursion stays shallow; an expression holds no statement that this pass
+// reads, as a procedure literal is a symbol of its own.
+@(private = "file")
+warn_statement :: proc(found: ^Found_Warnings, file_index: File_Id, node: u32) {
+	if node == parser.NO_NODE do return
+	f := &found.program.files[file_index]
+	n := &f.ast.nodes[node]
+	#partial switch n.kind {
+	case .Stmt_Block:
+		warn_list(found, file_index, n.a)
+	case .Stmt_If:
+		warn_statement(found, file_index, n.d)
+		warn_expr_blocks(found, file_index, n.a)
+		warn_statement(found, file_index, n.b)
+		// The `else if` clauses, then the statement of the last `else`.
+		for clause := n.c; clause != parser.NO_NODE; clause = f.ast.nodes[clause].next {
+			cn := &f.ast.nodes[clause]
+			if cn.kind == .If_Clause {
+				warn_statement(found, file_index, cn.d)
+				warn_expr_blocks(found, file_index, cn.a)
+				warn_statement(found, file_index, cn.b)
+			} else {
+				warn_statement(found, file_index, clause)
+			}
+		}
+	case .Stmt_When:
+		// The checker checks the branch that the condition takes, and marks it: 1 for the first, 2 for the second.
+		switch f.node_symbols[node] {
+		case 1: warn_statement(found, file_index, n.b)
+		case 2: warn_statement(found, file_index, n.c)
+		}
+	case .Stmt_For:
+		warn_statement(found, file_index, n.d)
+	case .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip:
+		warn_statement(found, file_index, n.c)
+	case .Stmt_Switch:
+		for case_node := n.b; case_node != parser.NO_NODE; case_node = f.ast.nodes[case_node].next {
+			warn_list(found, file_index, f.ast.nodes[case_node].b)
+		}
+	case .Stmt_Defer, .Stmt_Labeled:
+		warn_statement(found, file_index, n.a)
+	case .Stmt_Push_Context:
+		warn_statement(found, file_index, n.b)
+	case .Stmt_Var_Decl:
+		for cur := n.c; cur != parser.NO_NODE; cur = f.ast.nodes[cur].next {
+			warn_expr_blocks(found, file_index, cur)
+		}
+	case .Stmt_Assign:
+		for cur := n.a; cur != parser.NO_NODE; cur = f.ast.nodes[cur].next {
+			warn_expr_blocks(found, file_index, cur)
+		}
+		for cur := n.b; cur != parser.NO_NODE; cur = f.ast.nodes[cur].next {
+			warn_expr_blocks(found, file_index, cur)
+		}
+	case .Stmt_Expr:
+		warn_expr_blocks(found, file_index, n.a)
+	}
+}
+
+// Walks an expression subtree to warn about unreachable statements inside `or { ... }` blocks.
+@(private = "file")
+warn_expr_blocks :: proc(found: ^Found_Warnings, file_index: File_Id, node: u32) {
+	if node == parser.NO_NODE do return
+	f := &found.program.files[file_index]
+	n := &f.ast.nodes[node]
+	#partial switch n.kind {
+	case .Expr_Or_Block:
+		warn_expr_blocks(found, file_index, n.a)
+		warn_statement(found, file_index, n.b)
+	case .Expr_Unary, .Expr_Deref, .Expr_Selector, .Expr_Type_Assert, .Expr_Maybe_Unwrap,
+	     .Expr_Or_Return, .Expr_Or_Break, .Expr_Or_Continue, .Expr_Branch_Hint, .Field_Init:
+		warn_expr_blocks(found, file_index, n.a)
+	case .Expr_Binary, .Expr_Index, .Expr_Cast, .Expr_Transmute, .Expr_Is, .Expr_Or_Else:
+		warn_expr_blocks(found, file_index, n.a)
+		warn_expr_blocks(found, file_index, n.b)
+	case .Expr_Ternary, .Expr_Slice:
+		warn_expr_blocks(found, file_index, n.a)
+		warn_expr_blocks(found, file_index, n.b)
+		warn_expr_blocks(found, file_index, n.c)
+	case .Expr_Call, .Expr_Compound:
+		warn_expr_blocks(found, file_index, n.a)
+		for cur := n.b; cur != parser.NO_NODE; cur = f.ast.nodes[cur].next {
+			warn_expr_blocks(found, file_index, cur)
+		}
+	}
+}
+
+// Gives the warnings of the list of statements that starts at `first`: the code after a statement that ends the list,
+// once for the list, then the warnings of each statement that runs before it.
+@(private = "file")
+warn_list :: proc(found: ^Found_Warnings, file_index: File_Id, first: u32) {
+	p := found.program
+	f := &p.files[file_index]
+	ending := ""
+	for stmt := first; stmt != parser.NO_NODE; stmt = f.ast.nodes[stmt].next {
+		n := &f.ast.nodes[stmt]
+		if len(ending) > 0 {
+			if !statement_runs(n.kind) do continue
+			token := f.ast.tokens[statement_first_token(p, file_index, stmt)]
+			found_add(found, file_index, token.start, token.length, ending)
+			// The code after it never runs, nor its nested code: one warning for one fault.
+			return
+		}
+		#partial switch n.kind {
+		case .Stmt_Return:
+			for cur := n.a; cur != parser.NO_NODE; cur = f.ast.nodes[cur].next {
+				warn_expr_blocks(found, file_index, cur)
+			}
+			ending = "the code after `return` never runs"
+		case .Stmt_Break:    ending = "the code after `break` never runs"
+		case .Stmt_Continue: ending = "the code after `continue` never runs"
+		case .Stmt_Expr:
+			warn_expr_blocks(found, file_index, n.a)
+			ending = call_ending(p, file_index, n.a)
+		case .Stmt_Var_Decl, .Stmt_Assign, .Stmt_Block, .Stmt_If, .Stmt_When, .Stmt_For, .Stmt_For_Range, .Stmt_For_In, .Stmt_For_Zip, .Stmt_Switch, .Stmt_Defer, .Stmt_Labeled, .Stmt_Push_Context:
+			warn_statement(found, file_index, stmt)
+		}
+	}
+}
+// The message of a call that ends its list of statements, as the source writes it, or "" for a call after which the
+// code runs.
+@(private = "file")
+call_ending :: proc(p: ^Program, file_index: File_Id, node: u32) -> string {
+	if node == parser.NO_NODE do return ""
+	f := &p.files[file_index]
+	call := &f.ast.nodes[node]
+	if call.kind != .Expr_Call do return ""
+	builtin := f.node_symbols[node]
+	if builtin != BUILTIN_SYMBOL_BASE + BUILTIN_TRAP && builtin != BUILTIN_SYMBOL_BASE + BUILTIN_PANIC do return ""
+	// `trap`, `unreachable` and `panic_contextless` are one builtin: the name tells them apart.
+	switch node_tok_text(p, file_index, f.ast.nodes[call.a].token) {
+	case "trap":              return "the code after `trap()` never runs"
+	case "unreachable":       return "the code after `unreachable()` never runs"
+	case "panic":             return "the code after `panic()` never runs"
+	case "panic_contextless": return "the code after `panic_contextless()` never runs"
+	}
+	return ""
+}
+// True when a statement of the kind `kind` runs code: a declaration of a constant, a procedure or a type, `using`,
+// `#insert` and `#assert` run nothing.
+@(private = "file")
+statement_runs :: proc(kind: parser.Node_Kind) -> bool {
+	#partial switch kind {
+	case .Stmt_Const_Decl, .Decl_Const, .Decl_Proc, .Decl_Proc_Group, .Decl_Struct, .Decl_Enum, .Decl_Union, .Decl_Bit_Field, .Decl_Distinct, .Decl_Assert, .Decl_Foreign, .Decl_Foreign_Import, .Decl_Import, .Stmt_Using, .Stmt_Insert:
+		return false
+	}
+	return true
+}
+
+// The first token of a statement: an assignment and an expression start at their left part, a declaration of a
+// variable at its first name.
+@(private = "file")
+statement_first_token :: proc(p: ^Program, file_index: File_Id, node: u32) -> u32 {
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	#partial switch n.kind {
+	case .Stmt_Expr:
+		if n.a != parser.NO_NODE do return operand_first_token(p, file_index, n.a)
+	case .Stmt_Assign, .Stmt_Var_Decl:
+		if n.a != parser.NO_NODE do return operand_first_token(p, file_index, n.a)
+	}
+	return n.token
+}

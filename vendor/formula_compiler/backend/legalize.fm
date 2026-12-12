@@ -1,0 +1,148 @@
+#module backend
+
+// The seam of the legalization: one switch on the architecture (src/md/infrastructure/backends.md, "The legalization").
+
+#import "std:strings"
+#import "../ir"
+#import "amd64"
+#import "arm64"
+
+// What the legalization of a procedure refused: an operation of the lowered IR that the machine has no form for, or the
+// procedure when the machine has no legalization yet. The report of the refusal names the operation, its place in the
+// program and the machine (src/md/infrastructure/backends.md, "The legalization").
+Legalization_Refusal :: struct {
+	refused:   bool,
+	// The operation, `ir.NO_VALUE` when the machine has no legalization: its vector operation, the vector type and the
+	// type of its lanes in the IR, and its place in the program when the lowering recorded one.
+	value:     ir.Value_Id,
+	operation: ir.Vector_Op,
+	kind:      ir.Ir_Type,
+	lane:      ir.Ir_Type,
+	place:     ir.Vector_Place,
+	placed:    bool,
+	// The line of the compiler that refused it.
+	compiler:  Source_Place,
+}
+
+// Rewrites the operations of the lowered `function` that `machine` lacks. It runs on each lowered procedure, before the
+// release passes, so they clean what it writes. It returns what it refused when an operation has no form on the
+// machine, or when the machine has no legalization.
+legalize :: proc(function: ^ir.Ir_Function, machine: ^Machine) -> Legalization_Refusal {
+	switch machine.architecture {
+	case .amd64:
+		return amd64.legalize(function, machine)
+	case .arm64:
+		return arm64.legalize(function, machine)
+	case .wasm64p32:
+		// No legalization exists for it yet (one_ir.md step 6): refuse the procedure, so no operation reaches a
+		// selection that cannot write it.
+		return legalization_refuse(function, ir.NO_VALUE)
+	}
+	return legalization_refuse(function, ir.NO_VALUE)
+}
+
+// The refusal of `value`, an operation of `function`, or of the procedure when `value` is `ir.NO_VALUE`.
+legalization_refuse :: proc(function: ^ir.Ir_Function, value: ir.Value_Id, place := #caller_location) -> Legalization_Refusal {
+	refusal := Legalization_Refusal{refused = true, value = value, compiler = place}
+	if value == ir.NO_VALUE do return refusal
+	refusal.operation = ir.Vector_Op(function.flags[value])
+	refusal.kind = function.types[value]
+	refusal.lane = ir.Ir_Type(function.operand_c[value])
+	refusal.place, refusal.placed = ir.ir_vector_place(function, value)
+	return refusal
+}
+
+// The name of the processors of the machine as a report gives it to the user: for amd64 the level of its instruction set
+// as `--cpu` names it (`amd64.level_name`), else its architecture (`arm64`, `wasm64p32`).
+machine_name :: proc(machine: ^Machine) -> string {
+	switch machine.architecture {
+	case .amd64:
+		return amd64.level_name(machine)
+	case .arm64:
+		return "arm64"
+	case .wasm64p32:
+		return "wasm64p32"
+	}
+	return ""
+}
+
+// The operation of a refusal as a report names it to the user, a noun: `division`.
+legalization_operation_text :: proc(builder: ^strings.Builder, refusal: ^Legalization_Refusal) {
+	// A switch, not an array indexed by the enumeration: the seed compiler has no such array.
+	switch refusal.operation {
+	case .Add:      _, _ = strings.builder_write_string(builder, "addition")
+	case .Subtract: _, _ = strings.builder_write_string(builder, "subtraction")
+	case .Multiply: _, _ = strings.builder_write_string(builder, "multiplication")
+	case .Divide:   _, _ = strings.builder_write_string(builder, "division")
+	case .Bit_And:  _, _ = strings.builder_write_string(builder, "bitwise and")
+	case .Bit_Or:   _, _ = strings.builder_write_string(builder, "bitwise or")
+	case .Bit_Xor:  _, _ = strings.builder_write_string(builder, "bitwise xor")
+	case .Equal:    _, _ = strings.builder_write_string(builder, "comparison")
+	case .And_Not:  _, _ = strings.builder_write_string(builder, "and-not")
+	}
+}
+
+// The type of the vectors of a refused operation as the program writes it: `#simd[4]i32`.
+legalization_operation_type :: proc(builder: ^strings.Builder, refusal: ^Legalization_Refusal) {
+	_, _ = strings.builder_write_string(builder, "#simd[")
+	lane_bytes := max(ir.ir_type_size(refusal.lane), 1)
+	_, _ = strings.builder_write_u64(builder, u64(ir.ir_type_size(refusal.kind) / lane_bytes))
+	_ = strings.builder_write_byte(builder, ']')
+	#partial switch refusal.lane {
+	case .Signed_8:    _, _ = strings.builder_write_string(builder, "i8")
+	case .Unsigned_8:  _, _ = strings.builder_write_string(builder, "u8")
+	case .Signed_16:   _, _ = strings.builder_write_string(builder, "i16")
+	case .Unsigned_16: _, _ = strings.builder_write_string(builder, "u16")
+	case .Signed_32:   _, _ = strings.builder_write_string(builder, "i32")
+	case .Unsigned_32: _, _ = strings.builder_write_string(builder, "u32")
+	case .Integer_64:  _, _ = strings.builder_write_string(builder, "i64")
+	case .Float_32:    _, _ = strings.builder_write_string(builder, "f32")
+	case .Float_64:    _, _ = strings.builder_write_string(builder, "f64")
+	}
+}
+
+// Rewrites each `Vector_Value` that the table of `machine` lacks into its lane form, the legalization of each register
+// machine of today. It returns the refusal of an operation that has no lane form either: the procedure is then
+// refused, as a lowering refuses it.
+legalize_lanes :: proc(function: ^ir.Ir_Function, machine: ^Machine) -> Legalization_Refusal #no_bounds_check {
+	// Most procedures hold no operation to rewrite: a search of the byte of `Vector_Value` in the operations finds each
+	// candidate, so such a procedure costs no walk of its blocks.
+	operations := transmute(string)(([^]u8)(rawptr(function.ops)))[:function.value_count]
+	offset := 0
+	for {
+		found := strings.index_byte(operations[offset:], u8(ir.Ir_Op.Vector_Value))
+		if found < 0 do return Legalization_Refusal{}
+		if legalize_expands(function, machine, ir.Value_Id(offset + found)) do break
+		offset += found + 1
+	}
+	for block_index in u32(0) ..< function.block_count {
+		block := ir.Block_Id(block_index)
+		list := &function.block_instructions[block]
+		first := list.count
+		for index in u32(0) ..< list.count {
+			if legalize_expands(function, machine, list.items[index]) {
+				first = index
+				break
+			}
+		}
+		if first == list.count do continue
+		// Most blocks have no such operation: only a block with one is rebuilt.
+		out := ir.Value_List{}
+		for index in u32(0) ..< list.count {
+			value := list.items[index]
+			if index < first || !legalize_expands(function, machine, value) {
+				ir.value_list_push(function.arena, &out, value)
+			} else if !vector_lanes_expand(function, &out, block, value) {
+				return legalization_refuse(function, value)
+			}
+		}
+		function.block_instructions[block] = out
+	}
+	return Legalization_Refusal{}
+}
+
+@(private = "file")
+legalize_expands :: proc "contextless" (function: ^ir.Ir_Function, machine: ^Machine, value: ir.Value_Id) -> bool #no_bounds_check {
+	if function.ops[value] != .Vector_Value do return false
+	return !machine_vector_native(machine, ir.Vector_Op(function.flags[value]), ir.Ir_Type(function.operand_c[value]), function.types[value])
+}

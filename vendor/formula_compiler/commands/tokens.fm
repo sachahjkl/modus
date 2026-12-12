@@ -1,0 +1,112 @@
+#module commands
+
+// Syntax-highlighting token span emitter (`formula tokens <file>`).
+
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/lexer"
+#import "../checker"
+
+token_highlight_kind :: proc(tok: lexer.Token, source: string, next_kind: lexer.Token_Kind, next2_kind: lexer.Token_Kind) -> string {
+	k := tok.kind
+	if k == .String_Literal || k == .Character_Literal do return "str"
+	if k == .Integer || k == .Float || k == .Keyword_True || k == .Keyword_False || k == .Keyword_Nil do return "lit"
+	if k == .Directive || k == .At do return "dir"
+	if k == .Left_Paren || k == .Right_Paren || k == .Left_Brace || k == .Right_Brace || k == .Left_Bracket || k == .Right_Bracket || k == .Comma || k == .Semicolon || k == .Dot {
+		return "punct"
+	}
+	if k >= .Keyword_Proc && k <= .Keyword_Or_Continue {
+		return "kw"
+	}
+	if k == .Identifier {
+		text := source[tok.start : tok.start + tok.length]
+		if text == "interface" || text == "is" do return "kw"
+		if is_primitive_type_name(text) do return "ty"
+		if next_kind == .Left_Paren do return "fn"
+		if next_kind == .Colon_Colon && next2_kind == .Keyword_Proc do return "fn"
+		if next_kind == .Colon_Colon && (next2_kind == .Keyword_Struct || next2_kind == .Keyword_Enum || next2_kind == .Keyword_Union || next2_kind == .Keyword_Bit_Field || next2_kind == .Keyword_Bit_Set || next2_kind == .Keyword_Distinct) do return "ty"
+		if len(text) > 0 && text[0] >= 'A' && text[0] <= 'Z' do return "ty"
+		return "ident"
+	}
+	return "op"
+}
+
+write_token_span :: proc(w: ^Json_Writer, kind: string, start: u32, end: u32) {
+	jw_object_begin(w)
+	jw_kv_string(w, "k", kind)
+	jw_kv_int(w, "s", i64(start))
+	jw_kv_int(w, "e", i64(end))
+	jw_object_end(w)
+}
+
+emit_comment_spans :: proc(w: ^Json_Writer, bytes: []u8, scan_ptr: ^u32, limit: u32) {
+	scan := scan_ptr^
+	for scan < limit {
+		if scan + 1 < limit && bytes[scan] == '/' && bytes[scan + 1] == '/' {
+			cs := scan
+			for scan < limit && bytes[scan] != '\n' do scan += 1
+			write_token_span(w, "cm", cs, scan)
+		} else if scan + 1 < limit && bytes[scan] == '/' && bytes[scan + 1] == '*' {
+			cs := scan
+			scan += 2
+			depth := 1
+			for scan + 1 < limit && depth > 0 {
+				if bytes[scan] == '/' && bytes[scan + 1] == '*' { depth += 1; scan += 2 }
+				else if bytes[scan] == '*' && bytes[scan + 1] == '/' { depth -= 1; scan += 2 }
+				else do scan += 1
+			}
+			write_token_span(w, "cm", cs, scan)
+		} else {
+			scan += 1
+		}
+	}
+	scan_ptr^ = scan
+}
+
+// Emits `{"tokens":[{"k":"...","s":0,"e":6},...]}` for syntax highlighting, including comment spans.
+command_tokens :: proc(arena: ^memory.Arena, file_path: string) -> int {
+	raw_bytes, read_ok := checker.sys_read_file(arena, file_path)
+	if !read_ok {
+		checker.sys_write_fd(STDERR_FD, "error: cannot read file: ")
+		checker.sys_write_fd(STDERR_FD, file_path)
+		checker.sys_write_fd(STDERR_FD, "\n")
+		return 1
+	}
+	source := transmute(string)raw_bytes
+	tok_list, lex_ok := lexer.tokenize(source, memory.arena_allocator(arena))
+	if !lex_ok {
+		checker.sys_write_fd(STDERR_FD, "error: lexical error in file\n")
+		return 1
+	}
+	toks := tok_list.tokens
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	w := jw_make(&b)
+	jw_object_begin(&w)
+	jw_key(&w, "tokens")
+	jw_array_begin(&w)
+
+	bytes := transmute([]u8)source
+	src_len := u32(len(bytes))
+	scan := u32(0)
+	for ti in 0 ..< len(toks) {
+		tok := toks[ti]
+		if tok.kind == .End_Of_File {
+			emit_comment_spans(&w, bytes, &scan, src_len)
+			break
+		}
+		emit_comment_spans(&w, bytes, &scan, tok.start)
+		if tok.length > 0 && tok.kind != .End_Of_File {
+			nk := toks[ti + 1].kind if ti + 1 < len(toks) else lexer.Token_Kind.End_Of_File
+			nk2 := toks[ti + 2].kind if ti + 2 < len(toks) else lexer.Token_Kind.End_Of_File
+			hk := token_highlight_kind(tok, source, nk, nk2)
+			write_token_span(&w, hk, tok.start, tok.start + tok.length)
+			if tok.start + tok.length > scan do scan = tok.start + tok.length
+		}
+	}
+
+	jw_array_end(&w)
+	jw_object_end(&w)
+	_ = strings.builder_write_byte(&b, '\n')
+	checker.sys_write_fd(STDOUT_FD, strings.to_string(&b))
+	return 0
+}

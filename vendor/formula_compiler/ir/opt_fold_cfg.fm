@@ -1,0 +1,1660 @@
+#module ir
+
+// Algebraic and constant folding, strength reduction, CFG cleanup,
+// if-conversion, and dead code elimination.
+
+#import "base:intrinsics"
+#import "std:memory"
+
+DIV10_MAGIC_U64          :: u64(0xCCCC_CCCC_CCCC_CCCD)
+DIV10_SHIFT_U64          :: i64(3)
+CFG_THREAD_MAX_PREDS     :: u32(32)
+CFG_THREAD_MAX_JOIN_PREDS :: u32(60)
+IF_CONVERT_MAX_ARM_INSTS :: u32(4)
+FOLD_CFG_MAX_ROUNDS      :: 6
+
+// Rewrites all occurrences of `old_block` to `new_block` in predecessor lists and terminators.
+opt_replace_block_target :: proc(function: ^Ir_Function, block: Block_Id, old_target: Block_Id, new_target: Block_Id) #no_bounds_check {
+	term := ir_terminator(function, block)
+	if term == NO_VALUE do return
+	if function.ops[term] == .Jump && Block_Id(function.operand_a[term]) == old_target {
+		function.operand_a[term] = u32(new_target)
+	} else if function.ops[term] == .Branch {
+		if Block_Id(function.operand_b[term]) == old_target do function.operand_b[term] = u32(new_target)
+		if Block_Id(function.operand_c[term]) == old_target do function.operand_c[term] = u32(new_target)
+	} else if function.ops[term] == .Switch {
+		if Block_Id(function.operand_b[term]) == old_target do function.operand_b[term] = u32(new_target)
+		tlist := function.operand_c[term]
+		if tlist != u32(NO_VALUE) {
+			tcount := function.extra.items[tlist]
+			for i in u32(0) ..< tcount {
+				if Block_Id(function.extra.items[tlist + 1 + i]) == old_target {
+					function.extra.items[tlist + 1 + i] = u32(new_target)
+				}
+			}
+		}
+	}
+}
+
+// Removes a predecessor entry at index `pred_index` from `block` and its phis.
+opt_remove_pred_at :: proc(function: ^Ir_Function, block: Block_Id, pred_index: u32) #no_bounds_check {
+	preds := &function.block_predecessors[block]
+	if pred_index >= preds.count do return
+	for i := pred_index; i + 1 < preds.count; i += 1 {
+		preds.items[i] = preds.items[i + 1]
+	}
+	preds.count -= 1
+
+	list := &function.block_instructions[block]
+	for k in u32(0) ..< list.count {
+		v := list.items[k]
+		if function.ops[v] != .Phi do continue
+		plist := function.operand_c[v]
+		if plist == u32(NO_VALUE) do continue
+		pcount := function.extra.items[plist]
+		if pred_index >= pcount do continue
+		for i := pred_index; i + 1 < pcount; i += 1 {
+			function.extra.items[plist + 1 + i] = function.extra.items[plist + 2 + i]
+		}
+		function.extra.items[plist] = pcount - 1
+	}
+}
+
+// Drops from the predecessor list of `block`, and from the columns of its phis, each predecessor whose mark in `reach` is
+// 2, an unreachable block that `opt_cfg_cleanup` empties. The lists keep their order. A second call finds none.
+opt_remove_dead_preds :: proc(function: ^Ir_Function, block: Block_Id, reach: [^]u8) #no_bounds_check {
+	preds := &function.block_predecessors[block]
+	list := &function.block_instructions[block]
+	for k in u32(0) ..< list.count {
+		v := list.items[k]
+		if function.ops[v] != .Phi do continue
+		plist := function.operand_c[v]
+		if plist == u32(NO_VALUE) do continue
+		pcount := function.extra.items[plist]
+		kept := u32(0)
+		for i in u32(0) ..< pcount {
+			if i < preds.count && u32(preds.items[i]) < function.block_count && reach[preds.items[i]] == 2 do continue
+			function.extra.items[plist + 1 + kept] = function.extra.items[plist + 1 + i]
+			kept += 1
+		}
+		function.extra.items[plist] = kept
+	}
+	kept := u32(0)
+	for i in u32(0) ..< preds.count {
+		pred := preds.items[i]
+		if u32(pred) < function.block_count && reach[pred] == 2 do continue
+		preds.items[kept] = pred
+		kept += 1
+	}
+	preds.count = kept
+}
+
+is_power_of_two_u64 :: proc(v: u64) -> (shift: u32, ok: bool) {
+	if v == 0 || (v & (v - 1)) != 0 do return 0, false
+	s := u32(0)
+	cur := v
+	for cur > 1 {
+		cur >>= 1
+		s += 1
+	}
+	return s, true
+}
+
+// How many operands back `ir_possible_bits` reads: enough for the masks, shifts and conversions of a `bit_field` access
+// and of the code around it (src/md/infrastructure/compiler_architecture.md, "The optimisations").
+POSSIBLE_BITS_DEPTH :: 6
+
+// The bits of a pattern of `width` bits.
+ir_width_mask :: proc "contextless" (width: u32) -> u64 {
+	if width >= 64 do return ~u64(0)
+	return (u64(1) << width) - 1
+}
+
+// The bits that a value of `kind` can have in its canonical 64-bit form: an unsigned type below 64 bits extends its
+// zero, a signed type its sign.
+ir_possible_bits_all :: proc(kind: Ir_Type) -> u64 {
+	#partial switch kind {
+	case .Unsigned_8, .Unsigned_16, .Unsigned_32: return ir_width_mask(ir_type_bits(kind))
+	}
+	return ~u64(0)
+}
+
+// The canonical bits of a value of `kind` whose pattern of the width of `kind` can have the bits `pattern`.
+ir_possible_bits_canonical :: proc(kind: Ir_Type, pattern: u64) -> u64 {
+	width := ir_type_bits(kind)
+	low := pattern & ir_width_mask(width)
+	if ir_type_is_signed_integer(kind) && (low >> (width - 1)) & 1 != 0 do return low | ~ir_width_mask(width)
+	return low
+}
+
+// The bits that can be 1 in the canonical 64-bit form of the integer `value` (`ir_canonical`). The walk reads at
+// most `depth` operands back; a value that it does not follow can have each bit of its type.
+ir_possible_bits :: proc(function: ^Ir_Function, value_in: Value_Id, depth: u32) -> u64 #no_bounds_check {
+	value := ir_operand(function, value_in)
+	kind := function.types[value]
+	all := ir_possible_bits_all(kind)
+	if depth == 0 || ir_type_is_float(kind) || ir_type_is_vector(kind) || kind == .Void do return all
+	#partial switch function.ops[value] {
+	case .Constant:
+		return u64(ir_canonical(kind, function.constants[value]))
+	case .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal:
+		return 1
+	case .Bit_And:
+		return ir_possible_bits(function, Value_Id(function.operand_a[value]), depth - 1) & ir_possible_bits(function, Value_Id(function.operand_b[value]), depth - 1)
+	case .Bit_Or, .Bit_Xor:
+		return ir_possible_bits(function, Value_Id(function.operand_a[value]), depth - 1) | ir_possible_bits(function, Value_Id(function.operand_b[value]), depth - 1)
+	case .Select:
+		return ir_possible_bits(function, Value_Id(function.operand_b[value]), depth - 1) | ir_possible_bits(function, Value_Id(function.operand_c[value]), depth - 1)
+	case .Shift_Left, .Shift_Right:
+		count := ir_operand(function, Value_Id(function.operand_b[value]))
+		width := function.operand_c[value]
+		if !ir_is_constant(function, count) || width != ir_type_bits(kind) do return all
+		shift := u64(function.constants[count])
+		if shift == 0 || shift >= u64(width) do return all
+		pattern := ir_possible_bits(function, Value_Id(function.operand_a[value]), depth - 1) & ir_width_mask(width)
+		if function.ops[value] == .Shift_Left do return ir_possible_bits_canonical(kind, pattern << shift)
+		// An arithmetic shift of a value whose sign can be set copies it into each bit that it frees.
+		if (function.flags[value] & FLAG_SIGNED) != 0 && (pattern >> (width - 1)) & 1 != 0 do return all
+		return ir_possible_bits_canonical(kind, pattern >> shift)
+	case .Convert:
+		source := ir_operand(function, Value_Id(function.operand_a[value]))
+		source_kind := function.types[source]
+		if ir_type_is_float(source_kind) || ir_type_is_vector(source_kind) || source_kind == .Void do return all
+		return ir_possible_bits_canonical(kind, ir_possible_bits(function, source, depth - 1))
+	}
+	return all
+}
+
+// At least how many of the high bits of the canonical 64-bit form of the integer `value` equal its bit 63: 64 for 0
+// and -1, 33 for any `i32`, 32 for any `u32`. The walk reads at most `depth` operands back.
+ir_sign_bits :: proc(function: ^Ir_Function, value_in: Value_Id, depth: u32) -> u32 #no_bounds_check {
+	value := ir_operand(function, value_in)
+	kind := function.types[value]
+	width := ir_type_bits(kind)
+	// The canonical form repeats the top bit of a signed type and holds zeros above an unsigned one.
+	least := u32(1)
+	if width < 64 do least = 64 - width + (1 if ir_type_is_signed_integer(kind) else 0)
+	if depth == 0 do return least
+	#partial switch function.ops[value] {
+	case .Constant:
+		constant := ir_canonical(kind, function.constants[value])
+		pattern := u64(constant) if constant >= 0 else ~u64(constant)
+		zeros := u32(intrinsics.count_leading_zeros(pattern)) if pattern != 0 else 64
+		if zeros > least do least = zeros
+	case .Shift_Right:
+		count := ir_operand(function, Value_Id(function.operand_b[value]))
+		if width != 64 || function.operand_c[value] != 64 || !ir_is_constant(function, count) do break
+		shift := u64(function.constants[count])
+		if shift == 0 || shift >= 64 do break
+		// A logical shift brings zeros in, and an arithmetic one copies the sign into each bit that it frees.
+		bits := u32(shift)
+		if (function.flags[value] & FLAG_SIGNED) != 0 do bits = ir_sign_bits(function, Value_Id(function.operand_a[value]), depth - 1) + u32(shift)
+		if bits > 64 do bits = 64
+		if bits > least do least = bits
+	case .Bit_And, .Bit_Or, .Bit_Xor:
+		if width < 64 && !ir_type_is_signed_integer(kind) {
+			possible := ir_possible_bits(function, value, depth - 1)
+			zeros := u32(intrinsics.count_leading_zeros(possible)) if possible != 0 else 64
+			if zeros > least do least = zeros
+			break
+		}
+		left := ir_sign_bits(function, Value_Id(function.operand_a[value]), depth - 1)
+		right := ir_sign_bits(function, Value_Id(function.operand_b[value]), depth - 1)
+		bits := left if left < right else right
+		if bits > least do least = bits
+	case .Add, .Subtract:
+		// A narrow unsigned difference wraps below 0 to a large positive value (e.g. u32(0) - 1 = 0xFFFF_FFFF, 32
+		// leading zeros), and a narrow unsigned sum truncates carries into bit `width`, so the signed rule applies only
+		// to signed integers and 64-bit two's-complement operations.
+		if width < 64 && !ir_type_is_signed_integer(kind) do break
+		// A sum or a difference has at most one significant bit more than its widest operand.
+		left := ir_sign_bits(function, Value_Id(function.operand_a[value]), depth - 1)
+		right := ir_sign_bits(function, Value_Id(function.operand_b[value]), depth - 1)
+		bits := left if left < right else right
+		if bits > 1 && bits - 1 > least do least = bits - 1
+	case .Select:
+		left := ir_sign_bits(function, Value_Id(function.operand_b[value]), depth - 1)
+		right := ir_sign_bits(function, Value_Id(function.operand_c[value]), depth - 1)
+		bits := left if left < right else right
+		if bits > least do least = bits
+	case .Convert:
+		source := ir_operand(function, Value_Id(function.operand_a[value]))
+		source_kind := function.types[source]
+		if ir_type_is_float(source_kind) || ir_type_is_vector(source_kind) || source_kind == .Void do break
+		if width < 64 && !ir_type_is_signed_integer(kind) {
+			// A narrow unsigned type holds zeros above its bits: a negative operand becomes a large value, so only
+			// the bits that the result can hold tell its sign bits.
+			possible := ir_possible_bits(function, value, depth - 1)
+			zeros := u32(intrinsics.count_leading_zeros(possible)) if possible != 0 else 64
+			if zeros > least do least = zeros
+			break
+		}
+		// A conversion to a signed type, or to 64 bits, keeps the value of an operand that fits it, and so its sign bits.
+		bits := ir_sign_bits(function, source, depth - 1)
+		if bits > 64 - width && bits > least do least = bits
+	}
+	return least
+}
+
+// True when the canonical form of the integer `value` (`ir_canonical`) is the bits that its operation gives on the
+// canonical forms of its operands, so that a backend writes no extension for it: a bitwise operation, a shift to the
+// right of the width of its type, and a conversion that changes no bit of its operand. The printer names such a
+// value of fewer than 64 bits `keeps-bits` (src/md/infrastructure/compiler_architecture.md, "The optimisations").
+ir_value_keeps_bits :: proc(function: ^Ir_Function, value_in: Value_Id) -> bool #no_bounds_check {
+	value := ir_operand(function, value_in)
+	kind := function.types[value]
+	if ir_type_is_float(kind) || ir_type_is_vector(kind) || kind == .Void do return false
+	#partial switch function.ops[value] {
+	case .Bit_And, .Bit_Or, .Bit_Xor:
+		return true
+	case .Shift_Right:
+		return function.operand_c[value] == ir_type_bits(kind)
+	case .Add, .Subtract:
+		// A sum or a difference of 64 bits that the type holds: no carry leaves it.
+		width := ir_type_bits(kind)
+		if width >= 64 do return false
+		a := Value_Id(function.operand_a[value])
+		b := Value_Id(function.operand_b[value])
+		if ir_type_is_signed_integer(kind) {
+			left := ir_sign_bits(function, a, POSSIBLE_BITS_DEPTH)
+			right := ir_sign_bits(function, b, POSSIBLE_BITS_DEPTH)
+			return (left if left < right else right) > 64 - width + 1
+		}
+		if function.ops[value] == .Subtract do return false
+		half := ~ir_width_mask(width - 1)
+		return ir_possible_bits(function, a, POSSIBLE_BITS_DEPTH) & half == 0 && ir_possible_bits(function, b, POSSIBLE_BITS_DEPTH) & half == 0
+	case .Convert:
+		source := ir_operand(function, Value_Id(function.operand_a[value]))
+		source_kind := function.types[source]
+		if ir_type_is_float(source_kind) || ir_type_is_vector(source_kind) || source_kind == .Void do return false
+		width := ir_type_bits(kind)
+		source_width := ir_type_bits(source_kind)
+		if width >= 64 do return true
+		source_signed := ir_type_is_signed_integer(source_kind)
+		source_unsigned := !source_signed && source_width < 64
+		if ir_type_is_signed_integer(kind) {
+			if (source_signed && width >= source_width) || (source_unsigned && width > source_width) do return true
+			// A value that is at least 0 and fits the bits below the sign, or whose high bits copy its sign.
+			if ir_possible_bits(function, source, POSSIBLE_BITS_DEPTH) & ~ir_width_mask(width - 1) == 0 do return true
+			return ir_sign_bits(function, source, POSSIBLE_BITS_DEPTH) > 64 - width
+		}
+		if source_unsigned && width >= source_width do return true
+		return ir_possible_bits(function, source, POSSIBLE_BITS_DEPTH) & ~ir_width_mask(width) == 0
+	}
+	return false
+}
+
+opt_fold_instructions :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	changed := false
+	for block_i in u32(0) ..< function.block_count {
+		block := Block_Id(block_i)
+		for k := u32(0); k < function.block_instructions[block].count; k += 1 {
+			v := function.block_instructions[block].items[k]
+			op := function.ops[v]
+			#partial switch op {
+			case .Phi:
+				plist := function.operand_c[v]
+				if plist == u32(NO_VALUE) do continue
+				pcount := function.extra.items[plist]
+				same := NO_VALUE
+				trivial := true
+				for pi in u32(0) ..< pcount {
+					arg := Value_Id(function.extra.items[plist + 1 + pi])
+					if #unlikely(arg != NO_VALUE && function.ops[arg] == .Nop) do arg = ir_resolve(function, arg)
+					if arg == v || arg == same do continue
+					if same != NO_VALUE && ir_is_constant(function, same) && ir_is_constant(function, arg) && function.constants[same] == function.constants[arg] {
+						continue
+					}
+					if same != NO_VALUE {
+						trivial = false
+						break
+					}
+					same = arg
+				}
+				if trivial {
+					if same == NO_VALUE do same = ir_constant_new(function, function.types[v], 0)
+					ir_replace_with(function, v, same)
+					changed = true
+				}
+
+			case .Branch:
+				cond := Value_Id(function.operand_a[v])
+				if #unlikely(cond != NO_VALUE && function.ops[cond] == .Nop) do cond = ir_resolve(function, cond)
+				t_blk := Block_Id(function.operand_b[v])
+				f_blk := Block_Id(function.operand_c[v])
+				if t_blk == f_blk {
+					function.ops[v] = .Jump
+					function.operand_a[v] = u32(t_blk)
+					function.operand_b[v] = u32(NO_VALUE)
+					function.operand_c[v] = u32(NO_VALUE)
+					changed = true
+				} else if ir_is_constant(function, cond) {
+					taken := t_blk if function.constants[cond] != 0 else f_blk
+					dead := f_blk if function.constants[cond] != 0 else t_blk
+					function.ops[v] = .Jump
+					function.operand_a[v] = u32(taken)
+					function.operand_b[v] = u32(NO_VALUE)
+					function.operand_c[v] = u32(NO_VALUE)
+					preds := &function.block_predecessors[dead]
+					for pi in u32(0) ..< preds.count {
+						if preds.items[pi] == block {
+							opt_remove_pred_at(function, dead, pi)
+							break
+						}
+					}
+					changed = true
+				}
+
+			case .Bounds:
+				idx := Value_Id(function.operand_a[v])
+				if #unlikely(idx != NO_VALUE && function.ops[idx] == .Nop) do idx = ir_resolve(function, idx)
+				blen := Value_Id(function.operand_b[v])
+				if #unlikely(blen != NO_VALUE && function.ops[blen] == .Nop) do blen = ir_resolve(function, blen)
+				if ir_is_constant(function, idx) && ir_is_constant(function, blen) && u64(function.constants[idx]) < u64(function.constants[blen]) {
+					ir_nop(function, v)
+					changed = true
+				}
+
+			case .Select:
+				cond := Value_Id(function.operand_a[v])
+				if #unlikely(cond != NO_VALUE && function.ops[cond] == .Nop) do cond = ir_resolve(function, cond)
+				t_val := Value_Id(function.operand_b[v])
+				if #unlikely(t_val != NO_VALUE && function.ops[t_val] == .Nop) do t_val = ir_resolve(function, t_val)
+				f_val := Value_Id(function.operand_c[v])
+				if #unlikely(f_val != NO_VALUE && function.ops[f_val] == .Nop) do f_val = ir_resolve(function, f_val)
+				if t_val == f_val {
+					ir_replace_with(function, v, t_val)
+					changed = true
+				} else if ir_is_constant(function, cond) {
+					ir_replace_with(function, v, t_val if function.constants[cond] != 0 else f_val)
+					changed = true
+				} else if ir_type_is_float(function.types[v]) && (function.ops[cond] == .Less || function.ops[cond] == .Greater) {
+					// `a < b ? a : b` -> `Float_Min(a, b)`, `a > b ? a : b` -> `Float_Max(a, b)`: the IR defines them as these
+					// ternaries, NaN included.
+					ca := ir_operand(function, Value_Id(function.operand_a[cond]))
+					cb := ir_operand(function, Value_Id(function.operand_b[cond]))
+					if ca == t_val && cb == f_val {
+						function.ops[v] = .Float_Min if function.ops[cond] == .Less else .Float_Max
+						function.operand_a[v] = u32(t_val)
+						function.operand_b[v] = u32(f_val)
+						function.operand_c[v] = u32(NO_VALUE)
+						changed = true
+					}
+				}
+
+			case .Convert:
+				src := Value_Id(function.operand_a[v])
+				if #unlikely(src != NO_VALUE && function.ops[src] == .Nop) do src = ir_resolve(function, src)
+				kind := function.types[v]
+				src_t := function.types[src]
+				if src_t == kind {
+					ir_replace_with(function, v, src)
+					changed = true
+				} else if ir_is_constant(function, src) && !ir_type_is_float(src_t) && !ir_type_is_float(kind) {
+					c := ir_constant_new(function, kind, ir_canonical(kind, function.constants[src]))
+					ir_replace_with(function, v, c)
+					changed = true
+				}
+
+			case .Negate:
+				src := Value_Id(function.operand_a[v])
+				if #unlikely(src != NO_VALUE && function.ops[src] == .Nop) do src = ir_resolve(function, src)
+				kind := function.types[v]
+				if ir_is_constant(function, src) && !ir_type_is_float(kind) {
+					c := ir_constant_new(function, kind, ir_canonical(kind, -function.constants[src]))
+					ir_replace_with(function, v, c)
+					changed = true
+				}
+
+			case .Bit_Not:
+				src := Value_Id(function.operand_a[v])
+				if #unlikely(src != NO_VALUE && function.ops[src] == .Nop) do src = ir_resolve(function, src)
+				kind := function.types[v]
+				if ir_is_constant(function, src) {
+					c := ir_constant_new(function, kind, ir_canonical(kind, ~function.constants[src]))
+					ir_replace_with(function, v, c)
+					changed = true
+				} else if function.ops[src] == .Bit_Not && function.types[src] == kind {
+					ir_replace_with(function, v, ir_operand(function, Value_Id(function.operand_a[src])))
+					changed = true
+				}
+
+			case .Byte_Swap:
+				src := Value_Id(function.operand_a[v])
+				if #unlikely(src != NO_VALUE && function.ops[src] == .Nop) do src = ir_resolve(function, src)
+				kind := function.types[v]
+				bits := function.operand_c[v]
+				if ir_is_constant(function, src) {
+					swapped := i64(ir_byte_swap_u64(u64(function.constants[src]), bits))
+					c := ir_constant_new(function, kind, ir_canonical(kind, swapped))
+					ir_replace_with(function, v, c)
+					changed = true
+				} else if function.ops[src] == .Byte_Swap && function.operand_c[src] == bits {
+					inner := ir_operand(function, Value_Id(function.operand_a[src]))
+					if function.types[inner] == kind {
+						ir_replace_with(function, v, inner)
+						changed = true
+					}
+				}
+
+			case .Add, .Subtract, .Multiply, .Divide, .Remainder, .Bit_And, .Bit_Or, .Bit_Xor,
+				 .Shift_Left, .Shift_Right, .Equal, .Not_Equal, .Less, .Less_Equal, .Greater, .Greater_Equal,
+				 .Rotate, .Float_Min, .Float_Max, .Mul_High, .And_Not:
+				a := Value_Id(function.operand_a[v])
+				if #unlikely(a != NO_VALUE && function.ops[a] == .Nop) do a = ir_resolve(function, a)
+				b := Value_Id(function.operand_b[v])
+				if #unlikely(b != NO_VALUE && function.ops[b] == .Nop) do b = ir_resolve(function, b)
+
+				a_const := a != NO_VALUE && u32(a) < function.value_count && function.ops[a] == .Constant
+				b_const := b != NO_VALUE && u32(b) < function.value_count && function.ops[b] == .Constant
+
+				// Canonicalize commutative ops: put constant on the right.
+				if a_const && !b_const && (IR_OP_INFOS[int(op)] & (u32(IR_OP_COMMUTATIVE) << 16)) != 0 {
+					function.operand_a[v] = u32(b)
+					function.operand_b[v] = u32(a)
+					tmp := a
+					a = b
+					b = tmp
+					a_const = false
+					b_const = true
+					changed = true
+				}
+
+				kind := function.types[v]
+
+				// Constant folding.
+				if a_const && b_const {
+					width := ir_type_bits(kind)
+					if op == .Shift_Left || op == .Shift_Right do width = function.operand_c[v]
+					is_signed := (function.flags[v] & FLAG_SIGNED) != 0
+					folded, ok := ir_fold_binary(op, kind if !ir_type_is_float(function.types[a]) else function.types[a], width, is_signed, function.constants[a], function.constants[b])
+					if ok {
+						c := ir_constant_new(function, kind, ir_canonical(kind, folded))
+						ir_replace_with(function, v, c)
+						changed = true
+						continue
+					}
+				}
+
+				if ir_type_is_float(kind) do continue
+
+				b_val := function.constants[b] if b_const else i64(0)
+
+				#partial switch op {
+				case .Add:
+					if b_const {
+						if b_val == 0 {
+							ir_replace_with(function, v, a)
+							changed = true
+						} else if function.ops[a] == .Add {
+							aa := ir_operand(function, Value_Id(function.operand_a[a]))
+							ab := ir_operand(function, Value_Id(function.operand_b[a]))
+							if ir_is_constant(function, ab) {
+								sum_c := ir_constant_new(function, kind, ir_canonical(kind, i64(u64(function.constants[ab]) + u64(b_val))))
+								function.operand_a[v] = u32(aa)
+								function.operand_b[v] = u32(sum_c)
+								changed = true
+							}
+						}
+					}
+				case .Subtract:
+					if b_const && b_val == 0 {
+						ir_replace_with(function, v, a)
+						changed = true
+					} else if a == b {
+						ir_replace_with(function, v, ir_constant_new(function, kind, 0))
+						changed = true
+					} else if function.ops[a] == .Add && function.types[a] == kind {
+						aa := ir_operand(function, Value_Id(function.operand_a[a]))
+						ab := ir_operand(function, Value_Id(function.operand_b[a]))
+						if aa == b {
+							ir_replace_with(function, v, ab)
+							changed = true
+						} else if ab == b {
+							ir_replace_with(function, v, aa)
+							changed = true
+						}
+					} else if b_const {
+						// Turn `x - C` into `x + (-C)` for uniform address folding & reassociation!
+						neg_c := ir_constant_new(function, kind, ir_canonical(kind, -b_val))
+						function.ops[v] = .Add
+						function.operand_b[v] = u32(neg_c)
+						changed = true
+					}
+				case .Mul_High:
+					if b_const && (b_val == 0 || b_val == 1) {
+						ir_replace_with(function, v, ir_constant_new(function, kind, 0))
+						changed = true
+					}
+				case .Multiply:
+					if b_const {
+						if b_val == 0 {
+							ir_replace_with(function, v, ir_constant_new(function, kind, 0))
+							changed = true
+						} else if b_val == 1 {
+							ir_replace_with(function, v, a)
+							changed = true
+						} else if b_val > 1 {
+							if sh, ok := is_power_of_two_u64(u64(b_val)); ok {
+								// Materialize constant before mutating `operand_b` so slice growth cannot stale the LHS!
+								sh_c := ir_constant_new(function, .Integer_64, i64(sh))
+								function.ops[v] = .Shift_Left
+								function.operand_b[v] = u32(sh_c)
+								function.operand_c[v] = ir_type_bits(kind)
+								function.flags[v] = FLAG_SHIFT_IN_RANGE
+								changed = true
+							}
+						}
+					}
+				case .Divide:
+					if b_const {
+						is_signed := (function.flags[v] & FLAG_SIGNED) != 0
+						if b_val == 1 {
+							ir_replace_with(function, v, a)
+							changed = true
+						} else if !is_signed && b_val > 1 {
+							if sh, ok := is_power_of_two_u64(u64(b_val)); ok {
+								sh_c := ir_constant_new(function, .Integer_64, i64(sh))
+								function.ops[v] = .Shift_Right
+								function.operand_b[v] = u32(sh_c)
+								function.operand_c[v] = ir_type_bits(kind)
+								function.flags[v] = FLAG_SHIFT_IN_RANGE
+								changed = true
+							} else if kind == .Unsigned_32 && u64(b_val) >= 3 && u64(b_val) <= I32_MAX_U64 {
+								// Exact unsigned 32-bit constant division via single 64-bit multiply-shift.
+								d := u64(b_val)
+								lg := u32(0)
+								for (u64(1) << (lg + 1)) <= d do lg += 1
+								sh := u32(32) + lg
+								pow := u64(1) << sh
+								m := (pow + d - 1) / d
+								rem := d * m - pow
+								if m <= U32_MAX_U64 && U32_MAX_U64 * rem < pow {
+									x64 := ir_value_new(function, .Convert, .Integer_64, block)
+									function.operand_a[x64] = u32(a)
+									mc := ir_constant_new(function, .Integer_64, i64(m))
+									prod := ir_value_new(function, .Multiply, .Integer_64, block)
+									function.operand_a[prod] = u32(x64)
+									function.operand_b[prod] = u32(mc)
+									shc := ir_constant_new(function, .Integer_64, i64(sh))
+									q64 := ir_value_new(function, .Shift_Right, .Integer_64, block)
+									function.operand_a[q64] = u32(prod)
+									function.operand_b[q64] = u32(shc)
+									function.operand_c[q64] = 64
+									function.flags[q64] = FLAG_SHIFT_IN_RANGE
+									q32 := ir_value_new(function, .Convert, .Unsigned_32, block)
+									function.operand_a[q32] = u32(q64)
+									ir_insert_before(function, block, k, x64)
+									ir_insert_before(function, block, k + 1, prod)
+									ir_insert_before(function, block, k + 2, q64)
+									ir_insert_before(function, block, k + 3, q32)
+									ir_replace_with(function, v, q32)
+									k += 4
+									changed = true
+								}
+							} else if kind == .Integer_64 && u64(b_val) == 10 {
+								mc := ir_constant_new(function, .Integer_64, transmute(i64)DIV10_MAGIC_U64)
+								mh := ir_value_new(function, .Mul_High, .Integer_64, block)
+								function.operand_a[mh] = u32(a)
+								function.operand_b[mh] = u32(mc)
+								shc := ir_constant_new(function, .Integer_64, DIV10_SHIFT_U64)
+								q := ir_value_new(function, .Shift_Right, .Integer_64, block)
+								function.operand_a[q] = u32(mh)
+								function.operand_b[q] = u32(shc)
+								function.operand_c[q] = 64
+								function.flags[q] = FLAG_SHIFT_IN_RANGE
+								ir_insert_before(function, block, k, mh)
+								ir_insert_before(function, block, k + 1, q)
+								ir_replace_with(function, v, q)
+								k += 2
+								changed = true
+							}
+						}
+					}
+				case .Remainder:
+					if b_const {
+						is_signed := (function.flags[v] & FLAG_SIGNED) != 0
+						if b_val == 1 {
+							ir_replace_with(function, v, ir_constant_new(function, kind, 0))
+							changed = true
+						} else if !is_signed && b_val > 1 {
+							if _, ok := is_power_of_two_u64(u64(b_val)); ok {
+								mask_c := ir_constant_new(function, kind, b_val - 1)
+								function.ops[v] = .Bit_And
+								function.operand_b[v] = u32(mask_c)
+								function.flags[v] = 0
+								changed = true
+							} else if kind == .Unsigned_32 && u64(b_val) >= 3 && u64(b_val) <= I32_MAX_U64 {
+								d := u64(b_val)
+								lg := u32(0)
+								for (u64(1) << (lg + 1)) <= d do lg += 1
+								sh := u32(32) + lg
+								pow := u64(1) << sh
+								m := (pow + d - 1) / d
+								rem := d * m - pow
+								if m <= U32_MAX_U64 && U32_MAX_U64 * rem < pow {
+									x64 := ir_value_new(function, .Convert, .Integer_64, block)
+									function.operand_a[x64] = u32(a)
+									mc := ir_constant_new(function, .Integer_64, i64(m))
+									prod := ir_value_new(function, .Multiply, .Integer_64, block)
+									function.operand_a[prod] = u32(x64)
+									function.operand_b[prod] = u32(mc)
+									shc := ir_constant_new(function, .Integer_64, i64(sh))
+									q64 := ir_value_new(function, .Shift_Right, .Integer_64, block)
+									function.operand_a[q64] = u32(prod)
+									function.operand_b[q64] = u32(shc)
+									function.operand_c[q64] = 64
+									function.flags[q64] = FLAG_SHIFT_IN_RANGE
+									q32 := ir_value_new(function, .Convert, .Unsigned_32, block)
+									function.operand_a[q32] = u32(q64)
+									dc := ir_constant_new(function, .Unsigned_32, i64(d))
+									qd := ir_value_new(function, .Multiply, .Unsigned_32, block)
+									function.operand_a[qd] = u32(q32)
+									function.operand_b[qd] = u32(dc)
+									res := ir_value_new(function, .Subtract, .Unsigned_32, block)
+									function.operand_a[res] = u32(a)
+									function.operand_b[res] = u32(qd)
+									ir_insert_before(function, block, k, x64)
+									ir_insert_before(function, block, k + 1, prod)
+									ir_insert_before(function, block, k + 2, q64)
+									ir_insert_before(function, block, k + 3, q32)
+									ir_insert_before(function, block, k + 4, qd)
+									ir_insert_before(function, block, k + 5, res)
+									ir_replace_with(function, v, res)
+									k += 6
+									changed = true
+								}
+							} else if kind == .Integer_64 && u64(b_val) == 10 {
+								mc := ir_constant_new(function, .Integer_64, transmute(i64)DIV10_MAGIC_U64)
+								mh := ir_value_new(function, .Mul_High, .Integer_64, block)
+								function.operand_a[mh] = u32(a)
+								function.operand_b[mh] = u32(mc)
+								shc := ir_constant_new(function, .Integer_64, DIV10_SHIFT_U64)
+								q := ir_value_new(function, .Shift_Right, .Integer_64, block)
+								function.operand_a[q] = u32(mh)
+								function.operand_b[q] = u32(shc)
+								function.operand_c[q] = 64
+								function.flags[q] = FLAG_SHIFT_IN_RANGE
+								ten := ir_constant_new(function, .Integer_64, 10)
+								qt := ir_value_new(function, .Multiply, .Integer_64, block)
+								function.operand_a[qt] = u32(q)
+								function.operand_b[qt] = u32(ten)
+								res := ir_value_new(function, .Subtract, .Integer_64, block)
+								function.operand_a[res] = u32(a)
+								function.operand_b[res] = u32(qt)
+								ir_insert_before(function, block, k, mh)
+								ir_insert_before(function, block, k + 1, q)
+								ir_insert_before(function, block, k + 2, qt)
+								ir_insert_before(function, block, k + 3, res)
+								ir_replace_with(function, v, res)
+								k += 4
+								changed = true
+							}
+						}
+					}
+				case .Bit_And:
+					if b_const && b_val == 0 {
+						ir_replace_with(function, v, ir_constant_new(function, kind, 0))
+						changed = true
+					} else if a == b {
+						ir_replace_with(function, v, a)
+						changed = true
+					} else if b_const && opt_mask_keeps_value(function, a, kind, b_val) {
+						ir_replace_with(function, v, a)
+						changed = true
+					}
+				case .Bit_Or:
+					if b_const && b_val == 0 {
+						ir_replace_with(function, v, a)
+						changed = true
+					} else if a == b {
+						ir_replace_with(function, v, a)
+						changed = true
+					}
+				case .Bit_Xor:
+					if b_const && b_val == 0 {
+						ir_replace_with(function, v, a)
+						changed = true
+					} else if a == b {
+						ir_replace_with(function, v, ir_constant_new(function, kind, 0))
+						changed = true
+					}
+				case .Shift_Left, .Shift_Right:
+					if b_const {
+						if b_val == 0 {
+							ir_replace_with(function, v, a)
+							changed = true
+						} else if u64(b_val) < u64(function.operand_c[v]) {
+							function.flags[v] |= FLAG_SHIFT_IN_RANGE
+						}
+					}
+				case .Equal:
+					if a == b && !ir_type_is_float(function.types[a]) {
+						ir_replace_with(function, v, ir_constant_new(function, .Unsigned_8, 1))
+						changed = true
+					} else if b_const && b_val == 0 && u32(a) < function.value_count && function.ops[a] == .Remainder {
+						// `(x % 2) == 0` <-> `(x & 1) == 0` for both signed and unsigned integers!
+						rem_b := ir_operand(function, Value_Id(function.operand_b[a]))
+						if ir_is_constant(function, rem_b) && function.constants[rem_b] == 2 {
+							rem_a := ir_operand(function, Value_Id(function.operand_a[a]))
+							one_c := ir_constant_new(function, function.types[a], 1)
+							mask_v := ir_value_new(function, .Bit_And, function.types[a], block)
+							function.operand_a[mask_v] = u32(rem_a)
+							function.operand_b[mask_v] = u32(one_c)
+							ir_insert_before(function, block, k, mask_v)
+							function.operand_a[v] = u32(mask_v)
+							changed = true
+						}
+					}
+				case .Not_Equal:
+					if a == b && !ir_type_is_float(function.types[a]) {
+						ir_replace_with(function, v, ir_constant_new(function, .Unsigned_8, 0))
+						changed = true
+					} else if b_const && b_val == 0 && u32(a) < function.value_count && function.ops[a] == .Remainder {
+						rem_b := ir_operand(function, Value_Id(function.operand_b[a]))
+						if ir_is_constant(function, rem_b) && function.constants[rem_b] == 2 {
+							rem_a := ir_operand(function, Value_Id(function.operand_a[a]))
+							one_c := ir_constant_new(function, function.types[a], 1)
+							mask_v := ir_value_new(function, .Bit_And, function.types[a], block)
+							function.operand_a[mask_v] = u32(rem_a)
+							function.operand_b[mask_v] = u32(one_c)
+							ir_insert_before(function, block, k, mask_v)
+							function.operand_a[v] = u32(mask_v)
+							changed = true
+						}
+					}
+				}
+			}
+		}
+	}
+	return changed
+}
+
+// True when `value & mask` of type `kind` is `value`: the mask keeps each bit that `value` can have. The walk stays out
+// of `opt_fold_instructions`, a hot loop: such code inlined there made each of its rounds slower (+0.29% of the
+// instructions of a release build of src/driver, with no fold that fires).
+@(force_no_inline)
+opt_mask_keeps_value :: proc(function: ^Ir_Function, value: Value_Id, kind: Ir_Type, mask: i64) -> bool #no_bounds_check {
+	if function.types[value] != kind do return false
+	return ir_possible_bits(function, value, POSSIBLE_BITS_DEPTH) & ~u64(ir_canonical(kind, mask)) == 0
+}
+
+// Removes unreachable blocks, merges linear blocks, and threads jump-only blocks.
+opt_cfg_cleanup :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	changed := false
+	arena := function.arena
+	blocks := function.block_count
+	if blocks <= 1 do return false
+
+	// 1. Mark reachable blocks via DFS from block 0.
+	raw_reach, ok := memory.arena_allocate_bytes(arena, int(blocks), 1)
+	raw_stack, ok2 := memory.arena_allocate_bytes_uninitialized(arena, int(blocks) * 4, 4)
+	if !ok || !ok2 do return false
+	reach := raw_data(raw_reach)
+	stack := ([^]Block_Id)(raw_data(raw_stack))
+	top := u32(1)
+	reach[0] = 1
+	stack[0] = Block_Id(0)
+	ops := function.ops
+	op_a := function.operand_a
+	op_b := function.operand_b
+	op_c := function.operand_c
+	block_instructions := function.block_instructions
+	succ_buf: [IR_MAX_SUCCESSORS]Block_Id = ---
+	for top > 0 {
+		top -= 1
+		b := stack[top]
+		list := &block_instructions[b]
+		if list.count == 0 do continue
+		term := list.items[list.count - 1]
+		top_op := ops[term]
+		if top_op == .Jump {
+			s := Block_Id(op_a[term])
+			if u32(s) < blocks && reach[s] == 0 {
+				reach[s] = 1
+				stack[top] = s
+				top += 1
+			}
+		} else if top_op == .Branch {
+			tb := Block_Id(op_b[term])
+			fb := Block_Id(op_c[term])
+			if u32(tb) < blocks && reach[tb] == 0 {
+				reach[tb] = 1
+				stack[top] = tb
+				top += 1
+			}
+			if fb != tb && u32(fb) < blocks && reach[fb] == 0 {
+				reach[fb] = 1
+				stack[top] = fb
+				top += 1
+			}
+		} else if top_op == .Switch {
+			sc := ir_block_successors(function, b, &succ_buf)
+			for si in u32(0) ..< sc {
+				s := succ_buf[si]
+				if u32(s) < blocks && reach[s] == 0 {
+					reach[s] = 1
+					stack[top] = s
+					top += 1
+				}
+			}
+		}
+	}
+	// Each unreachable block that holds instructions leaves the predecessor lists of its reachable successors, and its
+	// column leaves their phis. One pass over each such list drops them all in their order, as one removal after the other
+	// does: a walk of the lists of the successors for each unreachable block cost n * n on a join of n of them, the condition
+	// of n `||` (src/md/infrastructure/large_procedures.md, step 3).
+	DEAD :: u8(2)
+	dead_count := 0
+	for b_i in u32(0) ..< blocks {
+		if reach[b_i] == 0 && function.block_instructions[b_i].count > 0 {
+			reach[b_i] = DEAD
+			dead_count += 1
+		}
+	}
+	if dead_count > 0 {
+		for b_i in u32(0) ..< blocks {
+			if reach[b_i] != DEAD do continue
+			sc := ir_block_successors(function, Block_Id(b_i), &succ_buf)
+			for si in u32(0) ..< sc {
+				s := succ_buf[si]
+				if u32(s) < blocks && reach[s] == 1 do opt_remove_dead_preds(function, s, reach)
+			}
+		}
+		for b_i in u32(0) ..< blocks {
+			if reach[b_i] != DEAD do continue
+			function.block_instructions[b_i].count = 0
+			function.block_predecessors[b_i].count = 0
+			reach[b_i] = 0
+			changed = true
+		}
+	}
+
+	// 2. Merge block A -> B when A ends with Jump(B), B != 0, B != A, and B has only predecessor A.
+	for a_i in u32(0) ..< blocks {
+		a := Block_Id(a_i)
+		if reach[a] == 0 do continue
+		term := ir_terminator(function, a)
+		if term == NO_VALUE || function.ops[term] != .Jump do continue
+		b := Block_Id(function.operand_a[term])
+		if b == 0 || b == a || u32(b) >= blocks || reach[b] == 0 do continue
+		if function.block_predecessors[b].count != 1 do continue
+		if function.block_predecessors[b].items[0] != a do continue
+
+		// Remove the Jump in A, resolve any 1-pred phis in B, append B's instructions to A.
+		ir_nop(function, term)
+		function.block_instructions[a].count -= 1
+
+		blist := &function.block_instructions[b]
+		for k in u32(0) ..< blist.count {
+			v := blist.items[k]
+			if function.ops[v] == .Nop do continue
+			if function.ops[v] == .Phi {
+				plist := function.operand_c[v]
+				if plist != u32(NO_VALUE) && function.extra.items[plist] == 1 {
+					ir_replace_with(function, v, ir_operand(function, Value_Id(function.extra.items[plist + 1])))
+					continue
+				}
+			}
+			ir_block_append(function, a, v)
+		}
+		// Redirect B's successors' predecessor pointers from B to A.
+		sc := ir_block_successors(function, a, &succ_buf)
+		for si in u32(0) ..< sc {
+			s := succ_buf[si]
+			if u32(s) < blocks {
+				preds := &function.block_predecessors[s]
+				for pi in u32(0) ..< preds.count {
+					if preds.items[pi] == b do preds.items[pi] = a
+				}
+			}
+		}
+		blist.count = 0
+		function.block_predecessors[b].count = 0
+		reach[b] = 0
+		changed = true
+	}
+
+	// The counts of the uses of each phi, from the first block of step 3 that has phis (`opt_cfg_phi_uses`).
+	phi_uses: []u32
+	local_uses: []u32
+
+	// 3. Thread jump-only trampoline blocks `B` (`Phi* ; Jump(C)` where `B != 0, B != C`),
+	//    eliminating double jumps on switch exits (`case -> exit -> loop_header`).
+	for b_i in u32(1) ..< blocks {
+		b := Block_Id(b_i)
+		if reach[b] == 0 do continue
+		blist := &function.block_instructions[b]
+		if blist.count == 0 do continue
+		term := blist.items[blist.count - 1]
+		if function.ops[term] != .Jump do continue
+		c := Block_Id(function.operand_a[term])
+		if c == b || u32(c) >= blocks || reach[c] == 0 do continue
+		// Verify `b` contains ONLY Phis + Nops + final Jump.
+		only_phis := true
+		has_b_phi := false
+		for k in u32(0) ..< blist.count - 1 {
+			op := function.ops[blist.items[k]]
+			if op == .Nop do continue
+			if op == .Phi { has_b_phi = true; continue }
+			only_phis = false
+			break
+		}
+		if !only_phis do continue
+		bpreds := &function.block_predecessors[b]
+		// Only thread multi-predecessor join trampolines (switch exits, multi-branch joins);
+		// keep 1-pred Branch arms intact so `opt_if_convert` can turn diamonds into `Float_Min`/`Float_Max`/`Select`!
+		if bpreds.count < 2 || bpreds.count > CFG_THREAD_MAX_PREDS do continue
+		cpreds := &function.block_predecessors[c]
+		if cpreds.count - 1 + bpreds.count > CFG_THREAD_MAX_JOIN_PREDS do continue
+		// Ensure `b` appears exactly once in `cpreds`, and no pred of `b` is `b` or already in `cpreds`.
+		b_in_c := IR_NO_INDEX
+		b_in_c_count := u32(0)
+		for ci in u32(0) ..< cpreds.count {
+			if cpreds.items[ci] == b {
+				b_in_c = ci
+				b_in_c_count += 1
+			}
+		}
+		if b_in_c_count != 1 do continue
+		conflict := false
+		for bi in u32(0) ..< bpreds.count {
+			bp := bpreds.items[bi]
+			if bp == b { conflict = true; break }
+			for ci in u32(0) ..< cpreds.count {
+				if cpreds.items[ci] == bp { conflict = true; break }
+			}
+			if conflict do break
+			for bj in u32(0) ..< bi {
+				if bpreds.items[bj] == bp { conflict = true; break }
+			}
+			if conflict do break
+		}
+		if conflict do continue
+		// If `b` has Phis, ensure they are ONLY used by Phis in `c` (so forwarding is exact!). The counts of the uses of
+		// each phi come from one walk of the procedure, which the splices below keep exact: a walk for each block cost n * n
+		// on a chain of `else if` (src/md/infrastructure/large_procedures.md, step 1).
+		if has_b_phi {
+			if phi_uses == nil {
+				phi_uses_ok: bool
+				phi_uses, local_uses, phi_uses_ok = opt_cfg_phi_uses(function, arena)
+				if !phi_uses_ok do return changed
+			}
+			if opt_cfg_phis_read_outside(function, phi_uses, local_uses, b, c, b_in_c) do continue
+		}
+		// Splice `b`'s predecessors into `c` in place of `b`, and expand `c`'s Phis!
+		new_cpred_count := cpreds.count - 1 + bpreds.count
+		clist := &function.block_instructions[c]
+		for k in u32(0) ..< clist.count {
+			pv := clist.items[k]
+			if function.ops[pv] != .Phi do continue
+			old_list := function.operand_c[pv]
+			if old_list == u32(NO_VALUE) do continue
+			old_in := ir_operand(function, Value_Id(function.extra.items[old_list + 1 + b_in_c]))
+			is_b_phi := u32(old_in) < function.value_count && function.ops[old_in] == .Phi && function.blocks[old_in] == b
+			b_plist := function.operand_c[old_in] if is_b_phi else u32(NO_VALUE)
+			new_list := ir_list_add(function, new_cpred_count)
+			out_i := u32(0)
+			opt_cfg_phi_use_add(function, phi_uses, old_in, -1)
+			for ci in u32(0) ..< cpreds.count {
+				if ci == b_in_c {
+					for bi in u32(0) ..< bpreds.count {
+						val := ir_operand(function, Value_Id(function.extra.items[b_plist + 1 + bi])) if (is_b_phi && b_plist != u32(NO_VALUE)) else old_in
+						function.extra.items[new_list + 1 + out_i] = u32(val)
+						opt_cfg_phi_use_add(function, phi_uses, val, 1)
+						out_i += 1
+					}
+				} else {
+					function.extra.items[new_list + 1 + out_i] = function.extra.items[old_list + 1 + ci]
+					out_i += 1
+				}
+			}
+			function.operand_c[pv] = new_list
+		}
+		new_preds := Block_List{}
+		for ci in u32(0) ..< cpreds.count {
+			if ci == b_in_c {
+				for bi in u32(0) ..< bpreds.count {
+					block_list_push(arena, &new_preds, bpreds.items[bi])
+				}
+			} else {
+				block_list_push(arena, &new_preds, cpreds.items[ci])
+			}
+		}
+		function.block_predecessors[c] = new_preds
+		for bi in u32(0) ..< bpreds.count {
+			opt_replace_block_target(function, bpreds.items[bi], b, c)
+		}
+		for k in u32(0) ..< blist.count {
+			// A value that a fold already replaced keeps its replacement: its uses elsewhere still resolve through it.
+			if function.ops[blist.items[k]] == .Nop do continue
+			// The uses of a phi of `b` moved to the phis of `c` above.
+			if phi_uses != nil && function.ops[blist.items[k]] == .Phi do opt_cfg_phi_operands_unuse(function, phi_uses, blist.items[k])
+			ir_nop(function, blist.items[k])
+		}
+		blist.count = 0
+		bpreds.count = 0
+		reach[b] = 0
+		changed = true
+	}
+
+	return changed
+}
+
+// The count of the uses of each phi by the instructions of the blocks of `function`, and a second array of zeros of the
+// same length for `opt_cfg_phis_read_outside`. Step 3 of `opt_cfg_cleanup` runs after the other steps empty each block that
+// they remove, so each block that holds instructions counts.
+opt_cfg_phi_uses :: proc(function: ^Ir_Function, arena: ^memory.Arena) -> (uses: []u32, local: []u32, ok: bool) #no_bounds_check {
+	count := int(function.value_count) + 1
+	raw_uses, uses_ok := memory.arena_allocate_bytes(arena, count * 4, 4)
+	raw_local, local_ok := memory.arena_allocate_bytes(arena, count * 4, 4)
+	if !uses_ok || !local_ok do return nil, nil, false
+	uses = ([^]u32)(raw_data(raw_uses))[:count]
+	local = ([^]u32)(raw_data(raw_local))[:count]
+	operand_storage: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &operand_storage)
+	defer ir_operand_buffer_end(function)
+	for block in u32(0) ..< function.block_count {
+		list := &function.block_instructions[block]
+		for k in u32(0) ..< list.count {
+			value := list.items[k]
+			if function.ops[value] == .Nop do continue
+			operand_count := ir_value_operands(function, value, operands)
+			for index in u32(0) ..< operand_count {
+				used := operands[index]
+				if u32(used) < function.value_count && function.ops[used] == .Phi do uses[used] += 1
+			}
+		}
+	}
+	return uses, local, true
+}
+
+// Adds `delta` to the count of the uses of `value` when it is a phi.
+opt_cfg_phi_use_add :: proc(function: ^Ir_Function, uses: []u32, value: Value_Id, delta: i32) #no_bounds_check {
+	if uses == nil || u32(value) >= function.value_count || function.ops[value] != .Phi do return
+	uses[value] = u32(i32(uses[value]) + delta)
+}
+
+// Takes the operands of `phi`, which becomes a `Nop`, out of the counts of the uses.
+opt_cfg_phi_operands_unuse :: proc(function: ^Ir_Function, uses: []u32, phi: Value_Id) #no_bounds_check {
+	list := function.operand_c[phi]
+	if list == u32(NO_VALUE) do return
+	for index in u32(0) ..< function.extra.items[list] {
+		raw := function.extra.items[list + 1 + index]
+		if raw == u32(NO_VALUE) || raw >= function.value_count do continue
+		opt_cfg_phi_use_add(function, uses, ir_operand(function, Value_Id(raw)), -1)
+	}
+}
+
+// True when any instruction reads a phi of `b` anywhere other than the `b_in_c` column of a phi of `c`: splicing `b`
+// into `c` expands only that column, so a use in another column of a phi of `c` (such as a loop back-edge whose loop
+// `b` dominates), in `b` itself, or in any other instruction would dangle once `b` is removed. `local` holds zeros, and
+// holds zeros again at the return.
+opt_cfg_phis_read_outside :: proc(function: ^Ir_Function, uses: []u32, local: []u32, b: Block_Id, c: Block_Id, b_in_c: u32) -> bool #no_bounds_check {
+	clist := &function.block_instructions[c]
+	for k in u32(0) ..< clist.count {
+		pv := clist.items[k]
+		if function.ops[pv] != .Phi do continue
+		old_list := function.operand_c[pv]
+		if old_list == u32(NO_VALUE) || b_in_c >= function.extra.items[old_list] do continue
+		raw := function.extra.items[old_list + 1 + b_in_c]
+		if raw == u32(NO_VALUE) || raw >= function.value_count do continue
+		used := ir_operand(function, Value_Id(raw))
+		if u32(used) < function.value_count && function.ops[used] == .Phi && function.blocks[used] == b {
+			local[used] += 1
+		}
+	}
+	outside := false
+	blist := &function.block_instructions[b]
+	for k in u32(0) ..< blist.count {
+		value := blist.items[k]
+		if function.ops[value] != .Phi do continue
+		if local[value] != uses[value] do outside = true
+		local[value] = 0
+	}
+	return outside
+}
+
+// If-conversion: turns simple pure diamond `Branch(c, T, F)` -> `Jump(J)` with phi in `J` into `Select` / `Float_Min` / `Float_Max`.
+opt_if_convert :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	changed := false
+	for blk_i in u32(0) ..< function.block_count {
+		blk := Block_Id(blk_i)
+		term := ir_terminator(function, blk)
+		if term == NO_VALUE || function.ops[term] != .Branch do continue
+		cond := ir_operand(function, Value_Id(function.operand_a[term]))
+		t_blk := Block_Id(function.operand_b[term])
+		f_blk := Block_Id(function.operand_c[term])
+		if t_blk == f_blk || t_blk == blk || f_blk == blk do continue
+
+		// Case A: full diamond (T and F each have 1 pred = blk, and both jump to same J).
+		if function.block_predecessors[t_blk].count == 1 && function.block_predecessors[f_blk].count == 1 {
+			t_term := ir_terminator(function, t_blk)
+			f_term := ir_terminator(function, f_blk)
+			if t_term != NO_VALUE && f_term != NO_VALUE && function.ops[t_term] == .Jump && function.ops[f_term] == .Jump {
+				join := Block_Id(function.operand_a[t_term])
+				if join == Block_Id(function.operand_a[f_term]) && function.block_predecessors[join].count == 2 {
+					t_list := &function.block_instructions[t_blk]
+					f_list := &function.block_instructions[f_blk]
+					if t_list.count <= IF_CONVERT_MAX_ARM_INSTS && f_list.count <= IF_CONVERT_MAX_ARM_INSTS {
+						pure := true
+						for k in u32(0) ..< t_list.count - 1 {
+							v := t_list.items[k]
+							if ir_has_effect(function, v) || function.ops[v] == .Load || function.ops[v] == .Phi {
+								pure = false
+								break
+							}
+						}
+						for k in u32(0) ..< f_list.count - 1 {
+							v := f_list.items[k]
+							if ir_has_effect(function, v) || function.ops[v] == .Load || function.ops[v] == .Phi {
+								pure = false
+								break
+							}
+						}
+						if pure {
+							// Hoist pure instructions from T and F into `blk` before `term`, replace phis in `join` with `Select`.
+							ins_pos := function.block_instructions[blk].count - 1
+							for k in u32(0) ..< t_list.count - 1 {
+								ir_insert_before(function, blk, ins_pos, t_list.items[k])
+								ins_pos += 1
+							}
+							for k in u32(0) ..< f_list.count - 1 {
+								ir_insert_before(function, blk, ins_pos, f_list.items[k])
+								ins_pos += 1
+							}
+							t_first := function.block_predecessors[join].items[0] == t_blk
+							j_list := &function.block_instructions[join]
+							for k in u32(0) ..< j_list.count {
+								v := j_list.items[k]
+								if function.ops[v] != .Phi do continue
+								plist := function.operand_c[v]
+								v0 := ir_operand(function, Value_Id(function.extra.items[plist + 1]))
+								v1 := ir_operand(function, Value_Id(function.extra.items[plist + 2]))
+								tv := v0 if t_first else v1
+								fv := v1 if t_first else v0
+								sel := ir_value_new(function, .Select, function.types[v], blk)
+								function.operand_a[sel] = u32(cond)
+								function.operand_b[sel] = u32(tv)
+								function.operand_c[sel] = u32(fv)
+								ir_insert_before(function, blk, ins_pos, sel)
+								ins_pos += 1
+								ir_replace_with(function, v, sel)
+							}
+							function.ops[term] = .Jump
+							function.operand_a[term] = u32(join)
+							function.operand_b[term] = u32(NO_VALUE)
+							function.operand_c[term] = u32(NO_VALUE)
+							t_list.count = 0
+							f_list.count = 0
+							function.block_predecessors[t_blk].count = 0
+							function.block_predecessors[f_blk].count = 0
+							function.block_predecessors[join].count = 1
+							function.block_predecessors[join].items[0] = blk
+							changed = true
+						}
+					}
+				}
+			}
+			continue
+		}
+
+		// Case B: pure triangle (`if cond { T }` jumping to `F`, or `if !cond { F }` jumping to `T`).
+		if (function.flags[term] & (FLAG_BRANCH_LIKELY | FLAG_BRANCH_UNLIKELY)) != 0 do continue
+		arm_blk := NO_BLOCK
+		join := NO_BLOCK
+		arm_is_true := false
+		if function.block_predecessors[t_blk].count == 1 && function.block_predecessors[f_blk].count == 2 {
+			t_term := ir_terminator(function, t_blk)
+			if t_term != NO_VALUE && function.ops[t_term] == .Jump && Block_Id(function.operand_a[t_term]) == f_blk {
+				arm_blk = t_blk
+				join = f_blk
+				arm_is_true = true
+			}
+		} else if function.block_predecessors[f_blk].count == 1 && function.block_predecessors[t_blk].count == 2 {
+			f_term := ir_terminator(function, f_blk)
+			if f_term != NO_VALUE && function.ops[f_term] == .Jump && Block_Id(function.operand_a[f_term]) == t_blk {
+				arm_blk = f_blk
+				join = t_blk
+				arm_is_true = false
+			}
+		}
+		if arm_blk != NO_BLOCK {
+			arm_list := &function.block_instructions[arm_blk]
+			if arm_list.count <= IF_CONVERT_MAX_ARM_INSTS {
+				pure := true
+				for k in u32(0) ..< arm_list.count - 1 {
+					v := arm_list.items[k]
+					if ir_has_effect(function, v) || function.ops[v] == .Load || function.ops[v] == .Phi {
+						pure = false
+						break
+					}
+				}
+				if pure {
+					ins_pos := function.block_instructions[blk].count - 1
+					for k in u32(0) ..< arm_list.count - 1 {
+						ir_insert_before(function, blk, ins_pos, arm_list.items[k])
+						ins_pos += 1
+					}
+					arm_first := function.block_predecessors[join].items[0] == arm_blk
+					j_list := &function.block_instructions[join]
+					for k in u32(0) ..< j_list.count {
+						v := j_list.items[k]
+						if function.ops[v] != .Phi do continue
+						plist := function.operand_c[v]
+						v0 := ir_operand(function, Value_Id(function.extra.items[plist + 1]))
+						v1 := ir_operand(function, Value_Id(function.extra.items[plist + 2]))
+						arm_v := v0 if arm_first else v1
+						skip_v := v1 if arm_first else v0
+						tv := arm_v if arm_is_true else skip_v
+						fv := skip_v if arm_is_true else arm_v
+						sel := ir_value_new(function, .Select, function.types[v], blk)
+						function.operand_a[sel] = u32(cond)
+						function.operand_b[sel] = u32(tv)
+						function.operand_c[sel] = u32(fv)
+						ir_insert_before(function, blk, ins_pos, sel)
+						ins_pos += 1
+						ir_replace_with(function, v, sel)
+					}
+					function.ops[term] = .Jump
+					function.operand_a[term] = u32(join)
+					function.operand_b[term] = u32(NO_VALUE)
+					function.operand_c[term] = u32(NO_VALUE)
+					arm_list.count = 0
+					function.block_predecessors[arm_blk].count = 0
+					function.block_predecessors[join].count = 1
+					function.block_predecessors[join].items[0] = blk
+					changed = true
+				}
+			}
+		}
+	}
+	return changed
+}
+
+// Mark-and-sweep dead code elimination: starts from side-effecting/terminator instructions
+// so dead Phi cycles (e.g. from SROA or loop-carried unused vars) are collected completely.
+opt_dead_remove :: proc(function: ^Ir_Function) -> bool #no_bounds_check {
+	vcount := function.value_count
+	if vcount == 0 do return false
+	dce_mark := memory.arena_mark(function.arena)
+	defer memory.arena_reset(function.arena, dce_mark)
+	raw_live, ok1 := memory.arena_allocate_bytes(function.arena, int(vcount), 1)
+	raw_work, ok2 := memory.arena_allocate_bytes_uninitialized(function.arena, int(vcount) * 4, 4)
+	if !ok1 || !ok2 do return false
+	live := ([^]bool)(raw_data(raw_live))
+	work := ([^]Value_Id)(raw_data(raw_work))
+	wcount := u32(0)
+
+	ops := function.ops
+	block_instructions := function.block_instructions
+	// Seed worklist with all instructions that have observable effects or are terminators.
+	for block in u32(0) ..< function.block_count {
+		list := &block_instructions[block]
+		items := list.items
+		count := list.count
+		for k in u32(0) ..< count {
+			v := items[k]
+			op := ops[v]
+			if op == .Nop do continue
+			if ir_has_effect(function, v) {
+				if !live[v] {
+					live[v] = true
+					work[wcount] = v
+					wcount += 1
+				}
+			}
+		}
+	}
+
+	// Propagate liveness backward through all value operands inline (zero calls and zero stack operand buffer).
+	op_a := function.operand_a
+	op_b := function.operand_b
+	if #likely(!function.has_replacements) {
+		for wcount > 0 {
+			wcount -= 1
+			v := work[wcount]
+			val_mask := IR_OP_INFOS[int(ops[v])] >> 24
+			if val_mask == 0 do continue
+			if (val_mask & IR_OP_VAL_A) != 0 {
+				u := op_a[v]
+				if u < vcount && !live[u] {
+					live[u] = true
+					work[wcount] = Value_Id(u)
+					wcount += 1
+				}
+			}
+			if (val_mask & IR_OP_VAL_B) != 0 {
+				u := op_b[v]
+				if u < vcount && !live[u] {
+					live[u] = true
+					work[wcount] = Value_Id(u)
+					wcount += 1
+				}
+			}
+			if (val_mask & (IR_OP_VAL_C | IR_OP_VAL_LIST)) != 0 {
+				op_c := function.operand_c
+				if (val_mask & IR_OP_VAL_C) != 0 {
+					u := op_c[v]
+					if u < vcount && !live[u] {
+						live[u] = true
+						work[wcount] = Value_Id(u)
+						wcount += 1
+					}
+				} else {
+					list_at := op_c[v]
+					if list_at != u32(NO_VALUE) {
+						extra_items := function.extra.items
+						list_len := extra_items[list_at]
+						for i in u32(0) ..< list_len {
+							u := extra_items[list_at + 1 + i]
+							if u < vcount && !live[u] {
+								live[u] = true
+								work[wcount] = Value_Id(u)
+								wcount += 1
+							}
+						}
+					}
+				}
+			}
+		}
+	} else {
+		op_c := function.operand_c
+		extra_items := function.extra.items
+		repl := function.replacements
+		for wcount > 0 {
+			wcount -= 1
+			v := work[wcount]
+			val_mask := IR_OP_INFOS[int(ops[v])] >> 24
+			if val_mask == 0 do continue
+			if (val_mask & IR_OP_VAL_A) != 0 {
+				u := op_a[v]
+				if u < vcount {
+					for u < vcount && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+					if u < vcount && !live[u] {
+						live[u] = true
+						work[wcount] = Value_Id(u)
+						wcount += 1
+					}
+				}
+			}
+			if (val_mask & IR_OP_VAL_B) != 0 {
+				u := op_b[v]
+				if u < vcount {
+					for u < vcount && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+					if u < vcount && !live[u] {
+						live[u] = true
+						work[wcount] = Value_Id(u)
+						wcount += 1
+					}
+				}
+			}
+			if (val_mask & (IR_OP_VAL_C | IR_OP_VAL_LIST)) != 0 {
+				if (val_mask & IR_OP_VAL_C) != 0 {
+					u := op_c[v]
+					if u < vcount {
+						for u < vcount && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+						if u < vcount && !live[u] {
+							live[u] = true
+							work[wcount] = Value_Id(u)
+							wcount += 1
+						}
+					}
+				} else {
+					list_at := op_c[v]
+					if list_at != u32(NO_VALUE) {
+						list_len := extra_items[list_at]
+						for i in u32(0) ..< list_len {
+							u := extra_items[list_at + 1 + i]
+							if u < vcount {
+								for u < vcount && ops[u] == .Nop && repl[u] != NO_VALUE do u = u32(repl[u])
+								if u < vcount && !live[u] {
+									live[u] = true
+									work[wcount] = Value_Id(u)
+									wcount += 1
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+
+	changed := false
+	for block in u32(0) ..< function.block_count {
+		list := &block_instructions[block]
+		items := list.items
+		count := list.count
+		kept := u32(0)
+		for k in u32(0) ..< count {
+			v := items[k]
+			op := ops[v]
+			if op == .Nop do continue
+			if !live[v] && op != .Constant && op != .Slot && op != .Global_Address && op != .Rodata_Address && op != .Procedure_Address {
+				ops[v] = .Nop
+				function.replacements[v] = NO_VALUE
+				changed = true
+				continue
+			}
+			items[kept] = v
+			kept += 1
+		}
+		list.count = kept
+	}
+	return changed
+}
+
+// `merge_chains` runs `opt_compare_chains` in the first round, after the first folding of a lowered body.
+@(private = "file")
+opt_vals_equal :: proc(f: ^Ir_Function, x: Value_Id, y: Value_Id) -> bool #no_bounds_check {
+	if x == y do return true
+	return ir_is_constant(f, x) && ir_is_constant(f, y) && f.types[x] == f.types[y] && f.constants[x] == f.constants[y]
+}
+
+// Returns +1 if `a` and `b` always produce the same boolean result, -1 if opposite, 0 otherwise.
+@(private = "file")
+opt_cond_relation :: proc(function: ^Ir_Function, a: Value_Id, b: Value_Id) -> i32 #no_bounds_check {
+	if a == b do return 1
+	if u32(a) >= function.value_count || u32(b) >= function.value_count do return 0
+	oa := function.ops[a]
+	ob := function.ops[b]
+	if function.types[a] != function.types[b] || function.flags[a] != function.flags[b] do return 0
+	is_cmp_a := oa == .Equal || oa == .Not_Equal || oa == .Less || oa == .Less_Equal || oa == .Greater || oa == .Greater_Equal
+	if !is_cmp_a do return 0
+	aa := ir_operand(function, Value_Id(function.operand_a[a]))
+	ab := ir_operand(function, Value_Id(function.operand_b[a]))
+	ba := ir_operand(function, Value_Id(function.operand_a[b]))
+	bb := ir_operand(function, Value_Id(function.operand_b[b]))
+	same_ops := (opt_vals_equal(function, aa, ba) && opt_vals_equal(function, ab, bb)) || ((oa == .Equal || oa == .Not_Equal) && opt_vals_equal(function, aa, bb) && opt_vals_equal(function, ab, ba))
+	if !same_ops do return 0
+	if oa == ob do return 1
+	if (oa == .Equal && ob == .Not_Equal) || (oa == .Not_Equal && ob == .Equal) do return -1
+	return 0
+}
+
+// Returns +1 if `cond` is proven true on edge `pred -> blk`, -1 if proven false, or 0 if unknown.
+@(private = "file")
+opt_edge_condition_known :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg, pred: Block_Id, blk: Block_Id, cond: Value_Id) -> i32 #no_bounds_check {
+	pterm := ir_terminator(function, pred)
+	if pterm != NO_VALUE && function.ops[pterm] == .Branch {
+		pc := ir_operand(function, Value_Id(function.operand_a[pterm]))
+		rel := opt_cond_relation(function, pc, cond)
+		if rel != 0 {
+			pt := Block_Id(function.operand_b[pterm])
+			pf := Block_Id(function.operand_c[pterm])
+			if pt == blk && pf != blk do return rel
+			if pf == blk && pt != blk do return -rel
+		}
+	}
+	cur := pred
+	for _ in 0 ..< 8 {
+		if cur == NO_BLOCK || u32(cur) >= function.block_count do break
+		d := cfg.idom[cur]
+		if d == NO_BLOCK || d == cur do break
+		if function.block_predecessors[cur].count == 1 {
+			dterm := ir_terminator(function, d)
+			if dterm != NO_VALUE && function.ops[dterm] == .Branch {
+				dc := ir_operand(function, Value_Id(function.operand_a[dterm]))
+				rel := opt_cond_relation(function, dc, cond)
+				if rel != 0 {
+					dt := Block_Id(function.operand_b[dterm])
+					df := Block_Id(function.operand_c[dterm])
+					if dt != df {
+						if dt == cur do return rel
+						if df == cur do return -rel
+					}
+				}
+			}
+		}
+		cur = d
+	}
+	return 0
+}
+
+// Returns true if `val` is referenced by any live instruction outside block `own_blk`.
+@(private = "file")
+opt_value_used_outside_block :: proc(function: ^Ir_Function, val: Value_Id, own_blk: Block_Id) -> bool #no_bounds_check {
+	ops_buf: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &ops_buf)
+	defer ir_operand_buffer_end(function)
+	for bi in u32(0) ..< function.block_count {
+		if Block_Id(bi) == own_blk do continue
+		list := &function.block_instructions[bi]
+		for k in u32(0) ..< list.count {
+			v := list.items[k]
+			if function.ops[v] == .Nop do continue
+			oc := ir_value_operands(function, v, operands)
+			for oi in u32(0) ..< oc {
+				if operands[oi] == val do return true
+			}
+		}
+	}
+	return false
+}
+
+// Threads incoming edges across branch-only blocks (`Nop* ; [local_cmp] ; Branch(cond, T, F)` with 0 phis and
+// 0 side effects) whenever `cond` is already decided by a dominating branch on that incoming edge (e.g. `knucleotide`
+// `e.count == 0`). When `local_cmp` is only used by `Branch`, no SSA repair is required.
+opt_thread_known_branches :: proc(function: ^Ir_Function, cfg: ^Ir_Cfg) -> bool #no_bounds_check {
+	if function.block_count < 3 do return false
+	arena := function.arena
+	changed := false
+	for r in u32(0) ..< cfg.reachable_count {
+		b := cfg.order[r]
+		if b == 0 do continue
+		bpreds := &function.block_predecessors[b]
+		if bpreds.count < 2 do continue
+		blist := &function.block_instructions[b]
+		if blist.count == 0 do continue
+		term := blist.items[blist.count - 1]
+		if function.ops[term] != .Branch do continue
+		cond := ir_operand(function, Value_Id(function.operand_a[term]))
+		t_blk := Block_Id(function.operand_b[term])
+		f_blk := Block_Id(function.operand_c[term])
+		if u32(cond) >= function.value_count || t_blk == b || f_blk == b || t_blk == f_blk do continue
+		if u32(t_blk) >= function.block_count || u32(f_blk) >= function.block_count do continue
+
+		// Verify `b` contains only Nops + at most `cond` itself (as a pure comparison) before `Branch`.
+		local_cond := false
+		branch_only := true
+		for k in u32(0) ..< blist.count - 1 {
+			iv := blist.items[k]
+			op := function.ops[iv]
+			if op == .Nop || function.replacements[iv] != NO_VALUE do continue
+			if iv == cond && (op == .Equal || op == .Not_Equal || op == .Less || op == .Less_Equal || op == .Greater || op == .Greater_Equal) {
+				local_cond = true
+				continue
+			}
+			branch_only = false
+			break
+		}
+		if !branch_only do continue
+		// Only check external uses of `local_cond` if at least one incoming edge can actually thread!
+		any_threadable := false
+		for pi in u32(0) ..< bpreds.count {
+			pred := bpreds.items[pi]
+			if pred != b && u32(pred) < function.block_count && opt_edge_condition_known(function, cfg, pred, b, cond) != 0 {
+				any_threadable = true
+				break
+			}
+		}
+		if !any_threadable do continue
+		if local_cond && opt_value_used_outside_block(function, cond, b) do continue
+
+		// Thread each predecessor edge whose outcome for `cond` is known.
+		for pi := int(bpreds.count) - 1; pi >= 0; pi -= 1 {
+			pred := bpreds.items[pi]
+			if pred == b || u32(pred) >= function.block_count do continue
+			// Skip if `pred` appears more than once in `bpreds` or is a `Switch` terminator.
+			pterm := ir_terminator(function, pred)
+			if pterm == NO_VALUE || (function.ops[pterm] != .Jump && function.ops[pterm] != .Branch) do continue
+			pred_occ := 0
+			for pj in u32(0) ..< bpreds.count {
+				if bpreds.items[pj] == pred do pred_occ += 1
+			}
+			if pred_occ != 1 do continue
+
+			known := opt_edge_condition_known(function, cfg, pred, b, cond)
+			if known == 0 do continue
+			target := t_blk if known > 0 else f_blk
+
+			// Ensure `b` appears exactly once in `target`'s predecessors and `pred` is not already a predecessor of `target`.
+			tpreds := &function.block_predecessors[target]
+			b_in_t := IR_NO_INDEX
+			b_in_t_count := u32(0)
+			pred_in_t := false
+			for ti in u32(0) ..< tpreds.count {
+				if tpreds.items[ti] == b {
+					b_in_t = ti
+					b_in_t_count += 1
+				}
+				if tpreds.items[ti] == pred do pred_in_t = true
+			}
+			if b_in_t_count != 1 || pred_in_t do continue
+
+			// Append `pred` to `target`'s predecessors and duplicate `b`'s column in every `Phi` of `target`.
+			old_tcount := tpreds.count
+			tlist := &function.block_instructions[target]
+			for k in u32(0) ..< tlist.count {
+				pv := tlist.items[k]
+				if function.ops[pv] != .Phi do continue
+				old_list := function.operand_c[pv]
+				if old_list == u32(NO_VALUE) do continue
+				new_list := ir_list_add(function, old_tcount + 1)
+				for ti in u32(0) ..< old_tcount {
+					function.extra.items[new_list + 1 + ti] = function.extra.items[old_list + 1 + ti]
+				}
+				function.extra.items[new_list + 1 + old_tcount] = function.extra.items[old_list + 1 + b_in_t]
+				function.operand_c[pv] = new_list
+			}
+			block_list_push(arena, tpreds, pred)
+			opt_replace_block_target(function, pred, b, target)
+			opt_remove_pred_at(function, b, u32(pi))
+			changed = true
+		}
+	}
+	return changed
+}
+opt_fold_and_cfg :: proc(function: ^Ir_Function, allow_if_convert: bool, merge_chains := false) -> bool {
+	any_changed := false
+	for round in 0 ..< FOLD_CFG_MAX_ROUNDS {
+		c1 := opt_fold_instructions(function)
+		// A chain of tests leaves its blocks with no predecessor, which the cleanup removes in the same round; it comes
+		// before the if-conversion, which would make selects of its tests.
+		c5 := merge_chains && round == 0 && opt_compare_chains(function)
+		c2 := opt_cfg_cleanup(function)
+		c3 := opt_if_convert(function) if (allow_if_convert && function.block_count >= 3) else false
+		local_changed := c1 || c2 || c3 || c5
+		if local_changed {
+			ir_resolve_operands(function)
+		} else if round > 0 {
+			// Mark-and-sweep dead code elimination already reached a fixed point at the end of the previous round.
+			break
+		}
+		c4 := opt_dead_remove(function)
+		if !local_changed && !c4 do break
+		any_changed = true
+	}
+	return any_changed
+}

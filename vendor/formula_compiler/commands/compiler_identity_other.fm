@@ -1,0 +1,18 @@
+#+build !linux !windows
+#module commands
+
+// The executable of the compiler on a system with no file of the running program (src/md/features/modules.md, "The
+// identity of the compiler"): it has no identity, so the build caches nothing.
+
+#import "std:os"
+
+// Fails: the system gives no file of the program that runs.
+executable_open :: proc() -> (file: os.File, ok: bool) {
+	return {}, false
+}
+
+// Fails: there is no open executable.
+executable_status :: proc(file: os.File) -> (status: Executable_Status, ok: bool) {
+	_ = file
+	return Executable_Status{}, false
+}

@@ -1,0 +1,62 @@
+#module sinks
+
+// The Chrome sink of `formula measure --trace`: the timeline of a measure as Chrome Trace JSON, which Perfetto opens
+// (`std:trace/chrome`). The timeline starts where the span of the measure starts; each phase is on thread 1, and the
+// procedures of worker w with their parts on thread w + 2.
+
+#import "std:os"
+#import "std:strings"
+#import "std:trace/chrome"
+#import "../trace"
+
+Chrome :: struct {
+	writer:  chrome.Writer,
+	builder: strings.Builder,
+}
+
+// Starts the document of chrome in place: its writer points at its builder.
+chrome_start :: proc(timeline: ^Chrome) {
+	timeline.builder = strings.builder_make(0, os.heap_allocator())
+	timeline.writer = chrome.Writer{builder = &timeline.builder, ticks_per_microsecond = 1000, process = 1, name = chrome_name}
+	chrome.writer_begin(&timeline.writer)
+}
+
+// The sink of the timeline: the start of the measure, its phases, the passes of its check, its procedures and their
+// parts.
+chrome_sink :: proc(timeline: ^Chrome) -> trace.Sink {
+	kinds := trace.kind_bit(.Build) | trace.kind_bit(.Phase) | trace.kind_bit(.Check_Pass) | trace.kind_bit(.Procedure) | trace.kind_bit(.Procedure_Part)
+	return trace.Sink{kinds = kinds, receive = chrome_receive, data = timeline}
+}
+
+// Ends the document and returns its text.
+chrome_text :: proc(timeline: ^Chrome) -> string {
+	chrome.writer_end(&timeline.writer)
+	return strings.to_string(&timeline.builder)
+}
+
+@(private)
+chrome_receive :: proc(data: rawptr, record: ^trace.Record) {
+	timeline := (^Chrome)(data)
+	if trace.Kind(record.kind) == .Build {
+		if record.phase == .Begin do timeline.writer.origin = record.start
+		return
+	}
+	chrome.writer_record(&timeline.writer, record)
+}
+
+// The name and the category of a record in the timeline.
+@(private)
+chrome_name :: proc(data: rawptr, record: ^trace.Record) -> (name: string, category: string) {
+	#partial switch trace.Kind(record.kind) {
+	case .Phase:
+		return trace.phase_name((^trace.Phase_Result)(record.fields).phase), "phase"
+	case .Check_Pass:
+		return (^trace.Check_Pass)(record.fields).name, "check"
+	case .Procedure:
+		procedure := (^trace.Procedure)(record.fields)
+		return procedure.name, "assembly" if procedure.assembly else "ir"
+	case .Procedure_Part:
+		return trace.part_name((^trace.Procedure_Part)(record.fields).part), "phase"
+	}
+	return "", ""
+}

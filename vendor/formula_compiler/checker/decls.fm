@@ -1,0 +1,2515 @@
+#module checker
+
+// Pass 1-3 declaration registration, module symbol tables, `#if`/`#insert` waves,
+// `#assert`, procedure groups, default parameters, `Context` construction, and notes.
+
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:threads"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:sys/windows"
+
+lookup_import :: proc(p: ^Program, file_index: File_Id, alias: string) -> (mod_index: Module_Id, found: bool) #no_bounds_check {
+	origin := p.files[file_index].origin_file
+	of := &p.files[origin]
+	end := of.first_import + of.import_count
+	for i := of.first_import; i < end; i += 1 {
+		imp := &p.imports[i]
+		if imp.alias == alias {
+			// A read of the import, for the warning of an import that nothing uses (`check_warnings`).
+			if imp.used.load(.Relaxed) == 0 do imp.used.store(1, .Relaxed)
+			return imp.target_module, true
+		}
+	}
+	return NO_MODULE, false
+}
+MODULE_SYM_INITIAL_BUCKETS :: u32(256)
+MODULE_SYM_MAX_BUCKETS     :: u32(1 << 22)
+ALIAS_MAX_HOPS             :: 16
+ASM_MAX_OPERANDS           :: 64
+ASM_MAX_GPR_COUNT          :: 16
+ASM_MAX_LABELS             :: 32
+PROC_GROUP_MAX_MEMBERS     :: 64
+ADD_CONTEXT_MAX_FIELDS     :: 256
+// The fields and defaults of the program, and the defaults of the system, which the limit of the program does not count.
+ADD_CONTEXT_CAPACITY       :: ADD_CONTEXT_MAX_FIELDS + CONTEXT_SYSTEM_DEFAULTS
+
+symbol_name_hash :: proc(name: string) -> u32 #no_bounds_check {
+	bytes := transmute([]u8)name
+	n := len(bytes)
+	h := FNV1A_OFFSET_BASIS_64 ~ u64(n)
+	i := 0
+	for i + 8 <= n {
+		w := intrinsics.unaligned_load((^u64)(&bytes[i]))
+		h = (h ~ w) * XXH_PRIME64_1
+		i += 8
+	}
+	for i < n {
+		h = (h ~ u64(bytes[i])) * FNV1A_PRIME_64
+		i += 1
+	}
+	h ~= h >> MURMUR3_SHIFT
+	h *= MURMUR3_MIX_1
+	h ~= h >> MURMUR3_SHIFT
+	return u32(h)
+}
+
+module_sym_hash_rehash :: proc(p: ^Program, mod: ^Module_Info, new_cap: u32) #no_bounds_check {
+	if p.arena == nil || new_cap < MODULE_SYM_INITIAL_BUCKETS do return
+	raw, ok := memory.arena_allocate_bytes(p.arena, int(new_cap) * size_of(Sym_Hash_Slot), align_of(Sym_Hash_Slot))
+	if !ok do return
+	slots := ([^]Sym_Hash_Slot)(raw_data(raw))[:new_cap]
+	mask := new_cap - 1
+	cur := mod.first_symbol
+	for cur != 0 {
+		s := &p.symbols[cur]
+		idx := s.name_hash & mask
+		for slots[idx].sid != 0 {
+			idx = (idx + 1) & mask
+		}
+		slots[idx] = Sym_Hash_Slot{hash = s.name_hash, sid = cur}
+		cur = s.next_module_sym
+	}
+	mod.sym_hash = slots
+}
+
+module_reserve_sym_hash :: proc(p: ^Program, module_index: Module_Id, expected_symbols: u32) {
+	if p.arena == nil do return
+	mod := &p.modules[module_index]
+	cap := MODULE_SYM_INITIAL_BUCKETS
+	need := expected_symbols * 4
+	for cap < need && cap < MODULE_SYM_MAX_BUCKETS {
+		cap <<= 1
+	}
+	if u32(len(mod.sym_hash)) >= cap do return
+	module_sym_hash_rehash(p, mod, cap)
+}
+
+module_alloc_symbol_at_slot :: proc(p: ^Program, module_index: Module_Id, name: string, h: u32, slot_idx: u32) -> (sid: u32, sym: ^Symbol_Info) #no_bounds_check {
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, nil
+	}
+	id := symbol_add(p)
+	s := &p.symbols[id]
+	s.name = name
+	s.module_index = module_index
+	s.name_hash = h
+	s.next_module_sym = 0
+	mod := &p.modules[module_index]
+	if mod.first_symbol == 0 {
+		mod.first_symbol = id
+		mod.last_symbol = id
+	} else {
+		p.symbols[mod.last_symbol].next_module_sym = id
+		mod.last_symbol = id
+	}
+	mod.symbol_count += 1
+	mod.sym_hash[slot_idx] = Sym_Hash_Slot{hash = h, sid = id}
+	return id, s
+}
+
+module_alloc_symbol_hashed :: proc(p: ^Program, module_index: Module_Id, name: string, h: u32) -> (sid: u32, sym: ^Symbol_Info) #no_bounds_check {
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, nil
+	}
+	id := symbol_add(p)
+	s := &p.symbols[id]
+	s.name = name
+	s.module_index = module_index
+	s.name_hash = h
+	s.next_module_sym = 0
+	mod := &p.modules[module_index]
+	if mod.first_symbol == 0 {
+		mod.first_symbol = id
+		mod.last_symbol = id
+	} else {
+		p.symbols[mod.last_symbol].next_module_sym = id
+		mod.last_symbol = id
+	}
+	mod.symbol_count += 1
+	cap := u32(len(mod.sym_hash))
+	if cap == 0 {
+		module_sym_hash_rehash(p, mod, MODULE_SYM_INITIAL_BUCKETS)
+	} else if mod.symbol_count * 4 > cap && cap < MODULE_SYM_MAX_BUCKETS {
+		module_sym_hash_rehash(p, mod, cap * 2)
+	} else {
+		mask := cap - 1
+		idx := h & mask
+		for mod.sym_hash[idx].sid != 0 {
+			idx = (idx + 1) & mask
+		}
+		mod.sym_hash[idx] = Sym_Hash_Slot{hash = h, sid = id}
+	}
+	return id, s
+}
+
+module_add_symbol :: proc(p: ^Program, module_index: Module_Id, info: Symbol_Info) -> u32 {
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0
+	}
+	h := symbol_name_hash(info.name)
+	id, s := module_alloc_symbol_hashed(p, module_index, info.name, h)
+	if id == 0 do return 0
+	saved_next := s.next_module_sym
+	s^ = info
+	s.module_index = module_index
+	s.name_hash = h
+	s.next_module_sym = saved_next
+	return id
+}
+
+// Takes the procedure `sid` out of the program: a closure of an earlier check of its body, or the literal of a `#modify`
+// block after its run. No lookup finds it, its body gets no check (`check_single_proc_body`), and no output holds it, as
+// each writer reads only checked procedures. It may share the nodes of its literal with the procedure that replaces it,
+// whose check gave them other locals.
+procedure_retire :: proc(p: ^Program, sid: u32) {
+	p.symbols[sid].removed = true
+	p.symbols[sid].checked = false
+}
+
+// A node of a walk over the code of a declaration and over the code that it generated.
+Retire_Walk_Item :: struct {
+	file: File_Id,
+	node: u32,
+}
+
+// Takes out of the program each procedure that the code of the declaration at `node` of `file_index` lifted: the
+// literals of its text and of the code that it generated (the text of an `#insert`, the copies of a `#for`, the copy
+// of the body of an `#expand` procedure). A build program replaced the body of the declaration, so they have no caller,
+// and an image that holds each procedure of its root module would hold them (src/md/infrastructure/
+// compiler_architecture.md, "Determinism", rule 8). The nodes to visit go on an explicit stack, so a deep body needs no
+// native frame for each level.
+retire_lifted_procedures :: proc(p: ^Program, file_index: File_Id, node: u32) {
+	inline_items: [64]Retire_Walk_Item = ---
+	stack := walk_stack_make(inline_items[:])
+	walk_push(&stack, Retire_Walk_Item{file = file_index, node = node})
+	first := true
+	for stack.count > 0 {
+		stack.count -= 1
+		item := stack.items[stack.count]
+		if item.node == parser.NO_NODE || u32(item.file) >= p.file_count do continue
+		f := &p.files[item.file]
+		n := f.ast.nodes[item.node]
+		held := f.node_symbols[item.node]
+		#partial switch n.kind {
+		case .Expr_Proc_Lit:
+			if held > 0 && held < p.symbol_count && p.symbols[held].kind == .Proc && p.symbols[held].decl_node == item.node && p.symbols[held].file_index == item.file {
+				procedure_retire(p, held)
+			}
+		case .Expr_Insert, .Stmt_Insert, .Stmt_Comptime_For:
+			if held != 0 && held - 1 < p.file_count {
+				generated := &p.files[held - 1]
+				walk_push(&stack, Retire_Walk_Item{file = File_Id(held - 1), node = generated.ast.nodes[generated.ast.root].a})
+			}
+		case .Expr_Call:
+			if held >= EXPAND_SYMBOL_BASE && held < BUILTIN_SYMBOL_BASE && held - EXPAND_SYMBOL_BASE < p.expand_instance_count {
+				expansion := p.expand_instances[held - EXPAND_SYMBOL_BASE]
+				walk_push(&stack, Retire_Walk_Item{file = expansion.body_file, node = expansion.body_node})
+			}
+		}
+		// The declaration alone: the next one is not its code.
+		if !first do walk_push(&stack, Retire_Walk_Item{file = item.file, node = n.next})
+		first = false
+		mask := parser.node_child_mask(n.kind)
+		children := [7]u32{n.a, n.b, n.c, n.d, n.abi_expr, n.notes, n.modify_block}
+		bits := [7]u8{parser.AST_CHILD_A, parser.AST_CHILD_B, parser.AST_CHILD_C, parser.AST_CHILD_D, parser.AST_CHILD_ABI_EXPR, parser.AST_CHILD_NOTES, parser.AST_CHILD_MODIFY}
+		for child, index in children {
+			if (mask & bits[index]) != 0 do walk_push(&stack, Retire_Walk_Item{file = item.file, node = child})
+		}
+	}
+}
+
+resolve_symbol_alias :: proc(p: ^Program, sid: u32) -> u32 #no_bounds_check {
+	cur := sid
+	for hop := 0; hop < ALIAS_MAX_HOPS && cur != 0 && p.symbols[cur].alias_target != 0; hop += 1 {
+		cur = p.symbols[cur].alias_target
+	}
+	return cur
+}
+
+// The declaration that the argument of `#location(name)` names in file `file_index`: `name` or `module.name`. 0 when the
+// argument names no declaration of a module (a local, an expression).
+location_entity_symbol :: proc(p: ^Program, file_index: File_Id, node: u32) -> u32 {
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if n.kind == .Expr_Ident {
+		return lookup_module_symbol_in_file(p, f.module_index, file_index, node_tok_text(p, file_index, n.token))
+	}
+	if n.kind == .Expr_Selector && n.a != parser.NO_NODE && f.ast.nodes[n.a].kind == .Expr_Ident {
+		module, found := lookup_import(p, file_index, node_tok_text(p, file_index, f.ast.nodes[n.a].token))
+		if !found do return 0
+		return lookup_module_symbol(p, module, node_tok_text(p, file_index, n.token))
+	}
+	return 0
+}
+
+// The place of the declaration of symbol `symbol`, as `#location(name)` gives it: its file, the line and the column of
+// its name, and its name when it is a procedure.
+symbol_declaration_place :: proc(p: ^Program, symbol: u32) -> (file: string, line: int, column: int, procedure: string) {
+	s := &p.symbols[symbol]
+	f := &p.files[s.file_index]
+	offset := f.ast.tokens[f.ast.nodes[s.decl_node].token].start
+	location := file_location_of(p, s.file_index, offset)
+	return f.output_path, int(location.line), int(location.column), s.name if s.kind == .Proc else ""
+}
+
+lookup_module_symbol :: proc(p: ^Program, module_index: Module_Id, name: string) -> u32 #no_bounds_check {
+	mod := &p.modules[module_index]
+	cap := u32(len(mod.sym_hash))
+	if cap > 0 {
+		h := symbol_name_hash(name)
+		mask := cap - 1
+		idx := h & mask
+		for {
+			slot := mod.sym_hash[idx]
+			if slot.sid == 0 do return 0
+			if slot.hash == h {
+				s := &p.symbols[slot.sid]
+				if s.name == name && !s.is_private_file && !s.removed do return resolve_symbol_alias(p, slot.sid)
+			}
+			idx = (idx + 1) & mask
+		}
+	}
+	sid := mod.first_symbol
+	for sid != 0 {
+		s := &p.symbols[sid]
+		if s.name == name && !s.is_private_file && !s.removed do return resolve_symbol_alias(p, sid)
+		sid = s.next_module_sym
+	}
+	return 0
+}
+
+lookup_module_symbol_in_file :: proc(p: ^Program, module_index: Module_Id, file_index: File_Id, name: string) -> u32 #no_bounds_check {
+	mod := &p.modules[module_index]
+	cap := u32(len(mod.sym_hash))
+	if cap > 0 {
+		h := symbol_name_hash(name)
+		mask := cap - 1
+		idx := h & mask
+		pub_match := u32(0)
+		for {
+			slot := mod.sym_hash[idx]
+			if slot.sid == 0 do break
+			if slot.hash == h {
+				s := &p.symbols[slot.sid]
+				if s.name == name && !s.removed {
+					if s.is_private_file {
+						orig_fi := p.files[file_index].origin_file if int(file_index) < int(p.file_count) else file_index
+						if p.files[s.file_index].origin_file == orig_fi {
+							return resolve_symbol_alias(p, slot.sid)
+						}
+					} else if pub_match == 0 {
+						pub_match = slot.sid
+					}
+				}
+			}
+			idx = (idx + 1) & mask
+		}
+		if pub_match != 0 do return resolve_symbol_alias(p, pub_match)
+		return 0
+	}
+	orig_fi := p.files[file_index].origin_file if int(file_index) < int(p.file_count) else file_index
+	// File-private declarations take precedence inside their own file.
+	sid := mod.first_symbol
+	for sid != 0 {
+		s := &p.symbols[sid]
+		if s.name == name && s.is_private_file && !s.removed && p.files[s.file_index].origin_file == orig_fi {
+			return resolve_symbol_alias(p, sid)
+		}
+		sid = s.next_module_sym
+	}
+	return lookup_module_symbol(p, module_index, name)
+}
+// Validates inline `asm` constraints (width match, flag bool result, no duplicate reg) and instruction operand names.
+validate_asm_proc :: proc(p: ^Program, sid: u32) {
+	sym := p.symbols[sid]
+	f := &p.files[sym.file_index]
+	decl := f.ast.nodes[sym.decl_node]
+	if decl.c == parser.NO_NODE do return
+	body := f.ast.nodes[decl.c]
+	if body.kind != .Decl_Asm_Body do return
+	pt := p.types[sym.type_id]
+
+	op_names: [ASM_MAX_OPERANDS]string
+	op_types: [ASM_MAX_OPERANDS]Type_Id
+	op_is_ret: [ASM_MAX_OPERANDS]bool
+	op_count := 0
+	for pi in 0 ..< pt.field_count {
+		if op_count < ASM_MAX_OPERANDS {
+			pf := p.fields[pt.first_field + pi]
+			op_names[op_count] = pf.name
+			op_types[op_count] = pf.type_id
+			op_is_ret[op_count] = false
+			op_count += 1
+		}
+	}
+	for ri in 0 ..< pt.return_count {
+		if op_count < ASM_MAX_OPERANDS {
+			rf := p.fields[pt.first_return + ri]
+			op_names[op_count] = rf.name
+			op_types[op_count] = rf.type_id
+			op_is_ret[op_count] = true
+			op_count += 1
+		}
+	}
+
+	used_in_reg: [ASM_MAX_GPR_COUNT]bool
+	used_out_reg: [ASM_MAX_GPR_COUNT]bool
+	tok := body.a
+	for tok < body.b {
+		tk := f.ast.tokens[tok].kind
+		if tk == .Comma || tk == .Semicolon {
+			tok += 1
+			continue
+		}
+		if tk == .Directive {
+			tok += 1
+			if tok < body.b && f.ast.tokens[tok].kind == .Left_Paren {
+				depth := 1
+				tok += 1
+				for tok < body.b && depth > 0 {
+					if f.ast.tokens[tok].kind == .Left_Paren do depth += 1
+					else if f.ast.tokens[tok].kind == .Right_Paren do depth -= 1
+					tok += 1
+				}
+			}
+			continue
+		}
+		if tk == .Identifier && tok + 2 < body.b && f.ast.tokens[tok + 1].kind == .Assign && f.ast.tokens[tok + 2].kind == .Percent {
+			oname := node_tok_text(p, sym.file_index, tok)
+			found_idx := -1
+			for oi in 0 ..< op_count {
+				if op_names[oi] == oname {
+					found_idx = oi
+					break
+				}
+			}
+			if found_idx < 0 {
+				program_error(p, sym.file_index, tok, "unknown operand name in asm constraint")
+			} else if tok + 3 < body.b && f.ast.tokens[tok + 3].kind == .Identifier {
+				rname := node_tok_text(p, sym.file_index, tok + 3)
+				ut := type_unwrap_distinct(p, op_types[found_idx])
+				if rname == "flags" {
+					if p.types[ut].kind != .Bool {
+						program_error(p, sym.file_index, tok, "flag constraint requires a bool result")
+					}
+					tok += 4
+					if tok + 1 < body.b && f.ast.tokens[tok].kind == .Dot do tok += 2
+					continue
+				}
+				rw, rid, rok := asm_reg_width_and_id(rname)
+				if rok {
+					if rw != p.types[ut].size {
+						program_error(p, sym.file_index, tok, "register width does not match parameter type")
+					}
+					if op_is_ret[found_idx] {
+						if used_out_reg[rid] {
+							program_error(p, sym.file_index, tok, "register is already bound to another return")
+						}
+						used_out_reg[rid] = true
+					} else {
+						if used_in_reg[rid] {
+							program_error(p, sym.file_index, tok, "register is already bound to another parameter")
+						}
+						used_in_reg[rid] = true
+					}
+				}
+			}
+			tok += 4
+			continue
+		}
+		tok += 1
+	}
+
+	labels: [ASM_MAX_LABELS]string
+	label_count := 0
+	for bt := body.c; bt + 1 < body.d; bt += 1 {
+		if f.ast.tokens[bt].kind == .Identifier && f.ast.tokens[bt + 1].kind == .Colon && label_count < ASM_MAX_LABELS {
+			labels[label_count] = node_tok_text(p, sym.file_index, bt)
+			label_count += 1
+		}
+	}
+
+	at_line_head := true
+	prev_tok := u32(0)
+	for bt := body.c; bt < body.d; bt += 1 {
+		if bt > body.c {
+			s0 := f.ast.tokens[prev_tok].start + f.ast.tokens[prev_tok].length
+			s1 := f.ast.tokens[bt].start
+			src_bytes := transmute([]u8)f.ast.source
+			for k := s0; k < s1 && int(k) < len(src_bytes); k += 1 {
+				if src_bytes[k] == '\n' {
+					at_line_head = true
+					break
+				}
+			}
+		}
+		tk := f.ast.tokens[bt].kind
+		if tk == .Semicolon {
+			at_line_head = true
+			prev_tok = bt
+			continue
+		}
+		if at_line_head {
+			if tk == .Identifier && bt + 1 < body.d && f.ast.tokens[bt + 1].kind == .Colon {
+				prev_tok = bt + 1
+				bt += 1
+				continue
+			}
+			if tk == .Identifier {
+				mn := node_tok_text(p, sym.file_index, bt)
+				if mn == "lock" || mn == "rep" || mn == "repe" || mn == "repne" {
+					prev_tok = bt
+					continue
+				}
+			}
+			at_line_head = false
+			prev_tok = bt
+			continue
+		}
+		if tk == .Percent {
+			prev_tok = bt
+			if bt + 1 < body.d && f.ast.tokens[bt + 1].kind == .Identifier {
+				bt += 1
+				prev_tok = bt
+			}
+			continue
+		}
+		if tk == .Identifier {
+			iname := node_tok_text(p, sym.file_index, bt)
+			if iname != "byte" && iname != "word" && iname != "dword" && iname != "qword" && iname != "ptr" && iname != "rip" && iname != "fs" && iname != "gs" {
+				known := false
+				for oi in 0 ..< op_count {
+					if op_names[oi] == iname {
+						known = true
+						break
+					}
+				}
+				if !known {
+					for li in 0 ..< label_count {
+						if labels[li] == iname {
+							known = true
+							break
+						}
+					}
+				}
+				if !known {
+					program_error(p, sym.file_index, bt, "unknown operand name in asm instruction")
+				}
+			}
+		}
+		prev_tok = bt
+	}
+}
+
+INSERT_MAX_DEPTH :: u32(32)
+
+// Allocates a synthetic `Source_File` backed by a parsed `#insert` fragment AST. `insert_file` and `insert_token` give the
+// directive that wrote it, when the checker checks the text in the place of that directive.
+make_generated_file :: proc(p: ^Program, module_index: Module_Id, origin_file: File_Id, ast: parser.Ast, insert_file := NO_FILE, insert_token := u32(0), code_offset := -1) -> (gen_fi: File_Id, ok: bool) {
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return NO_FILE, false
+	}
+	if int(p.file_count) >= len(p.files) do return NO_FILE, false
+	gen_fi = File_Id(program_table_add(p, .Files, &p.file_count))
+	nt_bytes, ok1 := memory.arena_allocate_bytes(p.arena, int(ast.node_count + 1) * size_of(u32), align_of(u32))
+	ns_bytes, ok2 := memory.arena_allocate_bytes(p.arena, int(ast.node_count + 1) * size_of(u32), align_of(u32))
+	if !ok1 || !ok2 do return NO_FILE, false
+	origin_path := p.files[origin_file].path if u32(origin_file) < p.file_count else "<#insert>"
+	origin_output_path := p.files[origin_file].output_path if u32(origin_file) < p.file_count else "<#insert>"
+	p.files[gen_fi] = Source_File{
+		path         = origin_path,
+		output_path  = origin_output_path,
+		module_index = module_index,
+		origin_file  = origin_file,
+		ast          = ast,
+		node_types   = ([^]Type_Id)(raw_data(nt_bytes))[:ast.node_count + 1],
+		node_symbols = ([^]u32)(raw_data(ns_bytes))[:ast.node_count + 1],
+		insert_file     = insert_file,
+		insert_token    = insert_token,
+		code_offset     = u32(code_offset) if code_offset >= 0 else 0,
+		has_code_offset = code_offset >= 0,
+	}
+	return gen_fi, true
+}
+
+// The file of the text that an earlier check of the `#insert` at `node` of `file_index` parsed, when that text is `text`;
+// else NO_FILE. A second check of the directive (an argument of a polymorphic call, a body that checks again after a
+// wait) takes the same file, so the literals of the text keep their procedures (src/md/infrastructure/
+// compiler_architecture.md, "Determinism", rule 8).
+inserted_text_kept :: proc(p: ^Program, file_index: File_Id, node: u32, text: string) -> File_Id {
+	held := p.files[file_index].node_symbols[node]
+	if held == 0 || held - 1 >= p.file_count do return NO_FILE
+	inserted := &p.files[held - 1]
+	if inserted.insert_file != file_index || inserted.insert_token != p.files[file_index].ast.nodes[node].token || inserted.ast.source != text do return NO_FILE
+	return File_Id(held - 1)
+}
+
+// Evaluates a `#insert` argument expression (optionally with enclosing local constants) and verifies
+// it produces either a compile-time `string` or `#code` value.
+eval_insert_source :: proc(p: ^Program, bc: ^Body_Checker, file_index: File_Id, expr_node: u32, tok: u32) -> (text: string, origin_file: File_Id, code_offset: int, ok: bool) {
+	ev := Comptime_Eval{
+		program = p,
+	}
+	saved_lc_count := p.local_const_count
+	if bc != nil {
+		for i in 0 ..< int(bc.local_const_count) {
+			if int(p.local_const_count) >= len(p.local_const_names) do break
+			lc := bc.local_consts[i]
+			p.local_const_names[p.local_const_count] = lc.name
+			p.local_const_comptime_ids[p.local_const_count] = lc.comptime_id
+			p.local_const_vals[p.local_const_count] = p.comptime_values[lc.comptime_id].int_val if lc.comptime_id < p.comptime_value_count else 0
+			p.local_const_count += 1
+		}
+	}
+	defer p.local_const_count = saved_lc_count
+	ev.run_placed = true
+	ev.run_file = file_index
+	ev.run_token = tok
+	val, _ := eval_constant_or_run(&ev, file_index, expr_node, TYPE_INVALID, bc)
+	if ev.had_error {
+		if !ev.error_reported do comptime_error_report(p, &ev)
+		return "", 0, -1, false
+	}
+	if val.kind == .String {
+		return val.str_val, p.files[file_index].origin_file, -1, true
+	}
+	if val.kind == .Code {
+		orig := p.files[file_index].origin_file
+		offset := int(val.byte_offset)
+		if val.object_id < p.file_count {
+			cf := &p.files[val.object_id]
+			if cf.has_code_offset do offset += int(cf.code_offset)
+			orig = cf.origin_file
+		}
+		return val.str_val, orig, offset, true
+	}
+	program_error(p, file_index, tok, "#insert requires a compile-time string or #code value")
+	return "", 0, -1, false
+}
+// Checks default parameter expressions of procedure `sid` (with no local variables in scope).
+check_proc_defaults :: proc(p: ^Program, sid: u32) {
+	sym := p.symbols[sid]
+	if sym.type_id == TYPE_INVALID do return
+	pt := p.types[sym.type_id]
+	if pt.kind != .Proc do return
+	for pi in 0 ..< pt.field_count {
+		pf := &p.fields[pt.first_field + pi]
+		if !pf.has_default || pf.is_scope_caller do continue
+		bc: Body_Checker = ---
+		body_checker_init(&bc, p, pf.default_file, sym.module_index, 0, sym.type_id)
+		bc.owner_symbol = sid
+		def_t := check_expr(&bc, pf.default_node, pf.type_id)
+		if bc.saw_context_read {
+			pf.default_uses_context = true
+		}
+		if def_t != TYPE_INVALID && !types_assignable(p, pf.type_id, def_t) {
+			df := &p.files[pf.default_file]
+			program_error(p, pf.default_file, df.ast.nodes[pf.default_node].token, "default parameter value type does not match parameter type")
+		} else {
+			checker_record_any_coercion(&bc, pf.default_node, pf.type_id, def_t)
+		}
+	}
+}
+
+// Types the default values of the parameters of `symbol` before the pass that checks them
+// (`check_defaults_and_global_values`), for the lowering of a call for `#run` during the check, which reads them. Its
+// errors are not shown: that pass checks the values again and reports them.
+check_proc_defaults_early :: proc(p: ^Program, symbol: u32) {
+	saved_in_codegen := p.in_codegen
+	p.in_codegen = false
+	saved := suppress_begin(p)
+	errors := p.error_count
+	check_proc_defaults(p, symbol)
+	p.error_count = errors
+	suppress_end(p, saved)
+	p.in_codegen = saved_in_codegen
+}
+
+// Resolves all member expressions of a `Decl_Proc_Group` symbol into `p.group_members`.
+resolve_proc_group_members :: proc(p: ^Program, sid: u32) {
+	sym := &p.symbols[sid]
+	if sym.checked do return
+	if sym.const_busy {
+		program_error(p, sym.file_index, p.files[sym.file_index].ast.nodes[sym.decl_node].token, "cyclic procedure group declaration")
+		return
+	}
+	sym.const_busy = true
+	fi := sym.file_index
+	f := &p.files[fi]
+	decl := f.ast.nodes[sym.decl_node]
+
+	// The members collect in a list of the frame, then of the arena past it: a nested group adds its own members to
+	// `p.group_members` while this one resolves, so they go there only at the end.
+	member_storage: [PROC_GROUP_MAX_MEMBERS]u32
+	members := member_storage[:]
+	member_count := u32(0)
+	cur := decl.a
+	for cur != parser.NO_NODE {
+		mn := f.ast.nodes[cur]
+		msym := u32(0)
+		if mn.kind == .Expr_Ident {
+			msym = lookup_module_symbol_in_file(p, sym.module_index, fi, node_tok_text(p, fi, mn.token))
+		} else if mn.kind == .Expr_Selector && mn.a != parser.NO_NODE && f.ast.nodes[mn.a].kind == .Expr_Ident {
+			mod_alias := node_tok_text(p, fi, f.ast.nodes[mn.a].token)
+			tmod, imp_ok := lookup_import(p, fi, mod_alias)
+			if imp_ok {
+				msym = lookup_module_symbol(p, tmod, node_tok_text(p, fi, mn.token))
+			}
+		}
+		if msym == 0 {
+			program_error_named(p, fi, mn.token, "", node_tok_text(p, fi, mn.token), " is not declared")
+			suggest_file_name(p, sym.module_index, fi, node_tok_text(p, fi, mn.token))
+		} else if p.symbols[msym].kind == .Proc {
+			if !proc_group_member_room(p, fi, mn.token, &members, member_count, 1) do break
+			members[member_count] = msym
+			member_count += 1
+		} else if p.symbols[msym].kind == .Proc_Group {
+			resolve_proc_group_members(p, msym)
+			sub := p.symbols[msym]
+			if !proc_group_member_room(p, fi, mn.token, &members, member_count, sub.member_count) do break
+			for si in 0 ..< sub.member_count {
+				members[member_count] = p.group_members[sub.first_member + si]
+				member_count += 1
+			}
+		} else {
+			program_error(p, fi, mn.token, "proc group member must be a procedure")
+		}
+		cur = mn.next
+	}
+	if member_count == 0 && p.error_count == 0 {
+		program_error(p, fi, decl.token, "proc group must have at least one member")
+	}
+
+	first := p.group_member_count
+	if int(p.group_member_count) + int(member_count) > len(p.group_members) {
+		program_error(p, fi, decl.token, "the procedure groups of the program have more than 16384 members")
+		member_count = 0
+	}
+	for i in 0 ..< member_count {
+		p.group_members[program_table_add(p, .Group_Members, &p.group_member_count)] = members[i]
+	}
+	p.symbols[sid].first_member = first
+	p.symbols[sid].member_count = member_count
+	p.symbols[sid].const_busy = false
+	p.symbols[sid].checked = true
+}
+// Gives `members` room for `added` more after `count`: the list doubles in the arena of the program. Else an error at
+// `token`.
+proc_group_member_room :: proc(p: ^Program, file_index: File_Id, token: u32, members: ^[]u32, count: u32, added: u32) -> bool {
+	if int(count + added) <= len(members^) do return true
+	capacity := len(members^) * 2
+	if capacity < int(count + added) do capacity = int(count + added)
+	raw, ok := memory.arena_allocate_bytes_uninitialized(p.arena, capacity * size_of(u32), align_of(u32))
+	if !ok {
+		program_error(p, file_index, token, "the arena of the checker is exhausted")
+		return false
+	}
+	grown := ([^]u32)(raw_data(raw))[:capacity]
+	for index in 0 ..< count do grown[index] = members[index]
+	members^ = grown
+	return true
+}
+
+// Registers a linked list of top-level declarations in `fi` into module `mi`.
+register_decl_list :: proc(p: ^Program, mi: Module_Id, fi: File_Id, head: u32) #no_bounds_check {
+	f := &p.files[fi]
+	mod := &p.modules[mi]
+	decl := head
+	for decl != parser.NO_NODE {
+		if p.table_full do return
+		n := &f.ast.nodes[decl]
+		program_set_place(p, fi, n.token)
+		nk := n.kind
+		if nk == .Decl_When {
+			f.has_decl_when = true
+			decl = n.next
+			continue
+		} else if nk == .Decl_Add_Context {
+			f.has_decl_add_context = true
+			decl = n.next
+			continue
+		} else if nk == .Decl_Insert {
+			f.has_decl_insert = true
+			decl = n.next
+			continue
+		} else if nk == .Decl_Assert {
+			f.has_decl_assert = true
+			decl = n.next
+			continue
+		} else if nk == .Decl_Run {
+			f.has_decl_run = true
+			decl = n.next
+			continue
+		}
+		is_priv := (n.flags & parser.NODE_FLAG_PRIVATE) != 0
+		is_priv_file := (n.flags & parser.NODE_FLAG_PRIVATE_FILE) != 0
+		dname := ""
+		dhash := u32(0)
+		insert_slot := u32(0)
+		has_slot := false
+		if nk == .Decl_Struct || nk == .Decl_Enum || nk == .Decl_Union || nk == .Decl_Bit_Field || nk == .Decl_Distinct || nk == .Decl_Const || nk == .Decl_Var || nk == .Decl_Proc || nk == .Decl_Proc_Group {
+			if n.notes != parser.NO_NODE do p.has_decl_notes = true
+			if n.notes != parser.NO_NODE && notes_mark_identity(p, fi, n.notes) && (nk != .Decl_Const || mi != 0) {
+				program_error(p, fi, n.token, "`@(identity)` marks a constant of the root module")
+			}
+			dtok := f.ast.tokens[n.token]
+			dname = f.ast.source[dtok.start : dtok.start + dtok.length]
+			dhash = symbol_name_hash(dname)
+			cap := u32(len(mod.sym_hash))
+			if cap == 0 {
+				module_sym_hash_rehash(p, mod, MODULE_SYM_INITIAL_BUCKETS)
+				cap = u32(len(mod.sym_hash))
+			} else if (mod.symbol_count + 1) * 2 > cap && cap < MODULE_SYM_MAX_BUCKETS {
+				module_sym_hash_rehash(p, mod, cap * 2)
+				cap = u32(len(mod.sym_hash))
+			}
+			if cap > 0 {
+				mask := cap - 1
+				idx := dhash & mask
+				check_dup := len(dname) > 0 && dname != "_"
+				dup_found := false
+				for {
+					slot := mod.sym_hash[idx]
+					if slot.sid == 0 {
+						insert_slot = idx
+						has_slot = true
+						break
+					}
+					if check_dup && !dup_found && slot.hash == dhash {
+						es := &p.symbols[slot.sid]
+						if !es.removed && es.name == dname {
+							if (!es.is_private_file && !is_priv_file) || (es.is_private_file && is_priv_file && es.file_index == fi) {
+								program_error(p, fi, n.token, "duplicate declaration name in module")
+								dup_found = true
+							}
+						}
+					}
+					idx = (idx + 1) & mask
+				}
+			}
+		}
+		if nk == .Decl_Proc || nk == .Decl_Var || nk == .Decl_Proc_Group {
+			if builtin_type_name(dname) do p.declares_builtin_type_name = true
+		}
+		if nk == .Decl_Proc {
+			sid, s := module_alloc_symbol_at_slot(p, mi, dname, dhash, insert_slot) if has_slot else module_alloc_symbol_hashed(p, mi, dname, dhash)
+			s.kind = .Proc
+			s.file_index = fi
+			s.decl_node = decl
+			s.span_start = n.span_start
+			s.span_end = n.span_end
+			if n.link_name_token != 0 {
+				if decoded, ok := lexer.unescape_string(node_tok_text(p, fi, n.link_name_token), memory.arena_allocator(p.arena)); ok {
+					s.link_name = decoded
+				}
+			}
+			if n.flags != 0 {
+				s.is_polymorphic = (n.flags & parser.NODE_FLAG_POLYMORPHIC) != 0
+				s.is_expand = (n.flags & parser.NODE_FLAG_EXPAND) != 0
+				s.is_foreign = (n.flags & parser.NODE_FLAG_FOREIGN) != 0
+				s.is_export = (n.flags & parser.NODE_FLAG_EXPORT) != 0
+				s.is_init = (n.flags & parser.NODE_FLAG_INIT) != 0
+				s.is_asm = (n.flags & parser.NODE_FLAG_ASM) != 0
+				s.calling_convention = calling_convention_from_flags(n.flags)
+				s.is_test = (n.flags & parser.NODE_FLAG_TEST) != 0
+				s.is_private = is_priv
+				s.is_private_file = is_priv_file
+				s.is_cold = (n.flags & parser.NODE_FLAG_COLD) != 0
+				s.is_pure = (n.flags & parser.NODE_FLAG_PURE) != 0
+				s.require_results = (n.flags & parser.NODE_FLAG_REQUIRE_RESULTS) != 0
+			}
+			f.node_symbols[decl] = sid
+		} else if nk == .Decl_Struct || nk == .Decl_Enum || nk == .Decl_Union || nk == .Decl_Bit_Field || nk == .Decl_Distinct {
+			p.has_type_decls = true
+			p.has_decl_notes = true
+			is_poly := (n.flags & parser.NODE_FLAG_POLYMORPHIC) != 0
+			tid := type_add(p)
+			tk := Type_Kind.Struct
+			if nk == .Decl_Enum do tk = .Enum
+			else if nk == .Decl_Union do tk = .Union
+			else if nk == .Decl_Bit_Field do tk = .Bit_Field
+			else if nk == .Decl_Distinct do tk = .Distinct
+			ti := &p.types[tid]
+			ti.kind = tk
+			ti.is_packed = (n.flags & parser.NODE_FLAG_PACKED) != 0
+			ti.is_raw_union = (n.flags & parser.NODE_FLAG_RAW_UNION) != 0
+			ti.is_module_scope = !is_poly
+			ti.name = dname
+			ti.module_index = mi
+			ti.decl_file = fi
+			ti.decl_node = decl
+			ti.span_start = n.span_start
+			ti.span_end = n.span_end
+			sid, s := module_alloc_symbol_at_slot(p, mi, dname, dhash, insert_slot) if has_slot else module_alloc_symbol_hashed(p, mi, dname, dhash)
+			s.kind = .Type
+			s.file_index = fi
+			s.decl_node = decl
+			s.type_id = tid
+			s.is_polymorphic = is_poly
+			s.is_private = is_priv
+			s.is_private_file = is_priv_file
+			s.span_start = n.span_start
+			s.span_end = n.span_end
+			f.node_symbols[decl] = sid
+		} else if nk == .Decl_Const {
+			vn := &f.ast.nodes[n.b]
+			// Detect type aliases `Alias :: [32]u8`, `Alias :: #simd[4]i32`, `Alias :: ^T`, `Alias :: bit_set[...]`, `Alias :: rawptr`, `Alias :: #type ...`.
+			is_type_alias := vn.kind == .Type_Array || vn.kind == .Type_Simd || vn.kind == .Type_Slice || vn.kind == .Type_Pointer || vn.kind == .Type_Proc || vn.kind == .Type_Bit_Set || vn.kind == .Type_Bit_Field || vn.kind == .Type_Named || vn.kind == .Type_Struct
+			if !is_type_alias && vn.kind == .Expr_Ident {
+				tname := node_tok_text(p, fi, vn.token)
+				if primitive_type_lookup(tname) != TYPE_INVALID || prelude_type_lookup(p, tname) != TYPE_INVALID {
+					is_type_alias = true
+				}
+			}
+			sk := Symbol_Kind.Const
+			if is_type_alias {
+				sk = .Type
+				p.has_type_decls = true
+			} else {
+				p.has_const_decls = true
+			}
+			if sk != .Type && builtin_type_name(dname) do p.declares_builtin_type_name = true
+			sid, s := module_alloc_symbol_at_slot(p, mi, dname, dhash, insert_slot) if has_slot else module_alloc_symbol_hashed(p, mi, dname, dhash)
+			if mi == 0 && n.notes != parser.NO_NODE && notes_mark_identity(p, fi, n.notes) {
+				if p.identity_symbol != 0 {
+					program_error(p, fi, n.token, "a program has one constant marked `@(identity)`")
+				} else {
+					p.identity_symbol = sid
+				}
+			}
+			s.kind = sk
+			s.file_index = fi
+			s.decl_node = decl
+			s.is_private = is_priv
+			s.is_private_file = is_priv_file
+			s.span_start = n.span_start
+			s.span_end = n.span_end
+			f.node_symbols[decl] = sid
+		} else if nk == .Decl_Var {
+			p.has_global_decls = true
+			sid, s := module_alloc_symbol_at_slot(p, mi, dname, dhash, insert_slot) if has_slot else module_alloc_symbol_hashed(p, mi, dname, dhash)
+			s.kind = .Global
+			s.file_index = fi
+			s.decl_node = decl
+			s.is_private = is_priv
+			s.is_private_file = is_priv_file
+			s.is_thread_local = (n.flags & parser.NODE_FLAG_THREAD_LOCAL) != 0
+			s.span_start = n.span_start
+			s.span_end = n.span_end
+			f.node_symbols[decl] = sid
+		} else if nk == .Decl_Proc_Group {
+			p.has_proc_group_decls = true
+			sid, s := module_alloc_symbol_at_slot(p, mi, dname, dhash, insert_slot) if has_slot else module_alloc_symbol_hashed(p, mi, dname, dhash)
+			s.kind = .Proc_Group
+			s.file_index = fi
+			s.decl_node = decl
+			s.is_private = is_priv
+			s.is_private_file = is_priv_file
+			s.span_start = n.span_start
+			s.span_end = n.span_end
+			f.node_symbols[decl] = sid
+		} else if nk == .Decl_Foreign {
+			block_foreign_module := ""
+			if n.b != 0 {
+				ltok := n.b - 1
+				if int(ltok) < len(f.ast.tokens) {
+					if f.ast.tokens[ltok].kind == .String_Literal {
+						if decoded, ok := lexer.unescape_string(node_tok_text(p, fi, ltok), memory.arena_allocator(p.arena)); ok {
+							block_foreign_module = decoded
+						}
+					} else {
+						lib_alias := node_tok_text(p, fi, ltok)
+						if lib_alias != "_" {
+							// Resolve alias against `#foreign "<module>"` imports in the same file.
+							alias_found := false
+							root_node := f.ast.nodes[f.ast.root]
+							for dscan := root_node.a; dscan != parser.NO_NODE; dscan = f.ast.nodes[dscan].next {
+								dn := f.ast.nodes[dscan]
+								if dn.kind == .Decl_Foreign_Import && dn.a != 0 {
+									if node_tok_text(p, fi, dn.a - 1) == lib_alias {
+										alias_found = true
+										if decoded, ok := lexer.unescape_string(node_tok_text(p, fi, dn.token), memory.arena_allocator(p.arena)); ok {
+											block_foreign_module = decoded
+										}
+										break
+									}
+								}
+							}
+							// A block whose library no import of the file names would bind its procedures to the library
+							// of the system, kernel32.dll on Windows, with no error.
+							if !alias_found {
+								program_error(p, fi, ltok, "no `<name> :: #foreign \"<library>\"` at the top of this file names the library of this block")
+							}
+						}
+					}
+				}
+			}
+			block_link_prefix := ""
+			if n.link_prefix_token != 0 {
+				if decoded, ok := lexer.unescape_string(node_tok_text(p, fi, n.link_prefix_token), memory.arena_allocator(p.arena)); ok {
+					block_link_prefix = decoded
+				}
+			}
+			fcur := n.a
+			for fcur != parser.NO_NODE {
+				fn := f.ast.nodes[fcur]
+				if fn.kind == .Decl_Proc || fn.kind == .Decl_Var {
+					fname := node_tok_text(p, fi, fn.token)
+					foreign_link_name := ""
+					if fn.link_name_token != 0 {
+						if decoded, ok := lexer.unescape_string(node_tok_text(p, fi, fn.link_name_token), memory.arena_allocator(p.arena)); ok {
+							foreign_link_name = decoded
+						}
+					} else if len(block_link_prefix) > 0 {
+						joined_len := len(block_link_prefix) + len(fname)
+						joined_bytes, joined_ok := memory.arena_allocate_bytes(p.arena, joined_len, 1)
+						if joined_ok {
+							_ = memory.bytes_copy(joined_bytes[:len(block_link_prefix)], transmute([]u8)block_link_prefix)
+							_ = memory.bytes_copy(joined_bytes[len(block_link_prefix):joined_len], transmute([]u8)fname)
+							foreign_link_name = transmute(string)(joined_bytes[:joined_len])
+						}
+					}
+					if fn.kind == .Decl_Proc {
+						foreign_conv := calling_convention_from_flags(fn.flags)
+						// A procedure that only a Windows newer than the minimum exports is a weak import: each use needs
+						// a guard (`check_import_guards`) and the entry stub resolves it.
+						weak := false
+						if p.target_os == "Windows" {
+							check, _ := windows.import_check(windows.library_dll(block_foreign_module), foreign_link_name if len(foreign_link_name) > 0 else fname, program_os_minimum(p))
+							weak = check == .Newer
+							if weak do p.weak_import_count += 1
+						}
+						fsid := module_add_symbol(p, mi, Symbol_Info{
+							kind               = .Proc,
+							name               = fname,
+							link_name          = foreign_link_name,
+							foreign_module     = block_foreign_module,
+							file_index         = fi,
+							decl_node          = fcur,
+							is_polymorphic     = (fn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0,
+							is_foreign         = true,
+							marks              = SYMBOL_MARK_WEAK_IMPORT if weak else 0,
+							is_private         = is_priv || (fn.flags & parser.NODE_FLAG_PRIVATE) != 0,
+							is_private_file    = is_priv_file || (fn.flags & parser.NODE_FLAG_PRIVATE_FILE) != 0,
+							calling_convention = foreign_conv,
+							span_start         = fn.span_start,
+							span_end           = fn.span_end,
+						})
+						f.node_symbols[fcur] = fsid
+					} else {
+						p.has_global_decls = true
+						fsid := module_add_symbol(p, mi, Symbol_Info{
+							kind            = .Global,
+							name            = fname,
+							link_name       = foreign_link_name,
+							foreign_module  = block_foreign_module,
+							file_index      = fi,
+							decl_node       = fcur,
+							is_foreign      = true,
+							is_thread_local = (fn.flags & parser.NODE_FLAG_THREAD_LOCAL) != 0,
+							is_private      = is_priv || (fn.flags & parser.NODE_FLAG_PRIVATE) != 0,
+							is_private_file = is_priv_file || (fn.flags & parser.NODE_FLAG_PRIVATE_FILE) != 0,
+							span_start      = fn.span_start,
+							span_end        = fn.span_end,
+						})
+						f.node_symbols[fcur] = fsid
+					}
+				}
+				fcur = fn.next
+			}
+		}
+		decl = n.next
+	}
+}
+
+// Registers all non-insert top-level declarations in `fi` into module `mi`.
+register_file_decls :: proc(p: ^Program, mi: Module_Id, fi: File_Id) {
+	f := &p.files[fi]
+	register_decl_list(p, mi, fi, f.ast.nodes[f.ast.root].a)
+	if p.modules[mi].path == "base:compiler" && lookup_module_symbol(p, mi, "HAS_SIMD") == 0 {
+		_ = module_add_symbol(p, mi, Symbol_Info{
+			name            = "HAS_SIMD",
+			kind            = .Const,
+			file_index      = fi,
+			decl_node       = parser.NO_NODE,
+			type_id         = TYPE_UNTYPED_BOOL,
+			const_evaluated = true,
+			const_value     = 1,
+		})
+	}
+}
+
+expand_decl_when_list :: proc(p: ^Program, mi: Module_Id, fi: File_Id, head: u32, allow_defer: bool) -> bool {
+	f := &p.files[fi]
+	changed := false
+	cur := head
+	for cur != parser.NO_NODE {
+		cn := f.ast.nodes[cur]
+		if cn.kind == .Decl_When {
+			if expand_decl_when_node(p, mi, fi, cur, allow_defer) {
+				changed = true
+			}
+		}
+		cur = cn.next
+	}
+	return changed
+}
+
+expand_decl_when_node :: proc(p: ^Program, mi: Module_Id, fi: File_Id, node: u32, allow_defer: bool) -> bool {
+	f := &p.files[fi]
+	n := f.ast.nodes[node]
+	if n.kind != .Decl_When do return false
+	if f.node_symbols[node] == 1 {
+		return expand_decl_when_list(p, mi, fi, n.b, allow_defer)
+	}
+	if f.node_symbols[node] == 2 {
+		if n.c == parser.NO_NODE do return false
+		if f.ast.nodes[n.c].kind == .Decl_When {
+			return expand_decl_when_node(p, mi, fi, n.c, allow_defer)
+		}
+		return expand_decl_when_list(p, mi, fi, n.c, allow_defer)
+	}
+	cv := i64(0)
+	cok := false
+	if allow_defer {
+		saved_sup := suppress_begin(p)
+		prev_errs := p.error_count
+		cv, cok = const_condition_eval(p, fi, .Static_If, n.a)
+		suppress_end(p, saved_sup)
+		if !cok || p.error_count != prev_errs {
+			p.error_count = prev_errs
+			return false
+		}
+	} else {
+		errors_before := p.error_count
+		cv, cok = const_condition_eval(p, fi, .Static_If, n.a)
+		if !cok && p.error_count > errors_before do return false
+		if !cok {
+			cid, _, rok := eval_comptime_run(p, fi, n.a, TYPE_BOOL)
+			if rok {
+				cv = p.comptime_values[cid].int_val
+				cok = true
+			}
+		}
+		if !cok {
+			program_error(p, fi, n.token, "top-level when condition must be a compile-time constant boolean")
+			return false
+		}
+	}
+	if cv != 0 {
+		f.node_symbols[node] = 1
+		register_decl_list(p, mi, fi, n.b)
+		_ = expand_decl_when_list(p, mi, fi, n.b, allow_defer)
+	} else {
+		f.node_symbols[node] = 2
+		if n.c != parser.NO_NODE {
+			if f.ast.nodes[n.c].kind == .Decl_When {
+				_ = expand_decl_when_node(p, mi, fi, n.c, allow_defer)
+			} else {
+				register_decl_list(p, mi, fi, n.c)
+				_ = expand_decl_when_list(p, mi, fi, n.c, allow_defer)
+			}
+		}
+	}
+	return true
+}
+
+expand_decl_wave_list :: proc(p: ^Program, mi: Module_Id, fi: File_Id, head: u32) -> bool {
+	f := &p.files[fi]
+	expanded_any := false
+	cur := head
+	for cur != parser.NO_NODE {
+		n := f.ast.nodes[cur]
+		if n.kind == .Decl_When {
+			if f.node_symbols[cur] == 0 {
+				if expand_decl_when_node(p, mi, fi, cur, false) {
+					expanded_any = true
+				}
+			}
+			if f.node_symbols[cur] == 1 {
+				if expand_decl_wave_list(p, mi, fi, n.b) {
+					expanded_any = true
+				}
+			} else if f.node_symbols[cur] == 2 && n.c != parser.NO_NODE {
+				if f.ast.nodes[n.c].kind == .Decl_When {
+					if expand_decl_wave_list(p, mi, fi, n.c) {
+						expanded_any = true
+					}
+				} else if expand_decl_wave_list(p, mi, fi, n.c) {
+					expanded_any = true
+				}
+			}
+		} else if n.kind == .Decl_Insert && f.node_symbols[cur] == 0 {
+			f.node_symbols[cur] = 1
+			expanded_any = true
+			src_text, orig_file, code_off, iok := eval_insert_source(p, nil, fi, n.a, n.token)
+			if iok {
+				toks, lok := lexer.tokenize(src_text, memory.arena_allocator(p.arena))
+				if !lok {
+					program_error(p, fi, n.token, "#insert lexical error")
+				} else {
+					ast, pok := parser.parse_decls_fragment(src_text, toks, memory.arena_allocator(p.arena))
+					if !pok {
+						program_error(p, fi, n.token, ast.error_text)
+					} else {
+						gen_fi, gok := make_generated_file(p, mi, orig_file, ast, fi, n.token, code_off)
+						if !gok {
+							program_error(p, fi, n.token, "file table exhausted during #insert")
+						} else {
+							f.node_symbols[cur] = u32(gen_fi) + 1
+							register_file_decls(p, mi, gen_fi)
+							_ = expand_decl_when_list(p, mi, gen_fi, p.files[gen_fi].ast.nodes[p.files[gen_fi].ast.root].a, true)
+						}
+					}
+				}
+			}
+		}
+		cur = n.next
+	}
+	return expanded_any
+}
+
+check_unexpanded_inserts_in_list :: proc(p: ^Program, fi: File_Id, head: u32) {
+	f := &p.files[fi]
+	decl := head
+	for decl != parser.NO_NODE {
+		n := f.ast.nodes[decl]
+		if n.kind == .Decl_Insert && f.node_symbols[decl] == 0 {
+			program_error(p, fi, n.token, "#insert exceeded maximum recursion depth")
+		} else if n.kind == .Decl_When {
+			if f.node_symbols[decl] == 1 {
+				check_unexpanded_inserts_in_list(p, fi, n.b)
+			} else if f.node_symbols[decl] == 2 && n.c != parser.NO_NODE {
+				check_unexpanded_inserts_in_list(p, fi, n.c)
+			}
+		}
+		decl = n.next
+	}
+}
+
+// Returns the error of a failed `#assert`: the fixed words, then its message when that is a constant string. A
+// library asserts a rule of its use, and the message is the only place that says which one.
+assert_failure_message :: proc(p: ^Program, fi: File_Id, message_node: u32) -> string {
+	words :: "#assert condition failed"
+	text, ok := eval_const_string_in(p.arena, p, fi, message_node)
+	if !ok || len(text) == 0 do return words
+	bytes, allocated := memory.arena_allocate_bytes(p.arena, len(words) + 2 + len(text), 1)
+	if !allocated do return words
+	copy(bytes, words)
+	bytes[len(words)] = ':'
+	bytes[len(words) + 1] = ' '
+	copy(bytes[len(words) + 2:], text)
+	return transmute(string)bytes
+}
+
+check_assert_decls_in_list :: proc(p: ^Program, fi: File_Id, head: u32) {
+	f := &p.files[fi]
+	decl := head
+	for decl != parser.NO_NODE {
+		n := f.ast.nodes[decl]
+		if n.kind == .Decl_Assert {
+			prev_errs := p.error_count
+			v, ok := const_condition_eval(p, fi, .Static_Assert, n.a)
+			if !ok && p.error_count == prev_errs && check_run_operand(p, fi, n.a, TYPE_BOOL, nil) {
+				cid, _, rok := eval_comptime_run(p, fi, n.a, TYPE_BOOL)
+				if rok {
+					v = p.comptime_values[cid].int_val
+					ok = true
+				}
+			}
+			if (!ok || v == 0) && p.error_count == prev_errs {
+				program_error(p, fi, n.token, assert_failure_message(p, fi, n.b))
+			}
+		} else if n.kind == .Decl_When {
+			if f.node_symbols[decl] == 1 {
+				check_assert_decls_in_list(p, fi, n.b)
+			} else if f.node_symbols[decl] == 2 && n.c != parser.NO_NODE {
+				check_assert_decls_in_list(p, fi, n.c)
+			}
+		}
+		decl = n.next
+	}
+}
+
+run_top_level_runs_in_list :: proc(p: ^Program, fi: File_Id, head: u32) {
+	if p.impure_mode do return
+	f := &p.files[fi]
+	decl := head
+	for decl != parser.NO_NODE {
+		n := f.ast.nodes[decl]
+		if n.kind == .Decl_Run {
+			_, _, _ = eval_comptime_run(p, fi, n.a, TYPE_VOID)
+		} else if n.kind == .Decl_When {
+			if f.node_symbols[decl] == 1 {
+				run_top_level_runs_in_list(p, fi, n.b)
+			} else if f.node_symbols[decl] == 2 && n.c != parser.NO_NODE {
+				run_top_level_runs_in_list(p, fi, n.c)
+			}
+		}
+		decl = n.next
+	}
+}
+
+collect_add_context_in_list :: proc(p: ^Program, fi: File_Id, head: u32, add_files: ^[ADD_CONTEXT_CAPACITY]File_Id, add_nodes: ^[ADD_CONTEXT_CAPACITY]u32, add_types: ^[ADD_CONTEXT_CAPACITY]Type_Id, add_count: ^u32, system_count: ^u32) {
+	f := &p.files[fi]
+	system := p.modules[f.module_index].output_path == SYSTEM_FAILURE_PATH
+	decl := head
+	for decl != parser.NO_NODE {
+		n := f.ast.nodes[decl]
+		if n.kind == .Decl_Add_Context && ((add_count^ - system_count^ >= ADD_CONTEXT_MAX_FIELDS && !system) || add_count^ >= ADD_CONTEXT_CAPACITY) {
+			program_error(p, fi, n.token, "a program adds at most 256 fields and defaults to the context")
+		} else if n.kind == .Decl_Add_Context {
+			// `#context_default` has no type: it names a field that exists (`TYPE_INVALID` marks it).
+			ft := TYPE_INVALID
+			if n.a != parser.NO_NODE {
+				ft = resolve_type_node(p, fi, n.a)
+				ensure_type_layout(p, ft)
+			}
+			add_files[add_count^] = fi
+			add_nodes[add_count^] = decl
+			add_types[add_count^] = ft
+			add_count^ += 1
+			if system do system_count^ += 1
+		} else if n.kind == .Decl_When {
+			if f.node_symbols[decl] == 1 {
+				collect_add_context_in_list(p, fi, n.b, add_files, add_nodes, add_types, add_count, system_count)
+			} else if f.node_symbols[decl] == 2 && n.c != parser.NO_NODE {
+				collect_add_context_in_list(p, fi, n.c, add_files, add_nodes, add_types, add_count, system_count)
+			}
+		}
+		decl = n.next
+	}
+}
+
+// The procedure that the default `default` names, or 0: the default of the system names `report` of its module.
+context_default_procedure :: proc(p: ^Program, default: Context_Default) -> u32 {
+	f := &p.files[default.file_index]
+	if default.value_node == parser.NO_NODE || f.ast.nodes[default.value_node].kind != .Expr_Ident do return 0
+	symbol := lookup_module_symbol_in_file(p, f.module_index, default.file_index, node_tok_text(p, default.file_index, f.ast.nodes[default.value_node].token))
+	return symbol if symbol < p.symbol_count && p.symbols[symbol].kind == .Proc else 0
+}
+
+// Populates the built-in `Context` struct with its 7 base fields plus all `#add_context` declarations.
+build_context_type :: proc(p: ^Program) {
+	// Build assertion_failed handler proc type: `proc "contextless" (message: string, place: Source_Place)`.
+	hf := field_add(p, 2)
+	p.fields[hf]     = Field_Info{name = "message", type_id = TYPE_STRING}
+	p.fields[hf + 1] = Field_Info{name = "place", type_id = p.place_type}
+	ptr_size := u32(program_pointer_size(p))
+	handler_tid := type_add(p)
+	p.types[handler_tid] = Type_Info{
+		kind               = .Proc,
+		calling_convention = .Contextless,
+		abi_id             = abi_id_for_convention(p, .Contextless),
+		size               = ptr_size,
+		align              = ptr_size,
+		first_field        = hf,
+		field_count        = 2,
+		return_type        = TYPE_VOID,
+		layout_done        = true,
+	}
+
+	// Collect all `#add_context` declarations across all files first (before appending to p.fields).
+	add_files: [ADD_CONTEXT_CAPACITY]File_Id
+	add_nodes: [ADD_CONTEXT_CAPACITY]u32
+	add_types: [ADD_CONTEXT_CAPACITY]Type_Id
+	add_count := u32(0)
+	system_count := u32(0)
+	for fi := u32(0); fi < p.file_count; fi += 1 {
+		f := &p.files[fi]
+		if p.modules[f.module_index].is_intrinsics do continue
+		if !f.has_decl_add_context && !f.has_decl_when do continue
+		collect_add_context_in_list(p, File_Id(fi), f.ast.nodes[f.ast.root].a, &add_files, &add_nodes, &add_types, &add_count, &system_count)
+	}
+
+	first_field := field_add(p, CONTEXT_BASE_FIELD_COUNT)
+	p.fields[first_field]     = Field_Info{name = "allocator", type_id = p.allocator_type, offset = 0}
+	p.fields[first_field + 1] = Field_Info{name = "temp_allocator", type_id = p.allocator_type, offset = CONTEXT_OFFSET_TEMP_ALLOCATOR}
+	p.fields[first_field + 2] = Field_Info{name = "logger", type_id = p.logger_type, offset = CONTEXT_OFFSET_LOGGER}
+	p.fields[first_field + 3] = Field_Info{name = "assertion_failed", type_id = handler_tid, offset = CONTEXT_OFFSET_ASSERT}
+	p.fields[first_field + 4] = Field_Info{name = "thread_index", type_id = TYPE_U32, offset = CONTEXT_OFFSET_THREAD_INDEX}
+	p.fields[first_field + 5] = Field_Info{name = "user_ptr", type_id = TYPE_RAWPTR, offset = CONTEXT_OFFSET_USER_PTR}
+	p.fields[first_field + 6] = Field_Info{name = "user_index", type_id = TYPE_INT, offset = CONTEXT_OFFSET_USER_INDEX}
+
+	offset := CONTEXT_BASE_SIZE
+	max_align := u32(8)
+	added := u32(0)
+	for i in 0 ..< add_count {
+		fi := add_files[i]
+		dn := p.files[fi].ast.nodes[add_nodes[i]]
+		ft := add_types[i]
+		if ft == TYPE_INVALID do continue
+		fa := p.types[ft].align
+		if fa < 1 do fa = 1
+		if fa > max_align do max_align = fa
+		offset = u32(memory.align_forward(int(offset), int(fa)))
+		fid := field_add(p)
+		p.fields[fid] = Field_Info{
+			name    = node_tok_text(p, fi, dn.token),
+			type_id = ft,
+			offset  = offset,
+		}
+		offset += p.types[ft].size
+		if dn.b != parser.NO_NODE && int(p.context_default_count) < len(p.context_defaults) {
+			p.context_defaults[p.context_default_count] = Context_Default{
+				field_index = CONTEXT_BASE_FIELD_COUNT + added,
+				file_index  = fi,
+				value_node  = dn.b,
+			}
+			p.context_default_count += 1
+		}
+		added += 1
+	}
+	// `#context_default name = value`: the default of a base field or of an added one, given once in the program.
+	field_total := CONTEXT_BASE_FIELD_COUNT + added
+	for i in 0 ..< add_count {
+		if add_types[i] != TYPE_INVALID do continue
+		fi := add_files[i]
+		dn := p.files[fi].ast.nodes[add_nodes[i]]
+		name := node_tok_text(p, fi, dn.token)
+		field_index := NO_INDEX_U32
+		for k in u32(0) ..< field_total {
+			if p.fields[first_field + k].name == name {
+				field_index = k
+				break
+			}
+		}
+		if field_index == NO_INDEX_U32 {
+			program_error_named(p, fi, dn.token, "the context has no field ", name, "")
+			continue
+		}
+		// The default of the system is not a default of the program: a default of the program replaces it, with no error
+		// (src/md/features/context.md, "The handler of the system").
+		system := p.modules[p.files[fi].module_index].output_path == SYSTEM_FAILURE_PATH
+		existing := NO_INDEX_U32
+		for k in u32(0) ..< p.context_default_count {
+			if p.context_defaults[k].field_index == field_index do existing = k
+		}
+		if existing != NO_INDEX_U32 {
+			if system do continue
+			if !p.context_defaults[existing].system {
+				program_error_named(p, fi, dn.token, "the field ", name, " of the context has a default already")
+				continue
+			}
+			p.context_defaults[existing] = Context_Default{field_index = field_index, file_index = fi, value_node = dn.b}
+		} else if int(p.context_default_count) < len(p.context_defaults) {
+			p.context_defaults[p.context_default_count] = Context_Default{field_index = field_index, file_index = fi, value_node = dn.b, system = system}
+			p.context_default_count += 1
+		}
+		// A default handler is a use of the context: each check where no context is in force reports through the record
+		// of the defaults, which the start of the program fills (src/md/features/context.md, "A check with no context").
+		if name == "assertion_failed" {
+			p.context_default_handler = true
+			p.has_context_use = true
+		}
+	}
+	total_size := u32(memory.align_forward(int(offset), int(max_align)))
+	p.types[p.context_type] = Type_Info{
+		kind        = .Struct,
+		size        = total_size,
+		align       = max_align,
+		first_field = first_field,
+		field_count = field_total,
+		name        = "Context",
+		layout_done = true,
+	}
+}
+// True when the notes of a declaration hold `@(identity)`, the mark of the identity of the program
+// (src/md/features/program_identity.md): a note of the compiler, which `eval_note_list` does not evaluate.
+notes_mark_identity :: proc(p: ^Program, file_index: File_Id, note_head: u32) -> bool {
+	f := &p.files[file_index]
+	for note := note_head; note != parser.NO_NODE; note = f.ast.nodes[note].next {
+		if note_is_identity(p, file_index, note) do return true
+	}
+	return false
+}
+
+// True when the note `note` is `@(identity)`.
+note_is_identity :: proc(p: ^Program, file_index: File_Id, note: u32) -> bool {
+	f := &p.files[file_index]
+	expression := f.ast.nodes[note].a
+	return expression != parser.NO_NODE && f.ast.nodes[expression].kind == .Expr_Ident && node_tok_text(p, file_index, f.ast.nodes[expression].token) == "identity"
+}
+
+// Evaluates an intrusive list of `.Note` AST nodes as pure compile-time constants,
+// committing values into `p.comptime_values` and appending contiguous `Comptime_Note` entries into `p.comptime_notes`.
+eval_note_list :: proc(p: ^Program, file_index: File_Id, note_head: u32, active_ev: ^Comptime_Eval) -> (first_note: u32, note_count: u32) {
+	if note_head == parser.NO_NODE || u32(file_index) >= p.file_count do return 0, 0
+	if p.parallel_mode {
+		p.parallel_abort = true
+		return 0, 0
+	}
+	f := &p.files[file_index]
+	notes_storage: [64]Comptime_Note
+	temp_notes := notes_storage[:]
+	temp_count := u32(0)
+
+	cur := note_head
+	for cur != parser.NO_NODE {
+		nn := f.ast.nodes[cur]
+		if int(temp_count) >= len(temp_notes) {
+			new_cap := len(temp_notes) * 2
+			raw, ok := memory.arena_allocate_bytes(p.arena, new_cap * size_of(Comptime_Note), align_of(Comptime_Note))
+			if !ok {
+				program_error(p, file_index, nn.token, "failed to allocate declaration notes buffer")
+				break
+			}
+			next := ([^]Comptime_Note)(raw_data(raw))[:new_cap]
+			for i in u32(0) ..< temp_count do next[i] = temp_notes[i]
+			temp_notes = next
+		}
+		expr := nn.a
+		at_tok := nn.token
+		note := cur
+		cur = nn.next
+		if expr == parser.NO_NODE || note_is_identity(p, file_index, note) do continue
+
+		prev_errs := p.error_count
+		bc: Body_Checker = ---
+		body_checker_init(&bc, p, file_index, f.module_index, 0, 0)
+		et := check_expr(&bc, expr, TYPE_INVALID)
+		if p.error_count > prev_errs || et == TYPE_INVALID {
+			if p.error_count == prev_errs {
+				program_error(p, file_index, error_place_node(expr), "invalid compile-time note expression")
+			}
+			continue
+		}
+
+		_ = active_ev
+		nev := Comptime_Eval{
+			program        = p,
+			forbid_globals = true,
+		}
+
+		nsym := f.node_symbols[expr]
+		en := f.ast.nodes[expr]
+		if et == TYPE_TYPEID && node_sym_is_type(nsym) && en.kind != .Expr_Call {
+			// Bare type name shorthand (e.g. `@(json.Skip)` or `@(Hidden)`): valid only for zero-sized types.
+			marker_tid := node_sym_type_id(nsym)
+			ensure_type_layout(p, marker_tid)
+			if p.types[marker_tid].size != 0 {
+				program_error(p, file_index, en.token, "note type has non-zero size")
+				program_note(p, .Help, "pass a value literal such as `Type{...}`")
+				continue
+			}
+			val := comptime_zero_value(&nev, marker_tid, file_index, at_tok)
+			if nev.had_error {
+				comptime_error_report(p, &nev)
+				continue
+			}
+			cid := comptime_commit_value(p, &nev, val)
+			if cid == 0 {
+				comptime_commit_error(p, &nev, file_index, at_tok)
+				continue
+			}
+			temp_notes[temp_count] = Comptime_Note{
+				type_id    = marker_tid,
+				file_index = file_index,
+				token      = at_tok,
+				comptime_id      = cid,
+			}
+			temp_count += 1
+			continue
+		}
+
+		concrete_t := type_default_concrete(p, et)
+		ensure_type_layout(p, concrete_t)
+		nev.run_placed = true
+		nev.run_file = file_index
+		nev.run_token = at_tok
+		val, val_ok := eval_constant_or_run(&nev, file_index, expr, concrete_t, nil)
+		if nev.had_error {
+			if !nev.error_reported do comptime_error_report(p, &nev)
+			continue
+		}
+		if !val_ok {
+			program_error(p, file_index, at_tok, "note expression must be a compile-time constant")
+			continue
+		}
+		val = comptime_coerce(&nev, val, concrete_t, file_index, at_tok)
+		val.type_id = concrete_t
+		cid := comptime_commit_value(p, &nev, val)
+		if cid == 0 {
+			comptime_commit_error(p, &nev, file_index, at_tok)
+			continue
+		}
+		// A note can hold a procedure, which `f.note(T)` of `#for` gives to the code.
+		run_value_record(p, 0, concrete_t, cid)
+		temp_notes[temp_count] = Comptime_Note{
+			type_id    = concrete_t,
+			file_index = file_index,
+			token      = at_tok,
+			comptime_id      = cid,
+		}
+		temp_count += 1
+	}
+
+	if temp_count == 0 do return 0, 0
+	if int(p.comptime_note_count + temp_count) > len(p.comptime_notes) {
+		program_error(p, file_index, error_place_node(note_head), "compile-time note table exhausted")
+		return 0, 0
+	}
+	first := program_table_add(p, .Comptime_Notes, &p.comptime_note_count, temp_count)
+	for i in u32(0) ..< temp_count {
+		p.comptime_notes[first + i] = temp_notes[i]
+	}
+	return first, temp_count
+}
+
+// Evaluates all typed notes attached to type `tid`, its struct fields / proc params, or its enum variants.
+ensure_type_notes :: proc(p: ^Program, tid: Type_Id, active_ev: ^Comptime_Eval) {
+	if tid == TYPE_INVALID || u32(tid) >= p.type_count do return
+	ensure_type_layout(p, tid)
+	if !p.types[tid].notes_evaluated {
+		p.types[tid].notes_evaluated = true
+		df := p.types[tid].decl_file
+		dn := p.types[tid].decl_node
+		if dn != parser.NO_NODE && u32(df) < p.file_count {
+			nlist := p.files[df].ast.nodes[dn].notes
+			if nlist != parser.NO_NODE {
+				first, count := eval_note_list(p, df, nlist, active_ev)
+				p.types[tid].first_note = first
+				p.types[tid].note_count = count
+			}
+		}
+	}
+	tk := p.types[tid].kind
+	if tk == .Struct || tk == .Proc {
+		ff := p.types[tid].first_field
+		fc := p.types[tid].field_count
+		for i in u32(0) ..< fc {
+			fld := &p.fields[ff + i]
+			if !fld.notes_evaluated {
+				fld.notes_evaluated = true
+				if fld.note_list != parser.NO_NODE {
+					first, count := eval_note_list(p, fld.note_file, fld.note_list, active_ev)
+					fld.first_note = first
+					fld.note_count = count
+				}
+			}
+		}
+	} else if tk == .Enum {
+		fv := p.types[tid].first_field
+		vc := p.types[tid].field_count
+		for i in u32(0) ..< vc {
+			ev_item := &p.enum_values[fv + i]
+			if !ev_item.notes_evaluated {
+				ev_item.notes_evaluated = true
+				if ev_item.note_list != parser.NO_NODE {
+					first, count := eval_note_list(p, ev_item.note_file, ev_item.note_list, active_ev)
+					ev_item.first_note = first
+					ev_item.note_count = count
+				}
+			}
+		}
+	}
+}
+
+// Evaluates all typed notes attached to declaration symbol `sid` (and any nested fields/variants/params).
+ensure_symbol_notes :: proc(p: ^Program, sid: u32, active_ev: ^Comptime_Eval) {
+	if sid == 0 || sid >= p.symbol_count do return
+	sym := &p.symbols[sid]
+	if sym.is_polymorphic || sym.alias_target != 0 do return
+	if sym.notes_evaluated do return
+	sym.notes_evaluated = true
+	if sym.kind == .Type && sym.type_id != TYPE_INVALID {
+		ensure_type_notes(p, sym.type_id, active_ev)
+		if p.types[sym.type_id].decl_file == sym.file_index && p.types[sym.type_id].decl_node == sym.decl_node {
+			sym.first_note = p.types[sym.type_id].first_note
+			sym.note_count = p.types[sym.type_id].note_count
+			return
+		}
+	}
+	if u32(sym.file_index) < p.file_count && sym.decl_node != parser.NO_NODE {
+		nlist := p.files[sym.file_index].ast.nodes[sym.decl_node].notes
+		if nlist != parser.NO_NODE {
+			first, count := eval_note_list(p, sym.file_index, nlist, active_ev)
+			sym.first_note = first
+			sym.note_count = count
+		}
+	}
+	if sym.kind == .Proc && sym.type_id != TYPE_INVALID {
+		ensure_type_notes(p, sym.type_id, active_ev)
+	}
+}
+
+PASS2_MIN_PARALLEL_PROCS :: 256
+PASS2_BATCH_PROCS        :: u32(64)
+PASS2_FIELD_SLAB_SIZE    :: u32(1024)
+PASS2_PENDING_CAP        :: 4096
+PASS2_PENDING_TYPE_BASE  :: Type_Id(0x4000_0000)
+
+Pass2_Pending_Kind :: enum u8 {
+	Pointer = 0,
+	Slice   = 1,
+}
+
+Pass2_Pending_Type :: struct {
+	kind:     Pass2_Pending_Kind,
+	is_multi: bool,
+	elem:     Type_Id,
+}
+
+Pass2_Proc_Result :: struct {
+	deferred:      bool,
+	worker_idx:    u8,
+	is_c_vararg:   bool,
+	is_noreturn:   bool,
+	param_count:   u16,
+	ret_count:     u16,
+	abi_id:        Abi_Id,
+	first_field:   u32,
+	ret_type:      Type_Id,
+	tuple_size:    u32,
+	tuple_align:   u32,
+	pending_start: u32,
+	pending_count: u16,
+}
+
+Pass2_Proc_Worker :: struct {
+	worker_idx:        u8,
+	wp:                Program,
+	proc_sids:         []u32,
+	sched_idx:         []u32,
+	results:           []Pass2_Proc_Result,
+	next_index:        ^Atomic(u32),
+	next_field:        ^Atomic(u32),
+	field_cur:         u32,
+	field_end:         u32,
+	field_max:         u32,
+	pending_types:     []Pass2_Pending_Type,
+	pending_count:     u32,
+	has_default_param: bool,
+	has_param_notes:   bool,
+}
+
+resolve_single_proc_decl :: proc(p: ^Program, sid: u32) {
+	sym := &p.symbols[sid]
+	if sym.removed || sym.alias_target != 0 || sym.is_polymorphic || sym.kind != .Proc || sym.type_id != TYPE_INVALID do return
+	f := &p.files[sym.file_index]
+	n := f.ast.nodes[sym.decl_node]
+	if sym.is_foreign {
+		f_abi_id := ABI_INVALID
+		f_abi_ok := true
+		if n.abi_expr != parser.NO_NODE {
+			f_abi_id, f_abi_ok = resolve_proc_abi(p, sym.file_index, n.flags, n.abi_expr, n.token)
+		} else {
+			f_abi_id = abi_id_for_convention(p, sym.calling_convention)
+		}
+		if f_abi_ok {
+			sym.abi_id = f_abi_id
+			sym.type_id = resolve_proc_signature_abi(p, sym.file_index, n.a, n.b, sym.calling_convention, sym.abi_id, false, sym.is_pure)
+			validate_proc_scope_rules(p, sym.file_index, n.token, sym.type_id, false)
+		}
+		return
+	}
+	p_abi_id, p_abi_ok := resolve_proc_abi(p, sym.file_index, n.flags, n.abi_expr, n.token)
+	if p_abi_ok && abi_definition_check(p, sym.file_index, &n, p_abi_id) {
+		sym.abi_id = p_abi_id
+		sym.type_id = resolve_proc_signature_abi(p, sym.file_index, n.a, n.b, sym.calling_convention, sym.abi_id, false, sym.is_pure)
+		validate_proc_scope_rules(p, sym.file_index, n.token, sym.type_id, sym.is_expand)
+		if sym.calling_convention == .Win64 && n.abi_expr == parser.NO_NODE && sym.type_id != TYPE_INVALID && p.types[sym.type_id].return_count > 1 {
+			program_error_named(p, sym.file_index, n.token, "", sym.name, " gives more than one result, and its form \"win64\" gives at most one")
+		}
+	}
+}
+
+pass2_resolve_type_or_pending :: proc(wp: ^Program, w: ^Pass2_Proc_Worker, file_index: File_Id, node: u32) -> Type_Id {
+	if node == parser.NO_NODE do return TYPE_INVALID
+	f := &wp.files[file_index]
+	n := f.ast.nodes[node]
+	if n.kind == .Type_Pointer && (n.flags & parser.NODE_FLAG_VOLATILE) == 0 && n.a != parser.NO_NODE {
+		wp.in_pointer_type_depth += 1
+		elem := resolve_type_node(wp, file_index, n.a)
+		wp.in_pointer_type_depth -= 1
+		if wp.parallel_abort || wp.error_count > 0 || elem == TYPE_INVALID do return TYPE_INVALID
+		if wp.has_scope_type_ref && type_contains_scope(wp, elem) {
+			wp.parallel_abort = true
+			return TYPE_INVALID
+		}
+		is_multi := (n.flags & parser.NODE_FLAG_MULTI_POINTER) != 0
+		if u32(elem) < wp.type_count {
+			cached := wp.types[elem].multi_ptr_type if is_multi else wp.types[elem].ptr_type
+			if cached != TYPE_INVALID do return cached
+		}
+		if int(w.pending_count) >= len(w.pending_types) {
+			wp.parallel_abort = true
+			return TYPE_INVALID
+		}
+		pidx := w.pending_count
+		w.pending_types[pidx] = Pass2_Pending_Type{kind = .Pointer, is_multi = is_multi, elem = elem}
+		w.pending_count += 1
+		return PASS2_PENDING_TYPE_BASE + Type_Id(pidx)
+	}
+	if n.kind == .Type_Slice && (n.flags & parser.NODE_FLAG_SOA) == 0 && n.a != parser.NO_NODE {
+		wp.in_pointer_type_depth += 1
+		elem := resolve_type_node(wp, file_index, n.a)
+		wp.in_pointer_type_depth -= 1
+		if wp.parallel_abort || wp.error_count > 0 || elem == TYPE_INVALID do return TYPE_INVALID
+		if wp.has_scope_type_ref && type_contains_scope(wp, elem) {
+			wp.parallel_abort = true
+			return TYPE_INVALID
+		}
+		if u32(elem) < wp.type_count && wp.types[elem].slice_type != TYPE_INVALID {
+			return wp.types[elem].slice_type
+		}
+		if int(w.pending_count) >= len(w.pending_types) {
+			wp.parallel_abort = true
+			return TYPE_INVALID
+		}
+		pidx := w.pending_count
+		w.pending_types[pidx] = Pass2_Pending_Type{kind = .Slice, elem = elem}
+		w.pending_count += 1
+		return PASS2_PENDING_TYPE_BASE + Type_Id(pidx)
+	}
+	return resolve_type_node(wp, file_index, node)
+}
+
+pass2_worker_claim_fields :: proc(w: ^Pass2_Proc_Worker, need: u32) -> (first_field: u32, ok: bool) {
+	if need == 0 do return 0, true
+	if w.field_cur + need > w.field_end {
+		slab := PASS2_FIELD_SLAB_SIZE
+		if need > slab do slab = need
+		base := w.next_field.add(slab, .Relaxed)
+		if base + slab > u32(CAP_FIELDS) {
+			return 0, false
+		}
+		program_table_commit_range(&w.wp, .Fields, int(base), int(base + slab))
+		w.field_cur = base
+		w.field_end = base + slab
+	}
+	first := w.field_cur
+	w.field_cur += need
+	if w.field_cur > w.field_max do w.field_max = w.field_cur
+	return first, true
+}
+
+pass2_proc_worker_run :: proc(w: ^Pass2_Proc_Worker) {
+	wp := &w.wp
+	total := len(w.sched_idx)
+	for {
+		start := int(w.next_index.add(PASS2_BATCH_PROCS, .Relaxed))
+		if start >= total do break
+		end := start + int(PASS2_BATCH_PROCS)
+		if end > total do end = total
+		for s_pos := start; s_pos < end; s_pos += 1 {
+			idx := int(w.sched_idx[s_pos])
+			sid := w.proc_sids[idx]
+			sym := &wp.symbols[sid]
+			if sym.type_id != TYPE_INVALID {
+				w.results[idx] = Pass2_Proc_Result{deferred = true}
+				continue
+			}
+			file_index := sym.file_index
+			f := &wp.files[file_index]
+			n := f.ast.nodes[sym.decl_node]
+			if n.abi_expr != parser.NO_NODE {
+				w.results[idx] = Pass2_Proc_Result{deferred = true}
+				continue
+			}
+			abi_id := abi_id_for_convention(wp, sym.calling_convention)
+			saved_pending := w.pending_count
+			wp.parallel_abort = false
+			wp.error_count = 0
+			wp.in_pointer_type_depth = 0
+			// The memory of `#run` of a thread is its own: a copy of the program starts with none.
+
+			param_nodes: [MAX_PROC_PARAMS]u32 = ---
+			param_types: [MAX_PROC_PARAMS]Type_Id = ---
+			param_variadic: [MAX_PROC_PARAMS]bool = ---
+			param_c_vararg: [MAX_PROC_PARAMS]bool = ---
+			param_any_int: [MAX_PROC_PARAMS]bool = ---
+			param_no_alias: [MAX_PROC_PARAMS]bool = ---
+			has_c_vararg := false
+			param_count := u32(0)
+			cur := n.a
+			deferred := false
+			for cur != parser.NO_NODE && param_count < MAX_PROC_PARAMS {
+				fn := f.ast.nodes[cur]
+				param_nodes[param_count] = cur
+				param_variadic[param_count] = false
+				param_c_vararg[param_count] = false
+				is_cvar := (fn.flags & parser.NODE_FLAG_C_VARARG) != 0 || (fn.a != parser.NO_NODE && (f.ast.nodes[fn.a].flags & parser.NODE_FLAG_C_VARARG) != 0)
+				if is_cvar {
+					if fn.next != parser.NO_NODE || abi_get_descriptor(wp, abi_id).variadic_arguments_rule == .None {
+						deferred = true
+						break
+					}
+					param_c_vararg[param_count] = true
+					param_variadic[param_count] = true
+					has_c_vararg = true
+				}
+				param_any_int[param_count] = (fn.flags & parser.NODE_FLAG_ANY_INT) != 0
+				param_no_alias[param_count] = (fn.flags & parser.NODE_FLAG_NO_ALIAS) != 0
+				if fn.a == parser.NO_NODE && fn.b != parser.NO_NODE {
+					deferred = true
+					break
+				} else if fn.a != parser.NO_NODE && f.ast.nodes[fn.a].kind == .Type_Slice && f.ast.nodes[fn.a].a == parser.NO_NODE {
+					cached_any_slice := wp.types[TYPE_ANY].slice_type
+					if cached_any_slice != TYPE_INVALID {
+						param_types[param_count] = cached_any_slice
+					} else if int(w.pending_count) < len(w.pending_types) {
+						pidx := w.pending_count
+						w.pending_types[pidx] = Pass2_Pending_Type{kind = .Slice, elem = TYPE_ANY}
+						w.pending_count += 1
+						param_types[param_count] = PASS2_PENDING_TYPE_BASE + Type_Id(pidx)
+					} else {
+						deferred = true
+						break
+					}
+					param_variadic[param_count] = true
+				} else {
+					param_types[param_count] = pass2_resolve_type_or_pending(wp, w, file_index, fn.a)
+					if fn.a != parser.NO_NODE && (f.ast.nodes[fn.a].flags & parser.NODE_FLAG_VARIADIC) != 0 {
+						param_variadic[param_count] = true
+					}
+				}
+				if wp.parallel_abort || wp.error_count > 0 {
+					deferred = true
+					break
+				}
+				if param_no_alias[param_count] && param_types[param_count] != TYPE_INVALID && param_types[param_count] < PASS2_PENDING_TYPE_BASE {
+					ut := type_unwrap_distinct(wp, param_types[param_count])
+					tk := wp.types[ut].kind
+					if tk != .Slice && tk != .Pointer && tk != .Rawptr {
+						deferred = true
+						break
+					}
+				}
+				param_count += 1
+				cur = fn.next
+			}
+			// A longer list goes to the serial join, whose lists grow (`resolve_proc_signature_masked`).
+			if cur != parser.NO_NODE do deferred = true
+			if deferred {
+				w.pending_count = saved_pending
+				w.results[idx] = Pass2_Proc_Result{deferred = true}
+				continue
+			}
+
+			is_noreturn := false
+			ret_nodes: [MAX_PROC_RETURNS]u32 = ---
+			ret_types: [MAX_PROC_RETURNS]Type_Id = ---
+			ret_count := u32(0)
+			cur = n.b
+			if cur != parser.NO_NODE && (f.ast.nodes[cur].flags & parser.NODE_FLAG_NORETURN) != 0 {
+				is_noreturn = true
+				cur = parser.NO_NODE
+			}
+			for cur != parser.NO_NODE && ret_count < MAX_PROC_RETURNS {
+				fn := f.ast.nodes[cur]
+				ret_nodes[ret_count] = cur
+				rt := pass2_resolve_type_or_pending(wp, w, file_index, fn.a)
+				if wp.parallel_abort || wp.error_count > 0 {
+					deferred = true
+					break
+				}
+				if rt != TYPE_INVALID && rt < PASS2_PENDING_TYPE_BASE {
+					if u32(rt) >= wp.type_count || !wp.types[rt].layout_done {
+						deferred = true
+						break
+					}
+				}
+				ret_types[ret_count] = rt
+				ret_count += 1
+				cur = fn.next
+			}
+			if cur != parser.NO_NODE do deferred = true
+			if deferred || (!sym.is_foreign && sym.calling_convention == .Win64 && ret_count > 1) {
+				w.pending_count = saved_pending
+				w.results[idx] = Pass2_Proc_Result{deferred = true}
+				continue
+			}
+
+			total_fields := param_count + ret_count
+			first_param, claim_ok := pass2_worker_claim_fields(w, total_fields)
+			if !claim_ok {
+				w.pending_count = saved_pending
+				w.results[idx] = Pass2_Proc_Result{deferred = true}
+				continue
+			}
+			dup_param := false
+			for i in u32(0) ..< param_count {
+				fn := f.ast.nodes[param_nodes[i]]
+				has_name := fn.token != 0 && (fn.a == parser.NO_NODE || fn.token != f.ast.nodes[fn.a].token)
+				pname := node_tok_text(wp, file_index, fn.token) if has_name else ""
+				if len(pname) > 0 && pname != "_" {
+					for prev in u32(0) ..< i {
+						if wp.fields[first_param + prev].name == pname {
+							dup_param = true
+							break
+						}
+					}
+					if dup_param do break
+				}
+				is_cloc := fn.b != parser.NO_NODE && f.ast.nodes[fn.b].kind == .Expr_Directive && node_tok_text(wp, file_index, f.ast.nodes[fn.b].token) == "#caller_location"
+				is_scaller := fn.b != parser.NO_NODE && f.ast.nodes[fn.b].kind == .Expr_Directive && node_tok_text(wp, file_index, f.ast.nodes[fn.b].token) == "#scope_caller"
+				if fn.b != parser.NO_NODE do w.has_default_param = true
+				if fn.notes != parser.NO_NODE do w.has_param_notes = true
+				wp.fields[first_param + i] = Field_Info{
+					name               = pname,
+					type_id            = param_types[i],
+					default_file       = file_index,
+					default_node       = fn.b,
+					has_default        = fn.b != parser.NO_NODE,
+					is_caller_location = is_cloc,
+					is_scope_caller    = is_scaller,
+					is_using           = (fn.flags & parser.NODE_FLAG_USING) != 0,
+					is_variadic        = param_variadic[i],
+					is_c_vararg        = param_c_vararg[i],
+					is_any_int         = param_any_int[i],
+					is_no_alias        = param_no_alias[i],
+					note_file          = file_index,
+					note_list          = fn.notes,
+				}
+			}
+			if dup_param {
+				w.field_cur = first_param
+				w.pending_count = saved_pending
+				w.results[idx] = Pass2_Proc_Result{deferred = true}
+				continue
+			}
+
+			first_ret := first_param + param_count
+			for i in u32(0) ..< ret_count {
+				fn := f.ast.nodes[ret_nodes[i]]
+				rname := ""
+				if (fn.flags & parser.NODE_FLAG_NAMED_RETURN) != 0 {
+					rname = node_tok_text(wp, file_index, fn.token)
+				}
+				wp.fields[first_ret + i] = Field_Info{
+					name    = rname,
+					type_id = ret_types[i],
+				}
+			}
+
+			ret_type := TYPE_VOID
+			tuple_size := u32(0)
+			tuple_align := u32(1)
+			if ret_count == 1 {
+				ret_type = ret_types[0]
+			} else if ret_count > 1 {
+				offset := u32(0)
+				max_align := u32(1)
+				for i in u32(0) ..< ret_count {
+					ft := ret_types[i]
+					fa: u32
+					fsz := u32(0)
+					if ft >= PASS2_PENDING_TYPE_BASE {
+						pt_pend := w.pending_types[u32(ft - PASS2_PENDING_TYPE_BASE)]
+						ptr_sz := u32(program_pointer_size(wp))
+						fa = 8 if pt_pend.kind == .Slice else ptr_sz
+						fsz = 16 if pt_pend.kind == .Slice else ptr_sz
+					} else {
+						fa = wp.types[ft].align
+						fsz = wp.types[ft].size
+					}
+					if fa < 1 do fa = 1
+					if fa > max_align do max_align = fa
+					offset = u32(memory.align_forward(int(offset), int(fa)))
+					wp.fields[first_ret + i].offset = offset
+					offset += fsz
+				}
+				tuple_size = u32(memory.align_forward(int(offset), int(max_align)))
+				tuple_align = max_align
+			}
+
+			w.results[idx] = Pass2_Proc_Result{
+				deferred      = false,
+				worker_idx    = w.worker_idx,
+				is_c_vararg   = has_c_vararg,
+				is_noreturn   = is_noreturn,
+				param_count   = u16(param_count),
+				ret_count     = u16(ret_count),
+				abi_id        = abi_id,
+				first_field   = first_param,
+				ret_type      = ret_type,
+				tuple_size    = tuple_size,
+				tuple_align   = tuple_align,
+				pending_start = saved_pending,
+				pending_count = u16(w.pending_count - saved_pending),
+			}
+		}
+	}
+}
+
+pass2_proc_worker_entry :: proc "contextless" (raw: rawptr) {
+	push_context() {
+		pass2_proc_worker_run((^Pass2_Proc_Worker)(raw))
+	}
+}
+
+run_pass2_parallel_procs :: proc(p: ^Program, proc_sids: []u32) -> bool {
+	count := len(proc_sids)
+	if p.thread_count < 2 || count < PASS2_MIN_PARALLEL_PROCS || p.arena == nil do return false
+	worker_count := int(p.thread_count)
+	if worker_count > int(MAX_COMPILER_THREADS) do worker_count = int(MAX_COMPILER_THREADS)
+	if worker_count > count / int(PASS2_BATCH_PROCS) {
+		worker_count = count / int(PASS2_BATCH_PROCS)
+	}
+	if worker_count < 2 do return false
+
+	res_raw, res_ok := memory.arena_allocate_bytes_uninitialized(p.arena, count * size_of(Pass2_Proc_Result), align_of(Pass2_Proc_Result))
+	sched_raw, sched_ok := memory.arena_allocate_bytes_uninitialized(p.arena, count * size_of(u32), align_of(u32))
+	pend_raw, pend_ok := memory.arena_allocate_bytes_uninitialized(p.arena, worker_count * PASS2_PENDING_CAP * size_of(Pass2_Pending_Type), align_of(Pass2_Pending_Type))
+	if !res_ok || !sched_ok || !pend_ok do return false
+	results := ([^]Pass2_Proc_Result)(raw_data(res_raw))[:count]
+	sched_idx := ([^]u32)(raw_data(sched_raw))[:count]
+	pend_all := ([^]Pass2_Pending_Type)(raw_data(pend_raw))[:worker_count * PASS2_PENDING_CAP]
+	for i in 0 ..< count do sched_idx[i] = u32(i)
+
+	if p.schedule_seed != 0 && count > 1 {
+		rng := p.schedule_seed ~ 0x517cc1b727220a95
+		for i := count - 1; i > 0; i -= 1 {
+			rng += HASH_GOLDEN_RATIO_64
+			z := rng
+			z = (z ~ (z >> 30)) * 0xbf58476d1ce4e5b9
+			z = (z ~ (z >> 27)) * 0x94d049bb133111eb
+			z = z ~ (z >> 31)
+			j := int(z % u64(i + 1))
+			tmp := sched_idx[i]
+			sched_idx[i] = sched_idx[j]
+			sched_idx[j] = tmp
+		}
+	}
+
+	workers: [MAX_COMPILER_THREADS]Pass2_Proc_Worker
+	worker_arenas: [MAX_COMPILER_THREADS]^memory.Arena
+	for wi in 0 ..< worker_count {
+		arena, arena_ok := program_worker_arena(p, wi)
+		if !arena_ok do return false
+		worker_arenas[wi] = arena
+	}
+	for wi in 0 ..< worker_count {
+		workers[wi] = Pass2_Proc_Worker{
+			worker_idx    = u8(wi),
+			wp            = p^,
+			proc_sids     = proc_sids,
+			sched_idx     = sched_idx,
+			results       = results,
+			pending_types = pend_all[wi * PASS2_PENDING_CAP : (wi + 1) * PASS2_PENDING_CAP],
+		}
+	}
+
+	next_idx: Atomic(u32)
+	next_field: Atomic(u32)
+	next_idx.store(0, .Release)
+	next_field.store(p.field_count, .Release)
+	for wi in 0 ..< worker_count {
+		w := &workers[wi]
+		w.next_index = &next_idx
+		w.next_field = &next_field
+		w.wp.arena = worker_arenas[wi]
+		w.wp.parallel_mode = true
+		w.wp.allow_parallel_type_lock = false
+		w.wp.parallel_abort = false
+		w.wp.parent_program = p
+		w.wp.error_count = 0
+		w.wp.active_bc = nil
+	}
+
+	handles: [MAX_COMPILER_THREADS]threads.Thread
+	spawned := 0
+	for wi in 1 ..< worker_count {
+		th, tok := threads.thread_spawn(pass2_proc_worker_entry, rawptr(&workers[wi]))
+		if tok {
+			handles[spawned] = th
+			spawned += 1
+		} else {
+			pass2_proc_worker_run(&workers[wi])
+		}
+	}
+	pass2_proc_worker_run(&workers[0])
+	for si in 0 ..< spawned {
+		_ = threads.thread_join(&handles[si])
+	}
+
+	max_field := p.field_count
+	for wi in 0 ..< worker_count {
+		if workers[wi].field_max > max_field do max_field = workers[wi].field_max
+		if workers[wi].has_default_param do p.has_proc_default_params = true
+		if workers[wi].has_param_notes do p.has_decl_notes = true
+	}
+	p.field_count = max_field
+
+	// Canonical serial join in ascending `sid` order: assigns bit-identical `Type_Id`s
+	// and replays any deferred procedures at their exact canonical slot.
+	resolved_pending: [MAX_PROC_PARAMS + MAX_PROC_RETURNS]Type_Id = ---
+	for idx in 0 ..< count {
+		sid := proc_sids[idx]
+		r := results[idx]
+		if r.deferred {
+			resolve_single_proc_decl(p, sid)
+			continue
+		}
+		sym := &p.symbols[sid]
+		first_param := r.first_field
+		first_ret := first_param + u32(r.param_count)
+		ret_type := r.ret_type
+		if r.pending_count > 0 {
+			w_pend := workers[r.worker_idx].pending_types
+			p_base := r.pending_start
+			for pi in u32(0) ..< u32(r.pending_count) {
+				pt_pend := w_pend[p_base + pi]
+				if pt_pend.kind == .Pointer {
+					resolved_pending[pi] = type_pointer_vol(p, pt_pend.elem, pt_pend.is_multi, false)
+				} else {
+					resolved_pending[pi] = type_slice(p, pt_pend.elem)
+				}
+			}
+			total_f := u32(r.param_count) + u32(r.ret_count)
+			for fi in u32(0) ..< total_f {
+				ft := p.fields[first_param + fi].type_id
+				if ft >= PASS2_PENDING_TYPE_BASE {
+					p.fields[first_param + fi].type_id = resolved_pending[u32(ft - PASS2_PENDING_TYPE_BASE) - p_base]
+				}
+			}
+			if r.ret_count == 1 && ret_type >= PASS2_PENDING_TYPE_BASE {
+				ret_type = resolved_pending[u32(ret_type - PASS2_PENDING_TYPE_BASE) - p_base]
+			}
+		}
+		if r.ret_count > 1 {
+			tup_id := type_add(p)
+			p.types[tup_id] = Type_Info{
+				kind        = .Tuple,
+				size        = r.tuple_size,
+				align       = r.tuple_align,
+				first_field = first_ret,
+				field_count = u32(r.ret_count),
+				layout_done = true,
+			}
+			ret_type = tup_id
+		}
+		ptr_size := u32(program_pointer_size(p))
+		pid := type_add(p)
+		p.types[pid] = Type_Info{
+			kind               = .Proc,
+			calling_convention = sym.calling_convention,
+			abi_id             = r.abi_id,
+			is_c_vararg        = r.is_c_vararg,
+			is_noreturn        = r.is_noreturn,
+			is_pure            = sym.is_pure,
+			is_canonical_proc  = false,
+			size               = ptr_size,
+			align              = ptr_size,
+			first_field        = first_param,
+			field_count        = u32(r.param_count),
+			first_return       = first_ret,
+			return_count       = u32(r.ret_count),
+			return_type        = ret_type,
+			layout_done        = true,
+		}
+		sym.abi_id = r.abi_id
+		sym.type_id = pid
+		if p.has_scope_type_ref {
+			validate_proc_scope_rules(p, sym.file_index, p.files[sym.file_index].ast.nodes[sym.decl_node].token, pid, sym.is_expand && !sym.is_foreign)
+		}
+	}
+	return true
+}
+
+// Resolves types, globals, signatures, proc groups, and constants for symbols in `[start_sid ..< p.symbol_count)`.
+resolve_symbol_range :: proc(p: ^Program, start_sid: u32) {
+	// Promote user-defined type aliases (`Alias :: Some_Struct`, `Wide_Table :: Hash_Table(u64, u64, 64)`,
+	// `Bytes :: collections.Dynamic_Array(u8)`) and proc aliases (`doubled :: twice`) from .Const.
+	any_alias := false
+	if p.has_const_decls {
+		alias_changed := true
+		for alias_changed {
+			alias_changed = false
+			for sid := start_sid; sid < p.symbol_count; sid += 1 {
+				if p.table_full do return
+				sym := &p.symbols[sid]
+				if sym.removed || sym.kind != .Const || sym.alias_target != 0 do continue
+				f := &p.files[sym.file_index]
+				n := f.ast.nodes[sym.decl_node]
+				if n.kind != .Decl_Const || n.a != parser.NO_NODE || n.b == parser.NO_NODE do continue
+				vn := f.ast.nodes[n.b]
+				target_sym := u32(0)
+				if vn.kind == .Expr_Ident {
+					target_sym = lookup_module_symbol_in_file(p, sym.module_index, sym.file_index, node_tok_text(p, sym.file_index, vn.token))
+				} else if vn.kind == .Expr_Selector && vn.a != parser.NO_NODE && f.ast.nodes[vn.a].kind == .Expr_Ident {
+					tmod, imp_ok := lookup_import(p, sym.file_index, node_tok_text(p, sym.file_index, f.ast.nodes[vn.a].token))
+					if imp_ok {
+						target_sym = lookup_module_symbol(p, tmod, node_tok_text(p, sym.file_index, vn.token))
+					}
+				} else if vn.kind == .Expr_Call && vn.a != parser.NO_NODE {
+					callee := f.ast.nodes[vn.a]
+					if callee.kind == .Expr_Ident {
+						cname := node_tok_text(p, sym.file_index, callee.token)
+						if cname == "Atomic" || cname == "Maybe" {
+							sym.kind = .Type
+							p.has_type_decls = true
+							alias_changed = true
+							continue
+						}
+						csym := lookup_module_symbol_in_file(p, sym.module_index, sym.file_index, cname)
+						if csym != 0 && p.symbols[csym].kind == .Type && p.symbols[csym].is_polymorphic {
+							sym.kind = .Type
+							p.has_type_decls = true
+							alias_changed = true
+							continue
+						}
+					} else if callee.kind == .Expr_Selector && callee.a != parser.NO_NODE && f.ast.nodes[callee.a].kind == .Expr_Ident {
+						tmod, imp_ok := lookup_import(p, sym.file_index, node_tok_text(p, sym.file_index, f.ast.nodes[callee.a].token))
+						if imp_ok {
+							if p.modules[tmod].is_intrinsics {
+								iname := node_tok_text(p, sym.file_index, callee.token)
+								if iname == "type_proc_parameter_type" || iname == "type_elem_type" {
+									sym.kind = .Type
+									p.has_type_decls = true
+									alias_changed = true
+									continue
+								}
+							}
+							csym := lookup_module_symbol(p, tmod, node_tok_text(p, sym.file_index, callee.token))
+							if csym != 0 && p.symbols[csym].kind == .Type && p.symbols[csym].is_polymorphic {
+								sym.kind = .Type
+								p.has_type_decls = true
+								alias_changed = true
+								continue
+							}
+						}
+					}
+				}
+				if target_sym != 0 && target_sym != sid {
+					if p.symbols[target_sym].kind == .Type {
+						sym.kind = .Type
+						sym.alias_target = target_sym
+						p.has_type_decls = true
+						any_alias = true
+						alias_changed = true
+					} else if p.symbols[target_sym].kind == .Proc {
+						ts := p.symbols[target_sym]
+						sym.kind = .Proc
+						sym.alias_target = target_sym
+						sym.file_index = ts.file_index
+						sym.decl_node = ts.decl_node
+						sym.is_polymorphic = ts.is_polymorphic
+						sym.is_expand = ts.is_expand
+						sym.is_foreign = ts.is_foreign
+						sym.calling_convention = ts.calling_convention
+						sym.abi_id = ts.abi_id
+						any_alias = true
+						alias_changed = true
+					} else if p.symbols[target_sym].kind == .Const || p.symbols[target_sym].kind == .Proc_Group {
+						sym.kind = p.symbols[target_sym].kind
+						sym.alias_target = target_sym
+						any_alias = true
+						alias_changed = true
+					}
+				}
+			}
+		}
+	}
+	// Flatten multi-hop alias chains so every alias records its final resolved kind and target.
+	if any_alias {
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.table_full do return
+			sym := &p.symbols[sid]
+			if sym.alias_target == 0 do continue
+			target := resolve_symbol_alias(p, sid)
+			if target == sid {
+				sym.alias_target = 0
+				continue
+			}
+			sym.alias_target = target
+			ts := p.symbols[target]
+			sym.kind = ts.kind
+			if ts.kind == .Proc {
+				sym.file_index = ts.file_index
+				sym.decl_node = ts.decl_node
+				sym.is_polymorphic = ts.is_polymorphic
+				sym.is_expand = ts.is_expand
+				sym.is_foreign = ts.is_foreign
+				sym.calling_convention = ts.calling_convention
+				sym.abi_id = ts.abi_id
+			}
+		}
+	}
+
+	// Phase 2a: resolve all named types and polymorphic proc scope rules, and finalize all type layouts
+	// before procedure signatures resolve (enables lock-free parallel Pass 2 proc resolution).
+	if p.has_type_decls {
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.table_full do return
+			sym := &p.symbols[sid]
+			if sym.removed || sym.alias_target != 0 || sym.is_polymorphic do continue
+			if sym.kind == .Type {
+				tid := resolve_type_symbol(p, sid)
+				ensure_type_layout(p, tid)
+			}
+		}
+		finalize_deferred_type_layouts(p)
+	}
+
+	// Phase 2b: validate polymorphic proc scope rules and resolve non-polymorphic procedure signatures
+	// (chunked parallel wave with canonical zero-copy join when `thread_count >= 2`).
+	sym_end_2b := p.symbol_count
+	proc_cap := int(sym_end_2b - start_sid)
+	proc_sids: []u32
+	proc_count := 0
+	use_par_procs := p.thread_count >= 2 && proc_cap >= PASS2_MIN_PARALLEL_PROCS && p.arena != nil
+	if use_par_procs {
+		ps_raw, ps_ok := memory.arena_allocate_bytes_uninitialized(p.arena, proc_cap * size_of(u32), align_of(u32))
+		if ps_ok {
+			proc_sids = ([^]u32)(raw_data(ps_raw))[:proc_cap]
+		} else {
+			use_par_procs = false
+		}
+	}
+	for sid := start_sid; sid < sym_end_2b; sid += 1 {
+		sym := &p.symbols[sid]
+		if sym.removed || sym.alias_target != 0 do continue
+		if sym.kind != .Proc do continue
+		if sym.is_polymorphic {
+			f := &p.files[sym.file_index]
+			n := f.ast.nodes[sym.decl_node]
+			if !sym.is_expand {
+				pcur := n.a
+				for pcur != parser.NO_NODE {
+					pfn := f.ast.nodes[pcur]
+					is_sc_def := pfn.b != parser.NO_NODE && f.ast.nodes[pfn.b].kind == .Expr_Directive && node_tok_text(p, sym.file_index, f.ast.nodes[pfn.b].token) == "#scope_caller"
+					if ast_type_mentions_scope(p, sym.file_index, pfn.a) || is_sc_def {
+						program_error(p, sym.file_index, pfn.token, "Scope is a compile-time-only type and can only be used in #expand parameters")
+					} else if (pfn.flags & parser.NODE_FLAG_POLYMORPHIC) != 0 && pfn.b != parser.NO_NODE {
+						poly_parameter_default_error(p, sym.file_index, pcur)
+					}
+					pcur = pfn.next
+				}
+			}
+			rcur := n.b
+			for rcur != parser.NO_NODE {
+				rfn := f.ast.nodes[rcur]
+				if ast_type_mentions_scope(p, sym.file_index, rfn.a) {
+					program_error(p, sym.file_index, rfn.token, "Scope is a compile-time-only type and can only be used in #expand parameters")
+				}
+				rcur = rfn.next
+			}
+			continue
+		}
+		if sym.type_id != TYPE_INVALID do continue
+		if use_par_procs {
+			proc_sids[proc_count] = sid
+			proc_count += 1
+		} else {
+			resolve_single_proc_decl(p, sid)
+		}
+	}
+	if use_par_procs && proc_count > 0 {
+		if !run_pass2_parallel_procs(p, proc_sids[:proc_count]) {
+			for i in 0 ..< proc_count {
+				resolve_single_proc_decl(p, proc_sids[i])
+			}
+		}
+	}
+	// Resolve any procedures appended during Phase 2b (e.g. from deferred `#abi` evaluation).
+	for sid := sym_end_2b; sid < p.symbol_count; sid += 1 {
+		resolve_single_proc_decl(p, sid)
+	}
+
+	// Phase 2c: resolve global variable types after all types and procedure signatures are known.
+	if p.has_global_decls {
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.table_full do return
+			sym := &p.symbols[sid]
+			if sym.removed || sym.alias_target != 0 || sym.is_polymorphic || sym.kind != .Global do continue
+			f := &p.files[sym.file_index]
+			n := f.ast.nodes[sym.decl_node]
+			if n.a != parser.NO_NODE {
+				sym.type_id = resolve_type_node(p, sym.file_index, n.a)
+			} else if n.b != parser.NO_NODE {
+				vn := f.ast.nodes[n.b]
+				if vn.kind == .Expr_Compound {
+					sym.type_id = resolve_compound_const_type(p, sym.file_index, n.b)
+				} else {
+					sym.type_id = infer_default_param_type(p, sym.file_index, n.b)
+				}
+			} else {
+				sym.type_id = TYPE_INT
+			}
+			ensure_type_layout(p, sym.type_id)
+			if type_contains_scope(p, sym.type_id) {
+				program_error(p, sym.file_index, n.token, "Scope is a compile-time-only type and can only be used in #expand parameters")
+			}
+		}
+	}
+	if p.has_type_decls || p.has_global_decls {
+		finalize_deferred_type_layouts(p)
+	}
+	if p.has_proc_group_decls {
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.symbols[sid].kind == .Proc_Group && p.symbols[sid].alias_target == 0 {
+				resolve_proc_group_members(p, sid)
+			}
+		}
+	}
+	// Evaluate non-`#run` constants first so compile-time notes can reference constant expressions.
+	if p.has_const_decls {
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.table_full do return
+			sym := &p.symbols[sid]
+			if sym.removed || sym.is_polymorphic || sym.alias_target != 0 || sym.is_foreign do continue
+			if sym.kind == .Const {
+				f := &p.files[sym.file_index]
+				n := f.ast.nodes[sym.decl_node]
+				if n.b != parser.NO_NODE && (f.ast.nodes[n.b].kind == .Expr_Run || f.ast.nodes[n.b].kind == .Expr_Bake_Arguments) do continue
+				_ = eval_const_symbol(p, sid)
+			}
+		}
+		// Resolve top-level `#bake_arguments` procedure specializations after all proc signatures and constants are known.
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.table_full do return
+			sym := &p.symbols[sid]
+			if sym.kind != .Const || sym.is_polymorphic || sym.alias_target != 0 || sym.const_evaluated do continue
+			f := &p.files[sym.file_index]
+			n := f.ast.nodes[sym.decl_node]
+			if n.b == parser.NO_NODE || f.ast.nodes[n.b].kind != .Expr_Bake_Arguments do continue
+			baked_sid, bok := resolve_bake_arguments(p, nil, sym.file_index, n.b, false)
+			if bok {
+				ts := p.symbols[baked_sid]
+				sym.kind = .Proc
+				sym.alias_target = baked_sid
+				sym.file_index = ts.file_index
+				sym.decl_node = ts.decl_node
+				sym.type_id = ts.type_id
+				sym.calling_convention = ts.calling_convention
+				sym.abi_id = ts.abi_id
+				sym.const_evaluated = true
+			}
+		}
+	}
+	// Eagerly typecheck and evaluate all typed `@(...)` notes deterministically before `#run` constants read them.
+	if p.has_decl_notes {
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.table_full do return
+			sym := &p.symbols[sid]
+			if sym.notes_evaluated || sym.is_polymorphic || sym.alias_target != 0 do continue
+			if sym.kind != .Type {
+				if u32(sym.file_index) >= p.file_count || sym.decl_node == parser.NO_NODE || p.files[sym.file_index].ast.nodes[sym.decl_node].notes == parser.NO_NODE {
+					sym.notes_evaluated = true
+					continue
+				}
+			}
+			ensure_symbol_notes(p, sid, nil)
+		}
+	}
+	// Evaluate remaining constants (including top-level `#run` constants that inspect notes).
+	if p.has_const_decls {
+		for sid := start_sid; sid < p.symbol_count; sid += 1 {
+			if p.table_full do return
+			sym := &p.symbols[sid]
+			if sym.removed || sym.is_polymorphic || sym.alias_target != 0 || sym.is_foreign do continue
+			if sym.kind == .Const && !sym.const_evaluated {
+				p.waiting_hit = false
+				_ = eval_const_symbol(p, sid)
+			}
+		}
+	}
+}

@@ -1,0 +1,111 @@
+#module codegen
+
+// The outputs of `formula build`: each one takes the image of the program (`compile_image`) with the roots of its
+// purpose, and the writer of its format in `std:binary`, the writer of build programs too
+// (src/md/infrastructure/backends.md, "Step 5: the writers as planned").
+
+#import "std:binary/elf"
+#import "std:binary/module_image"
+#import "std:binary/pe"
+#import "std:memory"
+#import "std:strings"
+#import "../backend"
+#import "../backend/wasm"
+#import "../checker"
+
+// Writes the output `bytes` to `path`; a refusal of the system is an error that names the file and the reason, as each
+// refusal of a writer is one (src/md/infrastructure/outputs.md, "A refusal names its reason").
+output_file_write :: proc(arena: ^memory.Arena, program: ^checker.Program, path: string, bytes: []u8, executable: bool) -> bool {
+	failure := checker.sys_write_file_failure(arena, path, bytes, executable)
+	if len(failure) == 0 do return true
+	reason := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&reason, ": ")
+	_, _ = strings.builder_write_string(&reason, failure)
+	checker.codegen_error_message(program, checker.message_one("cannot write ", checker.subject_name(path), strings.to_string(&reason)))
+	return false
+}
+
+// The static Linux executable of the program: `elf.executable_file` writes its image, whose stub calls `main`.
+compile_to_elf :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release: bool = false, no_simd: bool = false) -> bool {
+	if program.entry_symbol == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "root module has no `main` procedure")
+		return false
+	}
+	img := compile_image(arena, program, release, no_simd, .Executable)
+	if !img.ok do return false
+	record, record_ok := image_record(arena, program, img)
+	if !record_ok do return false
+	bytes := elf.executable_file(record, int(program.symbols[program.entry_symbol].code_offset), memory.arena_allocator(arena))
+	if len(bytes) == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "`elf.executable_file` refused the image of the program")
+		return false
+	}
+	return output_file_write(arena, program, output_path, bytes, true)
+}
+
+// The relocatable ELF object of the program: `elf.object_file` writes its image (src/md/infrastructure/backends.md,
+// "The objects from the image").
+compile_to_elf_object :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release: bool = false, no_simd: bool = false, debug_info: bool = false) -> bool {
+	img := compile_image(arena, program, release, no_simd, .Object, debug_info)
+	if !img.ok do return false
+	record, record_ok := image_record(arena, program, img)
+	if !record_ok do return false
+	bytes := elf.object_file(record, memory.arena_allocator(arena))
+	if len(bytes) == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "`elf.object_file` refused the image of the program")
+		return false
+	}
+	return output_file_write(arena, program, output_path, bytes, false)
+}
+
+// The relocatable COFF object of the program: `pe.object_file` writes its image, with the resources of `identity`.
+compile_to_coff_object :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release: bool = false, no_simd: bool = false, debug_info: bool = false, identity: pe.Program_Identity = {}) -> bool {
+	img := compile_image(arena, program, release, no_simd, .Object, debug_info)
+	if !img.ok do return false
+	record, record_ok := image_record(arena, program, img)
+	if !record_ok do return false
+	bytes := pe.object_file(record, identity, memory.arena_allocator(arena))
+	if len(bytes) == 0 {
+		checker.program_error(program, checker.NO_FILE, 0, "`pe.object_file` refused the image of the program")
+		return false
+	}
+	return output_file_write(arena, program, output_path, bytes, false)
+}
+
+// The module of modus of the program (`--target modus`): `module_image.module_file` writes the image of
+// `compile_image(.Module)` through `std:binary/modus`, the one writer of the format, and with debug data the annex
+// `<output>.debug` (`module_image.debug_file`).
+compile_to_modus :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release: bool = false, no_simd: bool = false, debug_info: bool = false) -> bool {
+	file, annex, ok := compile_modus_bytes(arena, program, release, no_simd, debug_info)
+	if !ok || !output_file_write(arena, program, output_path, file, false) do return false
+	if !debug_info do return true
+	path, path_error := strings.concatenate({output_path, ".debug"}, memory.arena_allocator(arena))
+	if !backend.codegen_allocated(program, path_error == .None, len(output_path) + len(".debug"), " bytes to the debug path") do return false
+	return output_file_write(arena, program, path, annex, false)
+}
+
+compile_modus_bytes :: proc(arena: ^memory.Arena, program: ^checker.Program, release: bool = false, no_simd: bool = false, debug_info: bool = false) -> (module_bytes: []u8, debug_bytes: []u8, ok: bool) {
+	img := compile_image(arena, program, release, no_simd, .Module, debug_info)
+	if !img.ok do return nil, nil, false
+	record, record_ok := image_record(arena, program, img)
+	if !record_ok do return nil, nil, false
+	about := "Formula freestanding Modus module."
+	if program.module_count > 0 && len(program.modules[0].name) > 0 do about = program.modules[0].name
+	allocator := memory.arena_allocator(arena)
+	file, refusal := module_image.module_file(record, about, allocator)
+	if refusal.refusal != .None {
+		// The refusal of the writer of a module that the compiler built is a fault of formula: its numbers name the
+		// member of `modus.Refusal`, the table and the record.
+		checker.codegen_error_message(program, checker.message_three("the writer of modus refuses the module: refusal ", checker.subject_value(i64(refusal.refusal)), " in the table ", checker.subject_value(i64(refusal.table)), ", record ", checker.subject_value(i64(refusal.index)), ""))
+		return nil, nil, false
+	}
+	if !debug_info do return file, nil, true
+	annex := module_image.debug_file(record, allocator)
+	if !backend.codegen_allocated(program, annex != nil, len(annex), " bytes to the debug file") do return nil, nil, false
+	return file, annex, true
+}
+compile_to_wasm :: proc(arena: ^memory.Arena, program: ^checker.Program, output_path: string, release_mode: bool = false) -> bool {
+	bytes, ok := wasm.compile_bytes(arena, program, release_mode)
+	if !ok do return false
+	return output_file_write(arena, program, output_path, bytes, false)
+}

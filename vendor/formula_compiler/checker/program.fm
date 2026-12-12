@@ -1,0 +1,2239 @@
+#module checker
+
+// Shared typed-program tables (`Program`, `Module_Info`, `Source_File`,
+// `Symbol_Info`, `Type_Info`, `Local_Info`), primitive/builtin IDs, and diagnostics.
+
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:vendor"
+#import "std:lang/lexer"
+#import "std:lang/parser"
+#import "std:sys/linux"
+#import "std:sys/windows"
+#import "../backend"
+#import "../trace"
+
+MAX_COMPILER_THREADS :: u32(16)
+
+// Shared sentinel, memory unit, layout, hash, limit, and table-capacity constants.
+NO_INDEX_U32         :: u32(0xFFFF_FFFF)
+PAGE_SIZE_BYTES      :: 4096
+MIB                  :: int(1024) * 1024
+GIB                  :: int(1024) * MIB
+HUGE_PAGE_SIZE_BYTES :: 2 * MIB
+
+UTF8_CONT_MASK :: u8(0xC0)
+UTF8_CONT_TAG  :: u8(0x80)
+
+FNV1A_OFFSET_BASIS_64 :: u64(14695981039346656037)
+FNV1A_PRIME_64        :: u64(1099511628211)
+XXH_PRIME64_1         :: u64(0x9e3779b185ebca87)
+HASH_GOLDEN_RATIO_64  :: u64(0x9e3779b97f4a7c15)
+HASH_VAL_MIX_64       :: u64(0x517cc1b727220a95)
+MURMUR3_MIX_1         :: u64(0xff51afd7ed558ccd)
+MURMUR3_MIX_2         :: u64(0xc4ceb9fe1a85ec53)
+MURMUR3_SHIFT         :: 33
+
+I8_MIN       :: i64(-128)
+I8_MAX       :: i64(127)
+I16_MIN      :: i64(-32768)
+I16_MAX      :: i64(32767)
+I32_MIN      :: i64(-2147483648)
+I32_MAX      :: i64(2147483647)
+I64_MAX      :: i64(0x7FFF_FFFF_FFFF_FFFF)
+U8_MAX       :: 255
+U16_MAX      :: 65535
+U32_MAX      :: 4294967295
+U32_MASK     :: u64(0xFFFF_FFFF)
+F32_MAX_BITS :: u64(0x7F7F_FFFF)
+F32_MIN_BITS :: u64(0xFF7F_FFFF)
+F64_MAX_BITS :: u64(0x7FEF_FFFF_FFFF_FFFF)
+F64_MIN_BITS :: u64(0xFFEF_FFFF_FFFF_FFFF)
+
+SOURCE_PLACE_COL_OFFSET     :: u32(20)
+SOURCE_PLACE_PROC_OFFSET    :: u32(24)
+SOURCE_PLACE_SIZE           :: u32(40)
+CONTEXT_OFFSET_TEMP_ALLOCATOR :: u32(16)
+CONTEXT_OFFSET_LOGGER       :: u32(32)
+CONTEXT_OFFSET_ASSERT       :: u32(48)
+CONTEXT_OFFSET_THREAD_INDEX :: u32(56)
+CONTEXT_OFFSET_USER_PTR     :: u32(64)
+CONTEXT_OFFSET_USER_INDEX   :: u32(72)
+CONTEXT_BASE_FIELD_COUNT    :: u32(7)
+CONTEXT_BASE_SIZE           :: u32(80)
+TRIPLE_U64_TUPLE_SIZE       :: u32(24)
+
+MAX_CONTEXT_DEFAULTS     :: 256 + CONTEXT_SYSTEM_DEFAULTS
+// The defaults that the system gives, past the limit of the program: `assertion_failed` of `std:sys/failure`.
+CONTEXT_SYSTEM_DEFAULTS  :: 1
+MAX_POLY_BINDINGS        :: 32
+MAX_PROGRAM_LOCAL_CONSTS :: 64
+MAX_PROC_PARAMS          :: 64
+MAX_PROC_RETURNS         :: 32
+MAX_USING_DEREF_DEPTH    :: 16
+MAX_EXPAND_VAR_ARGS      :: 128
+MAX_EXPAND_VAL_PARAMS    :: 160
+
+CAP_MODULES          :: 512
+CAP_FILES            :: 32768
+CAP_IMPORTS          :: 16384
+CAP_TYPES            :: 524288
+CAP_FIELDS           :: 1048576
+CAP_USING_DEREFS     :: 16384
+CAP_ENUM_VALUES      :: 65536
+CAP_SYMBOLS          :: 524288
+CAP_LOCALS           :: 2097152
+CAP_POLY_TYPE_ARGS   :: 131072
+CAP_POLY_INSTANCES   :: 65536
+CAP_BAKE_INSTANCES   :: 4096
+CAP_COMPTIME_VALUES        :: 131072
+CAP_COMPTIME_NOTES         :: 32768
+CAP_EXPAND_INSTANCES :: 32768
+CAP_EXPAND_ARGS      :: 131072
+CAP_GROUP_MEMBERS    :: 16384
+CAP_CLOSURES         :: 32768
+CAP_CLOSURE_CAPTURES :: 65536
+
+// The tables of `Program` that grow as the checker adds to them. `program_create` reserves the address space of each
+// for its capacity (`CAP_*`, `COMPTIME_POOL_CAP`) and commits none of it; the add of a table commits the pages of its new
+// entries before it returns their index (`program_table_add`). So a compile commits the part of each table that it
+// fills, on Windows as on Linux, where a page past the committed part has no access, so that an add that forgets to
+// commit faults in each test (src/md/infrastructure/compiler_architecture.md, "Memory").
+Program_Table :: enum u8 {
+	Modules,
+	Files,
+	Imports,
+	Types,
+	Fields,
+	Using_Derefs,
+	Enum_Values,
+	Symbols,
+	Locals,
+	Poly_Type_Args,
+	Poly_Arg_Values,
+	Poly_Arg_Is_Values,
+	Poly_Instances,
+	Bake_Instances,
+	Closures,
+	Closure_Captures,
+	Comptime_Values,
+	Comptime_Notes,
+	Expand_Instances,
+	Expand_Args,
+	Group_Members,
+}
+
+// One for each member of `Program_Table`; `Program.tables` is indexed by `int(table)`.
+PROGRAM_TABLE_COUNT :: 21
+
+// An add that passes the committed part of a table commits up to the next multiple of this step. Windows reserves
+// address space in units of 64 KiB, so each table starts on such a boundary.
+TABLE_COMMIT_STEP :: 64 * 1024
+// The unit of a commit of a range that starts past the committed part (the ranges of the workers of pass 4).
+TABLE_PAGE_BYTES :: 4096
+// Uncommitted overflow slack reserved after each table's capacity so a full table reports one user error at
+// `(p.place_file, p.place_token)` and unwinds without invalidating pointers or panicking.
+TABLE_OVERFLOW_SLACK :: 4096
+
+// The memory of one table: its reserved address space, of which the first `committed_bytes` are committed.
+Table_Memory :: struct {
+	base:            [^]u8,
+	entry_size:      int,
+	capacity:        int, // entries
+	reserved_bytes:  int,
+	committed_bytes: int,
+	committed:       int, // entries whose pages are committed, from the first
+}
+
+// The size of an entry of a table and its capacity, in entries.
+program_table_shape :: proc "contextless" (table: Program_Table) -> (entry_size: int, capacity: int) {
+	switch table {
+	case .Modules:            return size_of(Module_Info), CAP_MODULES
+	case .Files:              return size_of(Source_File), CAP_FILES
+	case .Imports:            return size_of(Import_Binding), CAP_IMPORTS
+	case .Types:              return size_of(Type_Info), CAP_TYPES
+	case .Fields:             return size_of(Field_Info), CAP_FIELDS
+	case .Using_Derefs:       return size_of(u32), CAP_USING_DEREFS
+	case .Enum_Values:        return size_of(Enum_Value), CAP_ENUM_VALUES
+	case .Symbols:            return size_of(Symbol_Info), CAP_SYMBOLS
+	case .Locals:             return size_of(Local_Info), CAP_LOCALS
+	case .Poly_Type_Args:     return size_of(Type_Id), CAP_POLY_TYPE_ARGS
+	case .Poly_Arg_Values:    return size_of(i64), CAP_POLY_TYPE_ARGS
+	case .Poly_Arg_Is_Values: return size_of(bool), CAP_POLY_TYPE_ARGS
+	case .Poly_Instances:     return size_of(Poly_Instance), CAP_POLY_INSTANCES
+	case .Bake_Instances:     return size_of(Bake_Instance), CAP_BAKE_INSTANCES
+	case .Closures:           return size_of(Closure_Info), CAP_CLOSURES
+	case .Closure_Captures:   return size_of(Closure_Capture), CAP_CLOSURE_CAPTURES
+	case .Comptime_Values:          return size_of(Comptime_Value), CAP_COMPTIME_VALUES
+	case .Comptime_Notes:           return size_of(Comptime_Note), CAP_COMPTIME_NOTES
+	case .Expand_Instances:   return size_of(Expand_Instance), CAP_EXPAND_INSTANCES
+	case .Expand_Args:        return size_of(Expand_Arg_Bind), CAP_EXPAND_ARGS
+	case .Group_Members:      return size_of(u32), CAP_GROUP_MEMBERS
+	}
+	return 0, 0
+}
+
+// The name of a table in the message of a full table.
+program_table_name :: proc "contextless" (table: Program_Table) -> string {
+	switch table {
+	case .Modules:            return "modules"
+	case .Files:              return "files"
+	case .Imports:            return "imports"
+	case .Types:              return "types"
+	case .Fields:             return "fields"
+	case .Using_Derefs:       return "offsets of `using`"
+	case .Enum_Values:        return "members of enumerations"
+	case .Symbols:            return "symbols"
+	case .Locals:             return "locals"
+	case .Poly_Type_Args:     return "arguments of polymorphic instances"
+	case .Poly_Arg_Values:    return "arguments of polymorphic instances"
+	case .Poly_Arg_Is_Values: return "arguments of polymorphic instances"
+	case .Poly_Instances:     return "polymorphic instances"
+	case .Bake_Instances:     return "instances of `#bake_arguments`"
+	case .Closures:           return "closures"
+	case .Closure_Captures:   return "captures of closures"
+	case .Comptime_Values:          return "compile-time values"
+	case .Comptime_Notes:           return "compile-time notes"
+	case .Expand_Instances:   return "instances of `#expand`"
+	case .Expand_Args:        return "arguments of `#expand`"
+	case .Group_Members:      return "members of procedure groups"
+	}
+	return "entries"
+}
+
+// The memory of a table of the program.
+program_table :: proc "contextless" (p: ^Program, table: Program_Table) -> ^Table_Memory {
+	return &p.tables[int(table)]
+}
+
+// Records the current source place on the main thread so a table overflow names the exact entry that filled it.
+program_set_place :: proc "contextless" (p: ^Program, file_index: File_Id, token: u32) {
+	if !p.parallel_mode {
+		p.place_file = file_index
+		p.place_token = token
+	}
+}
+
+// Adds `count` entries at the end of a table and returns the index of the first. Their pages are committed before the
+// return. `length` is the count of the table in `Program`.
+program_table_add :: proc(p: ^Program, table: Program_Table, length: ^u32, count: u32 = 1) -> u32 {
+	first := length^
+	end := int(first) + int(count)
+	held := program_table(p, table)
+	if #unlikely(end > held.committed) {
+		return program_table_add_slow(p, held, table, length, count)
+	}
+	length^ = first + count
+	return first
+}
+
+@(cold)
+program_table_add_slow :: proc(p: ^Program, held: ^Table_Memory, table: Program_Table, length: ^u32, count: u32) -> u32 {
+	first := length^
+	end := int(first) + int(count)
+	if end <= held.capacity {
+		program_table_commit_bytes(held, table, end * held.entry_size)
+		length^ = first + count
+		return first
+	}
+	program_table_report_full(p, table, held.capacity)
+	slack_end := held.capacity + TABLE_OVERFLOW_SLACK
+	program_table_commit_bytes(held, table, slack_end * held.entry_size)
+	length^ = u32(held.capacity)
+	return u32(held.capacity)
+}
+
+// Adds `count` types and returns the id of the first.
+type_add :: proc(p: ^Program, count: u32 = 1) -> Type_Id {
+	return Type_Id(program_table_add(p, .Types, &p.type_count, count))
+}
+
+// Adds `count` fields and returns the index of the first.
+field_add :: proc(p: ^Program, count: u32 = 1) -> u32 {
+	return program_table_add(p, .Fields, &p.field_count, count)
+}
+
+// Adds a symbol and returns its id.
+symbol_add :: proc(p: ^Program) -> u32 {
+	return program_table_add(p, .Symbols, &p.symbol_count)
+}
+
+// Adds a local and returns its id.
+local_add :: proc(p: ^Program) -> u32 {
+	return program_table_add(p, .Locals, &p.local_count)
+}
+
+// Adds an argument of a polymorphic instance to the three tables of the arguments and returns its index.
+poly_arg_add :: proc(p: ^Program) -> u32 {
+	idx := program_table_add(p, .Poly_Type_Args, &p.poly_type_arg_count)
+	end := int(idx) + 1
+	values := program_table(p, .Poly_Arg_Values)
+	if #unlikely(end > values.committed) do program_table_commit_bytes(values, .Poly_Arg_Values, end * size_of(i64))
+	is_values := program_table(p, .Poly_Arg_Is_Values)
+	if #unlikely(end > is_values.committed) do program_table_commit_bytes(is_values, .Poly_Arg_Is_Values, end * size_of(bool))
+	return idx
+}
+
+// Adds `count` compile-time values and returns the id of the first.
+comptime_value_add :: proc(p: ^Program, count: u32 = 1) -> u32 {
+	return program_table_add(p, .Comptime_Values, &p.comptime_value_count, count)
+}
+
+// Commits the pages of entries `first` to `end` of a table, a range that may start past its committed part: the
+// range of a worker of pass 4 for its pending types and fields.
+program_table_commit_range :: proc(p: ^Program, table: Program_Table, first: int, end: int) {
+	held := program_table(p, table)
+	if end <= held.committed do return
+	if end > held.capacity {
+		program_table_report_full(p, table, held.capacity)
+		return
+	}
+	if first <= held.committed {
+		program_table_commit_bytes(held, table, end * held.entry_size)
+		return
+	}
+	start := (first * held.entry_size) &~ (TABLE_PAGE_BYTES - 1)
+	stop := memory.align_forward(end * held.entry_size, TABLE_PAGE_BYTES)
+	if os.vmem_commit(rawptr(uintptr(held.base) + uintptr(start)), uint(stop - start)) != .None do program_table_refused(table)
+}
+
+// Commits the first `end_bytes` of a table, up to the next multiple of `TABLE_COMMIT_STEP`.
+@(cold)
+program_table_commit_bytes :: proc(held: ^Table_Memory, table: Program_Table, end_bytes: int) {
+	if end_bytes <= held.committed_bytes do return
+	end := memory.align_forward(end_bytes, TABLE_COMMIT_STEP)
+	if end > held.reserved_bytes do end = held.reserved_bytes
+	start := held.committed_bytes
+	if os.vmem_commit(rawptr(uintptr(held.base) + uintptr(start)), uint(end - start)) != .None do program_table_refused(table)
+	held.committed_bytes = end
+	held.committed = min(end / held.entry_size, held.capacity)
+}
+
+@(cold)
+program_table_report_full :: proc(p: ^Program, table: Program_Table, capacity: int) {
+	if p.table_full do return
+	p.table_full = true
+	file := p.place_file
+	tok := p.place_token
+	if file == NO_FILE && p.active_bc != nil do file = p.active_bc.file_index
+	message := strings.builder_make(0, memory.arena_allocator(p.arena))
+	_, _ = strings.builder_write_string(&message, "the program has more than ")
+	_, _ = strings.builder_write_i64(&message, i64(capacity))
+	_, _ = strings.builder_write_string(&message, " ")
+	_, _ = strings.builder_write_string(&message, program_table_name(table))
+	_, _ = strings.builder_write_string(&message, ", the most that the compiler holds")
+	program_error(p, file, tok, strings.to_string(&message))
+}
+
+@(cold)
+program_table_refused :: proc(table: Program_Table) {
+	text: [160]u8
+	message := strings.builder_from_bytes(text[:])
+	_, _ = strings.builder_write_string(&message, "the system refused memory to the table of ")
+	_, _ = strings.builder_write_string(&message, program_table_name(table))
+	panic(strings.to_string(&message))
+}
+
+// The first capacity of the edges of the calls: the list grows (`context_call_push`).
+CONTEXT_CALLS_INITIAL :: 4096
+
+default_thread_count :: proc() -> u32 {
+	cores := os.processor_count()
+	if cores < 1 do return 1
+	if u32(cores) > MAX_COMPILER_THREADS do return MAX_COMPILER_THREADS
+	return u32(cores)
+}
+// Distinct table handle types preventing accidental cross-table index mix-ups.
+Scope_Id  :: distinct u32
+NO_SCOPE  :: Scope_Id(0)
+
+Abi_Id          :: distinct u32
+ABI_INVALID     :: Abi_Id(0)
+ABI_UNSPECIFIED :: Abi_Id(0xFFFF_FFFF)
+
+Module_Id :: distinct u32
+NO_MODULE :: Module_Id(0xFFFF_FFFF)
+
+File_Id   :: distinct u32
+NO_FILE   :: File_Id(0xFFFF_FFFF)
+
+Type_Id   :: distinct u32
+
+// Pre-populated primitive Type_Id constants.
+TYPE_INVALID        :: Type_Id(0)
+TYPE_VOID           :: Type_Id(1)
+TYPE_BOOL           :: Type_Id(2)
+TYPE_I8             :: Type_Id(3)
+TYPE_I16            :: Type_Id(4)
+TYPE_I32            :: Type_Id(5)
+TYPE_I64            :: Type_Id(6)
+TYPE_INT            :: Type_Id(7)
+TYPE_U8             :: Type_Id(8)
+TYPE_U16            :: Type_Id(9)
+TYPE_U32            :: Type_Id(10)
+TYPE_U64            :: Type_Id(11)
+TYPE_UINT           :: Type_Id(12)
+TYPE_UINTPTR        :: Type_Id(13)
+TYPE_STRING         :: Type_Id(14)
+TYPE_RAWPTR         :: Type_Id(15)
+TYPE_F32            :: Type_Id(16)
+TYPE_F64            :: Type_Id(17)
+TYPE_UNTYPED_INT    :: Type_Id(18)
+TYPE_UNTYPED_FLOAT  :: Type_Id(19)
+TYPE_UNTYPED_BOOL   :: Type_Id(20)
+TYPE_UNTYPED_STRING :: Type_Id(21)
+TYPE_NIL            :: Type_Id(22)
+TYPE_TYPEID         :: Type_Id(23)
+TYPE_U16LE          :: Type_Id(24)
+TYPE_U16BE          :: Type_Id(25)
+TYPE_U32LE          :: Type_Id(26)
+TYPE_U32BE          :: Type_Id(27)
+TYPE_U64LE          :: Type_Id(28)
+TYPE_U64BE          :: Type_Id(29)
+TYPE_I16LE          :: Type_Id(30)
+TYPE_I16BE          :: Type_Id(31)
+TYPE_I32LE          :: Type_Id(32)
+TYPE_I32BE          :: Type_Id(33)
+TYPE_I64LE          :: Type_Id(34)
+TYPE_I64BE          :: Type_Id(35)
+TYPE_CODE           :: Type_Id(36)
+TYPE_RUNE           :: Type_Id(37)
+TYPE_ATOMIC_ORDER   :: Type_Id(38)
+TYPE_I128           :: Type_Id(39)
+TYPE_U128           :: Type_Id(40)
+TYPE_B8             :: Type_Id(41)
+TYPE_B16            :: Type_Id(42)
+TYPE_B32            :: Type_Id(43)
+TYPE_B64            :: Type_Id(44)
+TYPE_CSTRING        :: Type_Id(45)
+TYPE_ANY            :: Type_Id(46)
+TYPE_SCOPE          :: Type_Id(47)
+TYPE_FIRST_USER     :: Type_Id(48)
+
+// The value of `Atomic_Memory_Order.Seq_Cst`: on x86 only a store and a fence of this order need `mfence`.
+ATOMIC_ORDER_SEQ_CST :: i64(5)
+// The value of `Atomic_Memory_Order.Relaxed`: the order of a fence of the compiler alone (`atomic_signal_fence`).
+ATOMIC_ORDER_RELAXED :: i64(0)
+
+// Tagged address spaces encoded in `Source_File.node_symbols`.
+LOCAL_SYMBOL_BASE       :: u32(0x8000_0000)
+USING_FIELD_SYMBOL_BASE :: u32(0x6000_0000)
+PATTERN_TAG_SYMBOL_BASE :: u32(0x5000_0000)
+BUILTIN_SYMBOL_BASE     :: u32(0x4000_0000)
+EXPAND_SYMBOL_BASE      :: u32(0x3000_0000)
+TYPE_SYMBOL_BASE        :: u32(0x2000_0000)
+COMPTIME_SYMBOL_BASE          :: u32(0x1000_0000)
+
+node_sym_encode_type :: proc(tid: Type_Id) -> u32 {
+	return TYPE_SYMBOL_BASE + u32(tid)
+}
+
+node_sym_is_type :: proc(nsym: u32) -> bool {
+	return nsym >= TYPE_SYMBOL_BASE && nsym < EXPAND_SYMBOL_BASE
+}
+
+node_sym_type_id :: proc(nsym: u32) -> Type_Id {
+	return Type_Id(nsym - TYPE_SYMBOL_BASE)
+}
+
+node_sym_encode_pattern_tag :: proc(tag: u32) -> u32 {
+	return PATTERN_TAG_SYMBOL_BASE + tag
+}
+
+node_sym_is_pattern_tag :: proc(nsym: u32) -> bool {
+	return nsym >= PATTERN_TAG_SYMBOL_BASE && nsym < USING_FIELD_SYMBOL_BASE
+}
+
+node_sym_pattern_tag :: proc(nsym: u32) -> u32 {
+	return nsym - PATTERN_TAG_SYMBOL_BASE
+}
+
+node_sym_encode_using_field :: proc(fid: u32) -> u32 {
+	return USING_FIELD_SYMBOL_BASE + fid
+}
+
+node_sym_is_using_field :: proc(nsym: u32) -> bool {
+	return nsym >= USING_FIELD_SYMBOL_BASE && nsym < LOCAL_SYMBOL_BASE
+}
+
+node_sym_using_field :: proc(nsym: u32) -> u32 {
+	return nsym - USING_FIELD_SYMBOL_BASE
+}
+
+node_sym_is_comptime :: proc(nsym: u32) -> bool {
+	return nsym > COMPTIME_SYMBOL_BASE && nsym < TYPE_SYMBOL_BASE
+}
+
+// Builtin procedure IDs encoded as `BUILTIN_SYMBOL_BASE + id`.
+BUILTIN_LEN        :: u32(1)
+BUILTIN_RAW_DATA   :: u32(2)
+BUILTIN_SIZE_OF    :: u32(3)
+BUILTIN_ALIGN_OF   :: u32(4)
+BUILTIN_ASSERT     :: u32(5)
+BUILTIN_COPY       :: u32(6)
+BUILTIN_SYSCALL    :: u32(7)
+BUILTIN_MEM_ZERO   :: u32(8)
+BUILTIN_MEM_COPY   :: u32(9)
+BUILTIN_TRAP       :: u32(10)
+BUILTIN_CARD       :: u32(11)
+BUILTIN_READ       :: u32(12)
+BUILTIN_WRITE      :: u32(13)
+BUILTIN_UNALIGNED_LOAD     :: u32(14)
+BUILTIN_UNALIGNED_STORE    :: u32(15)
+BUILTIN_CTZ                :: u32(16)
+BUILTIN_CLZ                :: u32(17)
+BUILTIN_COUNT_ONES         :: u32(18)
+BUILTIN_BYTE_SWAP          :: u32(19)
+BUILTIN_SQRT               :: u32(20)
+BUILTIN_SIMD_LANES_EQ      :: u32(21)
+BUILTIN_SIMD_EXTRACT_MSBS  :: u32(22)
+BUILTIN_SIMD_BIT_AND       :: u32(23)
+BUILTIN_SIMD_BIT_OR        :: u32(24)
+BUILTIN_SIMD_SHUFFLE       :: u32(25)
+BUILTIN_SIMD_REDUCE_ADD    :: u32(26)
+BUILTIN_SIMD_REDUCE_MIN    :: u32(27)
+BUILTIN_SIMD_REDUCE_MAX    :: u32(28)
+BUILTIN_SIMD_REDUCE_OR     :: u32(29)
+BUILTIN_SIMD_CLAMP         :: u32(30)
+BUILTIN_SIMD_SELECT        :: u32(31)
+BUILTIN_OFFSET_OF          :: u32(32)
+BUILTIN_CPU_RELAX          :: u32(33)
+BUILTIN_ATOMIC_FENCE       :: u32(34)
+BUILTIN_ATOMIC_LOAD        :: u32(35)
+BUILTIN_ATOMIC_STORE       :: u32(36)
+BUILTIN_ATOMIC_ADD         :: u32(37)
+BUILTIN_ATOMIC_SUB         :: u32(38)
+BUILTIN_ATOMIC_AND         :: u32(39)
+BUILTIN_ATOMIC_OR          :: u32(40)
+BUILTIN_ATOMIC_XOR         :: u32(41)
+BUILTIN_ATOMIC_EXCHANGE    :: u32(42)
+BUILTIN_ATOMIC_CAS         :: u32(43)
+BUILTIN_TYPEID_OF          :: u32(44)
+BUILTIN_CONTEXT_DEFAULT    :: u32(45)
+BUILTIN_PTR_OFFSET         :: u32(46)
+BUILTIN_PTR_SUB            :: u32(47)
+BUILTIN_SIMD_AND_NOT       :: u32(48)
+BUILTIN_X86_DIV            :: u32(49)
+BUILTIN_REDUCE             :: u32(50)
+BUILTIN_ENUM_VALID         :: u32(51)
+BUILTIN_MIN                :: u32(52)
+BUILTIN_MAX                :: u32(53)
+BUILTIN_CLAMP              :: u32(54)
+BUILTIN_ABS                :: u32(55)
+BUILTIN_TYPE_IS            :: u32(56)
+BUILTIN_SIMD_LANES_CMP     :: u32(57)
+BUILTIN_SIMD_SHIFT         :: u32(58)
+BUILTIN_VOLATILE_LOAD      :: u32(59)
+BUILTIN_VOLATILE_STORE     :: u32(60)
+BUILTIN_X86_CPUID          :: u32(61)
+BUILTIN_BITS               :: u32(62)
+BUILTIN_HAS_TARGET_FEATURE :: u32(63)
+BUILTIN_OVERFLOW_ADD       :: u32(64)
+BUILTIN_OVERFLOW_SUB       :: u32(65)
+BUILTIN_OVERFLOW_MUL       :: u32(66)
+BUILTIN_ATOMIC_NAND        :: u32(67)
+BUILTIN_READ_CYCLE_COUNTER :: u32(68)
+BUILTIN_X86_RDRAND         :: u32(69)
+BUILTIN_X86_RDSEED         :: u32(70)
+BUILTIN_X86_XGETBV         :: u32(71)
+BUILTIN_X86_REP_MOVSB      :: u32(72)
+BUILTIN_SIMD_BIT_XOR       :: u32(73)
+BUILTIN_SIMD_EXTRACT       :: u32(74)
+BUILTIN_SIMD_REPLACE       :: u32(75)
+BUILTIN_SIMD_MIN           :: u32(76)
+BUILTIN_SIMD_MAX           :: u32(77)
+BUILTIN_SIMD_ABS           :: u32(78)
+BUILTIN_SIMD_SAT_ADD       :: u32(79)
+BUILTIN_SIMD_SAT_SUB       :: u32(80)
+BUILTIN_SIMD_ADD           :: u32(81)
+BUILTIN_X86_KERNEL         :: u32(82)
+
+// `base:compiler` host workspace builtin IDs (83..116).
+BUILTIN_HOST_WORKSPACE_CREATE       :: u32(83)
+BUILTIN_HOST_WORKSPACE_COMPILE      :: u32(84)
+BUILTIN_HOST_OUTPUT_IMAGE           :: u32(85)
+BUILTIN_HOST_OUTPUT_REBASES         :: u32(86)
+BUILTIN_HOST_PROCEDURE_PLACE        :: u32(87)
+BUILTIN_HOST_OUTPUT_RODATA_START    :: u32(88)
+BUILTIN_HOST_OUTPUT_DATA_START      :: u32(89)
+BUILTIN_HOST_OUTPUT_CONTEXT_PLACE   :: u32(90)
+BUILTIN_HOST_BYTES_NEW              :: u32(91)
+BUILTIN_HOST_OUTPUT_WRITE           :: u32(92)
+BUILTIN_HOST_WORKSPACE_CHECK        :: u32(93)
+BUILTIN_HOST_DECLARATION_COUNT      :: u32(94)
+BUILTIN_HOST_DECLARATION_NAME       :: u32(95)
+BUILTIN_HOST_DECLARATION_KIND       :: u32(96)
+BUILTIN_HOST_DECLARATION_TYPE       :: u32(97)
+BUILTIN_HOST_DECLARATION_ATTRIBUTE  :: u32(98)
+BUILTIN_HOST_CODE_ADD               :: u32(99)
+BUILTIN_HOST_WORKSPACE_BEGIN        :: u32(100)
+BUILTIN_HOST_MESSAGE_NEXT           :: u32(101)
+BUILTIN_HOST_MESSAGE_DECLARATION    :: u32(102)
+BUILTIN_HOST_MESSAGE_PHASE          :: u32(103)
+BUILTIN_HOST_WORKSPACE_FAILED       :: u32(104)
+BUILTIN_HOST_MESSAGE_CHECKED        :: u32(105)
+BUILTIN_HOST_PROCEDURE_COUNT        :: u32(106)
+BUILTIN_HOST_PROCEDURE_NAME         :: u32(107)
+BUILTIN_HOST_PROCEDURE_START        :: u32(108)
+BUILTIN_HOST_PROCEDURE_SIZE         :: u32(109)
+BUILTIN_HOST_GLOBAL_PLACE           :: u32(110)
+BUILTIN_HOST_DECLARATION_MODULE     :: u32(111)
+BUILTIN_HOST_FOREIGN_COUNT          :: u32(112)
+BUILTIN_HOST_FOREIGN_NAME           :: u32(113)
+BUILTIN_HOST_FOREIGN_PLACE          :: u32(114)
+BUILTIN_HOST_PROCEDURE_IS_FOREIGN   :: u32(115)
+BUILTIN_HOST_OUTPUT_CODE_REFERENCES :: u32(116)
+BUILTIN_SIMD_REDUCE_AND             :: u32(117)
+BUILTIN_SIMD_REDUCE_XOR             :: u32(118)
+BUILTIN_SIMD_REDUCE_MUL             :: u32(119)
+
+// `base:compiler` type introspection & typed-note builtin IDs (120..139).
+BUILTIN_HOST_TYPE_NAME                 :: u32(120)
+BUILTIN_HOST_TYPE_FIELD_COUNT          :: u32(121)
+BUILTIN_HOST_TYPE_FIELD_NAME           :: u32(122)
+BUILTIN_HOST_TYPE_FIELD_TYPE           :: u32(123)
+BUILTIN_HOST_TYPE_FIELD_TYPE_NAME      :: u32(124)
+BUILTIN_HOST_TYPE_FIELD_NOTE_COUNT     :: u32(125)
+BUILTIN_HOST_TYPE_FIELD_HAS_NOTE       :: u32(126)
+BUILTIN_HOST_TYPE_FIELD_NOTE           :: u32(127)
+BUILTIN_HOST_TYPE_NOTE_COUNT           :: u32(128)
+BUILTIN_HOST_TYPE_HAS_NOTE             :: u32(129)
+BUILTIN_HOST_TYPE_NOTE                 :: u32(130)
+BUILTIN_HOST_ENUM_VARIANT_COUNT        :: u32(131)
+BUILTIN_HOST_ENUM_VARIANT_NAME         :: u32(132)
+BUILTIN_HOST_ENUM_VARIANT_VALUE        :: u32(133)
+BUILTIN_HOST_ENUM_VARIANT_NOTE_COUNT   :: u32(134)
+BUILTIN_HOST_ENUM_VARIANT_HAS_NOTE     :: u32(135)
+BUILTIN_HOST_ENUM_VARIANT_NOTE         :: u32(136)
+BUILTIN_HOST_TYPE_SOURCE_SPAN          :: u32(137)
+BUILTIN_HOST_DECLARATION_NOTE_COUNT    :: u32(138)
+BUILTIN_HOST_DECLARATION_SOURCE_SPAN   :: u32(139)
+
+// Compile-time procedure & element type query intrinsics.
+BUILTIN_TYPE_PROC_PARAM_COUNT  :: u32(140)
+BUILTIN_TYPE_PROC_RETURN_COUNT :: u32(141)
+BUILTIN_TYPE_PROC_PARAM_TYPE   :: u32(142)
+BUILTIN_TYPE_ELEM_TYPE         :: u32(143)
+
+// `base:compiler` declared-input & BLAKE3 hash builtins (144..148).
+BUILTIN_HOST_INPUT_FILE   :: u32(144)
+BUILTIN_HOST_INPUT_FOLDER :: u32(145)
+BUILTIN_HOST_INPUT_COUNT  :: u32(146)
+BUILTIN_HOST_INPUT_PATH   :: u32(147)
+BUILTIN_HOST_INPUT_HASH   :: u32(148)
+
+// `base:compiler` modification-mode builtins (149..156).
+BUILTIN_HOST_WORKSPACE_SET_MODE     :: u32(149)
+BUILTIN_HOST_DECLARATION_REMOVE     :: u32(150)
+BUILTIN_HOST_DECLARATION_REPLACE    :: u32(151)
+BUILTIN_HOST_BODY_REPLACE           :: u32(152)
+BUILTIN_HOST_DECLARATION_BODY_SRC   :: u32(153)
+BUILTIN_HOST_MODIFICATION_COUNT     :: u32(154)
+BUILTIN_HOST_MODIFICATION_RECORD    :: u32(155)
+BUILTIN_HOST_MODIFICATION_REFUSAL   :: u32(156)
+
+// `base:compiler` collection override builtin.
+BUILTIN_HOST_WORKSPACE_ADD_COLLECTION :: u32(158)
+
+// WebAssembly linear memory intrinsics (159..162).
+BUILTIN_WASM_MEMORY_SIZE    :: u32(159)
+BUILTIN_WASM_MEMORY_GROW    :: u32(160)
+BUILTIN_WASM_ATOMIC_NOTIFY  :: u32(161)
+BUILTIN_WASM_ATOMIC_WAIT    :: u32(162)
+
+// `panic(message)`: calls `context.assertion_failed` with the message and the place, then traps, as a failed `assert`.
+BUILTIN_PANIC :: u32(163)
+
+// `intrinsics.refuse_lowering()` or `intrinsics.refuse_lowering(count)`: an `int` that the lowering of the IR always
+// refuses, after it lowers its integer argument, so a test reaches an internal error through the path of a real one
+// (src/md/features/command_line.md, "Step 5, the live counters and the modes of a test as built").
+BUILTIN_REFUSE_LOWERING :: u32(164)
+
+// `intrinsics.refuse_legalization()`: an `int` whose lowering makes a lane-wise division of integers, which the
+// legalization of each machine refuses, so a test reaches the report of a legalization through the path of a real one
+// (src/md/infrastructure/backends.md, "The legalization").
+BUILTIN_REFUSE_LEGALIZATION :: u32(165)
+
+// `intrinsics.import_available(procedure)`, which `windows.available` names: whether a foreign procedure exists on the
+// running Windows. A constant true for an eager import; for a weak import, whether its slot holds an address
+// (src/md/features/windows_availability.md).
+BUILTIN_IMPORT_AVAILABLE :: u32(166)
+
+// The explicit forms of the atomics, which take their orders, and the weak compare-exchange (167..178). Each name of an
+// intrinsic is one id, so a call and an alias keep the form that they name; the checker gives the call the operation of
+// the plain form (`atomic_operation`), which the later stages read (src/md/features/language.md, "Atomics and volatile
+// access").
+BUILTIN_ATOMIC_LOAD_EXPLICIT     :: u32(167)
+BUILTIN_ATOMIC_STORE_EXPLICIT    :: u32(168)
+BUILTIN_ATOMIC_ADD_EXPLICIT      :: u32(169)
+BUILTIN_ATOMIC_SUB_EXPLICIT      :: u32(170)
+BUILTIN_ATOMIC_AND_EXPLICIT      :: u32(171)
+BUILTIN_ATOMIC_OR_EXPLICIT       :: u32(172)
+BUILTIN_ATOMIC_XOR_EXPLICIT      :: u32(173)
+BUILTIN_ATOMIC_NAND_EXPLICIT     :: u32(174)
+BUILTIN_ATOMIC_EXCHANGE_EXPLICIT :: u32(175)
+BUILTIN_ATOMIC_CAS_EXPLICIT      :: u32(176)
+BUILTIN_ATOMIC_CAS_WEAK          :: u32(177)
+BUILTIN_ATOMIC_CAS_WEAK_EXPLICIT :: u32(178)
+
+// `base:compiler`: what the Windows writer of a build program reads from the image of a workspace (179..183,
+// src/md/features/windows_availability.md, step 5).
+BUILTIN_HOST_FOREIGN_LIBRARY      :: u32(179)
+BUILTIN_HOST_FOREIGN_SLOT         :: u32(180)
+BUILTIN_HOST_OUTPUT_CODE_SIZE     :: u32(181)
+BUILTIN_HOST_OUTPUT_RODATA_SIZE   :: u32(182)
+BUILTIN_HOST_OUTPUT_STARTUP_PLACE :: u32(183)
+
+// `atomic_signal_fence`, which orders the compiler alone (src/md/features/language.md, "Atomics and volatile access").
+BUILTIN_ATOMIC_SIGNAL_FENCE :: u32(184)
+
+// `base:compiler`: the name of a procedure of the image of a workspace in the outputs, which `formula build` writes
+// (src/md/infrastructure/compiler_architecture.md, "Determinism", rule 8); `procedure_name` gives the name of its
+// declaration. `is_host_builtin` names it alone: 184 between it and the range 179..183 is not a host builtin.
+BUILTIN_HOST_PROCEDURE_OUTPUT_NAME :: u32(185)
+
+// `intrinsics.trap_lowering()`: an `int` whose lowering fails a check of the compiler, so a test reaches the report of a
+// trap of the compiler through the path of a real one, as `intrinsics.refuse_lowering()` reaches the report of a refusal
+// (src/md/features/diagnostics.md, "Internal errors").
+BUILTIN_TRAP_LOWERING :: u32(186)
+
+// `base:compiler`: the system that a workspace compiles for, and an error that a build program reports at a place
+// (src/md/features/metaprogramming.md, "The system of a workspace").
+BUILTIN_HOST_WORKSPACE_SET_SYSTEM :: u32(187)
+BUILTIN_HOST_WORKSPACE_SYSTEM     :: u32(188)
+BUILTIN_HOST_ERROR                :: u32(189)
+
+Type_Kind :: enum u8 {
+	Invalid = 0,
+	Void,
+	Bool,
+	Int,
+	Float,
+	String,
+	Rawptr,
+	Untyped_Int,
+	Untyped_Float,
+	Untyped_Bool,
+	Untyped_String,
+	Nil,
+	Pointer,
+	Rel_Pointer,
+	Slice,
+	Rel_Slice,
+	Array,
+	Simd,
+	Struct,
+	Enum,
+	Union,
+	Bit_Set,
+	Bit_Field,
+	Distinct,
+	Proc,
+	Tuple,
+	Typeid,
+	Code,
+	Atomic,
+	Cstring,
+	Any,
+	Scope,
+	Closure,
+}
+
+Calling_Convention :: enum u8 {
+	Formula     = 0,
+	Contextless = 1,
+	C           = 2,
+	SysV        = 3,
+	Win64       = 4,
+}
+
+Type_Info :: struct {
+	kind:               Type_Kind,
+	is_signed:          bool,
+	is_multi:           bool,
+	is_volatile:        bool,
+	is_big_endian:      bool,
+	is_soa:             bool,
+	is_aosoa:           bool,
+	is_pure:            bool,
+	is_packed:          bool,
+	is_raw_union:       bool,
+	has_placed_fields:  bool,
+	is_no_nil:          bool,
+	calling_convention: Calling_Convention,
+	abi_id:             Abi_Id,
+	is_c_vararg:        bool,
+	is_noreturn:        bool,
+	is_canonical_proc:  bool,
+	is_anonymous:       bool,
+	is_module_scope:    bool,
+	rel_base_size:      u8, // 2 for #rel(i16), 4 for #rel(i32)
+	explicit_align: u32,
+	size:         u32,
+	align:        u32,
+	element_type: Type_Id, // pointee, slice/array elem, enum backing, distinct underlying
+	array_length: u32,
+	index_enum:   Type_Id, // key Type_Id for enumerated array [Enum]T or typed-index slice [Key][]T (or TYPE_INVALID)
+	// For a type declared in a body, 1 + the index in `Program.type_mangled_names` of the name that a mangled name writes
+	// for it, `<owner>.<name>.<place>` and its `#for` members (`local_type_mangled_name`); 0 for any other type. An index
+	// in the padding before `array_low`, not a string, so the record keeps its size: the interpreter of `#run` copies it
+	// in its frames, which have a fixed budget (`COMPTIME_FRAME_*`).
+	mangled_name_index: u32,
+	array_low:    i64, // lowest member value for enumerated array [Enum]T
+	first_field:  u32, // struct fields, tuple fields, or proc params
+	field_count:  u32,
+	first_return: u32, // proc returns (in Program.fields)
+	return_count: u32,
+	return_type:     Type_Id, // single return Type_Id or Tuple Type_Id (or TYPE_VOID)
+	tag_offset:      u32, // union tag byte offset from payload start
+	tag_size:        u32, // union tag byte size (1, 2, or 4)
+	field_hash_offset: u32, // offset into Program.field_hash_slots when field_hash_mask != 0 (in existing alignment padding)
+	bit_set_low:     i64, // bit_set minimum element value
+	bit_set_backing: Type_Id, // bit_set backing integer Type_Id
+	poly_origin_sym: u32, // polymorphic struct template symbol (or 0)
+	poly_first_arg:  u32, // first type argument index in Program.poly_type_args
+	poly_arg_count:  u32, // count of type arguments
+	name:            string,
+	module_index:    Module_Id,
+	decl_file:       File_Id,
+	decl_node:       u32,
+	span_start:      u32,
+	span_end:        u32,
+	first_note:      u32,
+	note_count:      u32,
+	notes_evaluated: bool,
+	layout_done:     bool,
+	layout_busy:     bool,
+	scope_state:     u8,  // 0 = unknown, 1 = clean (no Scope), 2 = contains Scope
+	scope_visit_gen: u32,
+	ptr_type:        Type_Id, // cached `^T` (non-multi, non-volatile)
+	multi_ptr_type:  Type_Id, // cached `[^]T` (non-volatile)
+	slice_type:      Type_Id, // cached `[]T` (non-SOA)
+	used_in_any:     bool, // true when any value of this concrete type is coerced to `any`
+	field_hash_mask: u16, // power-of-2 mask into Program.field_hash_slots for structs with >= 12 fields (0 = linear scan)
+}
+
+Field_Info :: struct {
+	name:               string,
+	tag:                string,
+	type_id:            Type_Id,
+	offset:             u32,
+	bit_offset:         u16,
+	bit_width:          u16,
+	deref_first:        u32,
+	deref_count:        u32,
+	default_file:         File_Id,
+	default_node:         u32,
+	has_default:          bool,
+	default_uses_context: bool,
+	is_caller_location:   bool,
+	is_scope_caller:    bool,
+	is_using:           bool,
+	is_placed:          bool,
+	is_variadic:        bool,
+	is_c_vararg:        bool,
+	is_any_int:         bool,
+	is_no_alias:        bool,
+	field_temp:         u8, // 0 = neutral, 1 = @(hot), 2 = @(cold)
+	note_file:          File_Id,
+	note_list:          u32,
+	first_note:         u32,
+	note_count:         u32,
+	notes_evaluated:    bool,
+}
+
+Enum_Value :: struct {
+	name:            string,
+	value:           i64,
+	value_hi:        u64,
+	note_file:       File_Id,
+	note_list:       u32,
+	first_note:      u32,
+	note_count:      u32,
+	notes_evaluated: bool,
+}
+
+Symbol_Kind :: enum u8 {
+	None = 0,
+	Const,
+	Global,
+	Proc,
+	Proc_Group,
+	Type,
+	Module,
+}
+
+Symbol_Info :: struct {
+	name:               string,
+	link_name:          string,
+	foreign_module:     string,
+	const_string:       string,
+	const_value:        i64,
+	// The high half of an untyped integer constant that does not fit in 64 signed bits, when `const_wide`
+	// (src/md/features/language.md, "An untyped integer constant is exact").
+	const_high:         u64,
+	nested_scope:       ^Nested_Scope,
+	module_index:       Module_Id,
+	file_index:         File_Id,
+	decl_node:          u32,
+	type_id:            Type_Id,
+	const_comptime_id:        u32,
+	name_hash:          u32,
+	next_module_sym:    u32,
+	alias_target:       u32,
+	abi_id:             Abi_Id,
+	context_use_file:   File_Id,
+	context_use_tok:    u32,
+	comptime_arg_mask:  u32,
+	first_local:        u32,
+	local_count:        u32,
+	first_member:       u32,
+	member_count:       u32,
+	global_offset:      u32,
+	rodata_offset:      u32,
+	code_offset:        u32,
+	code_size:          u32,
+	span_start:         u32,
+	span_end:           u32,
+	first_note:         u32,
+	note_count:         u32,
+	closure_info_id:    u32, // 1-based index into Program.closures (0 = not a closure/thunk proc)
+	kind:               Symbol_Kind,
+	calling_convention: Calling_Convention,
+	const_evaluated:    bool,
+	const_wide:         bool,
+	const_busy:         bool,
+	const_is_string:    bool,
+	const_is_load:      bool,
+	const_is_array:     bool,
+	const_is_float:     bool,
+	const_is_code:      bool,
+	// The constant holds a procedure: `const_value` is its symbol, resolved, never polymorphic (`constant_procedure`).
+	const_is_procedure: bool,
+	// `const_aggregate_settle` ran: the aggregate value is a literal that the code generator writes, or `const_comptime_id`.
+	const_settled:      bool,
+	// `declaration_cycle_error` reported this declaration: each later check that meets the cycle stays silent.
+	cycle_reported:     bool,
+	is_polymorphic:     bool,
+	is_expand:          bool,
+	is_foreign:         bool,
+	is_export:          bool,
+	is_init:            bool,
+	is_asm:             bool,
+	is_test:            bool,
+	is_private:         bool,
+	is_private_file:    bool,
+	is_cold:            bool,
+	is_pure:            bool,
+	require_results:    bool,
+	is_static_local:    bool,
+	is_thread_local:    bool,
+	uses_context:       bool,
+	has_push_context:   bool,
+	calls_indirect_ctx: bool,
+	checked:            bool,
+	// The check of the body runs (`check_single_proc_body`): a `#run` in the body that calls the procedure meets a cycle.
+	body_checking:      bool,
+	waited:             bool,
+	delivered:          bool,
+	wave_closed:        bool,
+	removed:            bool,
+	notes_evaluated:    bool,
+	// The marks of the symbol (`SYMBOL_MARK_*`). They take the last byte of padding of the record, so it keeps 216
+	// bytes, which each copy of a symbol moves.
+	marks:              u8,
+}
+
+// A foreign procedure: only a Windows newer than `target.OS_MINIMUM` exports it first, so it is a weak import. A
+// procedure with a body: its body names such a procedure, so `check_import_guards` walks it. One mark for both
+// meanings: a foreign procedure has no body.
+SYMBOL_MARK_WEAK_IMPORT         :: u8(1 << 0)
+// The checked body has a statement after one that ends its list (`return`, `break`, `continue`, a call of `trap` or
+// `panic`): the pass of the warnings reads this body (`check_warnings`).
+SYMBOL_MARK_STATEMENT_AFTER_END :: u8(1 << 1)
+// An `#if` of the checked body skips a branch, which the check does not read: the warning of a variable that nothing
+// reads then looks at the text of the body.
+SYMBOL_MARK_SKIPPED_BRANCH      :: u8(1 << 2)
+// A variable of the checked body is never read, and its check gave no error, which can stop it before an expression
+// reads the variable: the pass of the warnings reads its locals.
+SYMBOL_MARK_UNREAD_VARIABLE     :: u8(1 << 3)
+// A write of a variable of the checked body is never read, and its check gave no error: the pass of the warnings reads
+// its locals (`Local_Info.dead_write`).
+SYMBOL_MARK_DEAD_WRITE          :: u8(1 << 4)
+// The `#modify` block of the polymorphic procedure runs (`eval_poly_modify_clause`): a call of the procedure in the
+// block needs the block again, a cycle.
+SYMBOL_MARK_MODIFY_RUNNING      :: u8(1 << 5)
+// The marks that make the pass of the warnings read a body.
+SYMBOL_MARKS_OF_WARNINGS        :: SYMBOL_MARK_STATEMENT_AFTER_END | SYMBOL_MARK_UNREAD_VARIABLE | SYMBOL_MARK_DEAD_WRITE
+
+Local_Info :: struct {
+	name:         string,
+	type_id:      Type_Id,
+	is_param:     bool,
+	is_readonly:  bool, // read-only binding (e.g. `or err { ... }`)
+	is_ref:        bool, // stack slot holds ^type_id (for `for &v in ...`)
+	is_soa_ref:    bool, // proxy reference to `#soa` element at `lid + 1` in `lid + 2`
+	soa_iter_type: Type_Id,
+	is_no_alias:   bool,
+	param_index:         u32,
+	static_symbol:       u32,  // non-zero Symbol_Info index for `@(static)` local storage
+	holds_local_closure: bool, // true if initialized/assigned from a capturing closure in this proc
+	// A variable that the program declares (`x := 1`, `x: int`, the names of a `for`), which no expression read before
+	// the end of its scope: the warning "the variable `x` is never read" (`BINDING_UNREAD`).
+	unread:              bool,
+	// The first write of the variable that no path reads, or 0: the warning "the value written to `x` is never read".
+	dead_write:          u32,
+}
+
+// Resolution priority of a collection (`src/md/features/vendor.md`): Explicit > Vendor > Directive > Builtin.
+Collection_Origin :: enum u8 {
+	Builtin   = 0, // compiler's built-in `std:`, `formula:`, `tests:`
+	Directive = 1, // `#collection name "dir"` in root source module
+	Vendor    = 2, // `<project_root>/vendor/<name>` pinned in `pins.lex`
+	Explicit  = 3, // CLI `--collection` or `workspace_add_collection`
+}
+
+Collection_Entry :: struct {
+	name:         string,
+	path:         string,
+	origin:       Collection_Origin,
+	vendor_used:  bool,
+	pin_tree_hex: string,
+}
+
+Define_Entry :: struct {
+	name:    string,
+	value:   string,
+	refused: bool, // its `#config` does not read it, and the error was given (`config_define_refused`)
+}
+
+Context_Default :: struct {
+	field_index: u32,
+	file_index:  File_Id,
+	value_node:  u32,
+	// The default of the system, `assertion_failed` of `std:sys/failure`: a default of the program replaces it, the walk
+	// of reachability keeps it only where something can call it, and compile-time code does not get it
+	// (src/md/features/context.md, "The handler of the system").
+	system:      bool,
+}
+
+// A value of `#run` that the code of the program holds: in a body, in the value of a global or a default, or in a note.
+// The code generator emits each procedure that it holds when `owner` is reachable (src/codegen/reachability.fm,
+// `dce_mark_run_values`): the lowering and the writer of data point to them.
+Run_Value :: struct {
+	// The procedure whose body holds the value, or 0 for a value that no procedure owns (an initializer, a default, a
+	// note): its procedures are emitted with the program.
+	owner:   u32,
+	type_id: Type_Id,
+	comptime_id:   u32,
+	// A value whose type holds a slice: the constant whose data the writer lays out, slices and all, and that the
+	// lowering copies (`run_value_data`); 0 for another value.
+	data:    u32,
+}
+
+Context_Call_Edge :: struct {
+	caller_sym: u32,
+	callee_sym: u32,
+	file_index: File_Id,
+	tok:        u32,
+}
+
+Pending_Any_Coercion :: struct {
+	file_index:    File_Id,
+	node:          u32,
+	concrete_type: Type_Id,
+	local_val:     u32,
+}
+
+Import_Binding :: struct {
+	file_index:    File_Id,
+	token:         u32, // the path of the `#import`
+	alias:         string,
+	target_module: Module_Id,
+	// 1 once a name of the file reads the import (`lookup_import`): workers of the check mark it, so it is atomic.
+	used:          Atomic(u32),
+}
+
+Sym_Hash_Slot :: struct {
+	hash: u32,
+	sid:  u32,
+}
+
+Module_Info :: struct {
+	path:          string,
+	// The name of the folder of the module in an output: `<collection>:<rest>` for a module of a collection, else its
+	// path as the command named it (compiler_architecture.md, "Determinism", rule 7).
+	output_path:   string,
+	// The collection of the module (`std`, `base`, the name of a `--collection`), or empty for a module of the program.
+	collection:    string,
+	name:          string,
+	// The name of the module in a mangled name and an output name, other than the root, which writes its `name`
+	// (`append_module_qualifier`): a function of the output path that no other module has.
+	qualifier:     string,
+	is_intrinsics: bool,
+	is_library:    bool,
+	// The loader added the module for the platform of the program (`std:sys/windows/start`, which the entry stub of a
+	// Windows executable calls), and no module of the program imports it: a workspace reports none of its symbols
+	// (`workspace_module_reported`).
+	implicit:      bool,
+	// The code of the module gets warnings: code that the project owns (`modules_mark_warnings`).
+	warnings:      bool,
+	first_file:    u32,
+	file_count:    u32,
+	first_symbol:  u32,
+	last_symbol:   u32,
+	symbol_count:  u32,
+	sym_hash:      []Sym_Hash_Slot,
+}
+
+Source_File :: struct {
+	path:                 string,
+	// The name of the file in an output, with no folder of the host (`module_file_output_path`); a diagnostic gives
+	// `path`, which an editor opens.
+	output_path:          string,
+	module_index:         Module_Id,
+	origin_file:          File_Id, // original source file index (for import lookup in monomorphized clones)
+	file_private:         u8,  // 0 = public, 1 = #+private, 2 = #+private file
+	has_decl_when:        bool,
+	has_decl_add_context: bool,
+	has_decl_insert:      bool,
+	has_decl_assert:      bool,
+	has_decl_run:         bool,
+	first_import:         u32,
+	import_count:         u32,
+	ast:                  parser.Ast,
+	line_offsets:         []u32,
+	node_types:           []Type_Id,
+	node_symbols:         []u32,
+	any_temp_locals:      []u32, // 0 = none, 0xFFFFFFFF = direct lvalue addr, lid+1 = frame temp local
+	// The `#insert` that wrote the text of this file: the file and the token of the directive, or `NO_FILE`. The text has
+	// no place in a file of the source, so it stands where the directive stands (`amd64_scope_proven`).
+	insert_file:          File_Id,
+	insert_token:         u32,
+	// Byte offset inside `origin_file` when this file holds a `#code` slice (`has_code_offset`).
+	code_offset:          u32,
+	has_code_offset:      bool,
+	// The place where the code of this file stands when it is not in its own text: 1 + the file and the token of the
+	// `#expand` call that copied the body of its macro, or of the declaration that a build program replaced with this
+	// text; 0 for none, so a file that sets neither field has none. The names that the checker makes write it
+	// (`write_source_place`).
+	place_file:           u32,
+	place_token:          u32,
+	// 1 once the check marks a body of the file for the pass of the warnings (`SYMBOL_MARKS_OF_WARNINGS`): with none in
+	// any file, the pass reads no symbol. Workers check bodies of one file at the same time, so it is atomic.
+	marked_bodies:        Atomic(u32),
+}
+
+Poly_Binding :: struct {
+	name:      string,
+	type_id:   Type_Id,
+	is_value:  bool,
+	const_val: i64, // for a `$name: string` parameter, the index of its text in `Program.poly_strings`
+}
+
+// A text that a `$name: string` parameter took, one entry for each content: its index is the value of the binding,
+// so one text gives one instance (src/md/features/string_value_parameters.md).
+Poly_String :: struct {
+	text:  string,
+	hash:  u64, // FNV-1a of the text, for the mangled name: the index depends on the order of the instances
+	comptime_id: u32, // the constant string of the text
+}
+
+Local_Const_Snap :: struct {
+	name:     string,
+	comptime_id:    u32,
+	type_id:  Type_Id,
+	proc_sym: u32,
+}
+
+Static_Local_Snap :: struct {
+	name:          string,
+	type_id:       Type_Id,
+	static_symbol: u32,
+}
+
+Nested_Scope :: struct {
+	poly_bindings: []Poly_Binding,
+	local_consts:  []Local_Const_Snap,
+	static_locals: []Static_Local_Snap,
+}
+
+Poly_Instance :: struct {
+	template_sym: u32,
+	first_arg:    u32,
+	arg_count:    u32,
+	result_id:    u32, // Type_Id for struct, Symbol_Id for proc
+	is_proc:      bool,
+}
+
+Bake_Instance :: struct {
+	callee_sym:  u32,
+	baked_mask:  u32,
+	first_arg:   u32,
+	arg_count:   u32,
+	result_sym:  u32,
+}
+
+Closure_Capture :: struct {
+	name:             string,
+	outer_local_id:   u32,
+	inner_local_id:   u32,
+	type_id:          Type_Id,
+	env_field_offset: u32,
+	is_by_ref:        bool,
+}
+
+Closure_Info :: struct {
+	proc_sym:         u32,
+	env_type:         Type_Id,
+	env_local_id:     u32,
+	first_capture:    u32,
+	capture_count:    u32,
+	is_thunk:         bool,
+	thunk_target_sym: u32,
+	closure_type:     Type_Id,
+	plain_proc_type:  Type_Id,
+}
+
+Constant_Reloc_Kind :: enum u8 {
+	Object    = 0, // `target` is 1-based index into `Program.constant_objects`
+	Procedure = 1, // `target` is procedure `Symbol_Id`
+	Global    = 2, // `target` is global `Symbol_Id`
+}
+
+Constant_Reloc :: struct {
+	offset: u32,
+	target: u32,
+	addend: u32,
+	kind:   Constant_Reloc_Kind,
+}
+
+Constant_Object :: struct {
+	bytes:       []u8,
+	relocs:      []Constant_Reloc,
+	reloc_count: u32,
+	align:       u32,
+}
+
+Comptime_Kind :: enum u8 {
+	Invalid = 0,
+	Int,
+	Float,
+	String,
+	Object,
+	Code,
+	Bytes,
+}
+
+Comptime_Value :: struct {
+	kind:        Comptime_Kind,
+	type_id:     Type_Id,
+	int_val:     i64,
+	int_hi:      u64,
+	float_val:   f64,
+	str_val:     string,
+	object_id:   u32, // 1-based index into `Program.constant_objects` when `kind == .Object`
+	byte_offset: u32, // byte offset inside `Program.constant_objects[object_id].bytes`
+}
+
+Comptime_Note :: struct {
+	type_id:    Type_Id,
+	file_index: File_Id,
+	token:      u32,
+	comptime_id:      u32, // 1-based index into Program.comptime_values
+}
+
+Expand_Arg_Bind :: struct {
+	local_id:      u32,  // target unique local in caller's frame (or backing [N]T local when is_var_elem)
+	arg_file:      File_Id,  // file_index of the argument expression
+	arg_node:      u32,  // AST node of the argument expression (or NO_NODE for zero/caller_location/var_slice)
+	param_type:    Type_Id,  // resolved concrete parameter type (or element type when is_var_elem)
+	is_caller_loc: bool, // true if default is #caller_location
+	is_var_elem:   bool, // true if storing arg_node into element `var_slot` of backing [N]T `local_id`
+	is_var_slice:  bool, // true if initializing slice `local_id` = {data = &var_slot, len = var_count}
+	var_slot:      u32,  // element index (0..N-1) when is_var_elem; backing [N]T local_id when is_var_slice
+	var_count:     u32,  // element count N when is_var_slice
+}
+
+Expand_Instance :: struct {
+	macro_sym:       u32, // Symbol_Id of the #expand procedure
+	body_file:       File_Id, // cloned Source_File index with unique AST nodes, node_types, node_symbols
+	body_node:       u32, // Stmt_Block node inside body_file
+	ret_type:        Type_Id, // resolved return type (TYPE_VOID for void macro)
+	proc_type:       Type_Id, // resolved procedure signature type
+	first_arg:       u32, // index into Program.expand_args
+	arg_count:       u32, // count of runtime argument bindings
+	ret_ptr_lid:     u32, // dedicated stack local for aggregate return buffer / scalar defer-save
+	first_named_ret: u32, // first local_id of named return variables (if named_ret_count > 0)
+	named_ret_count: u32,
+	call_file:       File_Id, // call site file_index (for #caller_location)
+	call_token:      u32, // call site token (for #caller_location)
+}
+
+Workspace_Compile_Output :: struct {
+	image:           []u8,
+	rebases:         []u32,
+	code_references: []u32,
+	rodata_start:    u32,
+	data_start:      u32,
+	// The bytes that the code and the read-only data use, before the padding to the next page: a writer whose file
+	// aligns its sections on less than a page writes only these.
+	code_size:       u32,
+	rodata_size:     u32,
+	context_place:   i64,
+	// The place of `start.startup`, which the entry stub of a Windows executable calls; -1 when the image has none.
+	startup_place:   i64,
+	proc_syms:       []u32,
+	foreign_syms:    []u32,
+	// The bytes of data in use, from `data_start`, before the padding to the next page.
+	data_size:       u32,
+	// The facts of an object (`codegen.Image_Purpose.Object`), -1 or empty in another image: the places of `main`, of
+	// the default context in the data, of `os.hosted_initialize_args` when `main` reads its arguments and of
+	// `posix.environ` when the program reads it; and the thread-local block, whose globals a code reference of kind 4
+	// names by their index in `thread_local_syms`.
+	entry_place:                i64,
+	context_default_place:      i64,
+	initialize_arguments_place: i64,
+	environment_place:          i64,
+	thread_local_size:          u32,
+	thread_local_align:         u32,
+	thread_local_syms:          []u32,
+	// With debug data: the rows of lines, (place, file, line, column) each, in order of place, and the line of the
+	// declaration of each procedure of `proc_syms`.
+	line_rows:       []u32,
+	procedure_lines: []u32,
+	// The place of `threads.thread_local_block_size` in an executable with a thread-local block, -1 for none.
+	thread_local_size_place: i64,
+	// A module of modus: its exports, and the place of the entry of each one.
+	export_syms:     []u32,
+	export_places:   []u32,
+	ok:              bool,
+}
+
+Workspace_Emit_Hook :: proc(arena: ^memory.Arena, sub: ^Program, release_mode: bool, no_simd: bool) -> Workspace_Compile_Output
+
+Workspace_Phase_State :: enum u8 {
+	Idle = 0,
+	Parsed_Wave,
+	After_Parsed_All,
+	Typechecked_Wave,
+	After_Typechecked_All,
+	After_Generated_All,
+	After_Output,
+	Finished,
+}
+
+Declared_Input :: struct {
+	path:   string,
+	is_dir: bool,
+}
+
+Loaded_File :: struct {
+	path:       string,
+	blake3_hex: string,
+	bytes:      []u8,
+}
+
+Workspace_State :: struct {
+	arena:                memory.Arena,
+	sub:                  ^Program,
+	output:               Workspace_Compile_Output,
+	// The name of each procedure of the output in the outputs, which `compiler.procedure_output_name` gives.
+	procedure_names:      []string,
+	root_path:            string,
+	failed:                bool,
+	diagnostics_forwarded: bool,
+	has_output:           bool,
+	phase_state:          Workspace_Phase_State,
+	round:                u32,
+	last_decl:            i64,
+	last_phase:           i64,
+	last_checked_units:   i64,
+	decl_syms:            []u32,
+	decl_count:           u32,
+	wave_syms:            []u32,
+	wave_count:           u32,
+	wave_cursor:          u32,
+	pending_code:         strings.Builder,
+	has_pending_code:     bool,
+	all_added_code:       strings.Builder,
+	has_added_code:       bool,
+	declared_inputs:      []Declared_Input,
+	declared_input_count: u32,
+	recorded_paths:       []string,
+	recorded_hashes:      []string,
+	recorded_count:       u32,
+	modify_mode:          bool,
+	mod_records:          []string,
+	mod_record_count:     u32,
+	last_refusal:         string,
+	// The system that `workspace_set_system` gave, as `target_os` names it, or empty: the system of the build program.
+	system:               string,
+	collections:          []Collection_Entry,
+	collection_count:     u32,
+}
+
+FILE_AST_CACHE_BUCKETS      :: u32(1024)
+FILE_AST_CACHE_MIN_HEADROOM :: 2 * MIB
+
+Cached_File_Ast :: struct {
+	path:         string,
+	path_hash:    u64,
+	file_size:    i64,
+	mtime_ns:     i64,
+	file_private: u8,
+	source:       string,
+	ast:          parser.Ast,
+	occupied:     bool,
+}
+
+File_Ast_Cache :: struct {
+	arena:   ^memory.Arena,
+	entries: []Cached_File_Ast,
+	count:   u32,
+	hits:    u64,
+	misses:  u64,
+}
+
+file_ast_cache_init :: proc(arena: ^memory.Arena) -> (cache: File_Ast_Cache, ok: bool) {
+	if arena == nil do return File_Ast_Cache{}, false
+	raw, aok := memory.arena_allocate_bytes(arena, int(FILE_AST_CACHE_BUCKETS) * size_of(Cached_File_Ast), align_of(Cached_File_Ast))
+	if !aok do return File_Ast_Cache{}, false
+	return File_Ast_Cache{
+		arena   = arena,
+		entries = ([^]Cached_File_Ast)(raw_data(raw))[:FILE_AST_CACHE_BUCKETS],
+	}, true
+}
+
+// The code generation of one procedure, for `formula measure`. On the IR path, the lowering, the passes and the
+// register allocation run in this order from `start_ns`; the selection takes the rest of the span.
+Procedure_Span :: struct {
+	start_ns:    i64,
+	end_ns:      i64,
+	lower_ns:    i64,
+	optimize_ns: i64,
+	allocate_ns: i64,
+	worker:      u32,
+	path:        Procedure_Path,
+}
+
+Procedure_Path :: enum u8 {
+	None,
+	IR,
+	Assembly,
+}
+
+Program :: struct {
+	arena:               ^memory.Arena,
+	collections:         []Collection_Entry,
+	collection_count:    u32,
+	// The output path and the collection of the root module when the command names it by its collection
+	// (`formula docs std:os`): the root then has the name of its collection, not the folder that the command resolved.
+	// Empty: the root keeps the path that the command named.
+	root_output_path:    string,
+	root_collection:     string,
+	project_root:        string,
+	std_contract_checked: bool,
+	pins_path:           string,
+	pins_raw_bytes:      []u8,
+	pin_table:           vendor.Pin_Table,
+	defines:             []Define_Entry,
+	define_count:        u32,
+	context_type:        Type_Id,
+	place_type:          Type_Id,
+	allocator_type:      Type_Id,
+	logger_type:         Type_Id,
+	comptime_type_kind_enum:   Type_Id,
+	context_defaults:    [MAX_CONTEXT_DEFAULTS]Context_Default,
+	context_default_count: u32,
+	context_calls:       []Context_Call_Edge,
+	context_call_count:  u32,
+	// The values of `#run` in bodies, initializers and notes that can hold a procedure (`run_value_record`).
+	run_values:          []Run_Value,
+	run_value_count:     u32,
+	// The constant of the data of each value of `#run` that holds a slice, by the index of the value; 0 for another value
+	// (`Run_Value.data`).
+	run_value_data:      []u32,
+	has_context_use:     bool,
+	// The program sets `#context_default assertion_failed`, or the system gives it: a failed check where no context is
+	// in force calls that handler (src/md/features/context.md, "A check with no context").
+	context_default_handler: bool,
+	// The procedure of the default of the system (`Context_Default.system`), or 0: the walk of reachability resolves it,
+	// then marks it where something can call the handler.
+	context_system_handler:  u32,
+	modules:             []Module_Info,
+	module_count:        u32,
+	files:               []Source_File,
+	file_count:          u32,
+	imports:             []Import_Binding,
+	import_count:        u32,
+	types:                []Type_Info,
+	type_count:           u32,
+	type_intern_table:    []Type_Id,
+	// Cached `ir_type_from_checker` result per Type_Id during codegen (0 = aggregate/unsupported, else u8(Ir_Type) + 1).
+	ir_type_cache:        []u8,
+	abi_descriptors:      [MAX_ABI_DESCRIPTORS]Abi_Descriptor,
+	abi_descriptor_count: u32,
+	fields:              []Field_Info,
+	field_count:         u32,
+	field_hash_slots:    []u32,
+	field_hash_count:    u32,
+	using_deref_offsets: []u32,
+	using_deref_count:   u32,
+	enum_values:         []Enum_Value,
+	enum_value_count:    u32,
+	symbols:             []Symbol_Info,
+	symbol_count:        u32,
+	locals:              []Local_Info,
+	local_count:         u32,
+	poly_type_args:        []Type_Id,
+	in_pointer_type_depth: u32,
+	// The elements of type constructors that `resolve_type_node` resolves by recursion now (`TYPE_NEST_LIMIT`), and the
+	// operands that `eval_const_int` reads by recursion now (`CHECK_RECURSION_DEPTH`).
+	type_depth: u32,
+	constant_depth: u32,
+	// Each walk with two forms starts at the depth where it goes on with its list (`program_list_walks`).
+	list_walks: bool,
+	poly_arg_is_val:     []bool,
+	poly_arg_vals:       []i64,
+	poly_type_arg_count: u32,
+	poly_instances:      []Poly_Instance,
+	poly_instance_count: u32,
+	bake_instances:        []Bake_Instance,
+	bake_instance_count:   u32,
+	closures:              []Closure_Info,
+	closure_count:         u32,
+	closure_captures:      []Closure_Capture,
+	closure_capture_count: u32,
+	poly_hash_table:     []u32,
+	poly_bindings:       [MAX_POLY_BINDINGS]Poly_Binding,
+	poly_binding_count:  u32,
+	poly_strings:        []Poly_String, // in the arena; grows outside the parallel check only
+	poly_string_count:   u32,
+	// The names that mangled names write for the types declared in bodies (`Type_Info.mangled_name_index`); in the arena,
+	// it grows outside the parallel check only, as a body that declares a type does not check on a job.
+	type_mangled_names:      []string,
+	type_mangled_name_count: u32,
+	local_const_names:   [MAX_PROGRAM_LOCAL_CONSTS]string,
+	local_const_vals:    [MAX_PROGRAM_LOCAL_CONSTS]i64,
+	local_const_comptime_ids:  [MAX_PROGRAM_LOCAL_CONSTS]u32,
+	local_const_count:   u32,
+	poly_depth:          u32,
+	insert_depth:        u32,
+	scope_visit_gen:     u32,
+	current_enum_type:   Type_Id,
+	comptime_values:           []Comptime_Value,
+	comptime_value_count:      u32,
+	comptime_notes:              []Comptime_Note,
+	comptime_note_count:         u32,
+	expand_instances:      []Expand_Instance,
+	expand_instance_count: u32,
+	expand_args:           []Expand_Arg_Bind,
+	expand_arg_count:      u32,
+	// Flat constant objects (bytes, alignment, relocations) produced by `#run` and constant folding.
+	constant_objects:      []Constant_Object,
+	constant_object_count: u32,
+	// Concrete `Type_Id` values stored inside `Constant_Object`s (`typeid` fields, `any` headers) for RTTI.
+	constant_typeids:      []Type_Id,
+	constant_typeid_count: u32,
+	// The interpreter of the IR of the runs of this program (`ir.Interpreter`), made at its first run, and the two
+	// reservations that it lives in, which `program_destroy` releases.
+	run_interpreter:     rawptr,
+	run_reservations:    [4]memory.Arena,
+	// The lowering prepares a procedure for `#run` (`ir.interpret_procedure`): a form whose answer only the machine
+	// that runs the program knows refuses there.
+	lowering_for_run:    bool,
+	// The address space of the tables, reserved by `program_create` and released by `program_destroy`.
+	table_reservation:   []u8,
+	tables:              [PROGRAM_TABLE_COUNT]Table_Memory, // `program_table`
+	place_file:          File_Id,
+	place_token:         u32,
+	table_full:          bool,
+	// The arena of each worker of the load and of passes 2 and 4 (`program_worker_arena`).
+	worker_arenas:       [MAX_COMPILER_THREADS]memory.Arena,
+	group_members:       []u32,
+	group_member_count:  u32,
+	target_os:           string,
+	target_arch:         string,
+	// The oldest system that the program supports, as `target.Os_Version` encodes it; 0 for the default of the system
+	// (`program_os_minimum`).
+	os_minimum:          u64,
+	// The foreign procedures that are weak imports (`SYMBOL_MARK_WEAK_IMPORT`): with none, no guard is checked.
+	weak_import_count:   u32,
+	// The image gives each weak import a slot in `.data` (`Symbol_Info.global_offset`), so `windows.available` reads
+	// it; without slots, as in an object file that a linker imports eagerly, it is a constant true.
+	weak_slots:          bool,
+	output_dir:          string,
+	output_write:        proc(data: rawptr, name: string, bytes: []u8, executable: bool) -> bool,
+	output_data:         rawptr,
+	release_mode:        bool,
+	no_simd:             bool,
+	// Indexed by symbol; nil unless `formula measure --trace` asks for the code generation of each procedure.
+	procedure_spans:     []Procedure_Span,
+	// The machine of the target, which the driver chooses once (src/md/infrastructure/backends.md, "The table").
+	machine:             ^backend.Machine,
+	impure_mode:         bool,
+	thread_count:         u32,
+	schedule_seed:        u64,
+	// The code space of each worker of code generation, in bytes; 0 gives the default (`--worker-code-bytes`).
+	worker_code_bytes:    u32,
+	// Zero selects the sparse host reservation for each scratch arena.
+	scratch_limit:        int,
+	// Each lowering of a procedure first stops at each of its values, as the cap of the inliner stops a callee
+	// (`--lowering-sweep`, `lower_sweep`). A test fails the lowering at each place with it (tests/lowering_stops.fm).
+	lowering_sweep:       bool,
+	declared_inputs:      []Declared_Input,
+	declared_input_count: u32,
+	loaded_files:         []Loaded_File,
+	loaded_file_count:    u32,
+	demand_driven:            bool,
+	has_scope_type_ref:       bool,
+	has_const_decls:          bool,
+	has_proc_group_decls:     bool,
+	// A procedure, a variable or a constant of a source module takes the name of a builtin type: a call of that name
+	// looks the declaration up before it converts (`call_names_declaration`).
+	declares_builtin_type_name: bool,
+	has_global_decls:         bool,
+	has_type_decls:           bool,
+	has_decl_notes:           bool,
+	has_proc_default_params:  bool,
+	allow_parallel_type_lock: bool,
+	parallel_mode:            bool,
+	parallel_abort:           bool,
+	in_codegen:               bool,
+	parallel_local_limit:     u32,
+	pending_type_start:       u32,
+	pending_type_cur:         u32,
+	pending_type_limit:       u32,
+	pending_proc_start:       u32,
+	pending_field_cur:        u32,
+	pending_field_limit:      u32,
+	// The ends of the committed parts of the ranges of pending types and fields of this worker (`parallel_pending_commit`).
+	pending_type_committed:   u32,
+	pending_field_committed:  u32,
+	pending_any_records:      []Pending_Any_Coercion,
+	pending_any_count:        u32,
+	parent_program:           ^Program,
+	type_lock:                Atomic(u32),
+	waiting_mode:             bool,
+	waiting_hit:         bool,
+	modify_mode:         bool,
+	workspace_emit_hook: Workspace_Emit_Hook,
+	workspaces:          []Workspace_State,
+	workspace_count:     u32,
+	entry_symbol:         u32,
+	// The constant of the root module marked `@(identity)`, the identity of the program that a Windows executable shows
+	// (src/md/features/program_identity.md); 0 for none.
+	identity_symbol:      u32,
+	bounds_failed_symbol: u32,
+	trap_failed_symbol:   u32,
+	error_count:         u32,
+	// The errors of declarations that depend on themselves: a constant whose evaluation meets one is evaluated again,
+	// so that each constant of the cycle gets its error (`eval_const_symbol`).
+	cycle_error_count:   u32,
+	// Errors are counted and not shown: a guess (`suppress_begin`). The code generator never writes it.
+	suppress_errors:     bool,
+	color_errors:        bool,
+	active_bc:           ^Body_Checker,
+	// The diagnostics and the internal errors as facts of the trace, in the order of the check and of the generation.
+	diagnostics:         []trace.Diagnostic,
+	diagnostic_count:    u32,
+	// True while the last error was recorded, so a note added now belongs to it (`program_note`).
+	note_open:           bool,
+	refusals:            []trace.Internal_Error,
+	refusal_count:       u32,
+	timing_clock:        proc() -> i64,
+	timing_read_ns:      i64,
+	timing_lex_ns:       i64,
+	timing_parse_ns:     i64,
+	timing_pass1_ns:     i64,
+	timing_pass2_ns:     i64,
+	timing_pass3_ns:     i64,
+	timing_pass4_ns:     i64,
+	timing_pass5_ns:     i64,
+	overrides:           []Source_Override,
+	source_table:        ^Source_Table,
+	progress:            ^Progress, // nil when no reporter shows the phases while they run
+	ast_cache:           ^File_Ast_Cache,
+}
+file_location_of :: proc(p: ^Program, fi: File_Id, byte_offset: u32) -> lexer.Source_Location {
+	if p == nil || int(fi) >= int(p.file_count) do return lexer.Source_Location{line = 1, column = 1}
+	f := &p.files[fi]
+	off := int(byte_offset)
+	if off > len(f.ast.source) do off = len(f.ast.source)
+	if len(f.line_offsets) == 0 && len(f.ast.source) > 0 {
+		if !p.parallel_mode && p.arena != nil {
+			f.line_offsets = lexer.build_line_offsets(f.ast.source, memory.arena_allocator(p.arena))
+		} else {
+			return lexer.location_of(f.ast.source, off)
+		}
+	}
+	if len(f.line_offsets) == 0 {
+		return lexer.location_of(f.ast.source, off)
+	}
+	return lexer.location_of_lines(f.line_offsets, off)
+}
+
+// The bit of the place of an error that names a node, not a token: `error_place_node(node)`. Each procedure that reports
+// an error takes either as its token.
+ERROR_PLACE_NODE :: u32(1 << 31)
+
+// The place of an error that is the whole node `node`: its span runs from its first byte to the end of its last token,
+// its closing brackets included, on the line of its first token (src/md/features/diagnostics.md, "The form").
+error_place_node :: proc "contextless" (node: u32) -> u32 {
+	return node | ERROR_PLACE_NODE
+}
+
+// An error at `tok`, a token of `file_index`, or at a whole node (`error_place_node`).
+@(cold)
+program_error :: proc(program: ^Program, file_index: File_Id, tok: u32, message: string) {
+	if (tok & ERROR_PLACE_NODE) != 0 {
+		// The span of a node is read only for an error that a reader gets: the guesses of a check record none.
+		if int(file_index) < int(program.file_count) && !program.in_codegen && !program.parallel_mode && !program.suppress_errors {
+			start, end := node_span(program, file_index, tok & ~ERROR_PLACE_NODE)
+			program_error_span(program, file_index, start, end, message)
+		} else {
+			program_error_span(program, file_index, -1, -1, message)
+		}
+		return
+	}
+	if int(file_index) < int(program.file_count) && int(tok) < len(program.files[file_index].ast.tokens) {
+		token := program.files[file_index].ast.tokens[tok]
+		program_error_span(program, file_index, int(token.start), int(token.start) + int(token.length), message)
+		return
+	}
+	// A token past the tokens of the file, or no file: the head with no line of source.
+	program_error_span(program, file_index, -1, -1, message)
+}
+
+// What the load, the check and the generation did so far, which a live region reads while they run. The workers
+// raise the counts and never read them, so the counts never change the output. The procedures that the check knows
+// grow with the queue of the check on demand, as the files that the load knows grow with each wave of imports.
+Progress :: struct {
+	files_known:          Atomic(u32),
+	files_read:           Atomic(u32),
+	procedures_known:     Atomic(u32),
+	procedures_checked:   Atomic(u32),
+	procedures_generated: Atomic(u32),
+}
+
+// A text that replaces the text of a file on disk: the language provider checks a document that is not saved, and
+// `formula report` checks each candidate of a reduction. The path is the one that the loader reads.
+Source_Override :: struct {
+	path:   string,
+	source: string,
+}
+
+// The text that replaces the file at path, when program has one.
+source_override :: proc(program: ^Program, path: string) -> (source: string, found: bool) {
+	if program.source_table != nil do return "", false
+	for override in program.overrides {
+		if override.path == path do return override.source, true
+	}
+	return "", false
+}
+
+// The first capacity of the tables of diagnostics and of internal errors. The records are rare; each table doubles in
+// the arena of the program, which keeps them as long as the program. The seed compiler `fm2` calls no polymorphic
+// procedure, so each table grows in its own procedure.
+RECORDS_INITIAL :: 16
+
+// Records a diagnostic: a fact of the trace, whose text `program_error_text` writes on demand.
+@(private = "file")
+diagnostic_add :: proc(program: ^Program, record: trace.Diagnostic) {
+	if int(program.diagnostic_count) == len(program.diagnostics) {
+		capacity := max(2 * len(program.diagnostics), RECORDS_INITIAL)
+		raw, ok := memory.arena_allocate_bytes_uninitialized(program.arena, capacity * size_of(trace.Diagnostic), align_of(trace.Diagnostic))
+		if !ok do return
+		grown := ([^]trace.Diagnostic)(raw_data(raw))[:capacity]
+		for index in 0 ..< int(program.diagnostic_count) do grown[index] = program.diagnostics[index]
+		program.diagnostics = grown
+	}
+	stored := record
+	// A message can live in a scratch arena of its caller; the record outlives it.
+	if cloned, err := strings.clone(record.message, memory.arena_allocator(program.arena)); err == .None do stored.message = cloned
+	program.diagnostics[program.diagnostic_count] = stored
+	program.diagnostic_count += 1
+	program.note_open = true
+}
+
+// Copies all recorded diagnostics from an inner workspace program `src` into `dst` (cloning strings and notes into
+// `dst.arena`), so inner workspace errors flow through the outer build's normal trace, JSON, LPF, and test pipelines.
+@(cold)
+program_forward_diagnostics :: proc(dst: ^Program, src: ^Program) {
+	if dst == nil || src == nil || dst.suppress_errors || dst.in_codegen || dst.parallel_mode do return
+	allocator := memory.arena_allocator(dst.arena)
+	for i in u32(0) ..< src.diagnostic_count {
+		rec := src.diagnostics[i]
+		copied := rec
+		if cloned, err := strings.clone(rec.path, allocator); err == .None do copied.path = cloned
+		if cloned, err := strings.clone(rec.source, allocator); err == .None do copied.source = cloned
+		copied.notes = nil
+		if len(rec.notes) > 0 {
+			raw, ok := memory.arena_allocate_bytes_uninitialized(dst.arena, len(rec.notes) * size_of(trace.Note), align_of(trace.Note))
+			if ok {
+				notes := ([^]trace.Note)(raw_data(raw))[:len(rec.notes)]
+				for ni in 0 ..< len(rec.notes) {
+					n := rec.notes[ni]
+					cn := trace.Note{kind = n.kind, declared_line = n.declared_line}
+					if cloned, err := strings.clone(n.message, allocator); err == .None do cn.message = cloned
+					if cloned, err := strings.clone(n.replace, allocator); err == .None do cn.replace = cloned
+					if cloned, err := strings.clone(n.declared_path, allocator); err == .None do cn.declared_path = cloned
+					notes[ni] = cn
+				}
+				copied.notes = notes
+			}
+		}
+		if rec.severity == .Error do dst.error_count += 1
+		diagnostic_add(dst, copied)
+		dst.note_open = false
+	}
+}
+// True when the last error was recorded, so a note added now reaches it. A caller computes a costly note, as the
+// closest name, only then: a speculative check, a parallel check that checks again in series, the code generation and
+// the language provider record no error (src/md/features/diagnostics.md, "The form").
+program_notes_wanted :: proc "contextless" (program: ^Program) -> bool {
+	// A worker of a parallel check holds a copy of the program, and the code generation shares it between its threads:
+	// neither records, so neither reads `note_open`, which only the serial check writes.
+	return program.note_open && !program.parallel_mode && !program.in_codegen
+}
+
+// Adds a note to the error that was recorded last; nothing when the last error was not recorded. `message` writes a
+// name between backticks; `replace` is the text that replaces the span of the error, for a help that proposes a name;
+// `declared_path` and `declared_line` are the place of the declaration that the note names, the path only in another
+// file.
+@(cold)
+program_note :: proc(program: ^Program, kind: trace.Note_Kind, message: string, replace: string = "", declared_path: string = "", declared_line: int = 0) {
+	if !program_notes_wanted(program) || program.diagnostic_count == 0 do return
+	record := &program.diagnostics[program.diagnostic_count - 1]
+	count := len(record.notes)
+	// A diagnostic has a few notes: the table grows by one, a copy in the arena of the program.
+	raw, ok := memory.arena_allocate_bytes_uninitialized(program.arena, (count + 1) * size_of(trace.Note), align_of(trace.Note))
+	if !ok do return
+	grown := ([^]trace.Note)(raw_data(raw))[:count + 1]
+	for index in 0 ..< count do grown[index] = record.notes[index]
+	allocator := memory.arena_allocator(program.arena)
+	note := trace.Note{kind = kind, declared_line = declared_line}
+	// The texts can live in a scratch arena of the caller; the record outlives them.
+	if cloned, err := strings.clone(message, allocator); err == .None do note.message = cloned
+	if cloned, err := strings.clone(replace, allocator); err == .None do note.replace = cloned
+	if cloned, err := strings.clone(declared_path, allocator); err == .None do note.declared_path = cloned
+	grown[count] = note
+	record.notes = grown
+}
+
+// Starts a guess, a check whose errors are counted and not shown (`suppress_errors`); gives the value to restore with
+// `suppress_end`. The workers of the code generator share one program and keep no error at all (`in_codegen`), so a
+// guess there writes no field of it: until 2026-12-10 two workers that saved and restored the flag at once could leave
+// it set, and the next error of the build, as an import that its DLL lacks, was counted with no text. The build then
+// failed with no error, once in 200 builds of 16 threads under load (`tests/stress/codegen_guesses.fm`).
+suppress_begin :: proc "contextless" (program: ^Program) -> bool {
+	saved := program.suppress_errors
+	if !program.in_codegen do program.suppress_errors = true
+	return saved
+}
+
+// Ends a guess that `suppress_begin` started.
+suppress_end :: proc "contextless" (program: ^Program, saved: bool) {
+	if !program.in_codegen do program.suppress_errors = saved
+}
+
+// Records an internal error of the code generator.
+refusal_add :: proc(program: ^Program, record: trace.Internal_Error) {
+	if int(program.refusal_count) == len(program.refusals) {
+		capacity := max(2 * len(program.refusals), RECORDS_INITIAL)
+		raw, ok := memory.arena_allocate_bytes_uninitialized(program.arena, capacity * size_of(trace.Internal_Error), align_of(trace.Internal_Error))
+		if !ok do return
+		grown := ([^]trace.Internal_Error)(raw_data(raw))[:capacity]
+		for index in 0 ..< int(program.refusal_count) do grown[index] = program.refusals[index]
+		program.refusals = grown
+	}
+	program.refusals[program.refusal_count] = record
+	program.refusal_count += 1
+}
+
+// The text of the diagnostics and of the internal errors of program, in their order, as `trace.diagnostic_text`
+// writes it: what the bootstrap seed, `formula code`, the build programs of `#run` and the annotations of the tests read.
+program_error_text :: proc(program: ^Program, color: bool) -> string {
+	builder := strings.builder_make(0, memory.arena_allocator(program.arena))
+	for index in 0 ..< int(program.diagnostic_count) do trace.diagnostic_text(&builder, &program.diagnostics[index], color)
+	for index in 0 ..< int(program.refusal_count) do trace.internal_error_text(&builder, &program.refusals[index], color)
+	return strings.to_string(&builder)
+}
+
+// An error at the bytes `span_start ..< span_end` of the source of `file_index`: also a place that no token covers, as a
+// term of a `#+build` line, which the lexer skips. A negative `span_start` gives the head at the start of the file and
+// no line of source.
+@(cold)
+program_error_span :: proc(program: ^Program, file_index: File_Id, span_start: int, span_end: int, message: string) {
+	if program.in_codegen do return
+	if program.parallel_mode {
+		if program.suppress_errors {
+			program.error_count += 1
+		} else {
+			program.parallel_abort = true
+		}
+		return
+	}
+	// The notes that follow belong to this error: none reach the error before it.
+	program.note_open = false
+	program.error_count += 1
+	if program.suppress_errors do return
+	if int(file_index) < int(program.file_count) {
+		diag_file := file_index
+		diag_start := span_start
+		diag_end := span_end
+		for _ in 0 ..< 64 {
+			if int(diag_file) >= int(program.file_count) do break
+			df := &program.files[diag_file]
+			if df.has_code_offset && u32(df.origin_file) < program.file_count && df.origin_file != diag_file {
+				if diag_start >= 0 {
+					diag_start += int(df.code_offset)
+					diag_end += int(df.code_offset)
+				}
+				diag_file = df.origin_file
+				continue
+			}
+			if df.insert_file != NO_FILE && u32(df.insert_file) < program.file_count && df.insert_file != diag_file &&
+			   raw_data(df.ast.source) != raw_data(program.files[df.origin_file].ast.source) {
+				if_f := &program.files[df.insert_file]
+				if int(df.insert_token) < len(if_f.ast.tokens) {
+					itok := if_f.ast.tokens[df.insert_token]
+					diag_start = int(itok.start)
+					diag_end = int(itok.start) + int(itok.length)
+				} else {
+					diag_start = -1
+					diag_end = -1
+				}
+				diag_file = df.insert_file
+				continue
+			}
+			break
+		}
+		f := &program.files[diag_file]
+		offset := 0
+		end_offset := 0
+		has_span := false
+		if diag_start >= 0 {
+			offset = diag_start
+			end_offset = diag_end
+			has_span = len(f.ast.source) > 0 && offset <= len(f.ast.source)
+		}
+		loc := file_location_of(program, diag_file, u32(offset))
+		record := trace.Diagnostic{path = f.path, line = loc.line, column = loc.column, offset = offset, message = message, source = f.ast.source}
+		if has_span {
+			record.length = end_offset - offset if end_offset > offset else 1
+		}
+		diagnostic_add(program, record)
+	} else {
+		diagnostic_add(program, trace.Diagnostic{message = message})
+	}
+}
+
+// A warning at the bytes `offset ..< offset + length` of `file_index` (src/md/features/diagnostics.md, "Warnings"): a
+// diagnostic with the severity Warning, which counts no error. The pass of the warnings runs on the main thread, after the check of the
+// bodies (`check_warnings`).
+@(cold)
+program_warning_span :: proc(program: ^Program, file_index: File_Id, offset: int, length: int, message: string) {
+	if program.in_codegen || program.parallel_mode || program.suppress_errors do return
+	if int(file_index) >= int(program.file_count) do return
+	f := &program.files[file_index]
+	if offset < 0 || offset > len(f.ast.source) do return
+	program.note_open = false
+	location := file_location_of(program, file_index, u32(offset))
+	diagnostic_add(program, trace.Diagnostic{severity = .Warning, path = f.path, line = location.line, column = location.column, offset = offset, length = max(length, 1), message = message, source = f.ast.source})
+}
+
+// An error about a whole file that the loader does not read, as a fault of its name: `path: error: message`, with the
+// file as its place and no line.
+@(cold)
+program_error_path :: proc(program: ^Program, path: string, message: string) {
+	if program.in_codegen do return
+	program.note_open = false
+	program.error_count += 1
+	if program.suppress_errors do return
+	diagnostic_add(program, trace.Diagnostic{path = path, message = message})
+}
+program_add_collection :: proc(program: ^Program, name: string, path: string, origin: Collection_Origin = .Explicit, pin_tree_hex: string = "") {
+	// Follow `vendor.md` resolution priority: Explicit > Vendor > Directive > Builtin.
+	for i in 0 ..< int(program.collection_count) {
+		if program.collections[i].name == name {
+			if u8(origin) < u8(program.collections[i].origin) do return
+			program.collections[i].path = path
+			program.collections[i].origin = origin
+			program.collections[i].vendor_used = false
+			program.collections[i].pin_tree_hex = pin_tree_hex
+			return
+		}
+	}
+	if int(program.collection_count) >= len(program.collections) {
+		new_cap := 16 if len(program.collections) == 0 else len(program.collections) * 2
+		raw, ok := memory.arena_allocate_bytes(program.arena, new_cap * size_of(Collection_Entry), align_of(Collection_Entry))
+		if !ok do return
+		next := ([^]Collection_Entry)(raw_data(raw))[:new_cap]
+		for i in 0 ..< int(program.collection_count) do next[i] = program.collections[i]
+		program.collections = next
+	}
+	program.collections[program.collection_count] = Collection_Entry{name = name, path = path, origin = origin, pin_tree_hex = pin_tree_hex}
+	program.collection_count += 1
+}
+
+// The oldest system that program supports (`target.OS_MINIMUM`): the value of `--os-minimum`, else the floor of Windows
+// for a program of Windows and the floor of Linux for a program of Linux, else 0: the other systems have no minimum
+// (src/md/features/windows_availability.md).
+program_os_minimum :: proc "contextless" (program: ^Program) -> u64 {
+	if program.os_minimum != 0 do return program.os_minimum
+	if program.target_os == "Windows" do return windows.WINDOWS_FLOOR
+	if program.target_os == "Linux" do return linux.KERNEL_FLOOR
+	return 0
+}
+
+program_add_define :: proc(program: ^Program, name: string, value: string) {
+	if name == "TARGET_OS" && len(value) > 0 {
+		program.target_os = value
+	}
+	for i in 0 ..< int(program.define_count) {
+		if program.defines[i].name == name {
+			program.defines[i].value = value
+			return
+		}
+	}
+	if int(program.define_count) >= len(program.defines) {
+		new_cap := 16 if len(program.defines) == 0 else len(program.defines) * 2
+		raw, ok := memory.arena_allocate_bytes(program.arena, new_cap * size_of(Define_Entry), align_of(Define_Entry))
+		if !ok do return
+		next := ([^]Define_Entry)(raw_data(raw))[:new_cap]
+		for i in 0 ..< int(program.define_count) do next[i] = program.defines[i]
+		program.defines = next
+	}
+	program.defines[program.define_count] = Define_Entry{name = name, value = value}
+	program.define_count += 1
+}
+program_pointer_size :: proc(p: ^Program) -> i64 {
+	if p != nil && p.target_arch == "wasm64p32" do return 4
+	return 8
+}
+
+program_set_target_arch :: proc(p: ^Program, arch: string) {
+	p.target_arch = arch
+	ptr_size := u32(program_pointer_size(p))
+	p.types[TYPE_UINTPTR].size = ptr_size
+	p.types[TYPE_UINTPTR].align = ptr_size
+	p.types[TYPE_RAWPTR].size = ptr_size
+	p.types[TYPE_RAWPTR].align = ptr_size
+	p.types[TYPE_CSTRING].size = ptr_size
+	p.types[TYPE_CSTRING].align = ptr_size
+	p.types[TYPE_NIL].size = ptr_size
+	p.types[TYPE_NIL].align = ptr_size
+}
+
+// Makes each walk with two forms (a recursion while it is shallow, then a list) take its list from the first level:
+// `chain_depth` of each body, `constant_depth`, and the counts of the lowering and of reachability. The list form is
+// the reference, so the outputs must not change: a test of the compiler compares them (`--list-walks`,
+// src/md/infrastructure/compiler_architecture.md, "The job system").
+program_list_walks :: proc(p: ^Program) {
+	p.list_walks = true
+	p.constant_depth = CHECK_RECURSION_DEPTH
+}
+
+program_create :: proc(arena: ^memory.Arena) -> (program: Program, ok: bool) {
+	// An earlier program in this arena left dirty pages; they go back to the system, which gives zero pages for the part
+	// that this program touches, so the allocator does not zero them again.
+	arena^ = os.arena_discard(arena^)
+	p := Program{
+		arena        = arena,
+		target_arch  = "amd64",
+		place_file   = NO_FILE,
+	}
+
+	// One reservation holds every table (plus uncommitted overflow slack) and the demand-zero type intern hash table;
+	// each starts on a multiple of the commit step.
+	intern_bytes := memory.align_forward(int(TYPE_INTERN_BUCKETS) * size_of(Type_Id), TABLE_COMMIT_STEP)
+	reservation_bytes := intern_bytes
+	for index in 0 ..< PROGRAM_TABLE_COUNT {
+		entry_size, capacity := program_table_shape(Program_Table(index))
+		reservation_bytes += memory.align_forward(entry_size * (capacity + TABLE_OVERFLOW_SLACK), TABLE_COMMIT_STEP)
+	}
+	reservation, reserve_error := os.vmem_reserve(uint(reservation_bytes))
+	if reserve_error != .None do return Program{}, false
+	p.table_reservation = reservation
+	if os.vmem_commit(rawptr(raw_data(reservation)), uint(intern_bytes)) != .None {
+		program_destroy(&p)
+		return Program{}, false
+	}
+	table_offset := intern_bytes
+	for index in 0 ..< PROGRAM_TABLE_COUNT {
+		entry_size, capacity := program_table_shape(Program_Table(index))
+		table_bytes := memory.align_forward(entry_size * (capacity + TABLE_OVERFLOW_SLACK), TABLE_COMMIT_STEP)
+		p.tables[index] = Table_Memory{
+			base           = ([^]u8)(uintptr(raw_data(reservation)) + uintptr(table_offset)),
+			entry_size     = entry_size,
+			capacity       = capacity,
+			reserved_bytes = table_bytes,
+		}
+		table_offset += table_bytes
+	}
+
+	b_cc, ok13 := memory.arena_allocate_bytes(arena, CONTEXT_CALLS_INITIAL * size_of(Context_Call_Edge), align_of(Context_Call_Edge))
+	b_ph, ok18 := memory.arena_allocate_bytes(arena, int(POLY_HASH_BUCKETS) * size_of(u32), align_of(u32))
+	if !ok13 || !ok18 {
+		program_destroy(&p)
+		return Program{}, false
+	}
+
+	p.modules = ([^]Module_Info)(program_table(&p, .Modules).base)[:CAP_MODULES]
+	p.files = ([^]Source_File)(program_table(&p, .Files).base)[:CAP_FILES]
+	p.imports = ([^]Import_Binding)(program_table(&p, .Imports).base)[:CAP_IMPORTS]
+	p.types = ([^]Type_Info)(program_table(&p, .Types).base)[:CAP_TYPES + TABLE_OVERFLOW_SLACK]
+	p.type_intern_table = ([^]Type_Id)(raw_data(reservation))[:TYPE_INTERN_BUCKETS]
+	p.fields = ([^]Field_Info)(program_table(&p, .Fields).base)[:CAP_FIELDS + TABLE_OVERFLOW_SLACK]
+	p.using_deref_offsets = ([^]u32)(program_table(&p, .Using_Derefs).base)[:CAP_USING_DEREFS + TABLE_OVERFLOW_SLACK]
+	p.enum_values = ([^]Enum_Value)(program_table(&p, .Enum_Values).base)[:CAP_ENUM_VALUES]
+	p.symbols = ([^]Symbol_Info)(program_table(&p, .Symbols).base)[:CAP_SYMBOLS + TABLE_OVERFLOW_SLACK]
+	p.locals = ([^]Local_Info)(program_table(&p, .Locals).base)[:CAP_LOCALS + TABLE_OVERFLOW_SLACK]
+	p.poly_type_args = ([^]Type_Id)(program_table(&p, .Poly_Type_Args).base)[:CAP_POLY_TYPE_ARGS]
+	p.poly_arg_vals = ([^]i64)(program_table(&p, .Poly_Arg_Values).base)[:CAP_POLY_TYPE_ARGS]
+	p.poly_arg_is_val = ([^]bool)(program_table(&p, .Poly_Arg_Is_Values).base)[:CAP_POLY_TYPE_ARGS]
+	p.poly_instances = ([^]Poly_Instance)(program_table(&p, .Poly_Instances).base)[:CAP_POLY_INSTANCES]
+	p.bake_instances = ([^]Bake_Instance)(program_table(&p, .Bake_Instances).base)[:CAP_BAKE_INSTANCES]
+	p.poly_hash_table = ([^]u32)(raw_data(b_ph))[:POLY_HASH_BUCKETS]
+	p.comptime_values = ([^]Comptime_Value)(program_table(&p, .Comptime_Values).base)[:CAP_COMPTIME_VALUES]
+	p.comptime_notes = ([^]Comptime_Note)(program_table(&p, .Comptime_Notes).base)[:CAP_COMPTIME_NOTES]
+	p.expand_instances = ([^]Expand_Instance)(program_table(&p, .Expand_Instances).base)[:CAP_EXPAND_INSTANCES]
+	p.expand_args = ([^]Expand_Arg_Bind)(program_table(&p, .Expand_Args).base)[:CAP_EXPAND_ARGS]
+	p.group_members = ([^]u32)(program_table(&p, .Group_Members).base)[:CAP_GROUP_MEMBERS]
+	p.context_calls = ([^]Context_Call_Edge)(raw_data(b_cc))[:CONTEXT_CALLS_INITIAL]
+	p.closures = ([^]Closure_Info)(program_table(&p, .Closures).base)[:CAP_CLOSURES]
+	p.closure_captures = ([^]Closure_Capture)(program_table(&p, .Closure_Captures).base)[:CAP_CLOSURE_CAPTURES]
+	_ = comptime_value_add(&p) // 0 reserved as no value
+	_ = symbol_add(&p) // 0 reserved as no symbol
+	_ = type_add(&p, u32(TYPE_FIRST_USER))
+
+	// Populate built-in primitive types (indices 0..22).
+	p.types[TYPE_INVALID]        = Type_Info{kind = .Invalid, layout_done = true}
+	p.types[TYPE_VOID]           = Type_Info{kind = .Void, size = 0, align = 1, name = "void", layout_done = true}
+	p.types[TYPE_BOOL]           = Type_Info{kind = .Bool, size = 1, align = 1, name = "bool", layout_done = true}
+	p.types[TYPE_I8]             = Type_Info{kind = .Int, is_signed = true, size = 1, align = 1, name = "i8", layout_done = true}
+	p.types[TYPE_I16]            = Type_Info{kind = .Int, is_signed = true, size = 2, align = 2, name = "i16", layout_done = true}
+	p.types[TYPE_I32]            = Type_Info{kind = .Int, is_signed = true, size = 4, align = 4, name = "i32", layout_done = true}
+	p.types[TYPE_I64]            = Type_Info{kind = .Int, is_signed = true, size = 8, align = 8, name = "i64", layout_done = true}
+	p.types[TYPE_INT]            = Type_Info{kind = .Int, is_signed = true, size = 8, align = 8, name = "int", layout_done = true}
+	p.types[TYPE_U8]             = Type_Info{kind = .Int, is_signed = false, size = 1, align = 1, name = "u8", layout_done = true}
+	p.types[TYPE_U16]            = Type_Info{kind = .Int, is_signed = false, size = 2, align = 2, name = "u16", layout_done = true}
+	p.types[TYPE_U32]            = Type_Info{kind = .Int, is_signed = false, size = 4, align = 4, name = "u32", layout_done = true}
+	p.types[TYPE_U64]            = Type_Info{kind = .Int, is_signed = false, size = 8, align = 8, name = "u64", layout_done = true}
+	p.types[TYPE_UINT]           = Type_Info{kind = .Int, is_signed = false, size = 8, align = 8, name = "uint", layout_done = true}
+	p.types[TYPE_UINTPTR]        = Type_Info{kind = .Int, is_signed = false, size = 8, align = 8, name = "uintptr", layout_done = true}
+	p.types[TYPE_STRING]         = Type_Info{kind = .String, size = 16, align = 8, name = "string", layout_done = true}
+	p.types[TYPE_RAWPTR]         = Type_Info{kind = .Rawptr, size = 8, align = 8, name = "rawptr", layout_done = true}
+	p.types[TYPE_F32]            = Type_Info{kind = .Float, is_signed = true, size = 4, align = 4, name = "f32", layout_done = true}
+	p.types[TYPE_F64]            = Type_Info{kind = .Float, is_signed = true, size = 8, align = 8, name = "f64", layout_done = true}
+	p.types[TYPE_UNTYPED_INT]    = Type_Info{kind = .Untyped_Int, is_signed = true, size = 8, align = 8, layout_done = true}
+	p.types[TYPE_UNTYPED_FLOAT]  = Type_Info{kind = .Untyped_Float, is_signed = true, size = 8, align = 8, layout_done = true}
+	p.types[TYPE_UNTYPED_BOOL]   = Type_Info{kind = .Untyped_Bool, size = 1, align = 1, name = "bool", layout_done = true}
+	p.types[TYPE_UNTYPED_STRING] = Type_Info{kind = .Untyped_String, size = 16, align = 8, layout_done = true}
+	p.types[TYPE_NIL]            = Type_Info{kind = .Nil, size = 8, align = 8, layout_done = true}
+	p.types[TYPE_TYPEID]         = Type_Info{kind = .Typeid, size = 8, align = 8, name = "typeid", layout_done = true}
+	p.types[TYPE_U16LE]          = Type_Info{kind = .Int, is_signed = false, size = 2, align = 2, name = "u16le", layout_done = true}
+	p.types[TYPE_U16BE]          = Type_Info{kind = .Int, is_signed = false, is_big_endian = true, size = 2, align = 2, name = "u16be", layout_done = true}
+	p.types[TYPE_U32LE]          = Type_Info{kind = .Int, is_signed = false, size = 4, align = 4, name = "u32le", layout_done = true}
+	p.types[TYPE_U32BE]          = Type_Info{kind = .Int, is_signed = false, is_big_endian = true, size = 4, align = 4, name = "u32be", layout_done = true}
+	p.types[TYPE_U64LE]          = Type_Info{kind = .Int, is_signed = false, size = 8, align = 8, name = "u64le", layout_done = true}
+	p.types[TYPE_U64BE]          = Type_Info{kind = .Int, is_signed = false, is_big_endian = true, size = 8, align = 8, name = "u64be", layout_done = true}
+	p.types[TYPE_I16LE]          = Type_Info{kind = .Int, is_signed = true, size = 2, align = 2, name = "i16le", layout_done = true}
+	p.types[TYPE_I16BE]          = Type_Info{kind = .Int, is_signed = true, is_big_endian = true, size = 2, align = 2, name = "i16be", layout_done = true}
+	p.types[TYPE_I32LE]          = Type_Info{kind = .Int, is_signed = true, size = 4, align = 4, name = "i32le", layout_done = true}
+	p.types[TYPE_I32BE]          = Type_Info{kind = .Int, is_signed = true, is_big_endian = true, size = 4, align = 4, name = "i32be", layout_done = true}
+	p.types[TYPE_I64LE]          = Type_Info{kind = .Int, is_signed = true, size = 8, align = 8, name = "i64le", layout_done = true}
+	p.types[TYPE_I64BE]          = Type_Info{kind = .Int, is_signed = true, is_big_endian = true, size = 8, align = 8, name = "i64be", layout_done = true}
+	p.types[TYPE_CODE]           = Type_Info{kind = .Code, size = 8, align = 8, name = "Code", layout_done = true}
+	p.types[TYPE_RUNE]           = Type_Info{kind = .Int, is_signed = true, size = 4, align = 4, name = "rune", layout_done = true}
+	_ = program_table_add(&p, .Enum_Values, &p.enum_value_count, 6)
+	p.enum_values[0] = Enum_Value{name = "Relaxed", value = 0}
+	p.enum_values[1] = Enum_Value{name = "Consume", value = 1}
+	p.enum_values[2] = Enum_Value{name = "Acquire", value = 2}
+	p.enum_values[3] = Enum_Value{name = "Release", value = 3}
+	p.enum_values[4] = Enum_Value{name = "Acq_Rel", value = 4}
+	p.enum_values[5] = Enum_Value{name = "Seq_Cst", value = ATOMIC_ORDER_SEQ_CST}
+	p.types[TYPE_ATOMIC_ORDER]   = Type_Info{kind = .Enum, is_signed = true, size = 8, align = 8, element_type = TYPE_INT, first_field = 0, field_count = 6, name = "Atomic_Memory_Order", layout_done = true}
+	p.types[TYPE_I128]           = Type_Info{kind = .Int, is_signed = true, size = 16, align = 16, name = "i128", layout_done = true}
+	p.types[TYPE_U128]           = Type_Info{kind = .Int, is_signed = false, size = 16, align = 16, name = "u128", layout_done = true}
+	p.types[TYPE_B8]             = Type_Info{kind = .Bool, size = 1, align = 1, name = "b8", layout_done = true}
+	p.types[TYPE_B16]            = Type_Info{kind = .Bool, size = 2, align = 2, name = "b16", layout_done = true}
+	p.types[TYPE_B32]            = Type_Info{kind = .Bool, size = 4, align = 4, name = "b32", layout_done = true}
+	p.types[TYPE_B64]            = Type_Info{kind = .Bool, size = 8, align = 8, name = "b64", layout_done = true}
+	p.types[TYPE_CSTRING]        = Type_Info{kind = .Cstring, size = 8, align = 8, name = "cstring", layout_done = true}
+	any_f := field_add(&p, 2)
+	p.fields[any_f]     = Field_Info{name = "data", type_id = TYPE_RAWPTR, offset = 0}
+	p.fields[any_f + 1] = Field_Info{name = "id", type_id = TYPE_TYPEID, offset = 8}
+	p.types[TYPE_ANY]            = Type_Info{kind = .Any, size = 16, align = 8, first_field = any_f, field_count = 2, name = "any", layout_done = true}
+	p.types[TYPE_SCOPE]          = Type_Info{kind = .Scope, size = 0, align = 1, name = "Scope", layout_done = true}
+
+	// Built-in prelude struct types: Source_Place, Allocator, Logger, and reserved Context.
+	sp_f := field_add(&p, 4)
+	p.fields[sp_f]     = Field_Info{name = "file", type_id = TYPE_STRING, offset = 0}
+	p.fields[sp_f + 1] = Field_Info{name = "line", type_id = TYPE_I32, offset = 16}
+	p.fields[sp_f + 2] = Field_Info{name = "column", type_id = TYPE_I32, offset = SOURCE_PLACE_COL_OFFSET}
+	p.fields[sp_f + 3] = Field_Info{name = "procedure", type_id = TYPE_STRING, offset = SOURCE_PLACE_PROC_OFFSET}
+	p.place_type = type_add(&p)
+	p.types[p.place_type] = Type_Info{kind = .Struct, size = SOURCE_PLACE_SIZE, align = 8, first_field = sp_f, field_count = 4, name = "Source_Place", layout_done = true}
+
+	al_f := field_add(&p, 2)
+	p.fields[al_f]     = Field_Info{name = "procedure", type_id = TYPE_RAWPTR, offset = 0}
+	p.fields[al_f + 1] = Field_Info{name = "data", type_id = TYPE_RAWPTR, offset = 8}
+	p.allocator_type = type_add(&p)
+	p.types[p.allocator_type] = Type_Info{kind = .Struct, size = 16, align = 8, first_field = al_f, field_count = 2, name = "Allocator", layout_done = true}
+
+	lg_f := field_add(&p, 2)
+	p.fields[lg_f]     = Field_Info{name = "procedure", type_id = TYPE_RAWPTR, offset = 0}
+	p.fields[lg_f + 1] = Field_Info{name = "data", type_id = TYPE_RAWPTR, offset = 8}
+	p.logger_type = type_add(&p)
+	p.types[p.logger_type] = Type_Info{kind = .Struct, size = 16, align = 8, first_field = lg_f, field_count = 2, name = "Logger", layout_done = true}
+
+	p.context_type = type_add(&p)
+	p.types[p.context_type] = Type_Info{kind = .Struct, size = CONTEXT_BASE_SIZE, align = 8, name = "Context", layout_done = false}
+	return p, true
+}
+
+// The address space of the arena of each worker (`program_worker_arena`).
+WORKER_ARENA_RESERVE :: 1 * GIB
+
+scratch_reserve :: proc(p: ^Program, size: int) -> (memory.Arena, bool) {
+	if p.scratch_limit != 0 do return os.arena_reserve(min(size, p.scratch_limit))
+	return os.arena_reserve(size)
+}
+
+// Returns the arena of worker `index` of the load and of passes 2 and 4, which it reserves at its first use. What a
+// worker makes there (trees, names, signatures) lives until `program_destroy`, and the arena gets its pages as it
+// grows, so a worker that makes little costs little (src/md/infrastructure/compiler_architecture.md, "Memory").
+program_worker_arena :: proc(p: ^Program, index: int) -> (arena: ^memory.Arena, ok: bool) {
+	arena = &p.worker_arenas[index]
+	if raw_data(arena.buffer) == nil {
+		reserved, reserved_ok := scratch_reserve(p, WORKER_ARENA_RESERVE)
+		if !reserved_ok do return nil, false
+		arena^ = reserved
+	}
+	return arena, true
+}
+
+// Releases what the program holds outside its arena: the workspaces of `#run`, with their programs, the arenas of its
+// workers and the address space of its tables. Each copy of the program is invalid after it; a program with no tables
+// releases nothing.
+program_destroy :: proc(p: ^Program) {
+	if p == nil do return
+	program_destroy_workspaces(p)
+	p.run_interpreter = nil
+	for index in 0 ..< len(p.run_reservations) {
+		os.arena_release(p.run_reservations[index])
+		p.run_reservations[index] = memory.Arena{}
+	}
+	for index in 0 ..< int(MAX_COMPILER_THREADS) {
+		os.arena_release(p.worker_arenas[index])
+		p.worker_arenas[index] = memory.Arena{}
+	}
+	if raw_data(p.table_reservation) == nil do return
+	os.vmem_release(raw_data(p.table_reservation), uint(len(p.table_reservation)))
+	p.table_reservation = nil
+	p.tables = {}
+}

@@ -1,0 +1,97 @@
+#module commands
+
+// The harness of a test executable, for `formula test` and `formula build --test`: it lists the `@(test)` procedures
+// of the first module as `testing.Test_Case` values, and its entry `__fm_test_main` returns `testing.run_tests`. The
+// loop, the filter, the child processes of `expect_trap` and the faults live in `std:testing`, which the compiler
+// checks; the harness holds only the list.
+
+#import "std:memory"
+#import "std:strings"
+#import "../checker"
+
+// True when `symbol` is a test that the harness can call.
+harness_lists_test :: proc(program: ^checker.Program, symbol: checker.Symbol_Info) -> bool {
+	return symbol.kind == .Proc && symbol.module_index == 0 && symbol.is_test && !symbol.is_polymorphic && !symbol.is_foreign && symbol.alias_target == 0 && !symbol.is_private_file
+}
+
+// The string literal of `fault = "why"` in the attributes of `symbol`, with its quotes, or "". The parser keeps no
+// value of a key that it does not know, so the tokens between the start of the declaration and its name give it.
+test_fault_literal :: proc(program: ^checker.Program, symbol: checker.Symbol_Info) -> string {
+	if u32(symbol.file_index) >= program.file_count do return ""
+	file := &program.files[symbol.file_index]
+	tokens := file.ast.tokens
+	if symbol.decl_node >= file.ast.node_count do return ""
+	name_token := int(file.ast.nodes[symbol.decl_node].token)
+	if name_token >= len(tokens) do return ""
+	first := name_token
+	for first > 0 && tokens[first - 1].start >= symbol.span_start do first -= 1
+	for index := first; index + 2 < name_token; index += 1 {
+		key := tokens[index]
+		if key.kind != .Identifier || file.ast.source[key.start:key.start + key.length] != "fault" do continue
+		if tokens[index + 1].kind != .Assign || tokens[index + 2].kind != .String_Literal do continue
+		value := tokens[index + 2]
+		return file.ast.source[value.start:value.start + value.length]
+	}
+	return ""
+}
+
+// The source of the harness of the checked `program`, in module `module_name`. `quiet` leaves out the summary line of
+// `run_tests`: `formula test` prints its own.
+test_harness_source :: proc(arena: ^memory.Arena, program: ^checker.Program, module_name: string, quiet: bool) -> string {
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_, _ = strings.builder_write_string(&b, "#module ")
+	_, _ = strings.builder_write_string(&b, module_name)
+	_, _ = strings.builder_write_string(&b, "\n__fm_testing :: #import \"std:testing\"\n\n")
+	test_count := 0
+	for sid := u32(1); sid < program.symbol_count; sid += 1 {
+		symbol := program.symbols[sid]
+		if !harness_lists_test(program, symbol) do continue
+		// `run_tests` calls `proc(^T)`; another form of test gets a wrapper of that form.
+		procedure_type := program.types[symbol.type_id]
+		takes_state := procedure_type.field_count == 1
+		if !takes_state || procedure_type.calling_convention != .Formula || procedure_type.return_count != 0 {
+			_, _ = strings.builder_write_string(&b, "__fm_test_wrap_")
+			_, _ = strings.builder_write_i64(&b, i64(test_count))
+			_, _ = strings.builder_write_string(&b, " :: proc(state: ^__fm_testing.T) { ")
+			if procedure_type.return_count != 0 do _, _ = strings.builder_write_string(&b, "_ = ")
+			_, _ = strings.builder_write_string(&b, symbol.name)
+			_, _ = strings.builder_write_string(&b, "(state) }\n" if takes_state else "() }\n")
+		}
+		test_count += 1
+	}
+	if test_count > 0 {
+		// A global keeps the list out of the frame of the entry, for any count of tests.
+		_, _ = strings.builder_write_string(&b, "__fm_tests := [")
+		_, _ = strings.builder_write_i64(&b, i64(test_count))
+		_, _ = strings.builder_write_string(&b, "]__fm_testing.Test_Case{\n")
+		index := 0
+		for sid := u32(1); sid < program.symbol_count; sid += 1 {
+			symbol := program.symbols[sid]
+			if !harness_lists_test(program, symbol) do continue
+			procedure_type := program.types[symbol.type_id]
+			wrapped := procedure_type.field_count != 1 || procedure_type.calling_convention != .Formula || procedure_type.return_count != 0
+			_, _ = strings.builder_write_string(&b, "\t{name = \"")
+			_, _ = strings.builder_write_string(&b, symbol.name)
+			_, _ = strings.builder_write_string(&b, "\", ")
+			if fault := test_fault_literal(program, symbol); len(fault) > 0 {
+				_, _ = strings.builder_write_string(&b, "fault = ")
+				_, _ = strings.builder_write_string(&b, fault)
+				_, _ = strings.builder_write_string(&b, ", ")
+			}
+			_, _ = strings.builder_write_string(&b, "run = ")
+			if wrapped {
+				_, _ = strings.builder_write_string(&b, "__fm_test_wrap_")
+				_, _ = strings.builder_write_i64(&b, i64(index))
+			} else {
+				_, _ = strings.builder_write_string(&b, symbol.name)
+			}
+			_, _ = strings.builder_write_string(&b, "},\n")
+			index += 1
+		}
+		_, _ = strings.builder_write_string(&b, "}\n\n__fm_test_main :: proc() -> int {\n\treturn __fm_testing.run_tests(__fm_tests[:]")
+	} else {
+		_, _ = strings.builder_write_string(&b, "__fm_test_main :: proc() -> int {\n\treturn __fm_testing.run_tests(nil")
+	}
+	_, _ = strings.builder_write_string(&b, ", quiet = true)\n}\n" if quiet else ")\n}\n")
+	return strings.to_string(&b)
+}

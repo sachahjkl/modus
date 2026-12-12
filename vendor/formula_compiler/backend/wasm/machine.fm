@@ -1,0 +1,15 @@
+#module wasm
+
+// The machine of `wasm64p32` (src/md/infrastructure/backends.md, "The modules"). Its backend reads the AST, not the IR,
+// until step 6 of src/md/infrastructure/one_ir.md, so the table names only what the checker asks.
+
+#import "../../backend"
+
+machine_make :: proc "contextless" () -> backend.Machine {
+	return backend.Machine{
+		architecture = .wasm64p32,
+		level        = 1,
+		vector_bytes = 16,
+		features     = "bulk-memory",
+	}
+}

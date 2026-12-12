@@ -1,0 +1,54 @@
+#module checker
+
+// The registers of `#asm`, which is x86 assembly: the one file of the checker, with `abi.fm`, that names the registers of
+// x86 (`backend_boundary_check`, src/md/infrastructure/backends.md, "Landing 4 as planned: the names of the x86
+// registers").
+
+// Returns byte width (1, 2, 4, 8) and canonical register index (0..15) for an x86-64 register name without `%`.
+asm_reg_width_and_id :: proc(name: string) -> (width: u32, id: int, ok: bool) {
+	if name == "rax" do return 8, int(Abi_Register.Rax), true
+	if name == "rcx" do return 8, int(Abi_Register.Rcx), true
+	if name == "rdx" do return 8, int(Abi_Register.Rdx), true
+	if name == "rbx" do return 8, int(Abi_Register.Rbx), true
+	if name == "rsp" do return 8, int(Abi_Register.Rsp), true
+	if name == "rbp" do return 8, int(Abi_Register.Rbp), true
+	if name == "rsi" do return 8, int(Abi_Register.Rsi), true
+	if name == "rdi" do return 8, int(Abi_Register.Rdi), true
+	if name == "r8"  do return 8, int(Abi_Register.R8),  true
+	if name == "r9"  do return 8, int(Abi_Register.R9),  true
+	if name == "r10" do return 8, int(Abi_Register.R10), true
+	if name == "r11" do return 8, int(Abi_Register.R11), true
+	if name == "r12" do return 8, int(Abi_Register.R12), true
+	if name == "r13" do return 8, int(Abi_Register.R13), true
+	if name == "r14" do return 8, int(Abi_Register.R14), true
+	if name == "r15" do return 8, int(Abi_Register.R15), true
+	if name == "eax" do return 4, int(Abi_Register.Rax), true
+	if name == "ecx" do return 4, int(Abi_Register.Rcx), true
+	if name == "edx" do return 4, int(Abi_Register.Rdx), true
+	if name == "ebx" do return 4, int(Abi_Register.Rbx), true
+	if name == "esp" do return 4, int(Abi_Register.Rsp), true
+	if name == "ebp" do return 4, int(Abi_Register.Rbp), true
+	if name == "esi" do return 4, int(Abi_Register.Rsi), true
+	if name == "edi" do return 4, int(Abi_Register.Rdi), true
+	if name == "r8d" do return 4, int(Abi_Register.R8),  true
+	if name == "r9d" do return 4, int(Abi_Register.R9),  true
+	if name == "r10d" do return 4, int(Abi_Register.R10), true
+	if name == "r11d" do return 4, int(Abi_Register.R11), true
+	if name == "r12d" do return 4, int(Abi_Register.R12), true
+	if name == "r13d" do return 4, int(Abi_Register.R13), true
+	if name == "r14d" do return 4, int(Abi_Register.R14), true
+	if name == "r15d" do return 4, int(Abi_Register.R15), true
+	if name == "ax" do return 2, int(Abi_Register.Rax), true
+	if name == "cx" do return 2, int(Abi_Register.Rcx), true
+	if name == "dx" do return 2, int(Abi_Register.Rdx), true
+	if name == "bx" do return 2, int(Abi_Register.Rbx), true
+	if name == "si" do return 2, int(Abi_Register.Rsi), true
+	if name == "di" do return 2, int(Abi_Register.Rdi), true
+	if name == "al" || name == "ah" do return 1, int(Abi_Register.Rax), true
+	if name == "cl" || name == "ch" do return 1, int(Abi_Register.Rcx), true
+	if name == "dl" || name == "dh" do return 1, int(Abi_Register.Rdx), true
+	if name == "bl" || name == "bh" do return 1, int(Abi_Register.Rbx), true
+	if name == "sil" do return 1, int(Abi_Register.Rsi), true
+	if name == "dil" do return 1, int(Abi_Register.Rdi), true
+	return 0, -1, false
+}

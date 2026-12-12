@@ -1,0 +1,12 @@
+#module amd64
+
+// The amd64 legalization (src/md/infrastructure/backends.md, "The legalization"): it rewrites each operation of the
+// lowered IR that the selection has no instruction for into forms that it has.
+
+#import "../../backend"
+#import "../../ir"
+
+// Rewrites each `Vector_Value` that the table of `machine` lacks into its lane form (`backend.legalize_lanes`).
+legalize :: proc(function: ^ir.Ir_Function, machine: ^backend.Machine) -> backend.Legalization_Refusal {
+	return backend.legalize_lanes(function, machine)
+}

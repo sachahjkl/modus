@@ -1,0 +1,607 @@
+#module ir
+
+// Loop auto-vectorization for counted single-body loops over the lane types that the machine takes
+// (`Machine.vectorizer_lanes`), at the width of its widest vector register (port of bootstrap/vectorize.c).
+// Emits a 4x-unrolled vector loop + 1x vector loop + scalar tail with exact runtime pointer-overlap guards. It writes
+// only the vector operations that the machine computes in one instruction, as it runs after the legalization.
+
+#import "std:memory"
+#import "../backend"
+
+VECTOR_ACCESSES_MOST    :: 16
+VECTOR_CHECKS_MOST      :: 8
+VECTOR_BOUNDS_MOST      :: 4
+VECTOR_INVARIANTS_MOST  :: 8
+VECTOR_UNROLL4_MAX_OPS  :: u32(4)
+VECTOR_UNROLL2_MAX_OPS  :: u32(8)
+VECTOR_BROADCAST_STRIDE :: 3
+
+Lane_Kind :: enum u8 {
+	None   = 0, // outside the loop: invariant
+	Header = 1, // counter phi, comparison, branch
+	Vector = 2, // load or lane-wise op
+	Index  = 3, // counter + invariant used as address index
+	Step   = 4, // counter + 1
+	Other  = 5, // store, bounds check, jump
+	Unused = 6, // pure value unused inside body
+}
+
+Vector_Access :: struct {
+	value:        Value_Id,
+	base:         Value_Id,
+	addend:       Value_Id,
+	displacement: i64,
+	is_store:     bool,
+}
+
+Vector_Loop :: struct {
+	header:          Block_Id,
+	body:            Block_Id,
+	preheader:       Block_Id,
+	counter:         Value_Id,
+	start:           Value_Id,
+	limit:           Value_Id,
+	limit_signed:    u8,
+	lane_size:       u32,
+	vec_bytes:       u32,
+	vec_type:        Ir_Type,
+	machine:         ^backend.Machine,
+	copies:          u32,
+	invariant_count: u32,
+	accesses:        [VECTOR_ACCESSES_MOST]Vector_Access,
+	access_count:    u32,
+	lengths:         [VECTOR_BOUNDS_MOST]Value_Id,
+	length_count:    u32,
+	kinds:           [^]Lane_Kind,
+	kind_count:      u32,
+}
+
+lane_scalar_type :: proc(kind: Ir_Type, machine: ^backend.Machine) -> bool {
+	return kind in machine.vectorizer_lanes
+}
+
+// The vector operation of the scalar `op` on lanes of `kind`, when the machine computes it on a vector of `vector_kind`
+// in one instruction. An integer division has no vector form: each lane needs its check.
+lane_vector_op :: proc(op: Ir_Op, kind: Ir_Type, machine: ^backend.Machine, vector_kind: Ir_Type) -> (vop: Vector_Op, ok: bool) {
+	vop = .Add
+	switch op {
+	case .Add:      vop = .Add
+	case .Subtract: vop = .Subtract
+	case .Multiply: vop = .Multiply
+	case .Divide:
+		if !ir_type_is_float(kind) do return .Add, false
+		vop = .Divide
+	case .Bit_And, .Bit_Or, .Bit_Xor:
+		if ir_type_is_float(kind) do return .Add, false
+		vop = .Bit_And if op == .Bit_And else (.Bit_Or if op == .Bit_Or else .Bit_Xor)
+	case: return .Add, false
+	}
+	return vop, backend.machine_vector_native(machine, vop, kind, vector_kind)
+}
+
+lane_kind :: proc(loop: ^Vector_Loop, value: Value_Id) -> Lane_Kind #no_bounds_check {
+	if u32(value) < loop.kind_count do return loop.kinds[value]
+	return .None
+}
+
+lane_invariant :: proc(function: ^Ir_Function, loop: ^Vector_Loop, value: Value_Id) -> bool #no_bounds_check {
+	return u32(value) < function.value_count && lane_kind(loop, value) == .None
+}
+
+lane_fits :: proc(loop: ^Vector_Loop, kind: Ir_Type) -> bool {
+	if !lane_scalar_type(kind, loop.machine) do return false
+	size := u32(8) if (kind == .Float_64 || kind == .Integer_64) else (u32(1) if (kind == .Unsigned_8 || kind == .Signed_8) else u32(4))
+	if loop.lane_size == 0 do loop.lane_size = size
+	return loop.lane_size == size
+}
+
+lane_operand :: proc(function: ^Ir_Function, loop: ^Vector_Loop, value: Value_Id) -> bool #no_bounds_check {
+	if u32(value) >= function.value_count do return false
+	lk := lane_kind(loop, value)
+	if lk == .Vector do return true
+	if lk == .None {
+		loop.invariant_count += 1
+		return loop.invariant_count <= VECTOR_INVARIANTS_MOST
+	}
+	return false
+}
+
+lane_access :: proc(function: ^Ir_Function, loop: ^Vector_Loop, v: Value_Id, kind: Ir_Type, is_store: bool) -> bool #no_bounds_check {
+	if loop.access_count >= VECTOR_ACCESSES_MOST || !lane_fits(loop, kind) || Value_Id(function.operand_c[v]) == NO_VALUE {
+		return false
+	}
+	base := ir_operand(function, Value_Id(function.operand_a[v]))
+	index := ir_operand(function, Value_Id(function.operand_c[v]))
+	scale := u32((function.flags[v] >> ADDRESS_SCALE_SHIFT) & ADDRESS_SCALE_MASK)
+	if (u32(1) << scale) != loop.lane_size || !lane_invariant(function, loop, base) do return false
+	ik := lane_kind(loop, index)
+	if index != loop.counter && ik != .Index && ik != .Step do return false
+
+	acc := &loop.accesses[loop.access_count]
+	loop.access_count += 1
+	acc.value = v
+	acc.base = base
+	acc.addend = NO_VALUE
+	acc.displacement = function.constants[v]
+	acc.is_store = is_store
+	if index != loop.counter {
+		x := ir_operand(function, Value_Id(function.operand_a[index]))
+		acc.addend = ir_operand(function, Value_Id(function.operand_b[index])) if x == loop.counter else x
+	}
+	if ir_is_constant(function, acc.addend) {
+		addend_val := function.constants[acc.addend]
+		if addend_val >= -IR_MAX_INDEX_OFFSET && addend_val <= IR_MAX_INDEX_OFFSET {
+			sum := acc.displacement + addend_val * i64(loop.lane_size)
+			if sum >= -IR_MAX_DISP && sum <= IR_MAX_DISP {
+				acc.displacement = sum
+				acc.addend = NO_VALUE
+			}
+		}
+	}
+	return true
+}
+
+vec_loop_match :: proc(function: ^Ir_Function, header: Block_Id, loop: ^Vector_Loop) -> bool #no_bounds_check {
+	if header == 0 || function.block_predecessors[header].count != 2 do return false
+	items: [3]Value_Id
+	count := u32(0)
+	list := &function.block_instructions[header]
+	for k in u32(0) ..< list.count {
+		v := list.items[k]
+		if function.ops[v] == .Nop do continue
+		if count == 3 do return false
+		items[count] = v
+		count += 1
+	}
+	if count != 3 do return false
+	phi := items[0]
+	cmp := items[1]
+	br := items[2]
+	if function.ops[phi] != .Phi || function.ops[cmp] != .Less || function.ops[br] != .Branch do return false
+	if function.types[phi] != .Integer_64 do return false
+	plist := function.operand_c[phi]
+	if plist == u32(NO_VALUE) || function.extra.items[plist] != 2 do return false
+	if ir_operand(function, Value_Id(function.operand_a[cmp])) != phi || ir_operand(function, Value_Id(function.operand_a[br])) != cmp do return false
+
+	body := Block_Id(function.operand_b[br])
+	if body == header || Block_Id(function.operand_c[br]) == header || Block_Id(function.operand_c[br]) == body do return false
+	if function.block_predecessors[body].count != 1 do return false
+	body_term := ir_terminator(function, body)
+	if body_term == NO_VALUE || function.ops[body_term] != .Jump || Block_Id(function.operand_a[body_term]) != header do return false
+
+	preds := &function.block_predecessors[header]
+	outside := NO_BLOCK
+	outside_index := u32(0)
+	for pi in u32(0) ..< 2 {
+		if preds.items[pi] != body {
+			outside = preds.items[pi]
+			outside_index = pi
+		}
+	}
+	if outside == NO_BLOCK || outside == header || preds.items[1 - outside_index] != body do return false
+	pre_term := ir_terminator(function, outside)
+	if pre_term == NO_VALUE || function.ops[pre_term] != .Jump || Block_Id(function.operand_a[pre_term]) != header do return false
+
+	body_list := &function.block_instructions[body]
+	loop.header = header
+	loop.body = body
+	loop.preheader = outside
+	loop.counter = phi
+	loop.start = ir_operand(function, Value_Id(function.extra.items[plist + 1 + outside_index]))
+	loop.limit = ir_operand(function, Value_Id(function.operand_b[cmp]))
+	loop.limit_signed = function.flags[cmp]
+	loop.lane_size = 0
+	loop.invariant_count = 0
+	loop.access_count = 0
+	loop.length_count = 0
+	loop.kinds[phi] = .Header
+	loop.kinds[cmp] = .Header
+	loop.kinds[br] = .Header
+	for k in u32(0) ..< body_list.count {
+		loop.kinds[body_list.items[k]] = .Other
+	}
+	if !lane_invariant(function, loop, loop.start) || !lane_invariant(function, loop, loop.limit) do return false
+	step := ir_operand(function, Value_Id(function.extra.items[plist + 1 + (1 - outside_index)]))
+	if u32(step) >= loop.kind_count || function.ops[step] != .Add || loop.kinds[step] != .Other || function.types[step] != .Integer_64 do return false
+	if ir_operand(function, Value_Id(function.operand_a[step])) != phi do return false
+	step_rhs := ir_operand(function, Value_Id(function.operand_b[step]))
+	if !ir_is_constant(function, step_rhs) || function.constants[step_rhs] != 1 do return false
+	loop.kinds[step] = .Step
+
+	has_store := false
+	for k in u32(0) ..< body_list.count {
+		v := body_list.items[k]
+		op := function.ops[v]
+		kind := function.types[v]
+		if op == .Nop || loop.kinds[v] == .Step do continue
+		if op == .Jump {
+			if k + 1 != body_list.count do return false
+		} else if op == .Load {
+			if (function.flags[v] & FLAG_VOLATILE) != 0 || !lane_access(function, loop, v, kind, false) do return false
+			loop.kinds[v] = .Vector
+		} else if op == .Store {
+			val := ir_operand(function, Value_Id(function.operand_b[v]))
+			if (function.flags[v] & FLAG_VOLATILE) != 0 || !lane_operand(function, loop, val) || !lane_access(function, loop, v, function.types[val], true) {
+				return false
+			}
+			has_store = true
+		} else if op == .Bounds {
+			length := ir_operand(function, Value_Id(function.operand_b[v]))
+			if ir_operand(function, Value_Id(function.operand_a[v])) != loop.counter || !lane_invariant(function, loop, length) || loop.length_count >= VECTOR_BOUNDS_MOST {
+				return false
+			}
+			loop.lengths[loop.length_count] = length
+			loop.length_count += 1
+		} else if op == .Add && kind == .Integer_64 && (ir_operand(function, Value_Id(function.operand_a[v])) == loop.counter || ir_operand(function, Value_Id(function.operand_b[v])) == loop.counter) {
+			other := ir_operand(function, Value_Id(function.operand_b[v])) if ir_operand(function, Value_Id(function.operand_a[v])) == loop.counter else ir_operand(function, Value_Id(function.operand_a[v]))
+			if !lane_invariant(function, loop, other) do return false
+			loop.kinds[v] = .Index
+		} else if _, vok := lane_vector_op(op, kind, loop.machine, loop.vec_type); vok {
+			if !lane_fits(loop, kind) || !lane_operand(function, loop, ir_operand(function, Value_Id(function.operand_a[v]))) || !lane_operand(function, loop, ir_operand(function, Value_Id(function.operand_b[v]))) {
+				return false
+			}
+			loop.kinds[v] = .Vector
+		} else if op == .Slot_End {
+			// lifetime marker
+		} else if !ir_has_effect(function, v) && op != .Phi {
+			loop.kinds[v] = .Unused
+		} else {
+			return false
+		}
+	}
+
+	// Ensure Index/Step are used only as address indices and nothing uses Unused values.
+	ops_buf: [IR_MAX_OPERANDS]Value_Id = ---
+	operands := ir_operand_buffer(function, &ops_buf)
+	defer ir_operand_buffer_end(function)
+	for k in u32(0) ..< body_list.count {
+		v := body_list.items[k]
+		is_mem := function.ops[v] == .Load || function.ops[v] == .Store
+		idx := ir_operand(function, Value_Id(function.operand_c[v])) if is_mem else NO_VALUE
+		operand_count := ir_value_operands(function, v, operands)
+		for oi in u32(0) ..< operand_count {
+			x := operands[oi]
+			xk := lane_kind(loop, x)
+			if (xk == .Index || xk == .Step) && x != idx do return false
+			if xk == .Unused do return false
+		}
+	}
+
+	vec_count := u32(0)
+	for k in u32(0) ..< body_list.count {
+		if loop.kinds[body_list.items[k]] == .Vector do vec_count += 1
+	}
+	loop.copies = 4 if vec_count <= VECTOR_UNROLL4_MAX_OPS else (2 if vec_count <= VECTOR_UNROLL2_MAX_OPS else 1)
+	return has_store
+}
+
+vec_access_same_start :: proc(x: ^Vector_Access, y: ^Vector_Access) -> bool {
+	return x.base == y.base && x.addend == y.addend
+}
+
+vec_checks_plan :: proc(function: ^Ir_Function, loop: ^Vector_Loop, alias: ^Opt_Alias_Info, pairs: ^[2 * VECTOR_CHECKS_MOST]u32) -> (pair_count: u32, ok: bool) {
+	header_term := ir_terminator(function, loop.header)
+	is_simd_loop := header_term != NO_VALUE && function.ops[header_term] == .Branch && (function.flags[header_term] & FLAG_BRANCH_SIMD_LOOP) != 0
+	count := u32(0)
+	for i in u32(0) ..< loop.access_count {
+		s := &loop.accesses[i]
+		if !s.is_store do continue
+		for j in u32(0) ..< loop.access_count {
+			x := &loop.accesses[j]
+			if j == i || (x.is_store && j < i) do continue
+			if vec_access_same_start(s, x) {
+				vb := i64(loop.vec_bytes)
+				dist := s.displacement - x.displacement
+				wide := vb * i64(loop.copies)
+				if dist != 0 && dist > -vb && dist < vb do return 0, false
+				if dist != 0 && dist > -wide && dist < wide do loop.copies = 1
+			} else if is_simd_loop {
+				// `for #simd` asserts lane-independent memory accesses across distinct base pointers.
+			} else if alias != nil && !ir_may_alias(function, alias, opt_peel_addr(function, s.base, NO_VALUE, 0, 0, i64(loop.lane_size), .Void), opt_peel_addr(function, x.base, NO_VALUE, 0, 0, i64(loop.lane_size), .Void)) {
+				// Proven non-aliasing (e.g., #no_alias parameters, distinct #soa columns, or distinct slots/globals): skip runtime overlap check.
+			} else {
+				// Deduplicate symmetric runtime overlap checks over identical `(base, addend, disp_delta)` pairs.
+				dup := false
+				s_disp := s.displacement - x.displacement
+				for k in u32(0) ..< count {
+					pi := &loop.accesses[pairs[2 * k]]
+					pj := &loop.accesses[pairs[2 * k + 1]]
+					p_disp := pi.displacement - pj.displacement
+					if (vec_access_same_start(s, pi) && vec_access_same_start(x, pj) && s_disp == p_disp) ||
+					   (vec_access_same_start(s, pj) && vec_access_same_start(x, pi) && s_disp == -p_disp) {
+						dup = true
+						break
+					}
+				}
+				if dup do continue
+				if count < VECTOR_CHECKS_MOST {
+					pairs[2 * count] = i
+					pairs[2 * count + 1] = j
+					count += 1
+				} else {
+					return 0, false
+				}
+			}
+		}
+	}
+	return count, true
+}
+
+vec_preheader_emit :: proc(function: ^Ir_Function, blk: Block_Id, op: Ir_Op, kind: Ir_Type, a: u32, b: u32, c: u32, fl: u8) -> Value_Id #no_bounds_check {
+	v := ir_value_new(function, op, kind, blk)
+	function.operand_a[v] = a
+	function.operand_b[v] = b
+	function.operand_c[v] = c
+	function.flags[v] = fl
+	list := &function.block_instructions[blk]
+	ir_insert_before(function, blk, list.count - 1, v)
+	return v
+}
+
+vec_preheader_value :: proc(function: ^Ir_Function, blk: Block_Id, op: Ir_Op, kind: Ir_Type, a: Value_Id, b: Value_Id, c: Value_Id, fl: u8) -> Value_Id #no_bounds_check {
+	a_const := ir_is_constant(function, a)
+	b_const := b != NO_VALUE && ir_is_constant(function, b)
+	if op == .Select && a_const {
+		return b if function.constants[a] != 0 else c
+	}
+	if op != .Select && a_const && b_const {
+		if folded, fok := ir_fold_binary(op, kind, 64, fl != 0, function.constants[a], function.constants[b]); fok {
+			return ir_constant_new(function, kind, ir_canonical(kind, folded))
+		}
+	}
+	if op == .Add && a_const && function.constants[a] == 0 do return b
+	if (op == .Add || op == .Subtract) && b_const && function.constants[b] == 0 do return a
+	return vec_preheader_emit(function, blk, op, kind, u32(a), u32(b), u32(c), fl)
+}
+
+vec_block_emit :: proc(function: ^Ir_Function, blk: Block_Id, op: Ir_Op, kind: Ir_Type, a: u32, b: u32, c: u32, fl: u8) -> Value_Id #no_bounds_check {
+	v := ir_value_new(function, op, kind, blk)
+	function.operand_a[v] = a
+	function.operand_b[v] = b
+	function.operand_c[v] = c
+	function.flags[v] = fl
+	ir_block_append(function, blk, v)
+	return v
+}
+
+Vector_Emit :: struct {
+	starts:          [VECTOR_ACCESSES_MOST]Value_Id,
+	vectors:         [^]Value_Id,
+	broadcasts:      [VECTOR_BROADCAST_STRIDE * VECTOR_INVARIANTS_MOST]u32,
+	broadcast_count: u32,
+}
+
+vec_access_start :: proc(function: ^Ir_Function, loop: ^Vector_Loop, emit: ^Vector_Emit, i: u32) -> Value_Id #no_bounds_check {
+	acc := &loop.accesses[i]
+	for j in u32(0) ..< i {
+		if emit.starts[i] == NO_VALUE && emit.starts[j] != NO_VALUE && vec_access_same_start(acc, &loop.accesses[j]) {
+			emit.starts[i] = emit.starts[j]
+		}
+	}
+	if emit.starts[i] == NO_VALUE && acc.addend == NO_VALUE {
+		emit.starts[i] = acc.base
+	}
+	if emit.starts[i] == NO_VALUE {
+		size_c := ir_constant_new(function, .Integer_64, i64(loop.lane_size))
+		scaled := vec_preheader_emit(function, loop.preheader, .Multiply, .Integer_64, u32(acc.addend), u32(size_c), u32(NO_VALUE), 0)
+		emit.starts[i] = vec_preheader_emit(function, loop.preheader, .Add, .Integer_64, u32(acc.base), u32(scaled), u32(NO_VALUE), 0)
+	}
+	return emit.starts[i]
+}
+
+vec_lane_vector :: proc(function: ^Ir_Function, loop: ^Vector_Loop, emit: ^Vector_Emit, vectors: [^]Value_Id, value: Value_Id, lane: Ir_Type) -> Value_Id #no_bounds_check {
+	if lane_kind(loop, value) == .Vector {
+		return vectors[value]
+	}
+	for i in u32(0) ..< emit.broadcast_count {
+		if emit.broadcasts[VECTOR_BROADCAST_STRIDE * i] == u32(value) && emit.broadcasts[VECTOR_BROADCAST_STRIDE * i + 2] == u32(lane) {
+			return Value_Id(emit.broadcasts[VECTOR_BROADCAST_STRIDE * i + 1])
+		}
+	}
+	res := vec_preheader_emit(function, loop.preheader, .Vector_Broadcast, loop.vec_type, u32(value), u32(NO_VALUE), u32(lane), 0)
+	idx := emit.broadcast_count
+	emit.broadcasts[VECTOR_BROADCAST_STRIDE * idx] = u32(value)
+	emit.broadcasts[VECTOR_BROADCAST_STRIDE * idx + 1] = u32(res)
+	emit.broadcasts[VECTOR_BROADCAST_STRIDE * idx + 2] = u32(lane)
+	emit.broadcast_count += 1
+	return res
+}
+
+vec_access_of :: proc(loop: ^Vector_Loop, v: Value_Id) -> u32 {
+	for i in u32(0) ..< loop.access_count {
+		if loop.accesses[i].value == v do return i
+	}
+	return 0
+}
+
+vec_loop_emit :: proc(function: ^Ir_Function, loop: ^Vector_Loop, emit: ^Vector_Emit, header: Block_Id, body: Block_Id, entry: Block_Id, first: Value_Id, last: Value_Id, copies: u32, exit: Block_Id) #no_bounds_check {
+	lanes := loop.vec_bytes / loop.lane_size
+	block_list_push(function.arena, &function.block_predecessors[header], entry)
+	block_list_push(function.arena, &function.block_predecessors[header], body)
+	block_list_push(function.arena, &function.block_predecessors[body], header)
+
+	phi_list := ir_list_add(function, 2)
+	counter := vec_block_emit(function, header, .Phi, .Integer_64, u32(NO_VALUE), u32(NO_VALUE), phi_list, 0)
+	more := vec_block_emit(function, header, .Not_Equal, .Unsigned_8, u32(counter), u32(last), u32(NO_VALUE), 0)
+	_ = vec_block_emit(function, header, .Branch, .Void, u32(more), u32(body), u32(exit), 0)
+
+	body_list := &function.block_instructions[loop.body]
+	for k in u32(0) ..< body_list.count {
+		v := body_list.items[k]
+		op := function.ops[v]
+		kind := function.types[v]
+		for copy in u32(0) ..< copies {
+			vectors := emit.vectors[u64(copy) * u64(loop.kind_count):]
+			if op == .Load || op == .Store {
+				ai := vec_access_of(loop, v)
+				base := vec_access_start(function, loop, emit, ai)
+				val := NO_VALUE
+				if op == .Store {
+					stored := ir_operand(function, Value_Id(function.operand_b[v]))
+					val = vec_lane_vector(function, loop, emit, vectors, stored, function.types[stored])
+				}
+				scale := function.flags[v] & (ADDRESS_SCALE_MASK << ADDRESS_SCALE_SHIFT)
+				acc := vec_block_emit(function, body, .Vector_Load if op == .Load else .Vector_Store, loop.vec_type if op == .Load else .Void, u32(base), u32(val), u32(counter), scale)
+				function.constants[acc] = loop.accesses[ai].displacement + i64(loop.vec_bytes) * i64(copy)
+				if op == .Load do vectors[v] = acc
+			} else if lane_kind(loop, v) == .Vector {
+				if vop, vok := lane_vector_op(op, kind, loop.machine, loop.vec_type); vok {
+					x := vec_lane_vector(function, loop, emit, vectors, ir_operand(function, Value_Id(function.operand_a[v])), kind)
+					y := vec_lane_vector(function, loop, emit, vectors, ir_operand(function, Value_Id(function.operand_b[v])), kind)
+					vectors[v] = vec_block_emit(function, body, .Vector_Value, loop.vec_type, u32(x), u32(y), u32(kind), u8(vop))
+				}
+			}
+		}
+	}
+
+	step_size := ir_constant_new(function, .Integer_64, i64(lanes * copies))
+	step := vec_block_emit(function, body, .Add, .Integer_64, u32(counter), u32(step_size), u32(NO_VALUE), 0)
+	_ = vec_block_emit(function, body, .Jump, .Void, u32(header), u32(NO_VALUE), u32(NO_VALUE), 0)
+	function.extra.items[phi_list + 1] = u32(first)
+	function.extra.items[phi_list + 2] = u32(step)
+}
+
+vec_distance_apart :: proc(function: ^Ir_Function, preheader: Block_Id, distance: Value_Id, width: i64) -> Value_Id {
+	zero := ir_constant_new(function, .Integer_64, 0)
+	below := ir_constant_new(function, .Integer_64, width - 1)
+	shifted := vec_preheader_value(function, preheader, .Add, .Integer_64, distance, below, NO_VALUE, 0)
+	span := ir_constant_new(function, .Integer_64, 2 * width - 2)
+	far := vec_preheader_value(function, preheader, .Greater, .Unsigned_8, shifted, span, NO_VALUE, 0)
+	same := vec_preheader_value(function, preheader, .Equal, .Unsigned_8, distance, zero, NO_VALUE, 0)
+	return vec_preheader_value(function, preheader, .Bit_Or, .Unsigned_8, far, same, NO_VALUE, 0)
+}
+
+vec_loop_rewrite :: proc(function: ^Ir_Function, loop: ^Vector_Loop, pairs: ^[2 * VECTOR_CHECKS_MOST]u32, pair_count: u32) #no_bounds_check {
+	lanes := loop.vec_bytes / loop.lane_size
+	copies := loop.copies
+	preheader := loop.preheader
+
+	zero := ir_constant_new(function, .Integer_64, 0)
+	runs := vec_preheader_value(function, preheader, .Less, .Unsigned_8, loop.start, loop.limit, NO_VALUE, loop.limit_signed)
+	diff := vec_preheader_value(function, preheader, .Subtract, .Integer_64, loop.limit, loop.start, NO_VALUE, 0)
+	count := vec_preheader_value(function, preheader, .Select, .Integer_64, runs, diff, zero, 0)
+
+	for i in u32(0) ..< loop.length_count {
+		length := loop.lengths[i]
+		inside := vec_preheader_value(function, preheader, .Less, .Unsigned_8, loop.start, length, NO_VALUE, 0)
+		room := vec_preheader_value(function, preheader, .Subtract, .Integer_64, length, loop.start, NO_VALUE, 0)
+		room_held := vec_preheader_value(function, preheader, .Select, .Integer_64, inside, room, zero, 0)
+		shorter := vec_preheader_value(function, preheader, .Less, .Unsigned_8, room_held, count, NO_VALUE, 0)
+		count = vec_preheader_value(function, preheader, .Select, .Integer_64, shorter, room_held, count, 0)
+	}
+
+	emit := Vector_Emit{}
+	for i in u32(0) ..< loop.access_count {
+		emit.starts[i] = NO_VALUE
+	}
+	wide_count := count
+	for pi in u32(0) ..< pair_count {
+		s := pairs[2 * pi]
+		x := pairs[2 * pi + 1]
+		s_start := vec_access_start(function, loop, &emit, s)
+		x_start := vec_access_start(function, loop, &emit, x)
+		dist := vec_preheader_value(function, preheader, .Subtract, .Integer_64, s_start, x_start, NO_VALUE, 0)
+		apart_c := loop.accesses[s].displacement - loop.accesses[x].displacement
+		if apart_c != 0 {
+			disp_v := ir_constant_new(function, .Integer_64, apart_c)
+			dist = vec_preheader_value(function, preheader, .Add, .Integer_64, dist, disp_v, NO_VALUE, 0)
+		}
+		apart := vec_distance_apart(function, preheader, dist, i64(loop.vec_bytes))
+		count = vec_preheader_value(function, preheader, .Select, .Integer_64, apart, count, zero, 0)
+		if copies > 1 {
+			wide_apart := vec_distance_apart(function, preheader, dist, i64(loop.vec_bytes) * i64(copies))
+			wide_count = vec_preheader_value(function, preheader, .Select, .Integer_64, wide_apart, wide_count, zero, 0)
+		}
+	}
+
+	mask := ir_constant_new(function, .Integer_64, -i64(lanes))
+	vec_count := vec_preheader_value(function, preheader, .Bit_And, .Integer_64, count, mask, NO_VALUE, 0)
+	end_v := vec_preheader_value(function, preheader, .Add, .Integer_64, loop.start, vec_count, NO_VALUE, 0)
+	wide_end := loop.start
+	if copies > 1 {
+		wide_mask := ir_constant_new(function, .Integer_64, -i64(lanes * copies))
+		wide_vecs := vec_preheader_value(function, preheader, .Bit_And, .Integer_64, wide_count, wide_mask, NO_VALUE, 0)
+		wide_end = vec_preheader_value(function, preheader, .Add, .Integer_64, loop.start, wide_vecs, NO_VALUE, 0)
+	}
+
+	raw_vecs, ok := memory.arena_allocate_bytes(function.arena, int(u64(loop.kind_count) * u64(copies) + 1) * 4, 4)
+	if !ok do return
+	emit.vectors = ([^]Value_Id)(raw_data(raw_vecs))
+
+	jump := ir_terminator(function, preheader)
+	entry := preheader
+	vec_header: Block_Id
+	if copies > 1 {
+		wide_header := ir_block_add(function)
+		wide_body := ir_block_add(function)
+		vec_header = ir_block_add(function)
+		function.operand_a[jump] = u32(wide_header)
+		vec_loop_emit(function, loop, &emit, wide_header, wide_body, preheader, loop.start, wide_end, copies, vec_header)
+		entry = wide_header
+	} else {
+		vec_header = ir_block_add(function)
+		function.operand_a[jump] = u32(vec_header)
+	}
+	vec_body := ir_block_add(function)
+	vec_loop_emit(function, loop, &emit, vec_header, vec_body, entry, wide_end, end_v, 1, loop.header)
+
+	preds := &function.block_predecessors[loop.header]
+	idx := u32(0) if preds.items[0] == preheader else u32(1)
+	preds.items[idx] = vec_header
+	function.extra.items[function.operand_c[loop.counter] + 1 + idx] = u32(end_v)
+}
+
+loops_vectorize :: proc(function: ^Ir_Function, machine: ^backend.Machine) #no_bounds_check {
+	blocks := function.block_count
+	if blocks < 3 do return
+	loop := Vector_Loop{}
+	loop.machine = machine
+	loop.vec_type = backend.machine_vector_type(machine)
+	loop.vec_bytes = ir_type_size(loop.vec_type)
+	loop.kind_count = function.value_count
+	raw_kinds, ok := memory.arena_allocate_bytes(function.arena, int(loop.kind_count + 1), 1)
+	if !ok do return
+	loop.kinds = ([^]Lane_Kind)(raw_data(raw_kinds))
+
+	alias_computed := false
+	alias_info := Opt_Alias_Info{}
+	alias_ptr: ^Opt_Alias_Info = nil
+
+	for header_i in u32(0) ..< blocks {
+		header := Block_Id(header_i)
+		pairs: [2 * VECTOR_CHECKS_MOST]u32
+		if vec_loop_match(function, header, &loop) {
+			if !alias_computed {
+				alias_computed = true
+				if cfg, cok := ir_cfg_compute(function, function.arena); cok {
+					if ainfo, aok := opt_alias_analyze(function, &cfg, function.arena); aok {
+						alias_info = ainfo
+						alias_ptr = &alias_info
+					}
+				}
+			}
+			pair_count, pok := vec_checks_plan(function, &loop, alias_ptr, &pairs)
+			if pok {
+				vec_loop_rewrite(function, &loop, &pairs, pair_count)
+				alias_computed = false
+				alias_ptr = nil
+				loop.kind_count = function.value_count
+				raw_next, nok := memory.arena_allocate_bytes(function.arena, int(loop.kind_count + 1), 1)
+				if !nok do return
+				loop.kinds = ([^]Lane_Kind)(raw_data(raw_next))
+				continue
+			}
+		}
+		list := &function.block_instructions[header]
+		for k in u32(0) ..< list.count {
+			if u32(list.items[k]) < loop.kind_count do loop.kinds[list.items[k]] = .None
+		}
+		last := ir_terminator(function, header)
+		if last != NO_VALUE && function.ops[last] == .Branch && function.operand_b[last] < function.block_count {
+			blist := &function.block_instructions[function.operand_b[last]]
+			for k in u32(0) ..< blist.count {
+				if u32(blist.items[k]) < loop.kind_count do loop.kinds[blist.items[k]] = .None
+			}
+		}
+	}
+}

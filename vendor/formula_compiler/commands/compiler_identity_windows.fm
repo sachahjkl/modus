@@ -1,0 +1,40 @@
+#module commands
+
+// The executable of the compiler on Windows, for its identity (src/md/features/modules.md, "The identity of the
+// compiler"). A running executable cannot be written or deleted on Windows, so its path names it while it runs.
+
+#import "std:memory"
+#import "std:os"
+#import "std:sys/windows"
+
+// The ticks of 100 ns from 1601 to 1970, the epoch of the times of Windows files and of Unix.
+@(private = "file")
+WINDOWS_TICKS_TO_UNIX_EPOCH :: i64(116_444_736_000_000_000)
+
+// Opens the executable at the path that the system gives for this process.
+executable_open :: proc() -> (file: os.File, ok: bool) {
+	buffer: [4096]u8
+	arena := memory.arena_make(buffer[:])
+	path, path_error := os.executable_path(memory.arena_allocator(&arena))
+	if path_error != .None || len(path) == 0 do return os.File{}, false
+	opened, error := os.open(path)
+	return opened, error == .None
+}
+
+// The file status of the open executable: the serial number of its volume, the index of the file, its size, and the
+// times of its last write and of its last change, in nanoseconds from 1970.
+executable_status :: proc(file: os.File) -> (status: Executable_Status, ok: bool) {
+	handle := windows.HANDLE(file.handle)
+	information: windows.BY_HANDLE_FILE_INFORMATION
+	if !windows.GetFileInformationByHandle(handle, &information) do return Executable_Status{}, false
+	basic: windows.FILE_BASIC_INFO
+	if !windows.GetFileInformationByHandleEx(handle, windows.FILE_BASIC_INFO_CLASS, &basic, size_of(windows.FILE_BASIC_INFO)) do return Executable_Status{}, false
+	status = Executable_Status{
+		device       = u64(information.dwVolumeSerialNumber),
+		inode        = u64(information.nFileIndexHigh) << 32 | u64(information.nFileIndexLow),
+		size         = i64(u64(information.nFileSizeHigh) << 32 | u64(information.nFileSizeLow)),
+		modification = (i64(basic.LastWriteTime) - WINDOWS_TICKS_TO_UNIX_EPOCH) * 100,
+		change       = (i64(basic.ChangeTime) - WINDOWS_TICKS_TO_UNIX_EPOCH) * 100,
+	}
+	return status, true
+}

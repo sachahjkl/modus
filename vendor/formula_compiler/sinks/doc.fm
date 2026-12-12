@@ -1,0 +1,7 @@
+#module sinks
+
+/*
+Command-line event sinks: live terminal region, plain lines, and JSON lines.
+
+Part of the `formula:` collection (changes between releases). Consumes `trace.Kind` event records emitted by compiler commands and renders them to terminals (`live.fm`), pipes (`plain.fm`), or structured JSON (`json.fm`).
+*/

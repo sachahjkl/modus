@@ -1,0 +1,373 @@
+#module sinks
+
+// The sinks of the trace of the compiler (src/md/infrastructure/trace.md): what a person or a program reads of it. The
+// display draws the terminal form (a live region, colors, the frames of std:term), the plain form (the same words as
+// lines, with no escape sequence) or JSON lines; the measure sink sums the spans of a measure into its table; the
+// Chrome sink writes the timeline of `--trace`. Each reads the facts of the records and writes them its own way: the
+// scenes of src/md/features/recordings.md.
+
+#import "std:io"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:temporal"
+#import "std:term"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../trace"
+
+// The form of a display.
+Form :: enum u8 {
+	Plain    = 0, // lines with no escape sequence: a pipe, a file, CI
+	Terminal = 1, // a live region, colors and frames
+	Json     = 2, // one JSON object a line on the standard output
+}
+
+// A phase of the build that runs, as the live region shows it.
+@(private)
+Phase_State :: struct {
+	started: bool,
+	ended:   bool,
+	total:   int,
+	count:   int,
+	nanoseconds: i64,
+	done:    ^Atomic(u32), // the counts of the phase that runs, which its workers raise; nil for none
+	known:   ^Atomic(u32),
+}
+
+// A display: its form, the capabilities of its output, and the state that the live region reads. `display_sink` gives
+// the sink of the trace; `display_finish` ends it after the command.
+Display :: struct {
+	form:          Form,
+	quiet:         bool,              // no line for a success
+	capabilities:  style.Capabilities, // of the output of the terminal form, or of JSON
+	theme:         widgets.Theme,
+	// A test gives a writer, which takes every line, and draws the region with `tick`.
+	writer:        io.Writer,
+	manual:        bool,
+	lock:          sync.Mutex, // the state below, which the thread of the region reads
+	region:        term.Region,
+	region_live:   bool,
+	frames:        int, // the diagnostics and the boxes written, for the empty line between two of them
+	build:         trace.Build,
+	measuring:     bool, // the build is a measure, whose table the measure sink draws
+	phases:        [trace.PHASE_COUNT]Phase_State,
+	lines:         int, // the lines of the program, when the build recorded them
+	tests:         trace.Test_Run,
+	tests_done:    int,
+	// The files of a run of tests that run: their names by their place in the folder, which run, the oldest one that
+	// runs, and the last one that started, which the region names while none runs.
+	test_names:    []string,
+	test_running:  []bool,
+	tests_running: int,
+	test_oldest:   int,
+	test_last:     int,
+	// The plain and the JSON forms write the files in the order of the folder: the ended files that wait for one above
+	// them, and the next file to write.
+	test_pending:  []^trace.Test_File,
+	test_written:  int,
+	reduction:     trace.Reduction,
+	reduced_lines: int,
+	reduce_tries:  int,
+	line:          strings.Builder, // the text of one write
+}
+
+// Makes a display of form that writes on the standard streams. capabilities are those of the standard error for the
+// terminal form, of the standard output for JSON.
+display_make :: proc(form: Form, capabilities: style.Capabilities, quiet: bool) -> Display {
+	return Display{form = form, capabilities = capabilities, theme = widgets.THEME, quiet = quiet, line = strings.builder_make(0, os.heap_allocator())}
+}
+
+// Makes a display of form that writes every line to writer, with capabilities; the terminal form draws its region only
+// when the test calls `tick`. The JSON form is the recorder of the tests of the compiler.
+display_make_for_writer :: proc(form: Form, capabilities: style.Capabilities, writer: io.Writer) -> Display {
+	return Display{form = form, capabilities = capabilities, theme = widgets.THEME, writer = writer, manual = true, line = strings.builder_make(0, os.heap_allocator())}
+}
+
+// The kinds that each form reads. Only the terminal form draws the counts of a phase while it runs and the lines of the
+// program, so a build in a pipe gathers neither.
+@(private)
+display_kinds :: proc(form: Form) -> u64 {
+	kinds := trace.kind_bit(.Build) | trace.kind_bit(.Phase) | trace.kind_bit(.Diagnostic) | trace.kind_bit(.Internal_Error)
+	kinds |= trace.kind_bit(.Test_Run) | trace.kind_bit(.Test_File) | trace.kind_bit(.Reduction)
+	if form == .Terminal do kinds |= trace.kind_bit(.Counter) | trace.kind_bit(.Lines) | trace.kind_bit(.Reduction_Try)
+	return kinds
+}
+
+// The sink of display.
+display_sink :: proc(display: ^Display) -> trace.Sink {
+	return trace.Sink{kinds = display_kinds(display.form), receive = display_receive, data = display}
+}
+
+// Receives one record of the trace.
+@(private)
+display_receive :: proc(data: rawptr, record: ^trace.Record) {
+	display := (^Display)(data)
+	if display.form == .Json {
+		if trace.Kind(record.kind) == .Test_Run && record.phase == .Begin do tests_files_make(display, (^trace.Test_Run)(record.fields)^)
+		if trace.Kind(record.kind) == .Test_File {
+			if record.phase == .Begin do test_file_start(display, (^trace.Test_File_Begin)(record.fields)^)
+			if record.phase == .End do test_file_ended(display, (^trace.Test_File)(record.fields))
+			return
+		}
+		json_receive(display, record)
+		return
+	}
+	begins := record.phase == .Begin
+	ends := record.phase == .End
+	switch trace.Kind(record.kind) {
+	case .Build:
+		if begins do build_start(display, (^trace.Build)(record.fields)^)
+		if ends do build_end(display, (^trace.Build_Result)(record.fields)^, i64(record.duration))
+	case .Phase:
+		if begins do phase_start(display, (^trace.Phase_Begin)(record.fields)^)
+		if ends do phase_end(display, (^trace.Phase_Result)(record.fields)^, i64(record.duration))
+	case .Counter:
+		counter_start(display, (^trace.Counter)(record.fields)^)
+	case .Lines:
+		display.lines = (^trace.Lines)(record.fields).lines
+	case .Diagnostic:
+		diagnostic_write(display, (^trace.Diagnostic)(record.fields))
+	case .Internal_Error:
+		internal_error_write(display, (^trace.Internal_Error)(record.fields))
+	case .Test_Run:
+		if begins do tests_start(display, (^trace.Test_Run)(record.fields)^)
+		if ends do tests_end(display, (^trace.Test_Run_Result)(record.fields)^, i64(record.duration))
+	case .Test_File:
+		if begins do test_file_start(display, (^trace.Test_File_Begin)(record.fields)^)
+		if ends do test_file_ended(display, (^trace.Test_File)(record.fields))
+	case .Reduction:
+		if begins do reduction_start(display, (^trace.Reduction)(record.fields)^)
+		if ends do reduction_end(display, (^trace.Reduction_Result)(record.fields)^, i64(record.duration))
+	case .Reduction_Try:
+		reduction_progress(display, (^trace.Reduction_Try)(record.fields)^)
+	case .Check_Pass, .Procedure, .Procedure_Part:
+	}
+}
+
+// Draws one frame of the live region at elapsed: a test drives the region of a display of `display_make_for_writer`.
+tick :: proc(display: ^Display, elapsed: temporal.Duration) {
+	if display.region_live do term.region_tick(&display.region, elapsed)
+}
+
+// Ends the display after its command: a region that a failure left goes.
+display_finish :: proc(display: ^Display) {
+	region_end(display)
+	tests_files_free(display)
+	strings.destroy(&display.line)
+}
+// ============================================================================
+// Writing
+// ============================================================================
+
+// Where a line of the plain form goes: the reports on the standard output, the failures on the standard error.
+@(private)
+Stream :: enum u8 {
+	Output = 0,
+	Error  = 1,
+}
+
+// The capabilities of the text of a form: the plain form has no color and no width.
+@(private)
+text_capabilities :: proc(display: ^Display) -> style.Capabilities {
+	return display.capabilities if display.form == .Terminal else style.Capabilities{}
+}
+
+// Starts the text of one write; `line_writer` writes into it, `line_emit` writes it.
+@(private)
+line_begin :: proc(display: ^Display) -> style.Output {
+	strings.clear(&display.line)
+	return style.Output{writer = strings.builder_to_writer(&display.line)}
+}
+
+// Writes the text of the line builder: above the live region while it is live, else on its stream.
+@(private)
+line_emit :: proc(display: ^Display, stream: Stream) {
+	text := strings.to_string(&display.line)
+	if len(text) == 0 do return
+	if display.region_live {
+		term.region_print(&display.region, text)
+		return
+	}
+	if io.Stream(display.writer).procedure != nil {
+		_, _ = io.write_string(display.writer, text)
+		return
+	}
+	// The terminal form writes each line on the standard error, as its region; the plain form chooses by the line.
+	if display.form == .Plain && stream == .Output {
+		_ = os.write_standard_output(text)
+	} else {
+		_ = os.write_standard_error(text)
+	}
+}
+
+// Starts the live region of the terminal form with the procedure that draws it.
+@(private)
+region_begin :: proc(display: ^Display, render: term.Region_Render) {
+	if display.form != .Terminal || display.region_live do return
+	options := term.Region_Options{render = render, user_data = rawptr(display), manual = display.manual}
+	if io.Stream(display.writer).procedure != nil {
+		options.writer = display.writer
+		options.capabilities = display.capabilities
+	}
+	term.region_start(&display.region, options, os.heap_allocator())
+	display.region_live = true
+}
+
+// Clears the live region; the next line goes where it started.
+@(private)
+region_end :: proc(display: ^Display) {
+	if !display.region_live do return
+	term.region_stop(&display.region, .Clear)
+	term.region_destroy(&display.region)
+	display.region_live = false
+}
+
+// ============================================================================
+// Numbers and times as people read them
+// ============================================================================
+
+@(private)
+Number_Text :: struct {
+	bytes:  [160]u8,
+	length: int,
+}
+
+@(private)
+number_add :: proc(text: ^Number_Text, piece: string) {
+	for index in 0 ..< len(piece) {
+		if text.length >= len(text.bytes) do return
+		text.bytes[text.length] = piece[index]
+		text.length += 1
+	}
+}
+
+@(private)
+number_add_unsigned :: proc(text: ^Number_Text, value: i64, minimum_digits: int = 1) {
+	digits: [20]u8
+	count := 0
+	rest := max(value, 0)
+	for rest > 0 || count < minimum_digits {
+		digits[count] = u8('0' + rest % 10)
+		rest /= 10
+		count += 1
+	}
+	for index := count - 1; index >= 0; index -= 1 do number_add(text, transmute(string)digits[index:index + 1])
+}
+
+@(private)
+number_string :: proc(text: ^Number_Text) -> string {
+	return transmute(string)text.bytes[:text.length]
+}
+
+// A count with a comma between groups of three digits: "2,671".
+@(private)
+count_text :: proc(text: ^Number_Text, value: int) {
+	buffer: [32]u8
+	number_add(text, widgets.format_count(buffer[:], i64(value)))
+}
+
+// A value with decimals digits after its point, rounded: 0.32 for 320 thousandths at 2 decimals.
+@(private)
+decimal_text :: proc(text: ^Number_Text, value: i64, unit: i64, decimals: int) {
+	scale := i64(1)
+	for _ in 0 ..< decimals do scale *= 10
+	scaled := (value * scale + unit / 2) / unit
+	number_add_unsigned(text, scaled / scale)
+	if decimals > 0 {
+		number_add(text, ".")
+		number_add_unsigned(text, scaled % scale, decimals)
+	}
+}
+
+// A time of a phase: "58 ms" below a second, then "1.23 s".
+@(private)
+milliseconds_text :: proc(text: ^Number_Text, nanoseconds: i64) {
+	if nanoseconds < 999_500_000 {
+		decimal_text(text, nanoseconds, 1_000_000, 0)
+		number_add(text, " ms")
+	} else {
+		seconds_text(text, nanoseconds)
+	}
+}
+
+// A time in tenths of a millisecond: "52.9 ms".
+@(private)
+tenths_text :: proc(text: ^Number_Text, nanoseconds: i64) {
+	decimal_text(text, nanoseconds, 1_000_000, 1)
+	number_add(text, " ms")
+}
+
+// A time of a command or of a file: "0.32 s" below a second, "3.1 s" below a minute, then "1:05".
+@(private)
+seconds_text :: proc(text: ^Number_Text, nanoseconds: i64) {
+	if nanoseconds < 995_000_000 {
+		decimal_text(text, nanoseconds, 1_000_000_000, 2)
+		number_add(text, " s")
+	} else if nanoseconds < 59_950_000_000 {
+		decimal_text(text, nanoseconds, 1_000_000_000, 1)
+		number_add(text, " s")
+	} else {
+		clock_text(text, nanoseconds)
+	}
+}
+
+// A time on a clock: "0:27", "12:05".
+@(private)
+clock_text :: proc(text: ^Number_Text, nanoseconds: i64) {
+	seconds := max(nanoseconds, 0) / 1_000_000_000
+	number_add_unsigned(text, seconds / 60)
+	number_add(text, ":")
+	number_add_unsigned(text, seconds % 60, 2)
+}
+
+// A rate of lines: "498 k lines/s", or "8,200 lines/s" below ten thousand.
+@(private)
+rate_text :: proc(text: ^Number_Text, lines: int, nanoseconds: i64) {
+	per_second := i64(lines) * 1_000_000_000 / max(nanoseconds, 1)
+	if per_second < 10_000 {
+		count_text(text, int(per_second))
+		number_add(text, " lines/s")
+	} else {
+		count_text(text, int((per_second + 500) / 1000))
+		number_add(text, " k lines/s")
+	}
+}
+
+// A count and its noun, in the singular for one: "1 thread", "16 threads".
+@(private)
+counted_text :: proc(text: ^Number_Text, value: int, noun: string) {
+	count_text(text, value)
+	number_add(text, " ")
+	number_add(text, noun)
+	if value != 1 do number_add(text, "s")
+}
+
+// ============================================================================
+// Styles of the scenes that the theme composes
+// ============================================================================
+
+// A path: its color, underlined.
+@(private)
+path_style :: proc(display: ^Display) -> style.Style {
+	return style.Style{foreground = display.theme.path.foreground, attributes = {.Underline}}
+}
+
+// The filled part of a bar that ended: the color of success, with no attribute.
+@(private)
+done_style :: proc(display: ^Display) -> style.Style {
+	return style.Style{foreground = display.theme.success.foreground}
+}
+
+// A word in bold in the color of role.
+@(private)
+bold_of :: proc(role: style.Style) -> style.Style {
+	return style.Style{foreground = role.foreground, background = role.background, attributes = {.Bold}}
+}
+
+// Writes text padded with spaces to width columns.
+@(private)
+output_padded :: proc(output: ^style.Output, text: string, width: int) {
+	style.output_write(output, text)
+	style.output_spaces(output, width - style.display_width(text))
+}

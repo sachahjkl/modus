@@ -1,0 +1,16 @@
+#module commands
+
+/*
+Command-line driver, content-hashed build cache, native test harness, and tooling commands for the self-hosting Formula compiler.
+
+Reserves a demand-paged virtual arena, parses CLI flags and collection mappings, resolves the
+standard library path, and orchestrates `checker` and `codegen` across every compiler subcommand.
+
+## Components
+
+- **Entry & CLI Dispatch** (`main.fm`): Linux/Windows `main` entrypoints, ANSI-styled usage and diagnostics, flag parsing, and portable `library/` discovery.
+- **Build & Execution** (`build.fm`): `build`, `check`, `run`, `code`, `--test`, and `--impure` build-script orchestration, host x86-64-v3 ISA detection, and temporary process execution.
+- **Content-Hashed Build Cache** (`cache.fm`): Compiler-identity and source-content hashing, warm manifest verification, and atomic cache writes (`--cache auto|always|never|verify`).
+- **Native Test Runner** (`test_runner.fm`): Compiles and runs the `@(test)` procedures of test files, and compares the errors of a file with its `// expected-error:` annotations (src/md/infrastructure/tests_as_code.md).
+- **Documentation & Tooling** (`docs.fm`, `tokens.fm`, `measure.fm`, `ir_dump.fm`): JSON documentation facts with Markdown module doc blocks and summaries, syntax token spans, phase timing measurements, and IR frame summaries.
+*/

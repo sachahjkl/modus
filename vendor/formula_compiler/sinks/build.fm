@@ -1,0 +1,529 @@
+#module sinks
+
+// The forms of a build and of a check: scenes 4, 5 and 10 of src/md/features/recordings.md.
+
+#import "std:io"
+#import "std:memory"
+#import "std:strings"
+#import "std:sync"
+#import "std:temporal"
+#import "std:term/style"
+#import "std:term/widgets"
+#import "../trace"
+
+// The columns of the name of a phase in the live region, and of its bar.
+@(private)
+PHASE_NAME_WIDTH :: 11
+@(private)
+PHASE_BAR_WIDTH :: 26
+// The columns of the unit after the count of a phase that ended: the widest unit, "procedures".
+@(private)
+PHASE_UNIT_WIDTH :: 10
+// The lines of source around the place of a diagnostic.
+@(private)
+DIAGNOSTIC_CONTEXT_LINES :: 2
+
+@(private)
+build_start :: proc(display: ^Display, start: trace.Build) {
+	sync.mutex_lock(&display.lock)
+	display.build = start
+	display.phases = {}
+	display.lines = 0
+	display.measuring = start.measure
+	sync.mutex_unlock(&display.lock)
+	// The measure sink draws the table of a measure; its phases have no line.
+	if start.measure do return
+	if display.form == .Terminal {
+		region_begin(display, build_render)
+		return
+	}
+	if display.quiet do return
+	// Building src/driver (release, linux-amd64, 16 threads)
+	output := line_begin(display)
+	style.output_write(&output, "Checking " if start.check_only else "Building ")
+	style.output_write(&output, start.root)
+	style.output_write(&output, " (")
+	style.output_write(&output, start.mode)
+	style.output_write(&output, ", ")
+	style.output_write(&output, start.target)
+	style.output_write(&output, ", ")
+	threads: Number_Text
+	counted_text(&threads, start.threads, "thread")
+	style.output_write(&output, number_string(&threads))
+	style.output_write(&output, ")\n")
+	line_emit(display, .Output)
+}
+
+@(private)
+phase_start :: proc(display: ^Display, start: trace.Phase_Begin) {
+	if display.measuring || int(start.phase) >= trace.PHASE_COUNT do return
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	display.phases[start.phase] = Phase_State{started = true, total = start.total}
+}
+
+// The counts of the phase that runs, which the region reads when it draws.
+@(private)
+counter_start :: proc(display: ^Display, counter: trace.Counter) {
+	if int(counter.phase) >= trace.PHASE_COUNT do return
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	display.phases[counter.phase].done = counter.done
+	display.phases[counter.phase].known = counter.known
+}
+
+@(private)
+phase_end :: proc(display: ^Display, end: trace.Phase_Result, nanoseconds: i64) {
+	if display.measuring || int(end.phase) >= trace.PHASE_COUNT do return
+	sync.mutex_lock(&display.lock)
+	state := &display.phases[end.phase]
+	state.started = true
+	state.ended = true
+	state.done = nil
+	state.known = nil
+	state.count = end.count
+	state.total = end.count
+	state.nanoseconds = nanoseconds
+	sync.mutex_unlock(&display.lock)
+	if display.form != .Plain || display.quiet do return
+	// load: 412 files in 58 ms
+	output := line_begin(display)
+	style.output_write(&output, trace.phase_name(end.phase))
+	style.output_write(&output, ": ")
+	text: Number_Text
+	count_text(&text, end.count)
+	number_add(&text, " ")
+	number_add(&text, trace.phase_unit(end.phase))
+	number_add(&text, " in ")
+	milliseconds_text(&text, nanoseconds)
+	style.output_write(&output, number_string(&text))
+	style.output_write(&output, "\n")
+	line_emit(display, .Output)
+}
+
+// The live region of a build: the header with a spinner, then a bar for each phase that started.
+@(private)
+build_render :: proc(data: rawptr, elapsed: temporal.Duration, capabilities: style.Capabilities, writer: io.Writer) {
+	display := (^Display)(data)
+	sync.mutex_lock(&display.lock)
+	defer sync.mutex_unlock(&display.lock)
+	theme := display.theme
+	output := style.Output{writer = writer}
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.accent, widgets.spinner_frame(widgets.SPINNER_BRAILLE_SIX, elapsed), capabilities)
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.strong, "Checking" if display.build.check_only else "Building", capabilities)
+	style.output_write(&output, " ")
+	style.output_write(&output, display.build.root)
+	details: Number_Text
+	number_add(&details, widgets.SEPARATOR)
+	number_add(&details, display.build.mode)
+	number_add(&details, widgets.SEPARATOR)
+	number_add(&details, display.build.target)
+	number_add(&details, widgets.SEPARATOR)
+	counted_text(&details, display.build.threads, "thread")
+	style.output_span(&output, theme.muted, number_string(&details), capabilities)
+	for phase_index in 0 ..< trace.PHASE_COUNT {
+		phase := trace.Phase(phase_index)
+		state := display.phases[phase]
+		if !state.started do continue
+		style.output_write(&output, "\n   ")
+		output_padded(&output, trace.phase_name(phase), PHASE_NAME_WIDTH)
+		count: Number_Text
+		count_text(&count, state.count)
+		if state.ended {
+			widgets.output_bar(&output, 1, 1, PHASE_BAR_WIDTH, .Blocks, done_style(display), theme, capabilities)
+			style.output_write(&output, "   ")
+			style.output_span(&output, theme.number, number_string(&count), capabilities)
+			style.output_write(&output, " ")
+			output_padded(&output, trace.phase_unit(phase), PHASE_UNIT_WIDTH)
+			style.output_write(&output, "  ")
+			time: Number_Text
+			milliseconds_text(&time, state.nanoseconds)
+			style.output_span(&output, theme.muted, number_string(&time), capabilities)
+		} else {
+			// The workers raise the counts; a count of the procedures checked again after a rollback stays under its
+			// total.
+			done := state.count
+			total := state.total
+			if state.known != nil do total = max(total, int(state.known.load(.Relaxed)))
+			if state.done != nil do done = min(int(state.done.load(.Relaxed)), total)
+			running: Number_Text
+			count_text(&running, done)
+			widgets.output_bar(&output, i64(done), i64(max(total, 1)), PHASE_BAR_WIDTH, .Blocks, theme.accent, theme, capabilities)
+			style.output_write(&output, "   ")
+			style.output_span(&output, theme.number, number_string(&running), capabilities)
+			if total > 0 {
+				total_text: Number_Text
+				number_add(&total_text, "/")
+				count_text(&total_text, total)
+				style.output_span(&output, theme.muted, number_string(&total_text), capabilities)
+			}
+		}
+	}
+}
+
+@(private)
+build_end :: proc(display: ^Display, end: trace.Build_Result, nanoseconds: i64) {
+	if display.measuring {
+		display.measuring = false
+		return
+	}
+	region_end(display)
+	if end.succeeded {
+		if !display.quiet do build_success_write(display, end, nanoseconds)
+		return
+	}
+	if end.warnings_failed {
+		warnings_failed_write(display, end)
+		return
+	}
+	// An internal error is shown as one, with no count line, when the program has no error.
+	if end.errors == 0 && end.internal_errors > 0 do return
+	output := line_begin(display)
+	capabilities := text_capabilities(display)
+	theme := display.theme
+	count: Number_Text
+	if end.errors > 0 {
+		counted_text(&count, end.errors, "error")
+		if end.warnings > 0 {
+			number_add(&count, ", ")
+			counted_text(&count, end.warnings, "warning")
+		}
+	}
+	time: Number_Text
+	number_add(&time, trace.phase_name(end.stopped))
+	number_add(&time, " stopped after ")
+	milliseconds_text(&time, nanoseconds)
+	if display.form == .Plain {
+		// 1 error in src/net: check stopped after 63 ms
+		if end.errors > 0 {
+			style.output_write(&output, number_string(&count))
+			style.output_write(&output, " in ")
+		} else {
+			style.output_write(&output, "the build of " if !end.check_only else "the check of ")
+		}
+		style.output_write(&output, end.root)
+		style.output_write(&output, ": " if end.errors > 0 else " failed: ")
+		style.output_write(&output, number_string(&time))
+		style.output_write(&output, "\n")
+		line_emit(display, .Error)
+		return
+	}
+	// ✗ 1 error, 1 warning in src/net  ·  check stopped after 63 ms
+	if display.frames > 0 do style.output_write(&output, "\n")
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.error, "✗", capabilities)
+	style.output_write(&output, " ")
+	if end.errors > 0 {
+		errors: Number_Text
+		count_text(&errors, end.errors)
+		style.output_span(&output, theme.number, number_string(&errors), capabilities)
+		style.output_write(&output, " error" if end.errors == 1 else " errors")
+		if end.warnings > 0 {
+			style.output_write(&output, ", ")
+			warnings: Number_Text
+			count_text(&warnings, end.warnings)
+			style.output_span(&output, theme.number, number_string(&warnings), capabilities)
+			style.output_write(&output, " warning" if end.warnings == 1 else " warnings")
+		}
+		style.output_write(&output, " in ")
+		style.output_span(&output, path_style(display), end.root, capabilities)
+	} else {
+		style.output_write(&output, "the check of " if end.check_only else "the build of ")
+		style.output_span(&output, path_style(display), end.root, capabilities)
+		style.output_write(&output, " failed")
+	}
+	style.output_span(&output, theme.muted, widgets.SEPARATOR, capabilities)
+	style.output_span(&output, theme.muted, number_string(&time), capabilities)
+	style.output_write(&output, "\n")
+	line_emit(display, .Error)
+}
+
+// The end of a build or a check that `--warnings error` failed: the program has warnings and no error, and a build
+// wrote its output.
+@(private)
+warnings_failed_write :: proc(display: ^Display, end: trace.Build_Result) {
+	output := line_begin(display)
+	capabilities := text_capabilities(display)
+	theme := display.theme
+	count: Number_Text
+	counted_text(&count, end.warnings, "warning")
+	if display.form == .Plain {
+		// 1 warning in src/net: failed by --warnings error
+		style.output_write(&output, number_string(&count))
+		style.output_write(&output, " in ")
+		style.output_write(&output, end.root)
+		style.output_write(&output, ": failed by --warnings error\n")
+		line_emit(display, .Error)
+		return
+	}
+	// ✗ 1 warning in src/net  ·  failed by --warnings error
+	if display.frames > 0 do style.output_write(&output, "\n")
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.error, "✗", capabilities)
+	style.output_write(&output, " ")
+	warnings: Number_Text
+	count_text(&warnings, end.warnings)
+	style.output_span(&output, theme.number, number_string(&warnings), capabilities)
+	style.output_write(&output, " warning" if end.warnings == 1 else " warnings")
+	style.output_write(&output, " in ")
+	style.output_span(&output, path_style(display), end.root, capabilities)
+	style.output_span(&output, theme.muted, widgets.SEPARATOR, capabilities)
+	style.output_span(&output, theme.muted, "failed by ", capabilities)
+	style.output_span(&output, theme.flag, "--warnings error", capabilities)
+	style.output_write(&output, "\n")
+	line_emit(display, .Error)
+}
+
+// The result of a build that succeeded: what it wrote and its time, then the lines, the procedures and the rate.
+@(private)
+build_success_write :: proc(display: ^Display, end: trace.Build_Result, nanoseconds: i64) {
+	output := line_begin(display)
+	verb := "Built" if len(end.output) > 0 else "Checked"
+	time: Number_Text
+	seconds_text(&time, nanoseconds)
+	size: [32]u8
+	if display.form == .Plain {
+		// Built build/formula (5.7 MiB) in 0.32 s
+		style.output_write(&output, verb)
+		style.output_write(&output, " ")
+		style.output_write(&output, end.output if len(end.output) > 0 else end.root)
+		if len(end.output) > 0 {
+			style.output_write(&output, " (")
+			style.output_write(&output, widgets.format_size(size[:], end.output_bytes))
+			style.output_write(&output, ")")
+		}
+		style.output_write(&output, " in ")
+		style.output_write(&output, number_string(&time))
+		if end.cached do style.output_write(&output, ", from the cache")
+		if end.warnings > 0 {
+			// Built build/net (5.7 MiB) in 0.32 s, 1 warning
+			warnings: Number_Text
+			counted_text(&warnings, end.warnings, "warning")
+			style.output_write(&output, ", ")
+			style.output_write(&output, number_string(&warnings))
+		}
+		style.output_write(&output, "\n")
+		line_emit(display, .Output)
+		return
+	}
+	// ✓ Built build/formula  5.7 MiB  in 0.32 s
+	capabilities := display.capabilities
+	theme := display.theme
+	// A warning drew its frame above: a line apart, as before the count line of a failure.
+	if display.frames > 0 do style.output_write(&output, "\n")
+	style.output_write(&output, " ")
+	style.output_span(&output, theme.success, "✓", capabilities)
+	style.output_write(&output, " ")
+	style.output_write(&output, verb)
+	style.output_write(&output, " ")
+	style.output_span(&output, path_style(display), end.output if len(end.output) > 0 else end.root, capabilities)
+	if len(end.output) > 0 {
+		style.output_write(&output, "  ")
+		style.output_span(&output, theme.number, widgets.format_size(size[:], end.output_bytes), capabilities)
+	}
+	style.output_write(&output, "  in ")
+	style.output_span(&output, theme.number, number_string(&time), capabilities)
+	if end.warnings > 0 {
+		// ✓ Built build/net  5.7 MiB  in 0.32 s  ·  1 warning
+		warnings: Number_Text
+		count_text(&warnings, end.warnings)
+		style.output_span(&output, theme.muted, widgets.SEPARATOR, capabilities)
+		style.output_span(&output, theme.warning, number_string(&warnings), capabilities)
+		style.output_span(&output, theme.warning, " warning" if end.warnings == 1 else " warnings", capabilities)
+	}
+	// 160,501 lines · 2,671 procedures · 498 k lines/s
+	facts: Number_Text
+	if end.cached {
+		number_add(&facts, "from the cache")
+	} else {
+		if display.lines > 0 {
+			counted_text(&facts, display.lines, "line")
+			number_add(&facts, " · ")
+		}
+		counted_text(&facts, end.procedures, "procedure")
+		if display.lines > 0 {
+			number_add(&facts, " · ")
+			rate_text(&facts, display.lines, nanoseconds)
+		}
+	}
+	style.output_write(&output, "\n   ")
+	style.output_span(&output, theme.muted, number_string(&facts), capabilities)
+	style.output_write(&output, "\n")
+	line_emit(display, .Error)
+}
+
+// A diagnostic: on a terminal, the frame of std:term with the lines around its place; else the text of the checker.
+@(private)
+diagnostic_write :: proc(display: ^Display, diagnostic: ^trace.Diagnostic) {
+	output := line_begin(display)
+	if display.form == .Plain {
+		trace.diagnostic_text(&display.line, diagnostic, display.capabilities.colors != .None)
+		line_emit(display, .Error)
+		return
+	}
+	capabilities := display.capabilities
+	theme := display.theme
+	if display.frames > 0 do style.output_write(&output, "\n")
+	display.frames += 1
+	severity := widgets.Severity.Warning if diagnostic.severity == .Warning else widgets.Severity.Error
+	// The notes, as the frame writes them: the declaration that a note names is its muted detail. One builder for each
+	// detail, as a builder that grows moves its text.
+	footnotes, _ := memory.make_slice(widgets.Footnote, len(diagnostic.notes), context.temp_allocator)
+	for index in 0 ..< len(footnotes) {
+		note := &diagnostic.notes[index]
+		// The two enumerations have the same values: help, note, expected.
+		footnotes[index] = widgets.Footnote{kind = widgets.Footnote_Kind(u8(note.kind)), text = note.message}
+		if note.declared_line > 0 {
+			detail := strings.builder_make(0, context.temp_allocator)
+			trace.note_declaration_text(&detail, note)
+			footnotes[index].detail = strings.to_string(&detail)
+		}
+	}
+	if diagnostic.line > 0 && len(diagnostic.path) > 0 {
+		frame := widgets.Diagnostic{severity = severity, path = diagnostic.path, line = diagnostic.line, column = diagnostic.column, message = diagnostic.message, footnotes = footnotes, context_lines = DIAGNOSTIC_CONTEXT_LINES}
+		labels: [1]widgets.Label
+		lines := strings.builder_make(0, context.temp_allocator)
+		if first_line, column, found := frame_lines(diagnostic^, &lines); found {
+			labels[0] = widgets.Label{line = diagnostic.line, column = column, length = diagnostic.length}
+			frame.source = strings.to_string(&lines)
+			frame.first_line = first_line
+			frame.labels = labels[:]
+		}
+		_ = widgets.diagnostic(frame, theme, capabilities, output.writer)
+		strings.destroy(&lines)
+	} else {
+		// No place: `path: error: message`, or `error: message`.
+		if len(diagnostic.path) > 0 {
+			style.output_span(&output, path_style(display), diagnostic.path, capabilities)
+			style.output_write(&output, ": ")
+		}
+		style.output_span(&output, theme.error if severity == .Error else theme.warning, trace.severity_name(diagnostic.severity), capabilities)
+		style.output_write(&output, ": ")
+		style.output_span(&output, theme.strong, diagnostic.message, capabilities)
+		_ = widgets.diagnostic_footnotes(footnotes, theme, capabilities, output.writer)
+	}
+	style.output_write(&output, "\n")
+	for footnote in footnotes {
+		if len(footnote.detail) > 0 do memory.free_string(footnote.detail, context.temp_allocator)
+	}
+	memory.free_slice(footnotes, context.temp_allocator)
+	line_emit(display, .Error)
+}
+
+// Writes into lines the lines of the frame of diagnostic: up to DIAGNOSTIC_CONTEXT_LINES before its place, then the
+// line of its place, none after it (scene 5), each tab as four spaces, as an editor shows Formula code. Returns the
+// number of the first line, and the column of the place in the line as written; found is false when the source has no
+// line of the place.
+@(private)
+frame_lines :: proc(diagnostic: trace.Diagnostic, lines: ^strings.Builder) -> (first_line: int, column: int, found: bool) {
+	source := diagnostic.source
+	first_line = max(diagnostic.line - DIAGNOSTIC_CONTEXT_LINES, 1)
+	start := 0
+	end := -1
+	place_start := 0
+	number := 1
+	for index in 0 ..< len(source) {
+		if source[index] != '\n' do continue
+		number += 1
+		if number == first_line do start = index + 1
+		if number == diagnostic.line do place_start = index + 1
+		if number == diagnostic.line + 1 {
+			end = index
+			break
+		}
+	}
+	if end < 0 {
+		// The place is on the last line, which ends the source with no newline.
+		if number != diagnostic.line do return 0, 0, false
+		end = len(source)
+	}
+	for index in start ..< end {
+		if source[index] == '\t' {
+			_, _ = strings.builder_write_string(lines, "    ")
+		} else {
+			_ = strings.builder_write_byte(lines, source[index])
+		}
+	}
+	column = 1
+	for index in place_start ..< min(place_start + diagnostic.column - 1, end) {
+		column += 4 if source[index] == '\t' else 1
+	}
+	return first_line, column, true
+}
+
+// The most columns of the box of an internal error: its long sentences wrap at a width that reads well.
+INTERNAL_ERROR_BOX_WIDTH :: 72
+
+// An internal error: on a terminal, the box of scene 10, which names `formula report`; else its text in the form of a
+// diagnostic (`trace.internal_error_text`).
+@(private)
+internal_error_write :: proc(display: ^Display, failure: ^trace.Internal_Error) {
+	output := line_begin(display)
+	if display.form == .Plain {
+		trace.internal_error_text(&display.line, failure, display.capabilities.colors != .None)
+		line_emit(display, .Error)
+		return
+	}
+	capabilities := display.capabilities
+	theme := display.theme
+	if display.frames > 0 do style.output_write(&output, "\n")
+	display.frames += 1
+	body := strings.builder_make(0, context.temp_allocator)
+	body_output := style.Output{writer = strings.builder_to_writer(&body)}
+	// The problem in the words of the user, then the code and its place, how to report the bug, and the line of the
+	// compiler for the developers of formula (src/md/features/recordings.md, scene 10).
+	problem := strings.builder_make(0, context.temp_allocator)
+	trace.internal_error_problem(&problem, failure, false)
+	style.output_write(&body_output, strings.to_string(&problem))
+	style.output_write(&body_output, ". Your code is not the cause.\n\n")
+	strings.destroy(&problem)
+	if failure.line > 0 && len(failure.excerpt) > 0 {
+		style.output_span(&body_output, theme.muted, "code ", capabilities)
+		style.output_write(&body_output, "  ")
+		style.output_span(&body_output, theme.strong, failure.excerpt, capabilities)
+		style.output_write(&body_output, "\n")
+	}
+	style.output_span(&body_output, theme.muted, "where", capabilities)
+	style.output_write(&body_output, "  ")
+	if failure.line > 0 {
+		place: Number_Text
+		number_add(&place, failure.path)
+		number_add(&place, ":")
+		number_add_unsigned(&place, i64(failure.line))
+		number_add(&place, ":")
+		number_add_unsigned(&place, i64(failure.column))
+		style.output_span(&body_output, path_style(display), number_string(&place), capabilities)
+		style.output_write(&body_output, ", in the procedure ")
+		style.output_write(&body_output, failure.procedure)
+	} else {
+		style.output_write(&body_output, "the procedure ")
+		style.output_write(&body_output, failure.procedure)
+		style.output_write(&body_output, ", in ")
+		style.output_span(&body_output, path_style(display), failure.path, capabilities)
+	}
+	style.output_write(&body_output, "\n\n")
+	style.output_span(&body_output, theme.help, "To report the bug, run:", capabilities)
+	style.output_write(&body_output, " ")
+	style.output_write(&body_output, failure.command)
+	style.output_write(&body_output, "\nIt saves a small program that shows the bug. Attach that program to a new issue at ")
+	style.output_span(&body_output, path_style(display), trace.ISSUES_URL, capabilities)
+	style.output_write(&body_output, ".\n\n")
+	compiler_place: Number_Text
+	number_add(&compiler_place, failure.compiler_file)
+	number_add(&compiler_place, ":")
+	number_add_unsigned(&compiler_place, i64(failure.compiler_line))
+	style.output_span(&body_output, theme.muted, "For formula developers:", capabilities)
+	style.output_write(&body_output, " ")
+	style.output_span(&body_output, theme.muted, number_string(&compiler_place), capabilities)
+	if len(failure.allocation) > 0 {
+		style.output_span(&body_output, theme.muted, ": ", capabilities)
+		style.output_span(&body_output, theme.muted, failure.allocation, capabilities)
+	}
+	content := widgets.Box{title = "Bug in formula", body = strings.to_string(&body), border_style = theme.error, maximum_width = INTERNAL_ERROR_BOX_WIDTH}
+	_ = widgets.box(content, theme, capabilities, output.writer)
+	strings.destroy(&body)
+	style.output_write(&output, "\n")
+	line_emit(display, .Error)
+}

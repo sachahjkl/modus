@@ -1,0 +1,1123 @@
+#module checker
+
+// Pattern matching type checking, variable bindings, and exhaustiveness checks.
+
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:lang/parser"
+
+PATTERN_MAX_UNION_VARIANTS :: 64
+PATTERN_MAX_BINDINGS       :: 16
+
+// A case keeps its bindings in a list of 16, which the check of an unused binding and of a name bound twice reads, so
+// a 17th binding is an error, never a binding that these checks miss.
+PATTERN_BINDINGS_FULL :: "a case binds at most 16 names"
+
+// Returns true if `sw_node` uses pattern matching (structs/arrays/unions, guards, wildcards, bindings, or compound cases).
+switch_needs_pattern_engine :: proc(bc: ^Body_Checker, sw_node: u32, subj_type: Type_Id) -> bool {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	n := f.ast.nodes[sw_node]
+	if n.a == parser.NO_NODE || subj_type == TYPE_INVALID do return false
+	ut := type_unwrap_distinct(p, subj_type)
+	sk := p.types[ut].kind
+	is_ts := (n.flags & parser.NODE_FLAG_TYPE_SWITCH) != 0
+	if !is_ts && (sk == .Struct || sk == .Array || sk == .Union) do return true
+	c := n.b
+	for c != parser.NO_NODE {
+		cn := f.ast.nodes[c]
+		if cn.c != parser.NO_NODE do return true
+		m := cn.a
+		for m != parser.NO_NODE {
+			mn := f.ast.nodes[m]
+			if mn.kind == .Expr_Compound do return true
+			if mn.kind == .Expr_Unary && f.ast.tokens[mn.token].kind == .Ampersand do return true
+			if is_ts && mn.kind == .Expr_Call do return true
+			if !is_ts && mn.kind == .Expr_Ident {
+				iname := node_tok_text(p, bc.file_index, mn.token)
+				if iname == "_" do return true
+				_, is_loc := body_lookup_local(bc, iname)
+				_, is_lc := body_lookup_local_const(bc, iname)
+				sym := lookup_module_symbol_in_file(p, bc.module_index, bc.file_index, iname)
+				if !is_loc && !is_lc && sym == 0 && primitive_type_lookup(iname) == TYPE_INVALID do return true
+			}
+			m = mn.next
+		}
+		c = cn.next
+	}
+	return false
+}
+
+// Checks whether a pattern node is an identifier that resolves to an existing constant/type (not a fresh binding).
+pattern_ident_is_const_or_type :: proc(bc: ^Body_Checker, name: string) -> bool {
+	p := bc.program
+	if primitive_type_lookup(name) != TYPE_INVALID || prelude_type_lookup(p, name) != TYPE_INVALID do return true
+	_, is_pb := lookup_poly_binding(p, name)
+	if is_pb do return true
+	_, _, is_pv := lookup_poly_val_binding(p, name)
+	if is_pv do return true
+	_, is_lc := body_lookup_local_const(bc, name)
+	if is_lc do return true
+	sym := lookup_module_symbol_in_file(p, bc.module_index, bc.file_index, name)
+	return sym != 0 && (p.symbols[sym].kind == .Const || p.symbols[sym].kind == .Type)
+}
+
+// Recursively checks a match pattern against `subj_type`, registering bindings into `bind_names`/`bind_lids`.
+// The rules of a name that is no constant in a pattern (src/md/features/match.md, "The patterns"): `x is P` binds
+// no name, and a name that resolves to a variable is an error, as the reader can take it for a comparison. A name that
+// an alternative of the same case already bound binds the same local.
+pattern_binding_allowed :: proc(bc: ^Body_Checker, token: u32, name: string, bound: []string, allow_bind: bool) -> bool {
+	p := bc.program
+	if !allow_bind {
+		program_error(p, bc.file_index, token, "x is P binds no name")
+		return false
+	}
+	for bound_name in bound {
+		if bound_name == name do return true
+	}
+	if _, is_local := body_lookup_local(bc, name); is_local {
+		program_error(p, bc.file_index, token, "a pattern compares constants")
+		program_note(p, .Help, "compare a variable in a guard")
+		return false
+	}
+	sym := lookup_module_symbol_in_file(p, bc.module_index, bc.file_index, name)
+	if sym != 0 && p.symbols[sym].kind == .Global {
+		program_error(p, bc.file_index, token, "a pattern compares constants")
+		program_note(p, .Help, "compare a variable in a guard")
+		return false
+	}
+	return true
+}
+
+check_pattern :: proc(
+	bc:         ^Body_Checker,
+	pat_node:   u32,
+	subj_type:  Type_Id,
+	bind_names: []string,
+	bind_lids:  []u32,
+	bind_count: ^int,
+	allow_bind: bool,
+) {
+	if pat_node == parser.NO_NODE || subj_type == TYPE_INVALID do return
+	p := bc.program
+	f := &p.files[bc.file_index]
+	pn := f.ast.nodes[pat_node]
+	ut := type_unwrap_distinct(p, subj_type)
+	ensure_type_layout(p, ut)
+	st := p.types[ut]
+
+	// Wildcard `_`.
+	if pn.kind == .Expr_Ident && node_tok_text(p, bc.file_index, pn.token) == "_" {
+		f.node_types[pat_node] = subj_type
+		return
+	}
+
+	// Reference binding `&r`.
+	if pn.kind == .Expr_Unary && f.ast.tokens[pn.token].kind == .Ampersand && pn.a != parser.NO_NODE && f.ast.nodes[pn.a].kind == .Expr_Ident {
+		rname := node_tok_text(p, bc.file_index, f.ast.nodes[pn.a].token)
+		if !pattern_binding_allowed(bc, f.ast.nodes[pn.a].token, rname, bind_names[:bind_count^], allow_bind) do return
+		if allow_bind {
+			existing := u32(0)
+			for bi in 0 ..< bind_count^ {
+				if bind_names[bi] == rname {
+					existing = bind_lids[bi]
+					break
+				}
+			}
+			if existing != 0 {
+				f.node_symbols[pn.a] = LOCAL_SYMBOL_BASE + existing
+			} else {
+				lid := body_add_local(bc, rname, subj_type, false, 0, true)
+				f.node_symbols[pn.a] = LOCAL_SYMBOL_BASE + lid
+				if bind_count^ < len(bind_names) {
+					bind_names[bind_count^] = rname
+					bind_lids[bind_count^] = lid
+					bind_count^ += 1
+				} else {
+					program_error(p, bc.file_index, f.ast.nodes[pn.a].token, PATTERN_BINDINGS_FULL)
+				}
+			}
+		}
+		f.node_types[pat_node] = subj_type
+		return
+	}
+
+	// Range pattern `lo ..< hi` or `lo ..= hi`.
+	if pn.kind == .Switch_Range {
+		_ = check_expr(bc, pn.a, subj_type)
+		_ = check_expr(bc, pn.b, subj_type)
+		if st.is_big_endian || st.size > 8 || (st.kind != .Int && st.kind != .Enum && st.kind != .Float) {
+			program_error_typed(p, bc.file_index, error_place_node(pat_node), "a range pattern needs a host-endian number or enumeration subject, not ", subj_type, "")
+		}
+		f.node_types[pat_node] = subj_type
+		return
+	}
+
+	// Union subject: `nil`, `Type`, `Type{...}`, `Type(inner_pat)`.
+	if st.kind == .Union {
+		if pn.kind == .Expr_Nil {
+			f.node_symbols[pat_node] = node_sym_encode_pattern_tag(0) // tag 0 = nil
+			f.node_types[pat_node] = TYPE_NIL
+			return
+		}
+		if pn.kind == .Expr_Compound && pn.a != parser.NO_NODE {
+			vt := resolve_type_node(p, bc.file_index, pn.a)
+			vidx, _, found := union_find_variant(p, ut, vt)
+			if !found {
+				program_error_typed_two(p, bc.file_index, pn.token, "", ut, " has no variant ", vt, "")
+				return
+			}
+			f.node_symbols[pat_node] = node_sym_encode_pattern_tag(union_variant_tag(p, ut, vidx))
+			f.node_types[pat_node] = vt
+			// Check struct fields inside `Variant{...}`.
+			ensure_type_layout(p, vt)
+			it := pn.b
+			for it != parser.NO_NODE {
+				itn := f.ast.nodes[it]
+				if itn.kind == .Field_Init {
+					fname := node_tok_text(p, bc.file_index, itn.token)
+					fid, fok := lookup_struct_field(p, vt, fname)
+					if !fok {
+						program_error_lacks(p, bc.file_index, itn.token, vt, "field", fname)
+						suggest_field(p, vt, fname, bc.file_index)
+					} else {
+						f.node_symbols[it] = fid
+						check_pattern(bc, itn.a, p.fields[fid].type_id, bind_names, bind_lids, bind_count, allow_bind)
+					}
+				} else if itn.kind == .Expr_Ident {
+					fname := node_tok_text(p, bc.file_index, itn.token)
+					fid, fok := lookup_struct_field(p, vt, fname)
+					if !fok {
+						program_error_lacks(p, bc.file_index, itn.token, vt, "field", fname)
+						suggest_field(p, vt, fname, bc.file_index)
+					} else {
+						check_pattern(bc, it, p.fields[fid].type_id, bind_names, bind_lids, bind_count, allow_bind)
+					}
+				} else {
+					program_error_typed(p, bc.file_index, error_place_node(it), "a pattern of ", vt, " names each field as `field = pattern` or `field`")
+				}
+				it = itn.next
+			}
+			return
+		}
+		if pn.kind == .Expr_Call && pn.a != parser.NO_NODE {
+			vt := resolve_type_node(p, bc.file_index, pn.a)
+			vidx, _, found := union_find_variant(p, ut, vt)
+			if !found {
+				program_error_typed_two(p, bc.file_index, pn.token, "", ut, " has no variant ", vt, "")
+				return
+			}
+			f.node_symbols[pat_node] = node_sym_encode_pattern_tag(union_variant_tag(p, ut, vidx))
+			f.node_types[pat_node] = vt
+			if pn.b != parser.NO_NODE {
+				check_pattern(bc, pn.b, vt, bind_names, bind_lids, bind_count, allow_bind)
+			}
+			return
+		}
+		if pn.kind == .Type_Named || (pn.kind == .Expr_Ident && pattern_ident_is_const_or_type(bc, node_tok_text(p, bc.file_index, pn.token))) {
+			vt := resolve_type_node(p, bc.file_index, pat_node)
+			vidx, _, found := union_find_variant(p, ut, vt)
+			if !found {
+				program_error_typed_two(p, bc.file_index, pn.token, "", ut, " has no variant ", vt, "")
+				return
+			}
+			f.node_symbols[pat_node] = node_sym_encode_pattern_tag(union_variant_tag(p, ut, vidx))
+			f.node_types[pat_node] = vt
+			return
+		}
+	}
+
+	// Struct compound pattern `Point{x = 0, y}` or `Point{x = 0..<10}`.
+	if st.kind == .Struct && pn.kind == .Expr_Compound {
+		f.node_types[pat_node] = subj_type
+		it := pn.b
+		for it != parser.NO_NODE {
+			itn := f.ast.nodes[it]
+			if itn.kind == .Field_Init {
+				fname := node_tok_text(p, bc.file_index, itn.token)
+				fid, fok := lookup_struct_field(p, ut, fname)
+				if !fok {
+					program_error_lacks(p, bc.file_index, itn.token, ut, "field", fname)
+					suggest_field(p, ut, fname, bc.file_index)
+				} else {
+					f.node_symbols[it] = fid
+					check_pattern(bc, itn.a, p.fields[fid].type_id, bind_names, bind_lids, bind_count, allow_bind)
+				}
+			} else if itn.kind == .Expr_Ident {
+				fname := node_tok_text(p, bc.file_index, itn.token)
+				fid, fok := lookup_struct_field(p, ut, fname)
+				if !fok {
+					program_error_lacks(p, bc.file_index, itn.token, ut, "field", fname)
+					suggest_field(p, ut, fname, bc.file_index)
+				} else {
+					check_pattern(bc, it, p.fields[fid].type_id, bind_names, bind_lids, bind_count, allow_bind)
+				}
+			} else {
+				program_error_typed(p, bc.file_index, error_place_node(it), "a pattern of ", subj_type, " names each field as `field = pattern` or `field`")
+			}
+			it = itn.next
+		}
+		return
+	}
+
+	// Fixed array compound pattern `[3]u8{0, _, m}`.
+	if st.kind == .Array && pn.kind == .Expr_Compound {
+		f.node_types[pat_node] = subj_type
+		elem_count := u32(0)
+		it := pn.b
+		for it != parser.NO_NODE {
+			if elem_count >= st.array_length {
+				program_error_typed(p, bc.file_index, error_place_node(it), "too many elements in pattern of ", subj_type, "")
+				break
+			}
+			check_pattern(bc, it, st.element_type, bind_names, bind_lids, bind_count, allow_bind)
+			elem_count += 1
+			it = f.ast.nodes[it].next
+		}
+		return
+	}
+
+	// Value binding by copy (fresh identifier not naming a constant/type).
+	if pn.kind == .Expr_Ident {
+		iname := node_tok_text(p, bc.file_index, pn.token)
+		if !pattern_ident_is_const_or_type(bc, iname) {
+			if !pattern_binding_allowed(bc, pn.token, iname, bind_names[:bind_count^], allow_bind) do return
+			if allow_bind {
+				existing := u32(0)
+				for bi in 0 ..< bind_count^ {
+					if bind_names[bi] == iname {
+						existing = bind_lids[bi]
+						break
+					}
+				}
+				if existing != 0 {
+					f.node_symbols[pat_node] = LOCAL_SYMBOL_BASE + existing
+				} else {
+					lid := body_add_local(bc, iname, type_default_concrete(p, subj_type), false, 0)
+					f.node_symbols[pat_node] = LOCAL_SYMBOL_BASE + lid
+					if bind_count^ < len(bind_names) {
+						bind_names[bind_count^] = iname
+						bind_lids[bind_count^] = lid
+						bind_count^ += 1
+					} else {
+						program_error(p, bc.file_index, pn.token, PATTERN_BINDINGS_FULL)
+					}
+				}
+			}
+			f.node_types[pat_node] = subj_type
+			return
+		}
+	}
+
+	// Constant / literal / enum shorthand value pattern: its type fits the subject of the switch.
+	value_type := check_expr(bc, pat_node, subj_type)
+	if value_type != TYPE_INVALID && !types_assignable(p, subj_type, value_type) {
+		program_error_typed_two(p, bc.file_index, error_place_node(pat_node), "the switch on ", subj_type, " has no case of the type ", value_type, "")
+	}
+}
+
+// Returns true if identifier `name` is referenced anywhere inside statement list `stmt_list` or `guard_expr`.
+ast_subtree_uses_ident :: proc(p: ^Program, file_index: File_Id, node: u32, name: string) -> bool {
+	if node == parser.NO_NODE do return false
+	f := &p.files[file_index]
+	n := f.ast.nodes[node]
+	if n.kind == .Expr_Ident && node_tok_text(p, file_index, n.token) == name do return true
+	if n.kind == .Stmt_Block || n.kind == .Stmt_Expr || n.kind == .Stmt_Defer || n.kind == .Stmt_Using || n.kind == .Stmt_Labeled {
+		cur := n.a
+		for cur != parser.NO_NODE {
+			if ast_subtree_uses_ident(p, file_index, cur, name) do return true
+			if n.kind != .Stmt_Block do break
+			cur = f.ast.nodes[cur].next
+		}
+		return false
+	}
+	if n.kind == .Stmt_Return {
+		cur := n.a
+		for cur != parser.NO_NODE {
+			if ast_subtree_uses_ident(p, file_index, cur, name) do return true
+			cur = f.ast.nodes[cur].next
+		}
+		return false
+	}
+	if n.kind == .Stmt_If || n.kind == .If_Clause {
+		if ast_subtree_uses_ident(p, file_index, n.a, name) || ast_subtree_uses_ident(p, file_index, n.b, name) || ast_subtree_uses_ident(p, file_index, n.d, name) do return true
+		if n.kind == .If_Clause do return false
+		// The `else if` clauses and the last `else`, a list.
+		for rest := n.c; rest != parser.NO_NODE; rest = f.ast.nodes[rest].next {
+			if ast_subtree_uses_ident(p, file_index, rest, name) do return true
+		}
+		return false
+	}
+	if n.kind == .Stmt_Assign || n.kind == .Stmt_Var_Decl {
+		cur := n.a
+		for cur != parser.NO_NODE {
+			if ast_subtree_uses_ident(p, file_index, cur, name) do return true
+			cur = f.ast.nodes[cur].next
+		}
+		cur = n.b
+		for cur != parser.NO_NODE {
+			if ast_subtree_uses_ident(p, file_index, cur, name) do return true
+			cur = f.ast.nodes[cur].next
+		}
+		return ast_subtree_uses_ident(p, file_index, n.c, name)
+	}
+	if n.kind == .Expr_Call || n.kind == .Expr_Compound {
+		if ast_subtree_uses_ident(p, file_index, n.a, name) do return true
+		cur := n.b
+		for cur != parser.NO_NODE {
+			if ast_subtree_uses_ident(p, file_index, cur, name) do return true
+			cur = f.ast.nodes[cur].next
+		}
+		return false
+	}
+	if n.kind == .Expr_Unary || n.kind == .Expr_Deref || n.kind == .Expr_Selector || n.kind == .Expr_Type_Assert || n.kind == .Expr_Maybe_Unwrap || n.kind == .Field_Init || n.kind == .Expr_Or_Return || n.kind == .Expr_Or_Break || n.kind == .Expr_Or_Continue {
+		return ast_subtree_uses_ident(p, file_index, n.a, name)
+	}
+	if n.kind == .Expr_Or_Block {
+		if ast_subtree_uses_ident(p, file_index, n.a, name) do return true
+		if n.c != 0 && node_tok_text(p, file_index, n.c - 1) == name do return false
+		return ast_subtree_uses_ident(p, file_index, n.b, name)
+	}
+	if n.kind == .Expr_Binary || n.kind == .Expr_Index || n.kind == .Expr_Cast || n.kind == .Expr_Transmute || n.kind == .Expr_Is || n.kind == .Expr_Or_Else {
+		return ast_subtree_uses_ident(p, file_index, n.a, name) || ast_subtree_uses_ident(p, file_index, n.b, name)
+	}
+	if n.kind == .Expr_Ternary || n.kind == .Expr_Slice {
+		return ast_subtree_uses_ident(p, file_index, n.a, name) || ast_subtree_uses_ident(p, file_index, n.b, name) || ast_subtree_uses_ident(p, file_index, n.c, name)
+	}
+	if n.kind == .Stmt_Switch || n.kind == .Expr_Switch {
+		if ast_subtree_uses_ident(p, file_index, n.c, name) || ast_subtree_uses_ident(p, file_index, n.a, name) do return true
+		for c := n.b; c != parser.NO_NODE; c = f.ast.nodes[c].next {
+			cn := f.ast.nodes[c]
+			if ast_subtree_uses_ident(p, file_index, cn.c, name) do return true
+			for s := cn.b; s != parser.NO_NODE; s = f.ast.nodes[s].next {
+				if ast_subtree_uses_ident(p, file_index, s, name) do return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// Returns true if `pat_node` unconditionally matches every value of its type (wildcard, binding, or all-irrefutable fields).
+pattern_is_irrefutable :: proc(p: ^Program, file_index: File_Id, pat_node: u32) -> bool {
+	if pat_node == parser.NO_NODE do return true
+	f := &p.files[file_index]
+	pn := f.ast.nodes[pat_node]
+	if pn.kind == .Expr_Ident {
+		if node_tok_text(p, file_index, pn.token) == "_" do return true
+		return f.node_symbols[pat_node] >= LOCAL_SYMBOL_BASE
+	}
+	if pn.kind == .Expr_Unary && f.ast.tokens[pn.token].kind == .Ampersand && pn.a != parser.NO_NODE {
+		return f.node_symbols[pn.a] >= LOCAL_SYMBOL_BASE
+	}
+	if pn.kind == .Expr_Compound {
+		it := pn.b
+		for it != parser.NO_NODE {
+			itn := f.ast.nodes[it]
+			sub := itn.a if itn.kind == .Field_Init else it
+			if !pattern_is_irrefutable(p, file_index, sub) do return false
+			it = itn.next
+		}
+		return true
+	}
+	return false
+}
+
+// The token at the start of a pattern: the type of `Point{x = 0}` and of `int(0)`, so a report names the pattern from
+// its first byte.
+pattern_start_token :: proc(p: ^Program, file_index: File_Id, pattern: u32) -> u32 {
+	f := &p.files[file_index]
+	token := f.ast.nodes[pattern].token
+	current := pattern
+	for {
+		n := f.ast.nodes[current]
+		if (n.kind != .Expr_Compound && n.kind != .Expr_Call && n.kind != .Expr_Selector) || n.a == parser.NO_NODE do break
+		current = n.a
+		if f.ast.tokens[f.ast.nodes[current].token].start < f.ast.tokens[token].start do token = f.ast.nodes[current].token
+	}
+	return token
+}
+
+// The text of a pattern as the program writes it, from its first token to the end of its last: `Point{x = 0}`. The parser
+// keeps no end of a node, so the walk counts the brackets: an alternative ends at `,`, `:` or `if` outside them.
+pattern_text :: proc(p: ^Program, file_index: File_Id, pattern: u32) -> string {
+	f := &p.files[file_index]
+	first := pattern_start_token(p, file_index, pattern)
+	last := first
+	depth := 0
+	for index := first; int(index) < len(f.ast.tokens); index += 1 {
+		kind := f.ast.tokens[index].kind
+		if depth == 0 && index != first && (kind == .Comma || kind == .Colon || kind == .Keyword_If || kind == .Semicolon) do break
+		if kind == .Left_Paren || kind == .Left_Brace || kind == .Left_Bracket {
+			depth += 1
+		} else if kind == .Right_Paren || kind == .Right_Brace || kind == .Right_Bracket {
+			if depth == 0 do break
+			depth -= 1
+		}
+		last = index
+	}
+	start := int(f.ast.tokens[first].start)
+	end := int(f.ast.tokens[last].start) + int(f.ast.tokens[last].length)
+	return f.ast.source[start:end]
+}
+
+// No one case covers a case that is never reached: the cases above cover each value together.
+NO_COVERING_CASE :: ~u32(0)
+
+// Reports a case that the cases above cover, at its pattern, with the line of the case that covers each of its values,
+// or with the cases above together when `covering_token` is `NO_COVERING_CASE` (src/md/features/diagnostics.md,
+// "Suggestions and notes").
+case_never_reached :: proc(p: ^Program, file_index: File_Id, pattern: u32, covering_token: u32) {
+	program_error_named(p, file_index, pattern_start_token(p, file_index, pattern), "the case ", pattern_text(p, file_index, pattern), " is never reached")
+	if !program_notes_wanted(p) do return
+	if covering_token == NO_COVERING_CASE {
+		program_note(p, .Note, "the cases above match each value")
+		return
+	}
+	message := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&message, "the case at line ")
+	_, _ = strings.builder_write_i64(&message, i64(file_location_of(p, file_index, p.files[file_index].ast.tokens[covering_token].start).line))
+	_, _ = strings.builder_write_string(&message, " matches each of its values")
+	program_note(p, .Note, strings.to_string(&message))
+	strings.destroy(&message)
+}
+
+// Adds the notes of a switch that misses values: the example that no case handles, written in `example`, and the
+// change that it proposes.
+switch_misses_notes :: proc(p: ^Program, example: ^strings.Builder, is_expr: bool = false) {
+	message := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&message, "no case handles `")
+	_, _ = strings.builder_write_string(&message, strings.to_string(example))
+	_ = strings.builder_write_byte(&message, '`')
+	program_note(p, .Note, strings.to_string(&message))
+	strings.destroy(&message)
+	if is_expr {
+		program_note(p, .Help, "add a case or a `case:` for the other values")
+	} else {
+		program_note(p, .Help, "add a case, a `case:` for the other values, or `#partial`")
+	}
+}
+
+// Reports a switch on an enumeration that misses a member: `.Blue`.
+enum_switch_misses :: proc(p: ^Program, file_index: File_Id, token: u32, enum_type: Type_Id, member: u32, is_expr: bool = false) {
+	program_error_typed(p, file_index, token, "the switch on ", enum_type, " does not handle each value")
+	if !program_notes_wanted(p) do return
+	example := strings.builder_make(0, context.temp_allocator)
+	_ = strings.builder_write_byte(&example, '.')
+	_, _ = strings.builder_write_string(&example, p.enum_values[p.types[enum_type].first_field + member].name)
+	switch_misses_notes(p, &example, is_expr)
+	strings.destroy(&example)
+}
+
+// Reports a switch on a boolean that misses `true` or `false`.
+bool_switch_misses :: proc(p: ^Program, file_index: File_Id, token: u32, bool_type: Type_Id, missing_true: bool) {
+	program_error_typed(p, file_index, token, "the switch on ", bool_type, " does not handle each value")
+	if !program_notes_wanted(p) do return
+	example := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&example, "true" if missing_true else "false")
+	switch_misses_notes(p, &example, true)
+	strings.destroy(&example)
+}
+
+// Reports a `switch` expression on a nullable union that does not handle `nil`.
+union_switch_misses_nil :: proc(p: ^Program, file_index: File_Id, token: u32, union_type: Type_Id) {
+	program_error_typed(p, file_index, token, "the switch on ", union_type, " does not handle each value")
+	if !program_notes_wanted(p) do return
+	example := strings.builder_make(0, context.temp_allocator)
+	_, _ = strings.builder_write_string(&example, "nil")
+	switch_misses_notes(p, &example, true)
+	strings.destroy(&example)
+}
+
+// Reports a switch on a union that misses a value: a variant (`Circle`), or a variant that the cases split on a union
+// field and the variant of that field that none covers (`Request{body = Binary}`; `nil` for its tag 0).
+union_switch_misses :: proc(p: ^Program, file_index: File_Id, token: u32, union_type: Type_Id, tag: u32, split_type: Type_Id, split_tag: u32, is_expr: bool = false) {
+	program_error_typed(p, file_index, token, "the switch on ", union_type, " does not handle each value")
+	if !program_notes_wanted(p) do return
+	union_info := p.types[union_type]
+	variant := p.fields[union_info.first_field + tag - 1].type_id
+	example := strings.builder_make(0, context.temp_allocator)
+	append_program_type_name(p, &example, variant)
+	if split_type != TYPE_INVALID {
+		record := p.types[type_unwrap_distinct(p, variant)]
+		for index in 0 ..< record.field_count {
+			field := p.fields[record.first_field + index]
+			if field.type_id != split_type do continue
+			_ = strings.builder_write_byte(&example, '{')
+			_, _ = strings.builder_write_string(&example, field.name)
+			_, _ = strings.builder_write_string(&example, " = ")
+			if split_tag == 0 {
+				_, _ = strings.builder_write_string(&example, "nil")
+			} else {
+				append_program_type_name(p, &example, p.fields[p.types[split_type].first_field + split_tag - 1].type_id)
+			}
+			_ = strings.builder_write_byte(&example, '}')
+			break
+		}
+	}
+	switch_misses_notes(p, &example, is_expr)
+	strings.destroy(&example)
+}
+
+// Reports a switch on a record of two booleans that misses a pair: `Flags{a = true, b = false}`. `pair` is
+// `2 * a + b`.
+flags_switch_misses :: proc(p: ^Program, file_index: File_Id, token: u32, record_type: Type_Id, pair: int, is_expr: bool = false) {
+	program_error_typed(p, file_index, token, "the switch on ", record_type, " does not handle each value")
+	if !program_notes_wanted(p) do return
+	record := p.types[record_type]
+	example := strings.builder_make(0, context.temp_allocator)
+	append_program_type_name(p, &example, record_type)
+	_ = strings.builder_write_byte(&example, '{')
+	_, _ = strings.builder_write_string(&example, p.fields[record.first_field].name)
+	_, _ = strings.builder_write_string(&example, " = true, " if pair >= 2 else " = false, ")
+	_, _ = strings.builder_write_string(&example, p.fields[record.first_field + 1].name)
+	_, _ = strings.builder_write_string(&example, " = true}" if pair % 2 == 1 else " = false}")
+	switch_misses_notes(p, &example, is_expr)
+	strings.destroy(&example)
+}
+
+// The token of the first case before `until` whose pattern covers each value of the variant `tag` of a union, with no
+// guard; `NO_COVERING_CASE` when none does.
+union_variant_covering_case :: proc(bc: ^Body_Checker, first_case: u32, until: u32, tag: u32) -> u32 {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	for c := first_case; c != parser.NO_NODE && c != until; c = f.ast.nodes[c].next {
+		cn := f.ast.nodes[c]
+		if cn.c != parser.NO_NODE do continue
+		for m := cn.a; m != parser.NO_NODE; m = f.ast.nodes[m].next {
+			if !node_sym_is_pattern_tag(f.node_symbols[m]) || node_sym_pattern_tag(f.node_symbols[m]) != tag do continue
+			mn := f.ast.nodes[m]
+			whole := mn.kind == .Type_Named || mn.kind == .Expr_Ident || mn.kind == .Expr_Nil ||
+			         (mn.kind == .Expr_Call && pattern_is_irrefutable(p, bc.file_index, mn.b)) ||
+			         (mn.kind == .Expr_Compound && pattern_is_irrefutable(p, bc.file_index, m))
+			if whole do return cn.token
+		}
+	}
+	return NO_COVERING_CASE
+}
+
+// The token of the binding `name` in the patterns of a case, from `pattern`; the token of `pattern` when none names it.
+// The walk keeps its pending nodes on a stack, as patterns nest.
+pattern_binding_token :: proc(p: ^Program, file_index: File_Id, pattern: u32, name: string) -> u32 {
+	f := &p.files[file_index]
+	inline_nodes: [16]u32
+	stack := walk_stack_make(inline_nodes[:])
+	for m := pattern; m != parser.NO_NODE; m = f.ast.nodes[m].next do walk_push(&stack, m)
+	found := f.ast.nodes[pattern].token
+	for stack.count > 0 {
+		stack.count -= 1
+		n := f.ast.nodes[stack.items[stack.count]]
+		if n.kind == .Expr_Ident && node_tok_text(p, file_index, n.token) == name {
+			found = n.token
+			break
+		}
+		if n.kind == .Expr_Compound || n.kind == .Expr_Call {
+			for it := n.b; it != parser.NO_NODE; it = f.ast.nodes[it].next do walk_push(&stack, it)
+		} else if (n.kind == .Field_Init || n.kind == .Expr_Unary) && n.a != parser.NO_NODE {
+			walk_push(&stack, n.a)
+		}
+	}
+	collections.stack_release(&stack)
+	return found
+}
+
+// Checks a pattern `Stmt_Switch` or `Expr_Switch` (`NODE_FLAG_PATTERN_SWITCH`), including bindings, guards, and match diagnostics.
+check_pattern_switch :: proc(bc: ^Body_Checker, node: u32, subj_type: Type_Id, expected: Type_Id = TYPE_INVALID) -> Type_Id {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	n := f.ast.nodes[node]
+	f.ast.nodes[node].flags |= parser.NODE_FLAG_PATTERN_SWITCH
+	is_expr := n.kind == .Expr_Switch
+	is_ts := (n.flags & parser.NODE_FLAG_TYPE_SWITCH) != 0
+	by_ref := (n.flags & parser.NODE_FLAG_BY_REF) != 0
+	is_partial := !is_expr && (n.flags & parser.NODE_FLAG_PARTIAL) != 0
+
+	eff_subj_t := subj_type
+	if is_ts && p.types[eff_subj_t].kind == .Pointer {
+		eff_subj_t = p.types[eff_subj_t].element_type
+	}
+	ensure_type_layout(p, eff_subj_t)
+	if !is_expr {
+		subj_lid := body_add_local(bc, "_", type_default_concrete(p, eff_subj_t), false, 0)
+		_ = body_add_local(bc, "_", TYPE_RAWPTR, false, 0) // ptr_lid == subj_lid + 1
+		f.node_symbols[node] = LOCAL_SYMBOL_BASE + subj_lid
+		f.node_types[node] = eff_subj_t
+	}
+
+	expr_result := switch_expr_result_init(p, expected)
+	ut := type_unwrap_distinct(p, eff_subj_t)
+	st := p.types[ut]
+	seen_catchall := false
+	// The first case that matches each value, which a later case cannot reach.
+	catchall_token := NO_COVERING_CASE
+	has_default := false
+	covered_bool_true := false
+	covered_bool_false := false
+	// One entry for each tag of a union (0 = nil, 1..N = variants): the frame holds 64, the arena more.
+	covered_storage: [PATTERN_MAX_UNION_VARIANTS]bool
+	covered_sub_storage: [PATTERN_MAX_UNION_VARIANTS][^]bool
+	sub_type_storage: [PATTERN_MAX_UNION_VARIANTS]Type_Id
+	covered_union := covered_storage[:] // 0 = nil, 1..N = variants
+	// For a record variant that the cases split on a union field (`Request{body = Text}`): the tags of that union that
+	// they cover, one entry for each tag of `sub_union_type` (0 = nil), in the arena from the first split. A mask of 64
+	// bits did not track a union of 64 variants or more, so its complete split gave "does not handle each value".
+	covered_sub_union := covered_sub_storage[:]
+	sub_union_type := sub_type_storage[:]
+	if st.kind == .Union && int(st.field_count) + 1 > PATTERN_MAX_UNION_VARIANTS {
+		tag_count := int(st.field_count) + 1
+		raw_covered, covered_ok := memory.arena_allocate_bytes(p.arena, tag_count, 1)
+		raw_sub, sub_ok := memory.arena_allocate_bytes(p.arena, tag_count * size_of([^]bool), align_of([^]bool))
+		raw_types, types_ok := memory.arena_allocate_bytes(p.arena, tag_count * size_of(Type_Id), align_of(Type_Id))
+		if !covered_ok || !sub_ok || !types_ok {
+			program_error(p, bc.file_index, n.token, "the arena of the checker is exhausted")
+			return TYPE_INVALID
+		}
+		covered_union = ([^]bool)(raw_data(raw_covered))[:tag_count]
+		covered_sub_union = ([^][^]bool)(raw_data(raw_sub))[:tag_count]
+		sub_union_type = ([^]Type_Id)(raw_data(raw_types))[:tag_count]
+	}
+	// One mark for each member of an enumeration, in the arena: only a switch on an enumeration that needs patterns
+	// (a guard, `_`, a binding) comes here.
+	covered_members: []bool
+	if st.kind == .Enum && st.field_count > 0 {
+		marks := parameter_marks(p, bc.file_index, st.field_count)
+		if marks != nil do covered_members = marks[:st.field_count]
+	}
+	covered_bool_pair: [4]bool // for 2-bool structs like Flags{a, b: bool}
+	is_two_bool_struct := st.kind == .Struct && st.field_count == 2 && p.types[p.fields[st.first_field].type_id].kind == .Bool && p.types[p.fields[st.first_field + 1].type_id].kind == .Bool
+	prev_fallthrough := false
+	prev_fall_tok := u32(0)
+
+	c := n.b
+	for c != parser.NO_NODE {
+		cn := f.ast.nodes[c]
+		body_push_scope(bc)
+		bind_names: [PATTERN_MAX_BINDINGS]string
+		bind_lids: [PATTERN_MAX_BINDINGS]u32
+		bind_count := 0
+
+		if cn.a == parser.NO_NODE {
+			has_default = true
+		} else {
+			if seen_catchall do case_never_reached(p, bc.file_index, cn.a, catchall_token)
+			// Check each alternative pattern in this case.
+			single_variant_type := TYPE_INVALID
+			alt_count := 0
+			m := cn.a
+			for m != parser.NO_NODE {
+				mn := f.ast.nodes[m]
+				check_pattern(bc, m, eff_subj_t, bind_names[:], bind_lids[:], &bind_count, true)
+				if st.kind == .Union && node_sym_is_pattern_tag(f.node_symbols[m]) {
+					vtag := node_sym_pattern_tag(f.node_symbols[m])
+					if vtag > 0 {
+						single_variant_type = f.node_types[m]
+					}
+					if cn.c == parser.NO_NODE && int(vtag) < len(covered_union) {
+						is_whole_variant := (mn.kind == .Type_Named || mn.kind == .Expr_Ident || mn.kind == .Expr_Nil) ||
+						                    (mn.kind == .Expr_Call && pattern_is_irrefutable(p, bc.file_index, mn.b)) ||
+						                    (mn.kind == .Expr_Compound && pattern_is_irrefutable(p, bc.file_index, m))
+						if is_whole_variant {
+							if covered_union[vtag] do case_never_reached(p, bc.file_index, m, union_variant_covering_case(bc, n.b, c, vtag))
+							covered_union[vtag] = true
+						} else {
+							if covered_union[vtag] do case_never_reached(p, bc.file_index, m, union_variant_covering_case(bc, n.b, c, vtag))
+							// Track splitting on a union-typed field inside a struct variant (`Request{body = Text}`).
+							if mn.kind == .Expr_Compound && mn.b != parser.NO_NODE && f.ast.nodes[mn.b].kind == .Field_Init && f.ast.nodes[mn.b].next == parser.NO_NODE {
+								fin := f.ast.nodes[mn.b]
+								fid := f.node_symbols[mn.b]
+								ftid := p.fields[fid].type_id
+								if p.types[ftid].kind == .Union && node_sym_is_pattern_tag(f.node_symbols[fin.a]) {
+									sub_tag := node_sym_pattern_tag(f.node_symbols[fin.a])
+									sub_n := f.ast.nodes[fin.a]
+									sub_whole := (sub_n.kind == .Type_Named || sub_n.kind == .Expr_Ident || sub_n.kind == .Expr_Nil) || pattern_is_irrefutable(p, bc.file_index, fin.a)
+									if sub_whole && (sub_union_type[vtag] == 0 || sub_union_type[vtag] == ftid) {
+										if sub_union_type[vtag] == 0 {
+											raw_tags, tags_ok := memory.arena_allocate_bytes(p.arena, int(p.types[ftid].field_count) + 1, 1)
+											if !tags_ok {
+												program_error(p, bc.file_index, mn.token, "the arena of the checker is exhausted")
+												return TYPE_INVALID
+											}
+											sub_union_type[vtag] = ftid
+											covered_sub_union[vtag] = ([^]bool)(raw_data(raw_tags))
+										}
+										if sub_tag <= p.types[ftid].field_count do covered_sub_union[vtag][sub_tag] = true
+									}
+								}
+							}
+						}
+					}
+				}
+				if cn.c == parser.NO_NODE {
+					// A name, `_`, or an irrefutable record/array pattern matches each value.
+					matches_each := mn.kind == .Expr_Ident && (node_tok_text(p, bc.file_index, mn.token) == "_" || f.node_symbols[m] >= LOCAL_SYMBOL_BASE)
+					if (st.kind == .Struct || st.kind == .Array) && mn.kind == .Expr_Compound && pattern_is_irrefutable(p, bc.file_index, m) do matches_each = true
+					if covered_members != nil && !matches_each do enum_pattern_cover(p, bc.file_index, ut, m, covered_members)
+					if st.kind == .Bool && !matches_each {
+						if bv, bok := eval_const_int(p, bc.file_index, m); bok {
+							if bv != 0 do covered_bool_true = true
+							else do covered_bool_false = true
+						}
+					}
+					if matches_each && !seen_catchall {
+						// A case that matches each value after cases that cover each value together is never reached.
+						require_nil := is_expr && st.kind == .Union && !st.is_no_nil
+						if pattern_cases_cover_each(p, st, is_two_bool_struct, covered_union, covered_sub_union, sub_union_type, covered_bool_pair, covered_members, require_nil, covered_bool_true, covered_bool_false) {
+							case_never_reached(p, bc.file_index, m, NO_COVERING_CASE)
+						}
+						seen_catchall = true
+						catchall_token = cn.token
+					}
+					if is_two_bool_struct && mn.kind == .Expr_Compound {
+						a_state := -1 // -1=any, 0=false, 1=true
+						b_state := -1
+						fi_cur := mn.b
+						for fi_cur != parser.NO_NODE {
+							fin := f.ast.nodes[fi_cur]
+							if fin.kind == .Field_Init && fin.a != parser.NO_NODE && f.ast.nodes[fin.a].kind == .Expr_Bool {
+								bv := 1 if f.ast.tokens[f.ast.nodes[fin.a].token].kind == .Keyword_True else 0
+								fn_name := node_tok_text(p, bc.file_index, fin.token)
+								if fn_name == p.fields[st.first_field].name do a_state = bv
+								else if fn_name == p.fields[st.first_field + 1].name do b_state = bv
+							}
+							fi_cur = fin.next
+						}
+						for av in 0 ..< 2 {
+							for bv in 0 ..< 2 {
+								if (a_state == -1 || a_state == av) && (b_state == -1 || b_state == bv) {
+									covered_bool_pair[av * 2 + bv] = true
+								}
+							}
+						}
+					}
+				}
+				alt_count += 1
+				m = mn.next
+			}
+			if is_ts {
+				bname := node_tok_text(p, bc.file_index, n.token)
+				bt := eff_subj_t
+				if alt_count == 1 && single_variant_type != TYPE_INVALID do bt = single_variant_type
+				blid := body_add_local(bc, bname, bt, false, 0, by_ref)
+				f.node_symbols[c] = LOCAL_SYMBOL_BASE + blid
+				f.node_types[c] = bt
+			}
+		}
+
+		if !is_expr && prev_fallthrough && bind_count > 0 {
+			program_error(p, bc.file_index, prev_fall_tok, "fallthrough goes into a case with bindings")
+		}
+		if cn.c != parser.NO_NODE {
+			_ = check_expr(bc, cn.c, TYPE_BOOL)
+		}
+		has_fall := false
+		fall_tok := u32(0)
+		if is_expr {
+			check_switch_expr_arm(bc, &expr_result, node, c, cn.b)
+		} else {
+			s := cn.b
+			for s != parser.NO_NODE {
+				sn := f.ast.nodes[s]
+				if sn.kind == .Stmt_Fallthrough {
+					has_fall = true
+					fall_tok = sn.token
+				}
+				check_stmt(bc, s)
+				s = sn.next
+			}
+		}
+		// Check unused pattern bindings (catches misspelled constants like `MAX_DEPHT`).
+		for bi in 0 ..< bind_count {
+			bname := bind_names[bi]
+			if bname == "_" do continue
+			used := cn.c != parser.NO_NODE && ast_subtree_uses_ident(p, bc.file_index, cn.c, bname)
+			if !used {
+				sc := cn.b
+				for sc != parser.NO_NODE {
+					if ast_subtree_uses_ident(p, bc.file_index, sc, bname) {
+						used = true
+						break
+					}
+					sc = f.ast.nodes[sc].next
+				}
+			}
+			if !used {
+				program_error_named(p, bc.file_index, pattern_binding_token(p, bc.file_index, cn.a, bname), "the case does not use the binding ", bname, "")
+				suggest_constant(bc, bname)
+			}
+		}
+		body_pop_scope(bc)
+		prev_fallthrough = has_fall
+		prev_fall_tok = fall_tok
+		c = cn.next
+	}
+
+	// Exhaustiveness check for non-`#partial` switches (and always for `switch` expressions) without catchall/default.
+	if !is_partial && !has_default && !seen_catchall {
+		if st.kind == .Union {
+			tag, split_type, split_tag, complete := union_first_uncovered(p, st, covered_union, covered_sub_union, sub_union_type)
+			if !complete {
+				union_switch_misses(p, bc.file_index, n.token, ut, tag, split_type, split_tag, is_expr)
+			} else if is_expr && !st.is_no_nil && !covered_union[0] {
+				union_switch_misses_nil(p, bc.file_index, n.token, ut)
+			}
+		} else if is_expr && st.kind == .Bool {
+			if !covered_bool_true {
+				bool_switch_misses(p, bc.file_index, n.token, eff_subj_t, true)
+			} else if !covered_bool_false {
+				bool_switch_misses(p, bc.file_index, n.token, eff_subj_t, false)
+			}
+		} else if is_two_bool_struct {
+			for pair in 0 ..< 4 {
+				if covered_bool_pair[pair] do continue
+				flags_switch_misses(p, bc.file_index, n.token, ut, pair, is_expr)
+				break
+			}
+		} else if covered_members != nil {
+			for index in 0 ..< len(covered_members) {
+				if covered_members[index] do continue
+				enum_switch_misses(p, bc.file_index, n.token, ut, u32(index), is_expr)
+				break
+			}
+		} else if is_expr {
+			program_error_typed(p, bc.file_index, n.token, "the `switch` expression on ", eff_subj_t, " must have a `case:` default")
+		}
+	}
+	if is_expr do return switch_expr_finalize_result(bc, &expr_result, node)
+	return TYPE_VOID
+}
+
+// Marks the members of an enumeration that the pattern `pattern` of a case with no guard matches: a member, a constant
+// or a range of them.
+enum_pattern_cover :: proc(p: ^Program, file_index: File_Id, enum_type: Type_Id, pattern: u32, covered: []bool) {
+	f := &p.files[file_index]
+	n := &f.ast.nodes[pattern]
+	low, low_found := enum_pattern_value(p, file_index, enum_type, pattern)
+	high, high_found := low, low_found
+	inclusive := true
+	if n.kind == .Switch_Range {
+		low, low_found = enum_pattern_value(p, file_index, enum_type, n.a)
+		high, high_found = enum_pattern_value(p, file_index, enum_type, n.b)
+		inclusive = (n.flags & parser.NODE_FLAG_RANGE_INCLUSIVE) != 0
+	}
+	if !low_found || !high_found do return
+	first_member := p.types[enum_type].first_field
+	for index in 0 ..< len(covered) {
+		value := p.enum_values[first_member + u32(index)].value
+		if value >= low && (value <= high if inclusive else value < high) do covered[index] = true
+	}
+}
+
+// The value of a constant pattern of an enumeration: `.Red`, or a constant.
+@(private = "file")
+enum_pattern_value :: proc(p: ^Program, file_index: File_Id, enum_type: Type_Id, node: u32) -> (value: i64, found: bool) {
+	if node == parser.NO_NODE do return 0, false
+	// A member `.Red` first: the evaluation of a constant fails on it, after a walk.
+	n := &p.files[file_index].ast.nodes[node]
+	if n.kind == .Expr_Selector && n.a == parser.NO_NODE do return lookup_enum_member(p, enum_type, node_tok_text(p, file_index, n.token))
+	return eval_const_int(p, file_index, node)
+}
+
+// The first value of a union that no case covers: a variant, or a variant that the cases split on a union field and the
+// tag of that field that none covers. `complete` is true when the cases cover each variant.
+union_first_uncovered :: proc(p: ^Program, union_info: Type_Info, covered: []bool, covered_split: [][^]bool, split_types: []Type_Id) -> (tag: u32, split_type: Type_Id, split_tag: u32, complete: bool) {
+	for index in u32(0) ..< union_info.field_count {
+		variant_tag := index + 1
+		if int(variant_tag) >= len(covered) || covered[variant_tag] do continue
+		if split_types[variant_tag] == 0 do return variant_tag, TYPE_INVALID, 0, false
+		for sub_tag in u32(0) ..= p.types[split_types[variant_tag]].field_count {
+			if !covered_split[variant_tag][sub_tag] do return variant_tag, split_types[variant_tag], sub_tag, false
+		}
+	}
+	return 0, TYPE_INVALID, 0, true
+}
+
+// True when the cases so far cover each value of a union, each pair of a record of two booleans, each member of an
+// enumeration, or both boolean values.
+pattern_cases_cover_each :: proc(p: ^Program, subject: Type_Info, two_bools: bool, covered: []bool, covered_split: [][^]bool, split_types: []Type_Id, pairs: [4]bool, members: []bool, require_nil: bool = false, covered_true: bool = false, covered_false: bool = false) -> bool {
+	if members != nil {
+		for member in members {
+			if !member do return false
+		}
+		return true
+	}
+	if subject.kind == .Union {
+		if require_nil && (len(covered) == 0 || !covered[0]) do return false
+		_, _, _, complete := union_first_uncovered(p, subject, covered, covered_split, split_types)
+		return complete
+	}
+	if subject.kind == .Bool {
+		return covered_true && covered_false
+	}
+	return two_bools && pairs[0] && pairs[1] && pairs[2] && pairs[3]
+}
+
+// Tracks the unified result type across the arms of a `switch` expression.
+Switch_Expr_Result :: struct {
+	expected:      Type_Id,
+	unified:       Type_Id,
+	has_value_arm: bool,
+	has_error:     bool,
+	exp_is_union:  bool,
+	exp_is_any:    bool,
+}
+
+switch_expr_result_init :: proc(p: ^Program, expected: Type_Id) -> Switch_Expr_Result {
+	exp_is_union := false
+	exp_is_any := false
+	if expected != TYPE_INVALID {
+		eu := type_unwrap_distinct(p, expected)
+		exp_is_union = p.types[eu].kind == .Union
+		exp_is_any = p.types[eu].kind == .Any
+	}
+	return Switch_Expr_Result{
+		expected     = expected,
+		unified      = TYPE_INVALID,
+		exp_is_union = exp_is_union,
+		exp_is_any   = exp_is_any,
+	}
+}
+
+switch_expr_type_is_untyped_or_nil :: proc(p: ^Program, tid: Type_Id) -> bool {
+	if tid == TYPE_INVALID do return false
+	k := p.types[tid].kind
+	return k == .Untyped_Int || k == .Untyped_Float || k == .Untyped_Bool || k == .Untyped_String || k == .Nil
+}
+
+switch_expr_arm_expected :: proc(p: ^Program, state: ^Switch_Expr_Result) -> Type_Id {
+	if state.expected != TYPE_INVALID do return state.expected
+	if state.has_value_arm && state.unified != TYPE_INVALID && !switch_expr_type_is_untyped_or_nil(p, state.unified) {
+		return state.unified
+	}
+	return TYPE_INVALID
+}
+
+// True when expression `node` never yields a value (calls `trap`/`unreachable`/`panic`/`#noreturn`, or an all-diverging `switch` expression).
+switch_expr_is_diverging_expr :: proc(p: ^Program, file_index: File_Id, node: u32) -> bool {
+	if node == parser.NO_NODE do return false
+	f := &p.files[file_index]
+	en := f.ast.nodes[node]
+	if en.kind == .Expr_Call {
+		csym := f.node_symbols[node]
+		if csym == BUILTIN_SYMBOL_BASE + BUILTIN_TRAP || csym == BUILTIN_SYMBOL_BASE + BUILTIN_PANIC do return true
+		if csym > 0 && csym < COMPTIME_SYMBOL_BASE && p.symbols[csym].kind == .Proc {
+			pt_id := p.symbols[csym].type_id
+			if pt_id != TYPE_INVALID && p.types[pt_id].is_noreturn do return true
+		}
+		if en.a != parser.NO_NODE {
+			ct := f.node_types[en.a]
+			if ct != TYPE_INVALID {
+				ut := type_unwrap_distinct(p, ct)
+				if p.types[ut].kind == .Proc && p.types[ut].is_noreturn do return true
+			}
+		}
+	}
+	if en.kind == .Expr_Switch && f.node_types[node] == TYPE_VOID do return true
+	return false
+}
+
+// Checks one arm of an `Expr_Switch` and merges its type into `state`.
+check_switch_expr_arm :: proc(bc: ^Body_Checker, state: ^Switch_Expr_Result, switch_node: u32, case_node: u32, arm: u32) {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	if arm == parser.NO_NODE {
+		state.has_error = true
+		program_error(p, bc.file_index, f.ast.nodes[case_node].token, "a case of a `switch` expression must yield a value or diverge")
+		return
+	}
+	ak := f.ast.nodes[arm].kind
+	if ak == .Stmt_Fallthrough {
+		state.has_error = true
+		program_error(p, bc.file_index, f.ast.nodes[arm].token, "`fallthrough` is not allowed in a `switch` expression")
+		return
+	}
+	if ak == .Stmt_Return || ak == .Stmt_Break || ak == .Stmt_Continue || ak == .Stmt_Continue_Switch {
+		check_stmt(bc, arm)
+		return
+	}
+	arm_expected := switch_expr_arm_expected(p, state)
+	saved_stmt_call := bc.statement_call
+	if ak == .Expr_Call do bc.statement_call = arm
+	bc.switch_expr_arm_depth += 1
+	arm_type := check_expr(bc, arm, arm_expected)
+	bc.switch_expr_arm_depth -= 1
+	bc.statement_call = saved_stmt_call
+	if switch_expr_is_diverging_expr(p, bc.file_index, arm) {
+		if bc.flow.on do bc.flow.reachable = false
+		return
+	}
+	if ak == .Expr_Call && arm_type == TYPE_VOID && !bc.hit_polymorphic_call {
+		program_error_named(p, bc.file_index, f.ast.nodes[f.ast.nodes[arm].a].token, "", node_tok_text(p, bc.file_index, f.ast.nodes[f.ast.nodes[arm].a].token), " gives no value: call it as a statement")
+		state.has_error = true
+		return
+	}
+	if arm_type == TYPE_INVALID {
+		state.has_error = true
+		return
+	}
+	if state.exp_is_any {
+		checker_record_any_coercion(bc, arm, state.expected, arm_type)
+		state.unified = state.expected
+		state.has_value_arm = true
+		return
+	}
+	if state.exp_is_union {
+		if arm_type == state.expected || types_assignable(p, state.expected, arm_type) {
+			state.unified = state.expected
+			state.has_value_arm = true
+		} else {
+			state.has_error = true
+			program_error_typed_two(p, bc.file_index, error_place_node(arm), "the `switch` expression arm has type ", arm_type, ", expected ", state.expected, "")
+		}
+		return
+	}
+	if !state.has_value_arm {
+		state.has_value_arm = true
+		state.unified = arm_type
+		return
+	}
+	if arm_type == state.unified do return
+	if switch_expr_type_is_untyped_or_nil(p, state.unified) && !switch_expr_type_is_untyped_or_nil(p, arm_type) {
+		if types_assignable(p, arm_type, state.unified) {
+			state.unified = arm_type
+		} else {
+			state.has_error = true
+			program_error_typed_two(p, bc.file_index, error_place_node(arm), "the arms of `switch` have different types ", state.unified, " and ", arm_type, ": convert one of them")
+		}
+	} else if types_assignable(p, state.unified, arm_type) {
+		maybe_register_closure_coercion(p, state.unified, arm_type, bc.file_index, arm, bc.module_index)
+	} else if types_assignable(p, arm_type, state.unified) {
+		state.unified = arm_type
+	} else {
+		state.has_error = true
+		program_error_typed_two(p, bc.file_index, error_place_node(arm), "the arms of `switch` have different types ", state.unified, " and ", arm_type, ": convert one of them")
+	}
+}
+
+// Resolves the final result type of an `Expr_Switch` after all arms have been checked.
+switch_expr_finalize_result :: proc(bc: ^Body_Checker, state: ^Switch_Expr_Result, switch_node: u32) -> Type_Id {
+	p := bc.program
+	f := &p.files[bc.file_index]
+	if state.has_error do return TYPE_INVALID
+	if !state.has_value_arm {
+		if state.expected != TYPE_INVALID do return state.expected
+		if bc.switch_expr_arm_depth > 0 do return TYPE_VOID
+		program_error(p, bc.file_index, f.ast.nodes[switch_node].token, "a `switch` expression whose arms all diverge has no value type")
+		return TYPE_INVALID
+	}
+	if state.unified != TYPE_INVALID && !state.exp_is_any {
+		for c := f.ast.nodes[switch_node].b; c != parser.NO_NODE; c = f.ast.nodes[c].next {
+			arm := f.ast.nodes[c].b
+			if arm == parser.NO_NODE || f.ast.nodes[arm].kind < .Expr_Ident do continue
+			if switch_expr_is_diverging_expr(p, bc.file_index, arm) do continue
+			arm_type := f.node_types[arm]
+			if arm_type == TYPE_INVALID || arm_type == state.unified do continue
+			if !types_assignable(p, state.unified, arm_type) {
+				program_error_typed_two(p, bc.file_index, error_place_node(arm), "the arms of `switch` have different types ", state.unified, " and ", arm_type, ": convert one of them")
+				return TYPE_INVALID
+			}
+			maybe_register_closure_coercion(p, state.unified, arm_type, bc.file_index, arm, bc.module_index)
+		}
+	}
+	return state.unified
+}
