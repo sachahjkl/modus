@@ -22,7 +22,7 @@ pr :: #import "modus:contract/plans_recipes"
 m_blake3 :: #import "modus:contract/blake3"
 m_errors :: #import "modus:contract/errors"
 object_cache :: #import "modus:contract/object_cache"
-ed25519 :: #import "modus:cryptography/ed25519"
+#import "std:crypto/ed25519"
 quic :: #import "modus:quic"
 m_random :: #import "modus:random"
 #import "std:crypto"
@@ -231,7 +231,7 @@ test_cache_serve_authorized_key_and_signatures :: proc(t: ^testing.T, arena: ^me
 		sb, sok := object_cache.put_object_signing_bytes(.Blob, payload_hash, u64(len(payload)), other_pub)
 		testing.expect(t, sok)
 		sig: [object_cache.SIGNATURE_SIZE]u8
-		ed25519.sign(&other_priv, sb[:], sig[:])
+		sig = ed25519.sign(other_priv.seed, sb[:])
 		req := object_cache.Cache_Request{
 			kind                = .Put_Object,
 			object_kind         = .Blob,
@@ -251,7 +251,7 @@ test_cache_serve_authorized_key_and_signatures :: proc(t: ^testing.T, arena: ^me
 		sb, sok := object_cache.put_object_signing_bytes(.Blob, payload_hash, u64(len(payload)), auth_pub)
 		testing.expect(t, sok)
 		sig: [object_cache.SIGNATURE_SIZE]u8
-		ed25519.sign(&auth_priv, sb[:], sig[:])
+		sig = ed25519.sign(auth_priv.seed, sb[:])
 		req := object_cache.Cache_Request{
 			kind                = .Put_Object,
 			object_kind         = .Blob,
@@ -293,7 +293,7 @@ test_cache_serve_authorized_key_and_signatures :: proc(t: ^testing.T, arena: ^me
 		}
 		sb, sok := object_cache.realisation_signing_bytes(&rec)
 		testing.expect(t, sok)
-		ed25519.sign(&other_priv, sb[:], rec.signature[:])
+		rec.signature = ed25519.sign(other_priv.seed, sb[:])
 		req := object_cache.Cache_Request{kind = .Put_Realisation, realisation = rec}
 		w, ref := object_cache.encode_request(&req, conn.request_buffer)
 		testing.expect_value(t, ref, .None)
@@ -307,7 +307,7 @@ test_cache_serve_authorized_key_and_signatures :: proc(t: ^testing.T, arena: ^me
 		testing.expect_value(t, pref, .None)
 		sb, sok := object_cache.release_pointer_signing_bytes(&ptr)
 		testing.expect(t, sok)
-		ed25519.sign(&other_priv, sb[:], ptr.signature[:])
+		ptr.signature = ed25519.sign(other_priv.seed, sb[:])
 		req := object_cache.Cache_Request{kind = .Put_Release_Pointer, release_pointer = ptr}
 		w, ref := object_cache.encode_request(&req, conn.request_buffer)
 		testing.expect_value(t, ref, .None)
@@ -319,7 +319,7 @@ test_cache_serve_authorized_key_and_signatures :: proc(t: ^testing.T, arena: ^me
 		testing.expect_value(t, pref, .None)
 		sb, sok := object_cache.release_pointer_signing_bytes(&ptr)
 		testing.expect(t, sok)
-		ed25519.sign(&auth_priv, sb[:], ptr.signature[:])
+		ptr.signature = ed25519.sign(auth_priv.seed, sb[:])
 		req := object_cache.Cache_Request{kind = .Put_Release_Pointer, release_pointer = ptr}
 		w, ref := object_cache.encode_request(&req, conn.request_buffer)
 		testing.expect_value(t, ref, .None)
@@ -412,7 +412,7 @@ test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Ar
 		// Signed Put_Object
 		sb, _ := object_cache.put_object_signing_bytes(.Blob, payload_hash, u64(len(payload)), auth_pub)
 		sig: [object_cache.SIGNATURE_SIZE]u8
-		ed25519.sign(&auth_priv, sb[:], sig[:])
+		sig = ed25519.sign(auth_priv.seed, sb[:])
 		put_req := object_cache.Cache_Request{
 			kind                = .Put_Object,
 			object_kind         = .Blob,
@@ -469,7 +469,7 @@ test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Ar
 			signer_public_key = auth_pub,
 		}
 		rsb, _ := object_cache.realisation_signing_bytes(&rec)
-		ed25519.sign(&auth_priv, rsb[:], rec.signature[:])
+		rec.signature = ed25519.sign(auth_priv.seed, rsb[:])
 		preal_req := object_cache.Cache_Request{kind = .Put_Realisation, realisation = rec}
 		w, _ = object_cache.encode_request(&preal_req, req_buf)
 		prr, prok := test_tcp_exchange(tcp_stream, req_buf[:w], resp_buf)
@@ -653,7 +653,7 @@ test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Ar
 		buffer := memory.arena_allocate_bytes(arena, pr.MAX_RECIPE_OBJECT_BYTES, 8) or { testing.expect(t, false); return }
 		size := pr.recipe_object_encode(&spec, buffer) or { testing.expect(t, false); return }
 		recipe := buffer[:size]
-		problem := commands.cache_formula_exchange(arena, running.tcp_bound, auth_pub, &auth_priv, manifest, recipe, module)
+		problem := commands.cache_formula_exchange(arena, running.tcp_bound, auth_pub, &auth_priv.seed, manifest, recipe, module)
 		testing.expectf(t, problem == "", "publish: {}", problem)
 		other := auth_pub
 		other[0] += 1

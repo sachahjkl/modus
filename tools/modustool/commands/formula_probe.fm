@@ -116,8 +116,19 @@ compiler_receipt :: proc(arena: ^memory.Arena, paths: []string, driver: string, 
 	return result, true
 }
 
+RECIPE_MODULES :: [?]string{"calendar", "agenda", "math", "drawing"}
+
 build_recipe_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool) -> (Boot_Image_File, bool) {
 	mode := "#module recipe_probe\nbuild_release :: true\n" if release else "#module recipe_probe\nbuild_release :: false\n"
+	b := strings.builder_make(0, memory.arena_allocator(arena))
+	_ = sb_append_str(&b, mode)
+	_ = sb_append_str(&b, "recipe_modules :: [?]string{")
+	for name in RECIPE_MODULES {
+		_ = append_quoted_literal(&b, name)
+		_ = sb_append_byte(&b, ',')
+	}
+	_ = sb_append_str(&b, "}\n")
+	mode = strings.to_string(&b)
 	inputs := [?]Boot_Image_File{{name = "mode.fm", data = transmute([]u8)mode}}
 	built := build_outside_module(arena, tc, "tools/modustool/machine/recipe_probe", work_dir, ".", release, "vendor/formula_compiler", inputs[:])
 	if !built.ok {

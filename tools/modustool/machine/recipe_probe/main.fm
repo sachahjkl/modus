@@ -1,6 +1,8 @@
 #module recipe_probe
 
 #import "modus:system"
+#import "modus:volume_transfer"
+#import "modus:contract/block"
 lex :: #import "modus:contract/declaration_eval"
 #import "modus:contract/modus_source"
 #import "modus:contract/blake3"
@@ -127,7 +129,7 @@ build :: proc(reference: ^pr.Recipe_Reference, mode: pr.Build_Mode, expected: pr
 	return row
 }
 
-check_output :: proc(output: blake3.Hash, name: string, reference: []u8) {
+check_output :: proc(output: blake3.Hash, name: string, reference: []u8, out: ^Export = nil) {
 	key := pr.blob_object_name(output)
 	text := pr.private_object_name_text(&key)
 	pages := u64(1)
@@ -153,6 +155,7 @@ check_output :: proc(output: blake3.Hash, name: string, reference: []u8) {
 			tables := debug_object.tables(bytes) or { fail("debug tables") }
 			if len(tables.procedures) == 0 do fail("missing procedures")
 		}
+		if out != nil do export_file(out, name, bytes)
 		system.log(.Info, name, " bytes ", size)
 		return
 	}
@@ -192,9 +195,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	parent := catalog_recipe(math_path, .Child)
 	_ = build(&parent, .Prefer_Cache, .Input_Absent)
 	lookup(&parent)
+	// The recipes machine attaches the standard 16 MiB scratch disk.
+	disk := os.memory_allocate(16 << 20) or { fail("recipe disk") }
+	out := Export{disk = disk}
 	calendar: pr.Recipe_Reference
 	paths := os.arena_reserve(system.PAGE_SIZE) or { fail("recipe paths") }
-	for name in ([?]string{"calendar", "agenda", "math", "drawing"}) {
+	for name in recipe_modules {
 		reference := system.image_find(image, name)
 		if len(reference) == 0 do fail("missing reference")
 		path := strings.concatenate({"outputs.catalog.", "release_modules." if build_release else "modules.", name}, memory.arena_allocator(&paths)) or { fail("catalog path") }
@@ -224,8 +230,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_text("recipe_probe: cache miss")
 		first := build(&recipe, .Prefer_Cache, .None)
 		if first.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.Built_Locally) do fail("no local build")
-		check_output(blake3.Hash(first.output_hash), "module", reference)
-		check_output(blake3.Hash(first.output_hash), "debug", reference)
+		root := blake3.Hash(first.output_hash)
+		begin_export(&out, root)
+		check_output(root, "module", reference, &out)
+		check_output(root, "debug", reference, &out)
+		end_export(&out, root)
 		lookup(&recipe, blake3.Hash(first.output_hash))
 		again := build(&recipe, .Cache_Only, .None)
 		if again.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) || first.output_hash != again.output_hash do fail("cache hit")
@@ -234,6 +243,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	other := catalog_recipe("outputs.catalog.modules.agenda" if build_release else "outputs.catalog.release_modules.agenda")
 	_ = build(&other, .Cache_Only, .Cache_Miss)
 	lookup(&other)
+	if reason := volume_transfer.write(ctx.handles[block.GRANT_RING], disk); len(reason) > 0 do fail(reason)
 	system.log_text("verified catalog")
 	system.stop(.Done)
 }

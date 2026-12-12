@@ -89,6 +89,14 @@ For each recipe, `Cache_Only` reports a miss. With `Prefer_Cache`, an isolated F
 
 The test compares every module byte with the host file. It checks the debug object's procedure table and module hash. A second `Cache_Only` request must return the same output tree. Changing the mode must give a miss.
 
+## Publish and verify the four catalog builds
+
+Run `nix develop -c modustool cache-modules publish --debug --jobs=2 --endpoint=IP:PORT --signer-key PATH`. For release builds, replace `--debug` with `--release`.
+
+The command starts a fresh recipes machine. Each closure stream on its scratch disk contains the canonical recipe, module, debug object and output tree. The host checks all four streams before uploading any object. It signs each realisation after uploading its objects. The signing key stays on the host.
+
+Run `nix develop -c modustool cache-modules verify --endpoint=IP:PORT`. The reader uses the pinned public key. It checks each signature and compares every frame with the last recipes disk. A new machine run replaces that disk.
+
 ## Historical build with Odin
 
 The following measurements and commands refer to the former Odin build. They explain the earlier sources of variation.

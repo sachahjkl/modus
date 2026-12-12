@@ -37,8 +37,7 @@ m_module :: #import "modus:contract/module"
 object_cache :: #import "modus:contract/object_cache"
 plans_recipes :: #import "modus:contract/plans_recipes"
 tree_hash :: #import "modus:contract/tree_hash"
-crypto_compat :: #import "modus:cryptography/compatibility_crypto"
-ed25519 :: #import "modus:cryptography/ed25519"
+#import "std:crypto/ed25519"
 cryptography_primitives :: #import "modus:cryptography_primitives"
 quic :: #import "modus:quic"
 m_random :: #import "modus:random"
@@ -279,7 +278,7 @@ cache_serve_decode_hex_32 :: proc(text: string) -> (bytes: [32]u8, ok: bool) {
 		hi, hok := cache_serve_hex_nibble(trimmed[i * 2])
 		lo, lok := cache_serve_hex_nibble(trimmed[i * 2 + 1])
 		if !hok || !lok {
-			crypto_compat.zero_explicit(&bytes, size_of(bytes))
+			crypto.wipe_value(&bytes)
 			return {}, false
 		}
 		bytes[i] = (hi << 4) | lo
@@ -356,58 +355,34 @@ cache_serve_site_valid :: proc "contextless" (text: string) -> bool {
 // Reads a 64-hex-digit Ed25519 public key file (e.g. `resources/keys/cache_signing_key.public`).
 cache_serve_read_public_key_file :: proc(arena: ^memory.Arena, file_path: string) -> (public_key: [object_cache.PUBLIC_KEY_SIZE]u8, ok: bool) {
 	raw := read_file_bytes(arena, file_path) or { return {}, false }
-	decoded := cache_serve_decode_hex_32(transmute(string)raw) or { return {}, false }
-	parsed: ed25519.Public_Key
-	if !ed25519.public_key_set_bytes(&parsed, decoded[:]) do return {}, false
-	return decoded, true
+	return cache_serve_decode_hex_32(transmute(string)raw)
 }
 
 // Reads a 64-hex-digit Ed25519 private seed file and validates it.
 cache_serve_read_private_key_file :: proc(arena: ^memory.Arena, file_path: string) -> (seed: [quic.ED25519_KEY_SIZE]u8, ok: bool) {
 	raw := read_file_bytes(arena, file_path) or { return {}, false }
-	defer crypto_compat.zero_explicit(raw_data(raw), len(raw))
-	decoded := cache_serve_decode_hex_32(transmute(string)raw) or { return {}, false }
-	priv: ed25519.Private_Key
-	defer ed25519.private_key_clear(&priv)
-	if !ed25519.private_key_set_bytes(&priv, decoded[:]) {
-		crypto_compat.zero_explicit(&decoded, size_of(decoded))
-		return {}, false
-	}
-	return decoded, true
+	defer crypto.wipe(raw)
+	return cache_serve_decode_hex_32(transmute(string)raw)
 }
 
 // Reads a 64-hex-digit Ed25519 private seed file and derives its 32-byte public key.
 cache_serve_read_signer_public_from_private_file :: proc(arena: ^memory.Arena, file_path: string) -> (public_key: [object_cache.PUBLIC_KEY_SIZE]u8, ok: bool) {
 	seed := cache_serve_read_private_key_file(arena, file_path) or { return {}, false }
-	defer crypto_compat.zero_explicit(&seed, size_of(seed))
-	priv: ed25519.Private_Key
-	defer ed25519.private_key_clear(&priv)
-	if !ed25519.private_key_set_bytes(&priv, seed[:]) do return {}, false
-	ed25519.private_key_public_bytes(&priv, public_key[:])
-	return public_key, true
+	defer crypto.wipe_value(&seed)
+	return ed25519.public_key(seed), true
 }
 
-// Verifies an Ed25519 signature using `modus:cryptography/ed25519`.
 cache_serve_verify_ed25519 :: proc(
 	public_key: [object_cache.PUBLIC_KEY_SIZE]u8,
 	message: []u8,
 	signature: [object_cache.SIGNATURE_SIZE]u8,
 ) -> bool {
-	pub_copy := public_key
-	sig_copy := signature
-	parsed: ed25519.Public_Key
-	if !ed25519.public_key_set_bytes(&parsed, pub_copy[:]) do return false
-	return ed25519.verify(&parsed, message, sig_copy[:])
+	return ed25519.verify(public_key, message, signature)
 }
 
 // Derives the 32-byte Ed25519 public key from a 32-byte private seed.
 cache_serve_quic_public_key_of_private :: proc(private_key: [quic.ED25519_KEY_SIZE]u8) -> (public_key: [quic.ED25519_KEY_SIZE]u8, ok: bool) {
-	seed := private_key
-	priv: ed25519.Private_Key
-	defer ed25519.private_key_clear(&priv)
-	if !ed25519.private_key_set_bytes(&priv, seed[:]) do return {}, false
-	ed25519.private_key_public_bytes(&priv, public_key[:])
-	return public_key, true
+	return ed25519.public_key(private_key), true
 }
 
 // Loads `<root_directory>/quic_server.key` or generates a new Ed25519 seed on first run.
@@ -419,33 +394,26 @@ cache_serve_quic_load_or_create_key :: proc(root_directory: string, out: ^[quic.
 	if os.exists(key_path) {
 		raw := os.read_entire_file(key_path, alloc) or { return false }
 		defer {
-			crypto_compat.zero_explicit(raw_data(raw), len(raw))
+			crypto.wipe(raw)
 			memory.free_slice(raw, alloc)
 		}
-		decoded := cache_serve_decode_hex_32(transmute(string)raw) or { return false }
-		priv: ed25519.Private_Key
-		defer ed25519.private_key_clear(&priv)
-		if !ed25519.private_key_set_bytes(&priv, decoded[:]) {
-			crypto_compat.zero_explicit(&decoded, size_of(decoded))
-			return false
-		}
-		out^ = decoded
+		out^ = cache_serve_decode_hex_32(transmute(string)raw) or { return false }
 		return true
 	}
 
 	crypto.rand_bytes(out[:])
 	hex_bytes := cache_serve_hash_to_hex(out^)
-	defer crypto_compat.zero_explicit(&hex_bytes, size_of(hex_bytes))
+	defer crypto.wipe_value(&hex_bytes)
 
 	f := os.open(key_path, {.Write, .Create, .Trunc}, os.perm_number(0o600)) or {
-		crypto_compat.zero_explicit(out, size_of(out^))
+		crypto.wipe_value(out)
 		return false
 	}
 	wok := cs_file_write_all(f, hex_bytes[:])
 	sok := cs_file_sync_and_close(f)
 	if !wok || !sok {
 		_ = os.remove(key_path)
-		crypto_compat.zero_explicit(out, size_of(out^))
+		crypto.wipe_value(out)
 		return false
 	}
 	return true
@@ -2303,7 +2271,7 @@ cs_quic_free_resources :: proc(running: ^Cache_Serve_Quic_Running) {
 		}
 		cache_serve_connection_destroy(&running.slots[i].conn)
 	}
-	crypto_compat.zero_explicit(&running.quic_server, size_of(running.quic_server))
+	crypto.wipe_value(&running.quic_server)
 	if len(running.slots) > 0 do memory.free_slice(running.slots, alloc)
 	if len(running.streams) > 0 do memory.free_slice(running.streams, alloc)
 	if len(running.records) > 0 do memory.free_slice(running.records, alloc)
@@ -2377,7 +2345,7 @@ cache_serve_quic_start :: proc(
 			server_private_key  = private_key,
 		},
 	}
-	defer crypto_compat.zero_explicit(&cfg.tls.server_private_key, size_of(cfg.tls.server_private_key))
+	defer crypto.wipe_value(&cfg.tls.server_private_key)
 	alpn := object_cache.APPLICATION_PROTOCOL
 	cfg.tls.application_protocol_length = memory.bytes_copy(cfg.tls.application_protocol[:], transmute([]u8)alpn)
 
@@ -2968,7 +2936,7 @@ cache_serve_start :: proc(
 				return false, "cannot load or create QUIC server key"
 			}
 		}
-		defer crypto_compat.zero_explicit(&quic_key, size_of(quic_key))
+		defer crypto.wipe_value(&quic_key)
 		quic_conns := options.quic_connections if options.quic_connections > 0 else CACHE_SERVE_QUIC_DEFAULT_CONNECTIONS
 		qr, qerr := cache_serve_quic_start(&running.server, running.tcp_bound, quic_key, quic_conns, background)
 		if qr == nil {
@@ -3045,7 +3013,7 @@ cmd_cache_serve :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	quic_key: [quic.ED25519_KEY_SIZE]u8
 	has_quic_key := false
-	defer crypto_compat.zero_explicit(&quic_key, size_of(quic_key))
+	defer crypto.wipe_value(&quic_key)
 	if len(opts.quic_key_path) > 0 {
 		k := cache_serve_read_private_key_file(arena, opts.quic_key_path) or {
 			err_fmt(arena, "modustool: cache-serve: cannot load QUIC private key `{}`\n", opts.quic_key_path)

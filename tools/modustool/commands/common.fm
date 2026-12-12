@@ -52,6 +52,7 @@ Cli_Command :: enum u8 {
 	Cache_Server,
 	Cache_Serve,
 	Cache_Formula,
+	Cache_Modules,
 	Machine,
 	Browser_Machine,
 	Install,
@@ -543,6 +544,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Sdk_Check
 	case "cache-server":
 		opts.command = .Cache_Server
+	case "cache-modules":
+		opts.command = .Cache_Modules
 	case "cache-formula":
 		opts.command = .Cache_Formula
 	case "cache-serve":
