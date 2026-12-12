@@ -92,11 +92,3 @@ settings_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name
 		if os.monotonic_nanoseconds() >= deadline do return false
 	}
 }
-
-settings_keys :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, keys: []string) -> bool {
-	for key in keys {
-		event := fmt_arena(arena, `{{"type":"key","data":{{"down":true,"key":{{"type":"qcode","data":"{}"}}}}}},{{"type":"key","data":{{"down":false,"key":{{"type":"qcode","data":"{}"}}}}}}`, key, key) or { return false }
-		if !qmp_input(arena, sess, event) do return false
-	}
-	return true
-}

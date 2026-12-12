@@ -539,6 +539,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// Three meshing 3D gears drawn through the WebGPU subset: a window is all
 	// that it needs.
 	{name = "gears", scope = .Session},
+	{name = "kino", scope = .Session, grants = {.Store, .Read_Only_Trees}, terms = {read_only_trees = {0 = "freedoom"}}},
 	{name = "trame_demo", scope = .Session},
 	// A test window that never answers the close: a window is all that it
 	// needs.

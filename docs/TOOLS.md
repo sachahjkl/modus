@@ -1352,6 +1352,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine settings <desktop.img>` | Use the default development shell and its debug desktop image. Check the Display heading and description for each font. Compare the three previews and the desktop arrow with each theme. |
 | `machine trame_resize <desktop.img>` | Open and close Clock seven times. Read `Trame resize` in `build/tool/work/machine/trame_resize/com1.log`. Each value counts nanoseconds from the last resize event to submission of the first new frame. |
 | `machine doom <desktop.img>` | Use the image from `machine desktop`. The test opens a Freedoom level and compares four views. Click the game to capture the mouse. Move the mouse up or down to look. Press `Super` to release it. |
+| `machine kino <desktop.img>` | Use the debug desktop image from the default shell. Check free flight, visit the 36 maps and return to E1M1. |
 | `machine linux_pack <guest-folder> <new.img>` | Pack the kernel, initrd, command line and root filesystem from `nix build .#modus-linux-guest`. Use `result` as the guest folder. |
 | `machine linux_graphics <desktop.img> <guest.img>` | Run `modus-foot` on the packed guest. Check the title, tiled terminal and keyboard input. Requires nested AMD SVM. |
 | `machine linux_chromium <desktop.img> <guest.img>` | Run `modus-browser` under Cage. Check a local page before and after typing `1234`. Requires nested AMD SVM. |
@@ -1387,6 +1388,18 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `film [terminal \| palette \| heron \| boot \| desktop \| console \| program]` | Films a scenario of the machine while the scenario types: `build/films/<name>.mp4`, `build/films/<name>.webm` and the cue file `build/films/<name>.cues` ("The film", "The film cues"; needs ffmpeg), and `docs/films/<name>.webm` when a news entry names the film ("The film of a document"). No argument: the film of the terminal |
 
 Open [package search](https://cache.modus.systems/search) to browse the pinned lexpkgs catalog. Enter a name, alias, task, category, version or license. All words must match. For example, `png encoder` finds `stb_image_write`. Each package links to the source at the pinned revision. A hexadecimal prefix also searches cached objects and recipe hashes. Only the cache results indicate what the server holds.
+
+### Kino
+
+Open Kino from the palette or run `start("kino")` in the console.
+Kino reads the static geometry of Freedoom Phase 1. It does not simulate actors or doors.
+The camera can cross walls, floors and ceilings.
+
+- Click in the window to capture the mouse. Move it to turn or look up and down.
+- Use the arrow keys to fly forward, backward or sideways. The physical WASD positions do the same.
+- Press Space or E to rise. Press Q to descend.
+- Press R to return to the start. Press Tab for the next map.
+- Press Super to release the mouse. Press Escape to close Kino.
 
 ### The packages of the tool
 

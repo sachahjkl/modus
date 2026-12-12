@@ -10,6 +10,7 @@ owners = [
   { owner = "clock",         budget_pages = 10240 },
   { owner = "debugger",      budget_pages = 5632 },
   { owner = "doom",          budget_pages = 16384 },
+  { owner = "kino",          budget_pages = 16384 },
   { owner = "guest_builder", budget_pages = 92160 },
   { owner = "linux",         budget_share_parts = 256 },
   { owner = "paint",         budget_pages = 16384 },

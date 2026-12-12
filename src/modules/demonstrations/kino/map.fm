@@ -1,0 +1,178 @@
+#module kino
+
+#import "base:intrinsics"
+#import "modus:system"
+
+Point :: struct { x, y: f32 }
+Vertex :: struct { x, y, z, u, v: f32 }
+Face :: struct {
+	corners: [4]Vertex,
+	material: ^Material,
+	light: int,
+	next: ^Face,
+	next_in_band: ^Face,
+}
+Edge :: struct { a, b: Point, next: ^Edge }
+Sector :: struct { bottom, top: f32, light: int, edges: ^Edge, count: int }
+Camera :: struct { x, y, z, yaw_turns, pitch_turns: f32 }
+
+faces: ^Face
+eye, spawn: Camera
+level_index: int
+
+add_face :: proc "contextless" (vertices: [4]Vertex, material: ^Material, light: int) {
+	if material == nil do return
+	face := &reserve(Face, 1)[0]
+	face^ = {vertices, material, light, faces,nil}
+	faces = face
+}
+
+wall :: proc "contextless" (a, b: Point, bottom, top: f32, side: []u8, slot, light: int) -> bool {
+	if bottom >= top do return true
+	name := name_of(side[slot:])
+	if name == "-" do return true
+	texture := wall_texture(name)
+	if texture == nil do return false
+	u, v := f32(signed_word(side, 0)), f32(signed_word(side, 2))
+	dx, dy := b.x-a.x, b.y-a.y
+	end := u+intrinsics.sqrt(dx*dx+dy*dy)
+	base := v+top-bottom
+	add_face({{a.x,a.y,top,u,v}, {b.x,b.y,top,end,v}, {b.x,b.y,bottom,end,base}, {a.x,a.y,bottom,u,base}}, texture, light)
+	return true
+}
+
+crossing :: proc "contextless" (edge: ^Edge, y: f32) -> f32 {
+	return edge.a.x+(edge.b.x-edge.a.x)*((y-edge.a.y)/(edge.b.y-edge.a.y))
+}
+
+// Between consecutive endpoints the crossing order is constant. Pair the
+// crossings by parity so courtyards are holes, not an overlapping floor.
+planes :: proc "contextless" (sector: Sector, low, high: ^Material, start: Point) -> bool {
+	if sector.count == 0 do return true
+	rows := reserve(f32, sector.count*2)
+	edges := reserve(^Edge, sector.count)
+	count := 0
+	for edge := sector.edges; edge != nil; edge = edge.next {
+		for y in ([2]f32{edge.a.y, edge.b.y}) {
+			i := count
+			for i > 0 && rows[i-1] > y {
+				rows[i] = rows[i-1]
+				i -= 1
+			}
+			rows[i] = y
+			count += 1
+		}
+	}
+	for i in 1 ..< count {
+		a, b := rows[i-1], rows[i]
+		if a == b do continue
+		mid := (a+b)*0.5
+		n := 0
+		for edge := sector.edges; edge != nil; edge = edge.next {
+			if (edge.a.y > mid) == (edge.b.y > mid) do continue
+			j := n
+			for j > 0 && crossing(edges[j-1],mid) > crossing(edge,mid) {
+				edges[j] = edges[j-1]
+				j -= 1
+			}
+			edges[j] = edge
+			n += 1
+		}
+		if n%2 != 0 do return false
+		for j := 0; j < n; j += 2 {
+			left, right := edges[j], edges[j+1]
+			if start.y >= a && start.y < b && start.x >= crossing(left,start.y) && start.x < crossing(right,start.y) {
+				spawn.z = sector.bottom+41
+			}
+			for material, plane in ([2]^Material{low,high}) {
+				z := sector.bottom if plane == 0 else sector.top
+				x0,x1,x2,x3 := crossing(left,a),crossing(right,a),crossing(right,b),crossing(left,b)
+				add_face({{x0,a,z,x0,-a},{x1,a,z,x1,-a},{x2,b,z,x2,-b},{x3,b,z,x3,-b}}, material, sector.light)
+			}
+		}
+	}
+	return true
+}
+
+point_at :: proc "contextless" (vertices: []u8, index: int) -> Point {
+	return {f32(signed_word(vertices,index*4)),f32(signed_word(vertices,index*4+2))}
+}
+
+load_level :: proc "contextless" (marker: int) -> bool {
+	if marker < 0 || marker+8 >= len(directory)/16 do return false
+	for name, i in ([8]string{"THINGS","LINEDEFS","SIDEDEFS","VERTEXES","SEGS","SSECTORS","NODES","SECTORS"}) {
+		if name_of(directory[(marker+1+i)*16+8:]) != name do return false
+	}
+	things, lines, sides, vertices, records := lump(marker+1), lump(marker+2), lump(marker+3), lump(marker+4), lump(marker+8)
+	if len(things)%10 != 0 || len(lines)%14 != 0 || len(sides)%30 != 0 || len(vertices)%4 != 0 || len(records)%26 != 0 do return false
+	system.arena_reset(&workspace)
+	faces, materials = nil, nil
+	started := false
+	for i := 0; i < len(things); i += 10 {
+		if word(things,i+6) == 1 {
+			// The THINGS record stores the facing in 360 parts per turn.
+			spawn = {f32(signed_word(things,i)),f32(signed_word(things,i+2)),41,f32(word(things,i+4))/360,0}
+			started = true
+			break
+		}
+	}
+	if !started do return false
+	sectors := reserve(Sector,len(records)/26)
+	for &sector, i in sectors {
+		row := records[i*26:]
+		sector = {f32(signed_word(row,0)),f32(signed_word(row,2)),clamp(signed_word(row,20),0,255),nil,0}
+	}
+	for i := 0; i < len(lines); i += 14 {
+		line := lines[i:]
+		first, last := word(line,0), word(line,2)
+		if max(first,last) >= len(vertices)/4 do return false
+		a,b := point_at(vertices,first),point_at(vertices,last)
+		for direction in 0 ..< 2 {
+			near, far := word(line,10+direction*2),word(line,12-direction*2)
+			if near == 65535 do continue
+			if near >= len(sides)/30 do return false
+			side := sides[near*30:]
+			number := word(side,28)
+			if number >= len(sectors) do return false
+			sector := &sectors[number]
+			p,q := a,b
+			if direction != 0 do p,q = b,a
+			if far == 65535 {
+				if !wall(p,q,sector.bottom,sector.top,side,20,sector.light) do return false
+			} else {
+				if far >= len(sides)/30 do return false
+				other := word(sides,far*30+28)
+				if other >= len(sectors) do return false
+				if number == other do continue
+				back := sectors[other]
+				if !wall(p,q,sector.bottom,min(back.bottom,sector.top),side,12,sector.light) do return false
+				if !wall(p,q,max(back.top,sector.bottom),sector.top,side,4,sector.light) do return false
+			}
+			if a.y == b.y do continue
+			edge := &reserve(Edge,1)[0]
+			edge^ = {a,b,sector.edges}
+			sector.edges = edge
+			sector.count += 1
+		}
+	}
+	for sector,i in sectors {
+		record := records[i*26:]
+		if !planes(sector,flat(name_of(record[4:])),flat(name_of(record[12:])),{spawn.x,spawn.y}) do return false
+	}
+	eye, level_index = spawn, marker
+	return faces != nil
+}
+
+next_level :: proc "contextless" () -> bool {
+	count := len(directory)/16
+	for delta in 1 ..= count {
+		index := (level_index+delta)%count
+		name := name_of(directory[index*16+8:])
+		if len(name) == 4 && name[0] == 'E' && name[2] == 'M' {
+			if !load_level(index) do return false
+			system.log(.Info,"Kino map ",name)
+			return true
+		}
+	}
+	return false
+}

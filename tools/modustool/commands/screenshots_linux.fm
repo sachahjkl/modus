@@ -2,6 +2,7 @@
 
 #import "std:memory"
 #import "std:media/image/png"
+#import "std:hash/blake3"
 #import "std:net/socket"
 #import "std:os"
 #import "std:strings"
@@ -58,6 +59,25 @@ verify_gameplay :: proc(arena: ^memory.Arena, folder: string) -> bool {
 	return true
 }
 
+kino_view_check :: proc(arena: ^memory.Arena, folder: string) -> bool {
+	// Ignore the window border and the pointer. The first three views differ.
+	// Reset must restore every sampled pixel, including texture perspective.
+	hashes: [4][32]u8
+	for name, i in ([4]string{"kino", "kino_up", "kino_rise", "kino_reset"}) {
+		mark := memory.arena_mark(arena)
+		defer memory.arena_reset(arena, mark)
+		path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
+		bytes := read_file_bytes(arena, path) or { return false }
+		img, issue := png.decode(bytes, memory.arena_allocator(arena))
+		if issue != .None || img.width != 1920 || img.height != 1080 do return false
+		crop := memory.arena_allocate_bytes(arena, 512*512*4, 1) or { return false }
+		for row in 0 ..< 512 {
+			copy(crop[row*512*4:][:512*4], img.pixels[((row+256)*1920+1200)*4:][:512*4])
+		}
+		hashes[i] = blake3.hash(crop)
+	}
+	return hashes[0] != hashes[1] && hashes[1] != hashes[2] && hashes[0] != hashes[2] && hashes[0] == hashes[3]
+}
 screenshot_folder :: proc(arena: ^memory.Arena) -> (string, bool) {
 	alloc := memory.arena_allocator(arena)
 	home := os.lookup_env("HOME", alloc) or { return "", false }

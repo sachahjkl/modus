@@ -1,0 +1,137 @@
+#module kino
+
+#import "modus:system"
+
+archive, directory, palette, patch_names: []u8
+workspace: system.Arena
+
+reserve :: proc "contextless" ($T: typeid, count: int) -> []T {
+	if count <= 0 do return nil
+	data, status := system.arena_push(&workspace, u64(count)*size_of(T), 8)
+	if status != .Succeeded do system.stop(.Failed)
+	return ([^]T)(data)[:count]
+}
+
+word :: proc "contextless" (data: []u8, at: int) -> int {
+	return int(data[at]) | int(data[at+1])<<8
+}
+
+signed_word :: proc "contextless" (data: []u8, at: int) -> int {
+	return word(data, at) - (int(data[at+1] & 128)<<9)
+}
+
+long_word :: proc "contextless" (data: []u8, at: int) -> int {
+	return word(data, at) | word(data, at+2)<<16
+}
+
+name_of :: proc "contextless" (bytes: []u8) -> string {
+	for ch, i in bytes[:8] {
+		if ch == 0 do return string(bytes[:i])
+	}
+	return string(bytes[:8])
+}
+
+open_archive :: proc "contextless" (data: []u8) -> bool {
+	if len(data) < 12 || string(data[:4]) != "IWAD" do return false
+	count, start := long_word(data, 4), long_word(data, 8)
+	if start < 12 || start+16*count > len(data) do return false
+	entries := data[start:][:count*16]
+	for i := 0; i < len(entries); i += 16 {
+		if long_word(entries, i)+long_word(entries, i+4) > len(data) do return false
+	}
+	directory, archive = entries, data
+	return true
+}
+
+lump :: proc "contextless" (index: int) -> []u8 {
+	entry := directory[index*16:]
+	return archive[long_word(entry, 0):][:long_word(entry, 4)]
+}
+
+lookup :: proc "contextless" (name: string) -> []u8 {
+	for i := len(directory)/16-1; i >= 0; i -= 1 {
+		if name_of(directory[i*16+8:]) == name do return lump(i)
+	}
+	return nil
+}
+
+Material :: struct {
+	name: string,
+	width, height: int,
+	indices: []u8,
+	next: ^Material,
+}
+
+materials: ^Material
+
+// A patch is a table of column offsets followed by runs of opaque indices.
+paint_patch :: proc "contextless" (target: ^Material, patch: []u8, x, y: int) -> bool {
+	if len(patch) < 8 do return false
+	width := word(patch, 0)
+	if 8+width*4 > len(patch) do return false
+	for column in 0 ..< width {
+		at := long_word(patch, 8+column*4)
+		previous := -1
+		for {
+			if at >= len(patch) do return false
+			top := int(patch[at])
+			if top == 255 do break
+			if at+4 > len(patch) do return false
+			if top <= previous do top += previous
+			previous = top
+			count := int(patch[at+1])
+			if at+4+count > len(patch) do return false
+			if x+column >= 0 && x+column < target.width {
+				for row in 0 ..< count {
+					line := y+top+row
+					if line >= 0 && line < target.height {
+						target.indices[line*target.width+x+column] = patch[at+3+row]
+					}
+				}
+			}
+			at += count+4
+		}
+	}
+	return true
+}
+
+wall_texture :: proc "contextless" (name: string) -> ^Material {
+	for item := materials; item != nil; item = item.next {
+		if item.name == name do return item
+	}
+	for table_name in ([2]string{"TEXTURE1", "TEXTURE2"}) {
+		table := lookup(table_name)
+		if len(table) == 0 do continue
+		if len(table) < 4 || 4+4*long_word(table, 0) > len(table) do return nil
+		for index in 0 ..< long_word(table, 0) {
+			offset := long_word(table, 4+index*4)
+			if offset+22 > len(table) do return nil
+			def := table[offset:]
+			if name_of(def) != name do continue
+			w, h, count := word(def, 12), word(def, 14), word(def, 20)
+			if min(w,h) == 0 || count == 0 || 22+count*10 > len(def) do return nil
+			item := &reserve(Material, 1)[0]
+			item^ = {name, w, h, reserve(u8, w*h), materials}
+			for &pixel in item.indices do pixel = 0
+			for i in 0 ..< count {
+				part := def[22+i*10:]
+				number := word(part, 4)
+				if number >= long_word(patch_names, 0) do return nil
+				patch := lookup(name_of(patch_names[4+8*number:]))
+				if !paint_patch(item, patch, signed_word(part, 0), signed_word(part, 2)) do return nil
+			}
+			materials = item
+			return item
+		}
+	}
+	return nil
+}
+
+flat :: proc "contextless" (name: string) -> ^Material {
+	if name == "F_SKY1" do return nil
+	data := lookup(name)
+	if len(data) != 64*64 do return nil
+	item := &reserve(Material, 1)[0]
+	item^ = {name, 64, 64, data, nil}
+	return item
+}

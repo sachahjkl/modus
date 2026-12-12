@@ -448,7 +448,7 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, commands.read_u32_le(dp_bytes, 8), u32(2))
 	testing.expect_value(t, commands.read_u64_le(dp_bytes, 16), u64(0))
 	testing.expect_value(t, commands.read_u64_le(dp_bytes, 24), u64(1))
-	testing.expect_value(t, commands.read_u32_le(dp_bytes, 32), u32(11))
+	testing.expect_value(t, commands.read_u32_le(dp_bytes, 32), u32(12))
 	// Reject invalid default_plan.lex (out-of-range budget_strict or conflicting size fields).
 	_, bad_strict_ok := commands.parse_default_plan_lex(arena, `owners = [ { owner = "unlock", budget_strict = 2 } ]`)
 	testing.expect(t, !bad_strict_ok)

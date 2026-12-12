@@ -939,7 +939,7 @@ build_desktop_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
-	desktop_filter :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
+	desktop_filter :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1344,6 +1344,38 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	return boot_desktop_volume(arena, tc, opts, final_dir, second, count, start)
 }
 
+check_kino :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, start: int, timeout_ms: i64) -> bool {
+	if !qmp_input(arena, sess, `{"type":"rel","data":{"axis":"x","value":160}}`) do return false
+	if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"left","down":true}}`) do return false
+	cursor := qemu_session_wait_for(arena, sess, "[kino] Kino capture 1", start, timeout_ms) or { return false }
+	if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+	if !qmp_input(arena, sess, `{"type":"rel","data":{"axis":"y","value":-120}}`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino view E1M1 pitch 120", cursor, timeout_ms) or { return false }
+	if !capture_application(arena, sess, folder, "kino_up") do return false
+	if !qmp_input(arena, sess, `{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"e"}}}`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino flight", cursor, timeout_ms) or { return false }
+	if !qmp_input(arena, sess, `{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"e"}}}`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino view E1M1 pitch 120 height", cursor, timeout_ms) or { return false }
+	if !capture_application(arena, sess, folder, "kino_rise") do return false
+	if !qmp_tap_keys(arena, sess, []string{"r"}) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino view E1M1 pitch 0 height 41", cursor, timeout_ms) or { return false }
+	if !capture_application(arena, sess, folder, "kino_reset") || !kino_view_check(arena,folder) do return false
+	if !qmp_tap_keys(arena, sess, []string{"tab"}) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[kino] Kino view E1M2", cursor, timeout_ms) or { return false }
+	if !capture_application(arena, sess, folder, "kino_second") do return false
+	// The pinned archive has four episodes of nine maps. Include wraparound.
+	for index in 2 ..= 36 {
+		if !qmp_tap_keys(arena, sess, []string{"tab"}) do return false
+		expected := fmt_arena(arena, "[kino] Kino view E{}M{}", index%36/9+1, index%9+1) or { return false }
+		cursor = qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or {
+			err_fmt(arena, "modustool: missing {}\n", expected)
+			return false
+		}
+	}
+	if !qmp_send_key_name(arena, sess, "meta_l", false) do return false
+	_ = qemu_session_wait_for(arena, sess, "[kino] Kino capture 0", cursor, timeout_ms) or { return false }
+	return true
+}
 check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, start: int, timeout_ms: i64) -> bool {
 	for key in ([?]string{"esc", "ret", "ret", "ret"}) {
 		if !qmp_send_key_name(arena, sess, key, false) do return false
@@ -1380,6 +1412,14 @@ check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string
 		return false
 	}
 	return verify_gameplay(arena, folder)
+}
+
+qmp_tap_keys :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, keys: []string) -> bool {
+	for key in keys {
+		event := fmt_arena(arena, `{{"type":"key","data":{{"down":true,"key":{{"type":"qcode","data":"{}"}}}}}},{{"type":"key","data":{{"down":false,"key":{{"type":"qcode","data":"{}"}}}}}}`, key, key) or { return false }
+		if !qmp_input(arena, sess, event) do return false
+	}
+	return true
 }
 
 qmp_input :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, event: string) -> bool {
@@ -1557,27 +1597,27 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 		// Traverse the search field, navigation, appearance and scale choices.
 		for i in 0 ..< 13 {
-			if !settings_keys(arena, &sess, []string{"tab"}) do return false
+			if !qmp_tap_keys(arena, &sess, []string{"tab"}) do return false
 		}
-		if !settings_keys(arena, &sess, []string{"down", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
 		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 706170", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "paper", "36ab8eac981d0802d2f5bc429f4c45ee0b3c7d00ec5c22e6e0842f4a6596629f", nil, timeout_ms) do return false
-		if !settings_keys(arena, &sess, []string{"down", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
 		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 73706c", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "spleen", "3437671bc23d1e27f00b4732124f45a34cf658ee14601ca8ac28a676fc284a83", nil, timeout_ms) do return false
-		if !settings_keys(arena, &sess, []string{"up", "up", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string{"up", "up", "ret"}) do return false
 		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 766563", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "b612", "53ccbaa505e259589321e0fb27e08a3e263f2e661769a801dbda287eaec14fa7", nil, timeout_ms) do return false
 		for i in 0 ..< 11 {
 			if !qmp_input(arena, &sess, `{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"shift"}}},{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"tab"}}},{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"tab"}}},{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"shift"}}}`) do return false
 		}
-		if !settings_keys(arena, &sess, []string{"down", "down"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string{"down", "down"}) do return false
 		cursor = qemu_session_wait_for(arena, &sess, "73657474696e6773zr53656172636820706f696e74657273", cursor, timeout_ms) or { return false }
 		if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"x","value":120}}`) do return false
-		if !settings_keys(arena, &sess, []string{"tab", "down", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string{"tab", "down", "ret"}) do return false
 		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 766563746f72h726762k7379", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "system", "", files[1].data, timeout_ms) do return false
-		if !settings_keys(arena, &sess, []string{"up", "ret"}) do return false
+		if !qmp_tap_keys(arena, &sess, []string{"up", "ret"}) do return false
 		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 766563746f72h726762k6f77", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "posy", "", files[0].data, timeout_ms) do return false
 		if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
@@ -1592,7 +1632,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 
 	folder := ""
-	if opts.command == .Screenshots || opts.subcommand == "doom" {
+	if opts.command == .Screenshots || opts.subcommand == "doom" || opts.subcommand == "kino" {
 		folder = screenshot_folder(arena) or {
 			err_str("modustool: cannot create the screenshot directory\n")
 			return false
@@ -1621,6 +1661,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	cursor := len(strings.to_string(&sess.com1_log))
 	// Seven paired samples give a median without a timing assertion.
 	steps := app_steps[:]
+	kino_steps := [?]App_Check{
+		{picture = "kino", cmd = "start(\"kino\")", expect = "[kino] Kino view E1M1", refocus_back = true},
+		{cmd = "stop(\"kino\")", expect = "[root] #00000000:41956a 02i6b696e6f"},
+	}
+	if opts.subcommand == "kino" do steps = kino_steps[:]
 	if opts.subcommand == "trame_resize" do steps = steps[:4]
 	for index in 0 ..< len(steps) * (7 if opts.subcommand == "trame_resize" else 1) {
 		step := steps[index % len(steps)]
@@ -1657,6 +1702,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			}
 			if !capture_application(arena, &sess, folder, step.picture) do return false
 			if opts.subcommand == "doom" && !check_gameplay(arena, &sess, folder, cursor, timeout_ms) do return false
+			if step.picture == "kino" && !check_kino(arena, &sess, folder, cursor, timeout_ms) {
+				print_session_failure(arena, "kino", &sess)
+				return false
+			}
 		}
 		if step.refocus_back {
 			// Alt+Tab returns keyboard focus from the newly launched window back to console.
@@ -1680,6 +1729,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
+	if opts.subcommand == "kino" {
+		out_str("modustool: [PASS] Kino flight and map change\n")
+		return true
+	}
 	if opts.subcommand == "trame_resize" {
 		out_str("modustool: [PASS] Trame resize measurements in trame_resize/com1.log\n")
 		return true
@@ -1951,6 +2004,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
 		out_str("  linux_chromium <desktop.img> <guest.img>   Verify a local page and keyboard input in Chromium\n")
 		out_str("  doom <desktop.img>   Check scene detail and vertical mouse look in Freedoom\n")
+		out_str("  kino <desktop.img>   Check free flight through Freedoom maps\n")
 		out_str("  settings <desktop.img>   Check desktop fonts and pointers\n")
 		out_str("  trame_resize <desktop.img>   Measure narrow and wide Trame frames\n")
 		out_str("  linux_pack <guest-folder> <new.img>   Pack the Linux guest for the desktop\n")
@@ -1980,7 +2034,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_machine_boot(arena, tc, opts, true) else EXIT_FAILURE
 	case "console":
 		return EXIT_OK if run_machine_console(arena, tc, opts) else EXIT_FAILURE
-	case "doom", "settings", "trame_resize":
+	case "doom", "kino", "settings", "trame_resize":
 		if len(opts.positional) != 2 || !is_regular_file(opts.positional[1]) do return EXIT_USAGE
 		folder := fmt_arena(arena, "{}/{}", WORK_MACHINE_DIR, scenario) or { return EXIT_FAILURE }
 		if os.make_directory_all(folder) != .None do return EXIT_FAILURE

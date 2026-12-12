@@ -1,0 +1,134 @@
+#module kino
+
+#import "modus:display"
+#import "modus:storage"
+#import "modus:system"
+
+// Plan values: match the largest game surface, with one depth per pixel.
+MAX_WIDTH :: 2560
+MAX_HEIGHT :: 1440
+MODULE_BUDGET :: system.Stated_Budget{threads = 1, window_width = MAX_WIDTH, window_height = MAX_HEIGHT}
+
+depth_buffer: []f32
+Motion :: enum { Forward, Back, Left, Right, Rise, Fall }
+held: bit_set[Motion]
+
+move :: proc "contextless" (distance: f32) {
+	axes := basis()
+	forward := distance*f32(int(.Forward in held)-int(.Back in held))
+	right := distance*f32(int(.Right in held)-int(.Left in held))
+	up := distance*f32(int(.Rise in held)-int(.Fall in held))
+	eye.x += forward*axes.cosine*axes.tilt_cosine+right*axes.sine
+	eye.y += forward*axes.sine*axes.tilt_cosine-right*axes.cosine
+	eye.z += forward*axes.tilt_sine+up
+}
+
+key :: proc "contextless" (event: display.Event) {
+	if event.code == display.KEY_ESCAPE && event.pressed do system.stop(.Done)
+	if event.code == display.KEY_TAB && event.pressed {
+		if !next_level() do system.stop(.Failed)
+		return
+	}
+	// Physical positions in the keyboard protocol keep movement independent of layout.
+	motion: Motion
+	switch event.code {
+	case 0x11, display.KEY_UP: motion = .Forward
+	case 0x1f, display.KEY_DOWN: motion = .Back
+	case 0x1e, display.KEY_LEFT: motion = .Left
+	case 0x20, display.KEY_RIGHT: motion = .Right
+	case 0x12, display.KEY_SPACE: motion = .Rise
+	case 0x10: motion = .Fall
+	case 0x13:
+		if event.pressed do eye = spawn
+		return
+	case: return
+	}
+	if event.pressed do held += {motion}
+	else do held -= {motion}
+}
+
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	window, opened := display.open(ctx,960,540,"Kino")
+	if !opened do system.stop(.Failed)
+	_, _ = display.resizable_set(&window,{least_width = 320,least_height = 180,largest_width = MAX_WIDTH,largest_height = MAX_HEIGHT})
+	store, connected := storage.open(ctx)
+	system.ready_at_end()
+	if !connected do system.stop(.Failed)
+	mapped, _, status, _ := storage.map_object(&store,"freedoom/freedoom1.wad")
+	if status != .Ok || !open_archive(mapped.bytes) {
+		system.log(.Error,"Kino cannot open freedoom/freedoom1.wad.")
+		system.stop(.Failed)
+	}
+	palette,patch_names = lookup("PLAYPAL"),lookup("PNAMES")
+	if len(palette) < 768 || len(patch_names) < 4 || 4+long_word(patch_names,0)*8 > len(patch_names) do system.stop(.Failed)
+	amounts, result := system.budget_read()
+	if result != .Succeeded do system.stop(.Failed)
+	workspace, result = system.arena_create(system.arena_reservation_pages(amounts.pages))
+	if result != .Succeeded do system.stop(.Failed)
+	level_index = -1
+	if !next_level() do system.stop(.Failed)
+	last := system.nanoseconds()
+	moving := false
+	dirty := true
+	for {
+		// Integrate the previous input state before a release can clear it.
+		now := system.nanoseconds()
+		advanced := held != {} && now > last
+		if held != {} {
+			// Plan value: fly 320 map units per second.
+			move(f32(now-last)*0.00000032)
+			dirty = true
+		}
+		last = now
+		for event in display.next_event(&window) {
+			switch event.kind {
+			case .Key:
+				key(event)
+				dirty = true
+			case .Pointer:
+				if event.buttons & display.BUTTON_LEFT != 0 && !display.pointer_locked(&window) {
+					_ = display.pointer_lock_set(&window,true)
+				}
+			case .Pointer_Delta:
+				// One turn per 1600 counts. Keep vertical flight possible at both poles.
+				eye.yaw_turns -= f32(event.dx)/1600
+				eye.pitch_turns = clamp(eye.pitch_turns-f32(event.dy)/1600,-0.25,0.25)
+				dirty = true
+			case .Pointer_Lock_Changed:
+				if !event.pointer_locked do held = {}
+				system.log(.Info,"Kino capture ",u64(event.pointer_locked))
+			case .Resized:
+				_ = display.surface_resize(&window,event.width,event.height)
+			case .Surface_Answer, .Presentation:
+				dirty = true
+			case .Close_Asked:
+				system.stop(.Done)
+			case .None, .Go_To, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Work_Area, .Capture_Opened:
+			}
+		}
+
+		if dirty && display.canvas_wait(&window) {
+			mark := workspace.used_bytes
+			depth_buffer = reserve(f32,window.canvas.width*window.canvas.height)
+			render(window.canvas)
+			system.arena_reset_to(&workspace,mark)
+			if display.present(&window) {
+				if held == {} {
+					system.log(.Info,"Kino view ",name_of(directory[level_index*16+8:])," pitch ",i64(eye.pitch_turns*1600)," height ",i64(eye.z)," us ",(system.nanoseconds()-now)/1000)
+					moving = false
+				} else if !moving && advanced {
+					system.log(.Info,"Kino flight")
+					moving = true
+				}
+				dirty = false
+			}
+		}
+		if held == {} {
+			_ = display.wait(&window)
+			last = system.nanoseconds()
+		} else {
+			// Plan value: request at most 60 views per second during flight.
+			_ = display.wait(&window,now/1_000_000+17)
+		}
+	}
+}
