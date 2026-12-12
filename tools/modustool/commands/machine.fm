@@ -1162,7 +1162,17 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		out_str("modustool: [PASS] stages: hex0 through bootstrap, Formula driver reference hash, eighteen cache hits\n")
 	}
 	if scenario == .Recipes {
-		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", 0, timeout_ms); !ok {
+		// Each cache hit proves that another isolated build finished.
+		// Bound a stall, not the total time of the catalog.
+		cursor := 0
+		for name in RECIPE_MODULES {
+			marker := fmt_arena(arena, "[recipe_probe] cache-only hit {}", name) or { return false }
+			cursor = qemu_session_wait_for(arena, &sess, marker, cursor, timeout_ms) or {
+				print_session_failure(arena, "recipes", &sess)
+				return false
+			}
+		}
+		if _, ok := qemu_session_wait_for(arena, &sess, "[recipe_probe] verified catalog", cursor, timeout_ms); !ok {
 			print_session_failure(arena, "recipes", &sess)
 			return false
 		}
