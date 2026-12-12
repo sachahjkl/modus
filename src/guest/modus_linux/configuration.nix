@@ -68,6 +68,7 @@ in {
     kernelModules = [
       "virtio_net"
       "virtio_gpu"
+      "virtio_input"
       "squashfs"
     ];
   };

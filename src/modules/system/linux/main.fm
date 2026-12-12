@@ -193,6 +193,7 @@ input_forward :: proc "contextless" () {
 	net_pump()
 	if gui_window.opened {
 		_ = gui_window_poll_events(&gui_window, &workstation_bus.gpu)
+		keyboard_deliver(&workstation_bus.keyboard, machine.memory, &gui_window.input)
 		workstation_bus_sync_irqs(&workstation_bus, &machine)
 	}
 	pending_feed(&pending, &machine)
@@ -202,6 +203,9 @@ input_forward :: proc "contextless" () {
 			switch given.kind {
 			case .None, .List_First:
 			case .Key:
+				if given.key.code == display.KEY_ENTER && given.key.modifiers & display.MODIFIER_SHIFT != 0 {
+					_ = gui_window_prepare(&gui_window, process_ctx, &workstation_bus.gpu)
+				}
 				bytes, count := key_bytes(given.key)
 				if count > 0 && pending_push(&pending, bytes[:count]) {
 					input_echo_pending = true
@@ -434,6 +438,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		gpu_status: call_outcome.Call_Outcome
 		if gpu_ram, gpu_status = guest_regions.owned_memory_make(gpu_backing_bytes); gpu_status == .Succeeded {
 			_ = virtio_gpu_init(&workstation_bus.gpu, LINUX_GPU_WIDTH, LINUX_GPU_HEIGHT, .Bgra_8888, gpu_ram.bytes[:gpu_backing_bytes])
+			keyboard_init(&workstation_bus.keyboard)
 		}
 	}
 	// The pages that the granted budget holds before this process makes the
@@ -660,7 +665,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			continue
 		}
 		vcpu := &smp_runtime.vcpus[vcpu_idx]
-		if mmio_transport_irq_pending(&workstation_bus.gpu.transport) || mmio_transport_irq_pending(&workstation_bus.net.transport) {
+		if mmio_transport_irq_pending(&workstation_bus.gpu.transport) || mmio_transport_irq_pending(&workstation_bus.net.transport) || mmio_transport_irq_pending(&workstation_bus.keyboard.transport) {
 			workstation_bus_sync_irqs(&workstation_bus, &machine)
 			guest_os.linux_machine_resume(&machine, &vcpu.registers, 0)
 		}

@@ -583,7 +583,7 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 }
 
 @(private = "file")
-qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string) -> bool {
+qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string, shift_enter: bool = false) -> bool {
 	for ch in transmute([]u8)text {
 		qkey := ""
 		shifted := false
@@ -606,6 +606,7 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 			case '\'': qkey = "apostrophe"
 			case '.': qkey = "dot"
 			case ',': qkey = "comma"
+			case '>': qkey = "dot"; shifted = true
 			case '=': qkey = "equal"
 			case '+': qkey = "equal"; shifted = true
 			case '-': qkey = "minus"
@@ -619,7 +620,7 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 		}
 		if !qmp_send_key_name(arena, sess, qkey, shifted) do return false
 	}
-	return qmp_send_key_name(arena, sess, "ret", false)
+	return qmp_send_key_name(arena, sess, "ret", shift_enter)
 }
 
 // ============================================================================
@@ -1359,7 +1360,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 		return false
 	}
 	if graphical {
-		if !qmp_type_ascii_line(arena, sess, "WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1 cage -- foot -o colors-dark.background=153647 sh -c 'echo Wayland on modus; read x'") do return false
+		if !qmp_type_ascii_line(arena, sess, "WLR_RENDERER=pixman cage -- foot -f monospace -o colors-dark.background=153647 sh -c 'echo Wayland on modus; head -n1 > /dev/hvc0; read x'", true) do return false
 		// The compositor identifies the guest scanout as "Modus Linux".
 		cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:087d70 4d6f647573204c696e7578", cursor, timeout_ms) or {
 			print_session_failure(arena, "linux_graphics", sess)
@@ -1376,7 +1377,12 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 				return false
 			}
 		}
-		out_str("modustool: [PASS] Cage presented Foot on the Modus Linux surface\n")
+		if !qmp_type_ascii_line(arena, sess, "1234") do return false
+		cursor = qemu_session_wait_for(arena, sess, "[linux] #00000000:8bd899 31323334\r", cursor, timeout_ms, max(int)) or {
+			print_session_failure(arena, "linux_graphics", sess)
+			return false
+		}
+		out_str("modustool: [PASS] Foot filled the Linux tile and returned 1234 over hvc0\n")
 	}
 	// The graphical window puts the terminal between it and the console.
 	if !qmp_send_key_combo(arena, sess, "alt", "tab", graphical) do return false

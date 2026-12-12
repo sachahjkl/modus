@@ -1805,16 +1805,6 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 		client.decoration = .Client
 		client.x = max(0, (desktop_width - client.width) / 2)
 		client.y = max(0, (desktop_height - client.height) / 2)
-	} else if is_linux_gui_client(client) {
-		// Open Linux_Gui_Window (Chromium) with client-side decorations (zero
-		// server i3 titlebar), positioned on the right side of the work area so
-		// the linux terminal on the left stays visible beside it.
-		client.decoration = .Client
-		work := tiling_work_rect()
-		rx := work.x + max(0, work.width - client.width - 24)
-		cy := work.y + max(0, (work.height - client.height) / 2)
-		clamped := tiling_floating_clamp_rect(rx, cy, client.width, client.height, work)
-		client.x, client.y = clamped.x, clamped.y
 	} else {
 		// A free place of the work area, or a cascade place that covers no title
 		// (src/md/features/window_placement.md). A window larger than the work
@@ -2366,10 +2356,6 @@ window_content_box :: proc "contextless" (client: ^Client) -> (win_x, win_y, con
 
 is_unlock_client :: proc "contextless" (client: ^Client) -> bool {
 	return client != nil && system.name_of(client.title[:]) == "unlock"
-}
-
-is_linux_gui_client :: proc "contextless" (client: ^Client) -> bool {
-	return client != nil && system.name_of(client.title[:]) == "Modus Linux"
 }
 
 raise_client :: proc "contextless" (index: int) {

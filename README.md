@@ -314,7 +314,7 @@ modustool run
 | `machine formula --debug` | Rebuild Formula twice. Rebuild the console modules, kernel, signed image, `BOOTX64.EFI` and FAT32 volume on modus. Check the reference hashes and compare the final disk byte for byte. Boot the volume written by modus. |
 | `machine native_desktop --debug` | Build Formula from `hex0` on modus. Boot the first desktop and rebuild it. Compare both disks byte for byte. Boot the second desktop and check Clock, Notes, Files and the first frame of Doom. |
 | `machine linux <desktop.img> <guest.img>` | Boot a desktop volume with a temporary overlay on a MODUSLNX disk. Check automatic login, the result of `uname` over hvc0 and clean shutdown. Requires nested AMD SVM. |
-| `machine linux_graphics <desktop.img> <guest.img>` | Start Foot under Cage on the packed guest. Check the terminal background in a desktop screenshot, then shut down. Requires nested AMD SVM, Cage and Foot. |
+| `machine linux_graphics <desktop.img> <guest.img>` | Start Foot under Cage on the packed guest. Use Shift+Enter to open the Linux window before Cage selects a mode. Check the tiled terminal and the text typed in Foot. Requires nested AMD SVM, Cage and Foot. |
 | `machine recipes --debug` | Build `calendar`, `agenda`, `math` and `drawing` on modus. Check imports, children, compiler definitions, both outputs and cache hits. |
 | `machine stages --debug` | Build and run `bootstrap` from `hex0` on modus. Verify the Formula driver and eighteen cache hits. |
 | `cache-formula verify --endpoint=IP:PORT` | Check the signed compiler realisation against the last machine run. |

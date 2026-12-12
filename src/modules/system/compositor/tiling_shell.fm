@@ -326,9 +326,7 @@ tiling_notify_window_opened :: proc "contextless" (index: int) {
 		tiling_remove(m, index)
 	}
 	client.tiling_decline_retries = 0
-	// Keep client-side decorated (.Client) windows (such as Linux_Gui_Window /
-	// Chromium) floating at their own size, strictly clamped to the work area,
-	// rather than forcing them into a narrow i3 tile.
+	// Client-decorated windows provide their own frame.
 	if client.decoration == .Client {
 		m.floating[index] = true
 		tiling_floating_clamp_client(client, true)
@@ -604,7 +602,7 @@ tiling_floating_clamp_client :: proc "contextless" (client: ^Client, center: boo
 	want_x := client.x
 	want_y := client.y
 	if center {
-		want_x = is_linux_gui_client(client) ? work.x + max(0, work.width - target_w - 24) : work.x + (work.width - target_w) / 2
+		want_x = work.x + (work.width - target_w) / 2
 		want_y = work.y + (work.height - target_h) / 2
 	}
 	clamped := center ? tiling_floating_clamp_rect(want_x, want_y, target_w, target_h, work) : tiling_floating_keep_reachable_rect(want_x, want_y, target_w, target_h, work)

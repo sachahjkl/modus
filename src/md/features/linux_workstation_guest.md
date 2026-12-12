@@ -15,6 +15,12 @@ A principal runs interactive Linux terminal tools (`vim`, `htop`, `tmux`, `bash`
 
 A terminal login and a DRM device do not prove that the guest can present a window. Run a native Wayland client under Cage and inspect the desktop scanout. Foot needs neither X11 nor a network connection. Keep the graphical check separate from the shell check so that a text-only guest remains testable.
 
+The scanout contains only client pixels. Let the desktop compositor supply the title bar and place the window according to the workspace layout. A floating override covers adjacent tiles. Client decoration leaves no title bar because Cage runs a full-screen client inside the scanout.
+
+Cage keeps the mode it selected at startup even after a display change. Shift+Enter in the Linux terminal prepares the window before it submits the command. Ordinary Enter keeps shell commands in the terminal. The first scanout still opens a window for a client that starts independently.
+
+The test sends digits to the focused graphical window. A process in Foot copies one line to hvc0. Only an exact match proves the keys reached the Wayland client. The VirtIO keyboard has its own interrupt.
+
 ## Current capabilities (audit)
 
 1. **64-bit Linux boot and SMP (`src/modules/system/linux/`, `src/library/modus/contract/guest_os/`):**
@@ -39,7 +45,7 @@ A terminal login and a DRM device do not prove that the guest can present a wind
 ## Identified gaps for a full Linux workstation
 
 1. **Root start-grant wiring for `guest_net`:** `guest_net.fm` attaches to Modus's `frame` ring on slot 12 (`GRANT_NETWORK_CONTROL`, service on slot 13) alongside `.Terminal` and `guest_disk` (or standard slot 6 in background mode); enabling `guest_net = true` in `root/start_grant_sets.fm` and `root/start.fm` wires the physical NIC frame ring into `linux` at launch.
-2. **Guest virtio-input injection from `Linux_Gui_Input_Queue`:** `Linux_Gui_Window` translates and queues compositor keyboard and pointer events into `Linux_Gui_Input_Queue`; exposing a `virtio-input` MMIO device to drain that queue into the Linux guest remains to be wired.
+2. **Pointer input:** `virtio_keyboard.fm` delivers focused keys and synchronization reports on IRQ 15. Pointer events still need a separate device.
 3. **Live PCIe GPU passthrough to Linux guest:** Physical GPU assignment requires VFIO-style BAR/MSI-X validation and AMD-Vi IOMMU DMA domain binding (validated by `gpu_device/passthrough.fm`) wired to kernel nested page table MMIO mappings and interrupt injection.
 
 ## Chosen form
@@ -63,4 +69,4 @@ A terminal login and a DRM device do not prove that the guest can present a wind
 
 ## State
 
-Built: 64-bit Linux boot, multi-vCPU SMP with ACPI MADT, `virtio-console` (`hvc0`), `virtio-blk` (`virtio_blk.fm`) + `guest_disk.fm` (`Scratch_Disk` / `MODUSLNX` boot pack), `virtio-net` 1.0 (`virtio_net.fm`) + `guest_net.fm` runtime Modus `frame`-ring TX/RX pump with IRQ 12 delivery, `virtio-gpu` 2D (`virtio_gpu.fm`), `Linux_Workstation_Bus` MMIO dispatch + IRQ routing + cmdline registration (`workstation_bus.fm`), atomic batch-committed composited `ghostty_vt` PTY rendering (`vt_bridge.fm`) with zero blank-frame keystroke flashes, composited `Linux_Gui_Window` dirty-rect presentation and input queueing (`gui_window.fm`), WSL-style `Linux_Guest_Mode` background/on-demand launching and FreeDesktop `.desktop` parser/catalog (`desktop_entries.fm`), with host unit tests. Left: `guest_net = true` grant wiring in `root`, `virtio-input` device draining `Linux_Gui_Input_Queue`, and live kernel-wired PCIe GPU passthrough.
+Built: 64-bit Linux boot, multi-vCPU SMP with ACPI MADT, `virtio-console` (`hvc0`), `virtio-blk` (`virtio_blk.fm`) + `guest_disk.fm` (`Scratch_Disk` / `MODUSLNX` boot pack), `virtio-net` 1.0 (`virtio_net.fm`) + `guest_net.fm` runtime Modus `frame`-ring TX/RX pump with IRQ 12 delivery, `virtio-gpu` 2D (`virtio_gpu.fm`), `Linux_Workstation_Bus` MMIO dispatch + IRQ routing + cmdline registration (`workstation_bus.fm`), atomic batch-committed composited `ghostty_vt` PTY rendering (`vt_bridge.fm`) with zero blank-frame keystroke flashes, composited `Linux_Gui_Window` dirty-rect presentation and input queueing (`gui_window.fm`), WSL-style `Linux_Guest_Mode` background/on-demand launching and FreeDesktop `.desktop` parser/catalog (`desktop_entries.fm`), with host unit tests. Left: `guest_net = true` grant wiring in `root`, pointer input, and live kernel-wired PCIe GPU passthrough.

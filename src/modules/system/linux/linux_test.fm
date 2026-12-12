@@ -563,7 +563,7 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 	gpu_id, claimed := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Identifier), 4)
 	testing.expect(t, claimed && gpu_id == VIRTIO_ID_GPU)
 
-	// Verify workstation_bus_device_places includes blk/net/gpu when active.
+	keyboard_init(&bus.keyboard)
 	virtio_blk_init(&bus.blk, test_blk_disk[:], true, "ro")
 	virtio_net_init(&bus.net)
 	base_places := guest_os.linux_machine_places()
@@ -573,6 +573,7 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, all_places[3].base, WORKSTATION_BLK_BASE)
 	testing.expect_value(t, all_places[4].base, WORKSTATION_NET_BASE)
 	testing.expect_value(t, all_places[5].base, WORKSTATION_GPU_BASE)
+	testing.expect_value(t, all_places[6].base, WORKSTATION_KEYBOARD_BASE)
 
 	DESC :: u64(0x1000)
 	AVAIL :: u64(0x2000)
@@ -1201,6 +1202,12 @@ virtio_gpu_dynamic_scanout_resize_and_config_irq :: proc(t: ^testing.T) {
 
 	// Start at 16x12 (768 B/frame -> 4096 aligned, 8192 double-buffered).
 	testing.expect_value(t, virtio_gpu_init(&bus.gpu, 16, 12, .Bgra_8888, test_gpu_surface_pixels[:]), Gui_Surface_Refusal.None)
+	test_gui_window = {needs_full_redraw = true}
+	testing.expect(t, !gui_window_should_present(&test_gui_window, &bus.gpu))
+	test_gui_window.opened = true
+	testing.expect(t, gui_window_should_present(&test_gui_window, &bus.gpu))
+	test_gui_window.needs_full_redraw = false
+	testing.expect(t, !gui_window_should_present(&test_gui_window, &bus.gpu))
 	bus.gpu.surface.present_generation = 7
 	bus.gpu.surface.frames_presented = 7
 
@@ -2202,6 +2209,66 @@ guest_net_virtio_net_bidirectional_pump_and_irq12 :: proc(t: ^testing.T) {
 	testing.expect_value(t, repost_rec.values[1], u64(frame.PLACE_SIZE))
 }
 
+keyboard_split_report :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	test_workstation_bus = {}
+	bus := &test_workstation_bus
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+	keyboard := &bus.keyboard
+	keyboard_init(keyboard)
+	config :: WORKSTATION_KEYBOARD_BASE + guest_os.VIRTIO_CONFIG_OFFSET
+	_ = workstation_bus_mmio_write(bus, mem, config, 0x11)
+	_ = workstation_bus_mmio_write(bus, mem, config+1, 0xff)
+	size, claimed := workstation_bus_mmio_read(bus, config+2, 1)
+	testing.expect(t, claimed && size == 0)
+	_ = workstation_bus_mmio_write(bus, mem, config+1, 1)
+	size, claimed = workstation_bus_mmio_read(bus, config+2, 1)
+	testing.expect(t, claimed && size == 14)
+	for index in u32(0) ..< size {
+		bits, ok := workstation_bus_mmio_read(bus, config+8+u64(index), 1)
+		testing.expect(t, ok)
+		for bit in u32(0) ..< 8 {
+			code := index*8 + bit
+			mapped := false
+			for scan in u32(1) ..< 0x180 {
+				if code != 0 && u32(keyboard_code(scan)) == code do mapped = true
+			}
+			testing.expect(t, (bits & (1 << bit) != 0) == mapped)
+		}
+	}
+	input: Linux_Gui_Input_Queue
+	_ = gui_input_push(&input, {kind = .Key, code = display.KEY_LEFT, pressed = true})
+	desc :: u64(0x1000)
+	avail :: u64(0x2000)
+	used :: u64(0x3000)
+	buf :: u64(0x4000)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_KEYBOARD_BASE, 0, 8, desc, avail, used)
+	test_vq_set_desc(ram, desc, 0, buf, 7, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, avail, 8, 0)
+	keyboard_deliver(keyboard, mem, &input)
+	testing.expect(t, keyboard.transport.malformed_chains == 1 && input.count == 1 && ram[buf] == 0)
+	keyboard_init(keyboard)
+	memory.bytes_zero(ram)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_KEYBOARD_BASE, 0, 8, desc, avail, used)
+	keyboard_deliver(keyboard, mem, &input)
+	testing.expect(t, input.count == 1 && !keyboard.sync_pending)
+	test_vq_set_desc(ram, desc, 0, buf, 8, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, avail, 8, 0)
+	keyboard_deliver(keyboard, mem, &input)
+	testing.expect(t, input.count == 0 && keyboard.sync_pending)
+	testing.expect(t, ram[buf] == 1 && ram[buf+2] == 105 && ram[buf+4] == 1)
+	test_vq_push_avail(ram, avail, 8, 0)
+	keyboard_deliver(keyboard, mem, &input)
+	testing.expect(t, !keyboard.sync_pending && ram[used+2] == 2 && ram[buf] == 0 && ram[buf+4] == 0)
+	_ = gui_input_push(&input, {kind = .Key, code = display.KEY_LEFT})
+	test_vq_push_avail(ram, avail, 8, 0)
+	keyboard_deliver(keyboard, mem, &input)
+	testing.expect(t, keyboard.sync_pending && ram[buf+2] == 105 && ram[buf+4] == 0)
+	keyboard_write(keyboard, u64(guest_os.Virtio_Register.Status), 0)
+	testing.expect(t, !keyboard.sync_pending && !mmio_transport_irq_pending(&keyboard.transport))
+}
+
 run_linux_tests :: proc() -> int {
 	t: testing.T
 	key_bytes_refuses_what_has_no_byte(&t)
@@ -2214,6 +2281,7 @@ run_linux_tests :: proc() -> int {
 	vt_bridge_handles_tui_sgr_bracketed_paste_and_resize(&t)
 	gui_surface_validates_framebuffer_and_damage_present(&t)
 	virtio_blk_mmio_read_write_flush_and_bounds(&t)
+	keyboard_split_report(&t)
 	virtio_net_mmio_tx_rx_frames_and_headers(&t)
 	virtio_gpu_2d_lifecycle_and_gui_surface_pixels(&t)
 	virtio_gpu_dynamic_scanout_resize_and_config_irq(&t)

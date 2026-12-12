@@ -44,22 +44,33 @@ capture_application :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, n
 	if issue != .None do return false
 	if visible != nil {
 		visible^ = false
-		// Require a continuous strip of the selected background. A single
-		// matching pixel can come from the surrounding desktop.
-		strip := max(1, img.width / 8)
-		for y in 0 ..< img.height {
-			run := 0
-			for x in 0 ..< img.width {
+		// The third tile occupies the right quarter of the test desktop.
+		// Check both ends of its content. A centered floating window or a
+		// stale short scanout leaves the lower sample uncovered.
+		for y in ([2]int{img.height / 3, img.height * 9 / 10}) {
+			visible^ = true
+			for x in img.width * 13 / 16 ..< img.width * 15 / 16 {
 				pixel := img.pixels[(y*img.width+x)*4:][:4]
-				if pixel[0] == background[0] && pixel[1] == background[1] && pixel[2] == background[2] {
-					run += 1
-					if run >= strip do break
-				} else do run = 0
+				if pixel[0] != background[0] || pixel[1] != background[1] || pixel[2] != background[2] {
+					visible^ = false
+					break
+				}
 			}
-			if run >= strip {
-				visible^ = true
-				break
+			if !visible^ do break
+		}
+		if !visible^ do return true
+		// The first frame can contain just the background and cursor.
+		// Require light glyphs beyond the cursor in the upper content area.
+		visible^ = false
+		for y in img.height / 32 ..< img.height / 4 {
+			for x in img.width * 25 / 32 ..< img.width * 15 / 16 {
+				pixel := img.pixels[(y*img.width+x)*4:][:4]
+				if pixel[0] > 160 && pixel[1] > 160 && pixel[2] > 160 {
+					visible^ = true
+					break
+				}
 			}
+			if visible^ do break
 		}
 		if !visible^ do return true
 	}

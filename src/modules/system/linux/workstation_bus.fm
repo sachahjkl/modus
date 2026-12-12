@@ -12,21 +12,24 @@ op :: #import "modus:contract/operation"
 WORKSTATION_BLK_BASE :: guest_os.LINUX_VIRTIO_BASE + 3 * guest_os.VIRTIO_WINDOW_BYTES
 WORKSTATION_NET_BASE :: guest_os.LINUX_VIRTIO_BASE + 4 * guest_os.VIRTIO_WINDOW_BYTES
 WORKSTATION_GPU_BASE :: guest_os.LINUX_VIRTIO_BASE + 5 * guest_os.VIRTIO_WINDOW_BYTES
-WORKSTATION_MMIO_END :: guest_os.LINUX_VIRTIO_BASE + 6 * guest_os.VIRTIO_WINDOW_BYTES
+WORKSTATION_KEYBOARD_BASE :: guest_os.LINUX_VIRTIO_BASE + 6 * guest_os.VIRTIO_WINDOW_BYTES
+WORKSTATION_MMIO_END :: guest_os.LINUX_VIRTIO_BASE + 7 * guest_os.VIRTIO_WINDOW_BYTES
 
 // Format property: secondary/primary 8259 PIC IRQ lines free on Linux_Machine
 // (console=5, input_blk=10, output_blk=11, serial=4, timer=0).
 WORKSTATION_BLK_IRQ :: u8(9)
 WORKSTATION_NET_IRQ :: u8(12)
 WORKSTATION_GPU_IRQ :: u8(14)
+WORKSTATION_KEYBOARD_IRQ :: u8(15)
 
-WORKSTATION_DEVICE_SLOTS :: 3
+WORKSTATION_DEVICE_SLOTS :: 4
 WORKSTATION_MAX_PLACES :: guest_os.LINUX_MACHINE_DEVICE_COUNT + WORKSTATION_DEVICE_SLOTS
 
 Linux_Workstation_Bus :: struct {
 	blk: Linux_Virtio_Blk,
 	net: Linux_Virtio_Net,
 	gpu: Linux_Virtio_Gpu,
+	keyboard: Linux_Keyboard,
 }
 
 // workstation_bus_configure_pic_lines marks the workstation IRQ lines as
@@ -35,7 +38,7 @@ workstation_bus_configure_pic_lines :: proc "contextless" (machine: ^guest_os.Li
 	if machine == nil {
 		return
 	}
-	for line in ([3]u8{WORKSTATION_BLK_IRQ, WORKSTATION_NET_IRQ, WORKSTATION_GPU_IRQ}) {
+	for line in ([?]u8{WORKSTATION_BLK_IRQ, WORKSTATION_NET_IRQ, WORKSTATION_GPU_IRQ, WORKSTATION_KEYBOARD_IRQ}) {
 		if line < 8 {
 			machine.interrupts.primary.level |= 1 << line
 		} else {
@@ -74,6 +77,10 @@ workstation_bus_device_places :: proc "contextless" (
 		out[count] = {base = WORKSTATION_GPU_BASE, interrupt_line = WORKSTATION_GPU_IRQ}
 		count += 1
 	}
+	if bus.keyboard.transport.device_id != 0 && count < len(out) {
+		out[count] = {base = WORKSTATION_KEYBOARD_BASE, interrupt_line = WORKSTATION_KEYBOARD_IRQ}
+		count += 1
+	}
 	return count
 }
 
@@ -91,6 +98,9 @@ workstation_bus_sync_irqs :: proc "contextless" (bus: ^Linux_Workstation_Bus, ma
 	}
 	if bus.gpu.enabled {
 		guest_os.interrupt_line_set(&machine.interrupts, WORKSTATION_GPU_IRQ, mmio_transport_irq_pending(&bus.gpu.transport))
+	}
+	if bus.keyboard.transport.device_id != 0 {
+		guest_os.interrupt_line_set(&machine.interrupts, WORKSTATION_KEYBOARD_IRQ, mmio_transport_irq_pending(&bus.keyboard.transport))
 	}
 }
 
@@ -111,6 +121,10 @@ workstation_bus_mmio_read :: proc "contextless" (bus: ^Linux_Workstation_Bus, ad
 			return 0, false
 		}
 		return virtio_net_mmio_read(&bus.net, address - WORKSTATION_NET_BASE, size), true
+	}
+	if address >= WORKSTATION_KEYBOARD_BASE {
+		if bus.keyboard.transport.device_id == 0 do return 0, false
+		return keyboard_read(&bus.keyboard, address - WORKSTATION_KEYBOARD_BASE, size), true
 	}
 	if !bus.gpu.enabled {
 		return 0, false
@@ -143,6 +157,11 @@ workstation_bus_mmio_write :: proc "contextless" (
 		virtio_net_mmio_write(&bus.net, memory, address - WORKSTATION_NET_BASE, value)
 		return true
 	}
+	if address >= WORKSTATION_KEYBOARD_BASE {
+		if bus.keyboard.transport.device_id == 0 do return false
+		keyboard_write(&bus.keyboard, address - WORKSTATION_KEYBOARD_BASE, value)
+		return true
+	}
 	if !bus.gpu.enabled {
 		return false
 	}
@@ -151,7 +170,7 @@ workstation_bus_mmio_write :: proc "contextless" (
 }
 
 // workstation_bus_handle_exit intercepts Memory exits targeting the workstation
-// VirtIO-MMIO range (0xD000_3000..0xD000_5FFF), decodes the guest instruction,
+// VirtIO-MMIO range (0xD000_3000..0xD000_6FFF), decodes the guest instruction,
 // services the read/write, and updates PIC IRQ lines.
 workstation_bus_handle_exit :: proc "contextless" (
 	bus: ^Linux_Workstation_Bus,

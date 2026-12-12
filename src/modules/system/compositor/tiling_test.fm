@@ -690,8 +690,7 @@ tiling_csd_floating_clamping_and_hints :: proc(t: ^testing.T) {
 	k_top := tiling_floating_keep_reachable_rect(100, -50, 800, 600, work)
 	testing.expect_value(t, k_top, Tiling_Rect{100, 0, 800, 600})
 
-	// A .Client window (Modus Linux / Chromium) opens floating with zero server
-	// chrome and is centered strictly inside the work area.
+	// A client-decorated window supplies its own frame.
 	clients[0] = {}
 	clients[0].created = true
 	clients[0].decoration = .Client
@@ -703,9 +702,6 @@ tiling_csd_floating_clamping_and_hints :: proc(t: ^testing.T) {
 	clients[0].surface.height = 640
 	clients[0].x = 1800
 	clients[0].y = 900
-	copy(clients[0].title[:], transmute([]u8)string("Modus Linux"))
-	testing.expect(t, is_linux_gui_client(&clients[0]))
-
 	tiling_notify_window_opened(0)
 	testing.expect(t, !tiling_window_is_tiled(0))
 	testing.expect(t, tiling_controller_state.manager.floating[0])
