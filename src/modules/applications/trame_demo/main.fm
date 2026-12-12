@@ -44,24 +44,19 @@ build_ui :: proc(h: ^host.Host, size: host.Vec2) {
 		ui.spacer(ui.px(em))
 		ui.next({width = ui.fill()})
 		if ui.column() {
-			// Header row
-			ui.next({width = ui.fill()})
-			if ui.row() {
-				ui.label("Trame on Modus OS###hdr_title")
-				ui.spacer(ui.fill())
-				ui.label(fmt.temp("Native CPU Stage · Frame {} · {} boxes###hdr_stats", app.frames, h.state.boxes_built))
+			if app.enable_grid {
+				ui.paragraph(fmt.temp("Frame {} · {} boxes###hdr_stats", app.frames, h.state.boxes_built))
+				ui.spacer(ui.px(em * 0.6))
 			}
-
-			ui.spacer(ui.px(em * 0.6))
 
 			// Navigation tabs
 			ui.next({width = ui.fill()})
 			if ui.row() {
-				if ui.button("tab_0", "Interactive Controls", o = {intent = app.active_tab == 0 ? .Primary : .Neutral}).clicked { app.active_tab = 0 }
+				if ui.button("tab_0", "Controls", o = {intent = app.active_tab == 0 ? .Primary : .Neutral}).clicked { app.active_tab = 0 }
 				ui.spacer(ui.px(em * 0.4))
-				if ui.button("tab_1", "Layout & Progress", o = {intent = app.active_tab == 1 ? .Primary : .Neutral}).clicked { app.active_tab = 1 }
+				if ui.button("tab_1", "Progress", o = {intent = app.active_tab == 1 ? .Primary : .Neutral}).clicked { app.active_tab = 1 }
 				ui.spacer(ui.px(em * 0.4))
-				if ui.button("tab_2", "Architecture", o = {intent = app.active_tab == 2 ? .Primary : .Neutral}).clicked { app.active_tab = 2 }
+				if ui.button("tab_2", "System", o = {intent = app.active_tab == 2 ? .Primary : .Neutral}).clicked { app.active_tab = 2 }
 			}
 
 			ui.spacer(ui.px(em * 0.8))
@@ -70,11 +65,11 @@ build_ui :: proc(h: ^host.Host, size: host.Vec2) {
 			case 0:
 				ui.label("Text input & live state###sec0")
 				ui.spacer(ui.px(em * 0.4))
-				ui.next({width = ui.px(em * 22)})
+				ui.next({width = ui.fill()})
 				ui.line_edit("###demo_name", &app.name_edit, {placeholder = "Type your name..."})
 				ui.spacer(ui.px(em * 0.4))
 				typed := ui.line_edit_string(&app.name_edit)
-				ui.label(fmt.temp("Hello, {} — running 100% natively on Modus OS!###greeting", typed if typed != "" else "Modus"))
+				ui.paragraph(fmt.temp("Hello, {}!###greeting", typed if typed != "" else "modus"))
 				ui.spacer(ui.px(em * 0.6))
 
 				ui.next({width = ui.fill()})
@@ -95,32 +90,29 @@ build_ui :: proc(h: ^host.Host, size: host.Vec2) {
 				ui.spacer(ui.px(em * 0.6))
 				ui.label(fmt.temp("Scale / Intensity: {}%###sl_lbl", int(app.slider_val * 100)))
 				ui.spacer(ui.px(em * 0.25))
-				ui.next({width = ui.px(em * 22)})
+				ui.next({width = ui.fill()})
 				_ = ui.slider("demo_slider", &app.slider_val, 0, 1)
 
 			case 1:
-				ui.label("Live Trame widgets & progress bars###sec1")
+				ui.label("Progress###sec1")
 				ui.spacer(ui.px(em * 0.5))
-				ui.label("Formula Direct Kernel-Ring Stdlib: 100%###p1")
-				ui.next({width = ui.px(em * 26)})
+				ui.label("Standard library: 100%###p1")
+				ui.next({width = ui.fill()})
 				ui.progress("prog_std", 1.0)
 				ui.spacer(ui.px(em * 0.5))
 				ui.label(fmt.temp("Interactive Slider Level: {}%###p2", int(app.slider_val * 100)))
-				ui.next({width = ui.px(em * 26)})
+				ui.next({width = ui.fill()})
 				ui.progress("prog_slider", app.slider_val)
 				ui.spacer(ui.px(em * 0.5))
 				ui.label(fmt.temp("Click Progress ({} / 10)###p3", min(app.clicks, 10)))
-				ui.next({width = ui.px(em * 26)})
+				ui.next({width = ui.fill()})
 				ui.progress("prog_clicks", f32(min(app.clicks, 10)) / 10.0)
 
 			case 2:
-				ui.label("Zero-C Native Stack: Formula -> Trame -> Modus###sec2")
-				ui.spacer(ui.px(em * 0.4))
-				ui.label("Allocator: std:os.heap_allocator() -> Modus Memory_Create + Memory_Map###a1")
-				ui.label("Sync: std:sync.Mutex -> Modus Word_Wait / Word_Wake futex###a2")
-				ui.label("Clock: std:temporal -> Modus read-only Time_Record + RDTSC###a3")
-				ui.label("Renderer: Trame Cpu_Stage BGRA -> modus:display.Window canvas###a4")
-				ui.label(fmt.temp("Live stats: {} UI boxes built, {} frames presented###a5", h.state.boxes_built, app.frames))
+				ui.paragraph("Memory: Memory_Create and Memory_Map###a1")
+				ui.paragraph("Synchronization: Word_Wait and Word_Wake###a2")
+				ui.paragraph("Clock: Time_Record and RDTSC###a3")
+				ui.paragraph("Rendering: Trame draws BGRA pixels into the window canvas.###a4")
 			}
 		}
 		ui.spacer(ui.px(em))

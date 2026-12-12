@@ -60,7 +60,7 @@ The budget of the process pays the pixels of its surface: a surface that the bud
 
 ### The new surface
 
-Trame requests the last size in a batch. Only the answer installs a new canvas. Drawing at request time duplicates work on the old canvas during a drag.
+Trame requests the last size in a batch. Only the answer installs a new canvas. Drawing at request time duplicates work on the old canvas during a drag. The demo uses the available width for its controls. Long values wrap, and the window title stays in the decoration so it cannot compete with the tabs.
 
 - The process reads `Resized` from `display.next_event`. The border (`display.event_of_record`) refuses a size of 0 or past `SURFACE_LIMIT`.
 - `next_event` keeps the request in the window. The process calls `display.surface_resize(&window, width, height)` with the size of the event; another size, or no request, gives `Bad_Operation`. It gives the compositor a budget of the surface of the new size and sends `Surface_Resize` ("The compositor makes each surface" above). At `Resize_Taken` it maps the surface that the answer names, lets the old one go, and draws into the new one; at `Resize_Refused` it keeps the old surface and its size.
