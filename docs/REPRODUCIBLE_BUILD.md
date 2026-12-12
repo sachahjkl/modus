@@ -77,7 +77,11 @@ Read the logs under `build/tool/work/machine/native_desktop/`: `producer/com1.lo
 
 Run `nix develop -c modustool machine recipes --debug --jobs=2`. For the release build, replace `--debug` with `--release`.
 
-The host packs the catalog and its source trees into the signed image. On modus, Lex evaluates the recipes for `calendar`, `agenda` and `math`. Debug builds use `outputs.catalog.modules`. Release builds use `outputs.catalog.release_modules`.
+The host packs the catalog and its source trees into the signed image. On modus, Lex evaluates the recipes for `calendar`, `agenda`, `math` and `drawing`. Debug builds use `outputs.catalog.modules`. Release builds use `outputs.catalog.release_modules`.
+
+The `drawing` recipe sets `WRITTEN_SHAPING_COMPILED_IN`. The test also evaluates a variant of `math` with `calendar` as a child. Without the child, the build returns `Input_Absent`. With the child, the module matches the original byte for byte. The child adds no import slot.
+
+The builder accepts Boolean, integer and text values in `defines`. The test checks that a list value produces no realisation.
 
 The test first requests `agenda` without a cached `calendar`. The service must return `Input_Absent` and leave no realisation. The test then builds `calendar`. Its `module` output supplies the import for `agenda`.
 

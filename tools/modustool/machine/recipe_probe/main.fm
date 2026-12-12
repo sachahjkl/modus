@@ -55,12 +55,30 @@ catalog_path :: proc "contextless" (_: rawptr, path: string) -> (string, bool) {
 	return source, entry.lookup == .Found
 }
 
-catalog_recipe :: proc(path: string, change_compiler: bool = false) -> pr.Recipe_Reference {
+Catalog_Case :: enum { Original, Wrong_Compiler, Child, Bad_Define }
+
+catalog_recipe :: proc(path: string, variant: Catalog_Case = .Original) -> pr.Recipe_Reference {
 	header := modus_source.header_read(catalog) or { fail("catalog header") }
 	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = header.source_tree_root, loader = {load_path = catalog_path, load_object = catalog_object}}
 	source, _ := lex_evaluator.tree_file_read(config.loader, config.here_hash, "lexicon.lex")
 	if len(source) == 0 do fail("lexicon.lex")
-	if change_compiler {
+	if variant == .Child || variant == .Bad_Define {
+		// No shipped description needs a child. Exercise the catalog's own
+		// child mapping without changing the source tree or the host module.
+		replacement := `let description = match item.description.name {
+			"math" => { name = "math", form = .Callable, about = item.description.about,
+				children = ["calendar"], defines = { COUNT = -7, LABEL = "child", ENABLED = false } },
+			_ => item.description,
+		} in`
+		if variant == .Bad_Define {
+			replacement = `let description = { name = item.description.name, form = .Callable, defines = { BAD = [true] } } in`
+		}
+		room := os.arena_reserve(len(source) + len(replacement)) or { fail("reserve catalog fixture") }
+		changed := strings.replace_all(source, "let description = item.description in", replacement, memory.arena_allocator(&room)) or { fail("catalog fixture") }
+		if changed == source do fail("missing description binding")
+		source = changed
+	}
+	if variant == .Wrong_Compiler {
 		// Use a real tree with the wrong identity. The closure walk must succeed.
 		room := os.arena_reserve(len(source)) or { fail("reserve changed catalog") }
 		changed := strings.replace_all(source, "vendor/formula_compiler", "src/runtime", memory.arena_allocator(&room)) or { fail("change compiler tree") }
@@ -158,7 +176,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	resource := system.image_resource_find(image, modus_source.RESOURCE_NAME)
 	if resource == nil do fail("source resource")
 	catalog = image[resource.offset:][:resource.size]
-	wrong := catalog_recipe("outputs.catalog.release_modules.calendar" if build_release else "outputs.catalog.modules.calendar", true)
+	wrong := catalog_recipe("outputs.catalog.release_modules.calendar" if build_release else "outputs.catalog.modules.calendar", .Wrong_Compiler)
 	_ = build(&wrong, .Prefer_Cache, .Builder_Failed)
 	lookup(&wrong)
 	system.log_text("refused a different compiler tree")
@@ -167,14 +185,29 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	_ = build(&agenda, .Prefer_Cache, .Input_Absent)
 	lookup(&agenda)
 	system.log_text("agenda refused without calendar")
+	math_path := "outputs.catalog.release_modules.math" if build_release else "outputs.catalog.modules.math"
+	bad := catalog_recipe(math_path, .Bad_Define)
+	_ = build(&bad, .Prefer_Cache, .Builder_Failed)
+	lookup(&bad)
+	parent := catalog_recipe(math_path, .Child)
+	_ = build(&parent, .Prefer_Cache, .Input_Absent)
+	lookup(&parent)
 	calendar: pr.Recipe_Reference
 	paths := os.arena_reserve(system.PAGE_SIZE) or { fail("recipe paths") }
-	for name in ([?]string{"calendar", "agenda", "math"}) {
+	for name in ([?]string{"calendar", "agenda", "math", "drawing"}) {
 		reference := system.image_find(image, name)
 		if len(reference) == 0 do fail("missing reference")
 		path := strings.concatenate({"outputs.catalog.", "release_modules." if build_release else "modules.", name}, memory.arena_allocator(&paths)) or { fail("catalog path") }
 		recipe := catalog_recipe(path)
 		if name == "calendar" do calendar = recipe
+		if name == "math" {
+			if parent.recipe_hash == recipe.recipe_hash do fail("unchanged parent recipe")
+			child_build := build(&parent, .Prefer_Cache, .None)
+			check_output(blake3.Hash(child_build.output_hash), "module", reference)
+			cached := build(&parent, .Cache_Only, .None)
+			if cached.output_hash != child_build.output_hash do fail("parent cache hit")
+			system.log_text("verified child without import")
+		}
 		if name == "agenda" {
 			if agenda.recipe_hash != recipe.recipe_hash do fail("agenda changed after building calendar")
 			matched := false

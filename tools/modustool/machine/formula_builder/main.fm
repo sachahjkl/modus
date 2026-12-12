@@ -124,7 +124,7 @@ compile :: proc(job: ^Job) -> bool {
 		{"modulus", view + "/modulus"}, {"driver", view + "/library/driver"},
 		{"lex", view + "/library/lex"}, {"trame", "vendor/trame"}, {"vendor", "vendor/trame_vendor"},
 	}
-	request := module_build.Request{root = root, files = files, release = job.release, library = "vendor/std", collections = bindings[:], output_name = output}
+	request := module_build.Request{root = root, files = files, release = job.release, library = "vendor/std", collections = bindings[:], defines = job.catalog.defines, output_name = output}
 	return module_build.compile(&request, consume, rawptr(job)) > 0
 }
 

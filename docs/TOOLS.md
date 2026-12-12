@@ -1348,7 +1348,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `site` | Writes the site in `build/site/` |
 | `machine formula --debug` | Start a headless 18 GiB machine. Rebuild Formula twice. Check the compiler recipe on a cache miss and a hit. Rebuild the console modules, kernel, signed console image, `BOOTX64.EFI` and FAT32 volume on modus. Compare each output with Linux. Boot the disk written by modus in a second machine. Its log is `build/tool/work/machine/formula/native/com1.log`. Read `build/tool/work/machine/formula/com1.log` for the first difference. |
 | `machine native_desktop --debug` | Build Formula from `hex0` on modus. Boot the first desktop and rebuild it. Compare both disks byte for byte. Boot the second desktop and check Clock, Notes, Files and the first frame of Doom. |
-| `machine recipes --debug` | Build three catalog recipes on a fresh disk. Check the `calendar` import, both outputs and reuse with `Cache_Only`. |
+| `machine recipes --debug` | Build `calendar`, `agenda`, `math` and `drawing` on modus. Check imports, children, compiler definitions, both outputs and cache hits. |
 | `machine stages --debug` | Build and run `bootstrap` from `hex0` on modus. Verify the Formula driver and eighteen cache hits. |
 | `cache-formula publish --endpoint=IP:PORT --signer-key PATH` | Run the compiler fixed point. Publish the manifest, recipe, module and signed realisation over TCP. The key must match `resources/keys/cache_signing_key.public`. |
 | `cache-formula verify --endpoint=IP:PORT` | Run `machine formula` first. Fetch the signed realisation and verify each frame against the local files. No signing key is needed. |

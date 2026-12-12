@@ -14,11 +14,14 @@ pr :: #import "modus:contract/plans_recipes"
 #import "std:memory"
 #import "std:strings"
 #import "formula_compiler:checker"
+#import "formula_compiler:module_build"
+#import "std:text/strconv"
 
 Catalog :: struct {
 	rows: []pr.Recipe_Input_Row,
 	pack: []u8,
 	desc: module_program.Module_Desc,
+	defines: []module_build.Binding,
 	arguments: []u8,
 }
 
@@ -27,6 +30,35 @@ input_hash :: proc(c: ^Catalog, name: string, kind: object_cache.Cache_Object_Ki
 		if system.name_of(row.name[:]) == name && row.kind == pr.Recipe_Object_Kind_Word(kind) do return blake3.Hash(row.hash), true
 	}
 	return {}, false
+}
+
+read_defines :: proc(job: ^Job, r: ^lex.Output_Reader) -> bool {
+	count := lex.output_read_u32(r) or { return false }
+	// Each entry needs at least a key length and a value tag.
+	if int(count) > (len(r.bytes) - r.offset) / 5 do return false
+	defines := memory.arena_allocate_slice(&job.arena, module_build.Binding, int(count)) or { return false }
+	for &item, i in defines {
+		item.key = lex.output_read_string(r) or { return false }
+		if len(item.key) == 0 || (i > 0 && item.key <= defines[i-1].key) do return false
+		tag := lex.output_read_tag(r) or { return false }
+		switch {
+		case tag == .Boolean:
+			value := lex.output_read_u8(r) or { return false }
+			if value > 1 do return false
+			item.value = "true" if value == 1 else "false"
+		case tag == .Integer:
+			value := lex.output_read_i64(r) or { return false }
+			// A signed 64-bit decimal needs up to 19 digits and a sign.
+			buffer := memory.arena_allocate_bytes(&job.arena, 20, 1) or { return false }
+			item.value = strconv.format_i64(buffer, value) or { return false }
+		case tag == .Text:
+			item.value = lex.output_read_string(r) or { return false }
+		case:
+			return false
+		}
+	}
+	job.catalog.defines = defines
+	return true
 }
 
 description :: proc(job: ^Job, r: ^lex.Output_Reader) -> bool {
@@ -48,16 +80,24 @@ description :: proc(job: ^Job, r: ^lex.Output_Reader) -> bool {
 			value := lex.output_read_string(r) or { return false }
 			if field == "category" do desc.category = value
 			else do desc.form = value
-		case "imports":
+		case "imports", "children":
 			if tag != .List do return false
 			n := lex.output_read_u32(r) or { return false }
 			if n > pr.MAX_RECIPE_INPUTS do return false
-			desc.imports = memory.arena_allocate_slice(&job.arena, string, int(n)) or { return false }
-			for &name in desc.imports {
+			names := memory.arena_allocate_slice(&job.arena, string, int(n)) or { return false }
+			for &name, i in names {
 				if t, issue := lex.output_read_tag(r); issue != .None || t != .Text do return false
 				name = lex.output_read_string(r) or { return false }
+				if tree_hash.tree_name_validate(transmute([]u8)name) != .None do return false
+				for earlier in names[:i] {
+					if earlier == name do return false
+				}
 			}
-		case "children", "outside_source", "defines":
+			if field == "imports" do desc.imports = names
+			else do desc.children = names
+		case "defines":
+			if tag != .Record || !read_defines(job, r) do return false
+		case "outside_source":
 			return false
 		case:
 			r.offset = start
@@ -92,15 +132,20 @@ catalog_parse :: proc(job: ^Job) -> bool {
 			job.release = value == "release"
 		}
 	}
-	return r.offset == len(r.bytes) && len(c.rows) == 6 + len(c.desc.imports)
+	return r.offset == len(r.bytes) && len(c.rows) == 6 + len(c.desc.imports) + len(c.desc.children)
+}
+
+dependency_module :: proc(job: ^Job, prefix, name: string) -> ([]u8, blake3.Hash, bool) {
+	key := strings.concatenate({prefix, name}, memory.arena_allocator(&job.arena)) or { return nil, {}, false }
+	hash := input_hash(&job.catalog, key, .Blob) or { return nil, {}, false }
+	file := read_object(job, hash) or { return nil, {}, false }
+	if blake3.hash(file) != hash || module.validate(file) != .None do return nil, {}, false
+	return file, hash, true
 }
 
 dependency :: proc(job: ^Job, name: string, result: ^module_program.Module_Compile_Result, cost: ^module_program.Module_Cost_Info) -> bool {
 	arena := &job.arena
-	key := strings.concatenate({"import_", name}, memory.arena_allocator(arena)) or { return false }
-	hash := input_hash(&job.catalog, key, .Blob) or { return false }
-	file := read_object(job, hash) or { return false }
-	if blake3.hash(file) != hash || module.validate(file) != .None do return false
+	file, hash := dependency_module(job, "import_", name) or { return false }
 	head := module.header(file) or { return false }
 	cost.pages = head.memory_size / module.PAGE_SIZE
 	segments := module.count(file, .Segments)
@@ -136,6 +181,9 @@ prepare :: proc(job: ^Job, view: string) -> bool {
 	for pin in pins {
 		digest := input_hash(c, pin.name, .Tree) or { return false }
 		if digest != pin.hash do return false
+	}
+	for child in c.desc.children {
+		_, _ = dependency_module(job, "child_", child) or { return false }
 	}
 	root := input_hash(c, "module", .Tree) or { return false }
 	library := input_hash(c, "library", .Tree) or { return false }
