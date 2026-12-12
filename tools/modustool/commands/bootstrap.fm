@@ -1,16 +1,5 @@
-// Pure-Formula End-to-End Zero-Odin Bootstrap & Lex Object Cache Verifier
-// (`modustool bootstrap-verify`):
-//   1. Stage 0 -> Stage 5 (`hex0-seed -> hex0 -> hex1 -> hex2-0 -> catm -> M0 -> cc_amd64`
-//      + Modus `src/bootstrap/hex0/hex0.hex0` -> v9-validated `hex0.module`).
-//   2. Stage 6 -> Stage 7 (`chibicc` vs `clang` building Formula v0.4.0 `stage0`,
-//      Formula `stage1 -> stage2 == stage3` self-hosting fixed point, and
-//      byte-for-byte BLAKE3 identity across `clang`-Formula vs `chibicc`-Formula
-//      compiling Modus `kernel.module` (0 SIMD), `BOOTX64.EFI`, `math`, `entropy`,
-//      `store_library`, and `root`).
-//   3. Pure-Formula `lex` + content-addressed Lex Object Cache (cold miss ->
-//      populate -> warm hit with 0 rebuilds and byte-identical BLAKE3 outputs).
-//   4. Live headless QEMU/OVMF 5/5 milestone boot of the `chibicc`-Formula-built
-//      Modus image.
+// Check stage0 and the Formula seed independently. Compare the installed and
+// rebuilt compilers on the same inputs before booting the rebuilt image.
 #module commands
 
 #import "std:collections"
@@ -226,49 +215,6 @@ verify_stage0_to_stage5 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: st
 	return true
 }
 
-@(private)
-build_formula_stage0 :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: string, use_chibicc: bool) -> (bin_path: string, ok: bool) {
-	if os.make_directory_all(out_dir) != .None do return "", false
-	boot_dir, _ := join_path(arena, tc.formula_source, "bootstrap")
-	formula_c, _ := join_path(arena, boot_dir, "formula.c")
-	sys_s, _ := join_path(arena, boot_dir, "system_linux.s")
-	formula_o, _ := join_path(arena, out_dir, "formula.o")
-	sys_o, _ := join_path(arena, out_dir, "system_linux.o")
-	out_bin, _ := join_path(arena, out_dir, "formula")
-
-	inc_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&inc_b, "-I")
-	_ = sb_append_str(&inc_b, boot_dir)
-	inc_flag := strings.to_string(&inc_b)
-
-	// Assemble system_linux.s
-	as_sys := [3]string{"-o", sys_o, sys_s}
-	if !run_stage_tool(arena, tc.as_bin, as_sys[:], "as system_linux.s") do return "", false
-
-	if use_chibicc {
-		formula_asm, _ := join_path(arena, out_dir, "formula.s")
-		ch_args := [5]string{inc_flag, "-S", "-o", formula_asm, formula_c}
-		if !run_stage_tool(arena, tc.chibicc_bin, ch_args[:], "chibicc bootstrap/formula.c") do return "", false
-		as_fm := [3]string{"-o", formula_o, formula_asm}
-		if !run_stage_tool(arena, tc.as_bin, as_fm[:], "as formula.s (chibicc)") do return "", false
-	} else {
-		cl_args := [15]string{
-			"-std=c11", "-ffreestanding", "-fno-builtin", "-nostdinc",
-			"-fno-stack-protector", "-fno-pic", "-fno-pie",
-			"-Wall", "-Wextra", "-Werror", "-O2",
-			inc_flag, "-c", "-o", formula_o,
-		}
-		full_cl := collections.array_make(string, 0, memory.arena_allocator(arena))
-		for a in cl_args do _ = collections.append(&full_cl, a)
-		_ = collections.append(&full_cl, formula_c)
-		if !run_stage_tool(arena, tc.clang_bin, collections.to_slice(&full_cl), "clang bootstrap/formula.c") do return "", false
-	}
-
-	ld_args := [8]string{"-static", "-nostdlib", "-e", "_start", "-o", out_bin, formula_o, sys_o}
-	if !run_stage_tool(arena, tc.ld_bin, ld_args[:], "ld formula stage0") do return "", false
-	return out_bin, true
-}
-
 // Computes the deterministic Lex Object Cache key for a module from its
 // `lex eval --json` output, its source folder, the library tree hash, and the
 // Formula compiler BLAKE3.
@@ -434,10 +380,6 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_str("modustool: bootstrap-verify requires `FORMULA_SOURCE` (run inside `nix develop`)\n")
 		return EXIT_FAILURE
 	}
-	if len(tc.clang_bin) == 0 || len(tc.chibicc_bin) == 0 || len(tc.as_bin) == 0 || len(tc.ld_bin) == 0 {
-		err_str("modustool: bootstrap-verify requires `clang`, `chibicc`, `as`, and `ld` on PATH\n")
-		return EXIT_FAILURE
-	}
 	if len(tc.qemu_bin) == 0 || len(tc.ovmf_code) == 0 || !is_regular_file(tc.ovmf_code) {
 		err_str("modustool: bootstrap-verify requires `qemu-system-x86_64` and `OVMF_CODE`\n")
 		return EXIT_FAILURE
@@ -479,7 +421,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	stage3_bin, _ := join_path(arena, sh_dir, "stage3_release")
 	stage4_bin, _ := join_path(arena, sh_dir, "stage4_release")
 
-	s2_args := [8]string{"--threads", "1", "--collection", fm_lib_coll, "build", src_driver_dir, "-o", stage2_bin}
+	s2_args := [8]string{"--threads", "1", "build", src_driver_dir, "-o", stage2_bin, "--collection", fm_lib_coll}
 	if !run_stage_tool(arena, stage1_bin, s2_args[:], "Formula stage1 -> stage2") do return EXIT_FAILURE
 	s3_args := [7]string{"build", src_driver_dir, "-o", stage3_bin, "--release", "--collection", fm_lib_coll}
 	if !run_stage_tool(arena, stage2_bin, s3_args[:], "Formula stage2 -> stage3_release") do return EXIT_FAILURE
@@ -497,67 +439,67 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	out_fmt(arena, "  [Stage 6] Formula stage3 == stage4 : {:>7} B  blake3={} (FIXED POINT)\n", sz_s3, h_s3)
 
 	// Compile Modus targets with BOTH `tc.formula_bin` and zero-C bootstrapped `stage3_release` and prove byte-for-byte BLAKE3 identity!
-	tc_clang := tc
-	tc_clang.formula_library = fm_lib_dir
-	tc_chibicc := tc
-	tc_chibicc.formula_bin = stage3_bin
-	tc_chibicc.formula_library = fm_lib_dir
+	installed := tc
+	installed.formula_library = fm_lib_dir
+	rebuilt := tc
+	rebuilt.formula_bin = stage3_bin
+	rebuilt.formula_library = fm_lib_dir
 
-	cl_kern_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_clang/kernel")
-	ch_kern_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/kernel")
-	cl_mods_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_clang/modules")
-	ch_mods_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/modules")
-	cl_boot_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_clang/boot")
-	ch_boot_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_chibicc/boot")
+	installed_kern_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_installed/kernel")
+	rebuilt_kern_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_rebuilt/kernel")
+	installed_mods_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_installed/modules")
+	rebuilt_mods_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_rebuilt/modules")
+	installed_boot_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_installed/boot")
+	rebuilt_boot_dir, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "out_rebuilt/boot")
 
-	k_cl := build_kernel_formula(arena, tc_clang, true, cl_kern_dir)
-	if !k_cl.ok do return EXIT_FAILURE
-	k_ch := build_kernel_formula(arena, tc_chibicc, true, ch_kern_dir)
-	if !k_ch.ok do return EXIT_FAILURE
+	k_installed := build_kernel_formula(arena, installed, true, installed_kern_dir)
+	if !k_installed.ok do return EXIT_FAILURE
+	k_rebuilt := build_kernel_formula(arena, rebuilt, true, rebuilt_kern_dir)
+	if !k_rebuilt.ok do return EXIT_FAILURE
 
-	hk_cl, _, _ := file_blake3_full(arena, k_cl.module_path)
-	hk_ch, _, _ := file_blake3_full(arena, k_ch.module_path)
-	if hk_cl != hk_ch {
-		err_str("modustool: [BOOTSTRAP FAIL] kernel.module differs between clang-Formula and chibicc-Formula\n")
+	hk_installed, _, _ := file_blake3_full(arena, k_installed.module_path)
+	hk_rebuilt, _, _ := file_blake3_full(arena, k_rebuilt.module_path)
+	if hk_installed != hk_rebuilt {
+		err_str("modustool: [BOOTSTRAP FAIL] kernel.module differs between the installed and rebuilt compilers\n")
 		return EXIT_FAILURE
 	}
 
 	sample_filter :: "math,entropy,store_library,root"
-	m_cl := build_modules_formula(arena, tc_clang, true, opts.jobs, sample_filter, true, cl_mods_dir)
-	if !m_cl.ok do return EXIT_FAILURE
-	m_ch := build_modules_formula(arena, tc_chibicc, true, opts.jobs, sample_filter, true, ch_mods_dir)
-	if !m_ch.ok do return EXIT_FAILURE
+	m_installed := build_modules_formula(arena, installed, true, opts.jobs, sample_filter, true, installed_mods_dir)
+	if !m_installed.ok do return EXIT_FAILURE
+	m_rebuilt := build_modules_formula(arena, rebuilt, true, opts.jobs, sample_filter, true, rebuilt_mods_dir)
+	if !m_rebuilt.ok do return EXIT_FAILURE
 
 	sample_names := [4]string{"math", "entropy", "store_library", "root"}
 	for sname in sample_names {
 		cl_p_b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&cl_p_b, cl_mods_dir); _ = sb_append_byte(&cl_p_b, '/')
+		_ = sb_append_str(&cl_p_b, installed_mods_dir); _ = sb_append_byte(&cl_p_b, '/')
 		_ = sb_append_str(&cl_p_b, sname); _ = sb_append_byte(&cl_p_b, '/')
 		_ = sb_append_str(&cl_p_b, sname); _ = sb_append_str(&cl_p_b, ".module")
 		ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&ch_p_b, ch_mods_dir); _ = sb_append_byte(&ch_p_b, '/')
+		_ = sb_append_str(&ch_p_b, rebuilt_mods_dir); _ = sb_append_byte(&ch_p_b, '/')
 		_ = sb_append_str(&ch_p_b, sname); _ = sb_append_byte(&ch_p_b, '/')
 		_ = sb_append_str(&ch_p_b, sname); _ = sb_append_str(&ch_p_b, ".module")
 		hcl, szcl, ok1 := file_blake3_full(arena, strings.to_string(&cl_p_b))
 		hch, szch, ok2 := file_blake3_full(arena, strings.to_string(&ch_p_b))
 		if !ok1 || !ok2 || hcl != hch || szcl != szch {
-			err_fmt(arena, "modustool: [BOOTSTRAP FAIL] {}.module differs between clang-Formula and chibicc-Formula\n", sname)
+			err_fmt(arena, "modustool: [BOOTSTRAP FAIL] {}.module differs between the installed and rebuilt compilers\n", sname)
 			return EXIT_FAILURE
 		}
-		out_fmt(arena, "  [Stage 7] {:<14} (clang == chibicc): {:>8} B  blake3={}\n", sname, szch, hch)
+		out_fmt(arena, "  [Stage 7] {:<14} (installed == rebuilt): {:>8} B  blake3={}\n", sname, szch, hch)
 	}
 
-	// Sign boot image from chibicc-Formula outputs & build BOOTX64.EFI with BOTH clang-Formula and chibicc-Formula!
-	kbytes, kok := read_file_bytes(arena, k_ch.module_path)
+	// Both compilers must embed the same signed image for the EFI comparison.
+	kbytes, kok := read_file_bytes(arena, k_rebuilt.module_path)
 	root_ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&root_ch_p_b, ch_mods_dir); _ = sb_append_str(&root_ch_p_b, "/root/root.module")
+	_ = sb_append_str(&root_ch_p_b, rebuilt_mods_dir); _ = sb_append_str(&root_ch_p_b, "/root/root.module")
 	math_ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&math_ch_p_b, ch_mods_dir); _ = sb_append_str(&math_ch_p_b, "/math/math.module")
+	_ = sb_append_str(&math_ch_p_b, rebuilt_mods_dir); _ = sb_append_str(&math_ch_p_b, "/math/math.module")
 	rbytes, rok := read_file_bytes(arena, strings.to_string(&root_ch_p_b))
 	mbytes, mok := read_file_bytes(arena, strings.to_string(&math_ch_p_b))
 	seed, sok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
 	if !kok || !rok || !mok || !sok {
-		err_str("modustool: [BOOTSTRAP FAIL] cannot read chibicc-built kernel/root/math or signing seed\n")
+		err_str("modustool: [BOOTSTRAP FAIL] cannot read rebuilt kernel/root/math or signing seed\n")
 		return EXIT_FAILURE
 	}
 	bmods := [2]Boot_Image_File{{name = "root", data = rbytes}, {name = "math", data = mbytes}}
@@ -565,29 +507,29 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	boot_img_path, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "bootstrap_boot.image")
 	if os.write_entire_file(boot_img_path, signed_img) != .None do return EXIT_FAILURE
 
-	b_cl := build_boot_formula(arena, tc_clang, true, k_cl.module_path, boot_img_path, cl_boot_dir)
-	if !b_cl.ok do return EXIT_FAILURE
-	b_ch := build_boot_formula(arena, tc_chibicc, true, k_ch.module_path, boot_img_path, ch_boot_dir)
-	if !b_ch.ok do return EXIT_FAILURE
+	b_installed := build_boot_formula(arena, installed, true, k_installed.module_path, boot_img_path, installed_boot_dir)
+	if !b_installed.ok do return EXIT_FAILURE
+	b_rebuilt := build_boot_formula(arena, rebuilt, true, k_rebuilt.module_path, boot_img_path, rebuilt_boot_dir)
+	if !b_rebuilt.ok do return EXIT_FAILURE
 
-	hb_cl, szb_cl, _ := file_blake3_full(arena, b_cl.efi_path)
-	hb_ch, szb_ch, _ := file_blake3_full(arena, b_ch.efi_path)
-	if hb_cl != hb_ch || szb_cl != szb_ch {
-		err_str("modustool: [BOOTSTRAP FAIL] BOOTX64.EFI differs between clang-Formula and chibicc-Formula\n")
+	hb_installed, szb_installed, _ := file_blake3_full(arena, b_installed.efi_path)
+	hb_rebuilt, szb_rebuilt, _ := file_blake3_full(arena, b_rebuilt.efi_path)
+	if hb_installed != hb_rebuilt || szb_installed != szb_rebuilt {
+		err_str("modustool: [BOOTSTRAP FAIL] BOOTX64.EFI differs between the installed and rebuilt compilers\n")
 		return EXIT_FAILURE
 	}
-	out_fmt(arena, "  [Stage 7] kernel.module  (clang == chibicc): {:>8} B  blake3={} (0 SIMD)\n", k_ch.module_bytes, hk_ch)
-	out_fmt(arena, "  [Stage 7] BOOTX64.EFI    (clang == chibicc): {:>8} B  blake3={}\n", szb_ch, hb_ch)
+	out_fmt(arena, "  [Stage 7] kernel.module  (installed == rebuilt): {:>8} B  blake3={} (0 SIMD)\n", k_rebuilt.module_bytes, hk_rebuilt)
+	out_fmt(arena, "  [Stage 7] BOOTX64.EFI    (installed == rebuilt): {:>8} B  blake3={}\n", szb_rebuilt, hb_rebuilt)
 
 	fm_ns := os.monotonic_nanoseconds() - t_fm
-	out_fmt(arena, "modustool: [PASS] Stage 6..7 (clang-Formula == chibicc-Formula byte-identical Modus build) in {}\n", format_duration_ms(arena, fm_ns))
+	out_fmt(arena, "modustool: [PASS] Stage 6..7 (installed and rebuilt compilers produced identical modus files) in {}\n", format_duration_ms(arena, fm_ns))
 
 	out_str("modustool: === Phase C: Pure-Formula Lex & Content-Addressed Lex Object Cache ===\n")
 	lib_hash := compute_library_tree_hash(arena)
-	if !verify_lex_and_cache(arena, tc_chibicc, WORK_BOOTSTRAP_DIR, lib_hash, h_s3) do return EXIT_FAILURE
+	if !verify_lex_and_cache(arena, rebuilt, WORK_BOOTSTRAP_DIR, lib_hash, h_s3) do return EXIT_FAILURE
 
-	out_str("modustool: === Phase D: Live Headless QEMU/OVMF Boot of chibicc-Formula Modus Image ===\n")
-	efi_bytes := read_file_bytes(arena, b_ch.efi_path) or { return EXIT_FAILURE }
+	out_str("modustool: === Phase D: Boot the rebuilt image in headless QEMU ===\n")
+	efi_bytes := read_file_bytes(arena, b_rebuilt.efi_path) or { return EXIT_FAILURE }
 	vol_files := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
 	vlayout := volume_layout_of(vol_files[:])
 	vol_slab := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024) or { return EXIT_FAILURE }
@@ -615,6 +557,6 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	total_ns := os.monotonic_nanoseconds() - t_all
-	out_fmt(arena, "modustool: [PASS] FULL ZERO-ODIN BOOTSTRAP VERIFIED (hex0..cc_amd64 -> chibicc == clang Formula v0.4.0 -> Lex + Cache -> Modus QEMU {}/{} milestones in {}; total {})\n", qres.matched_count, qres.required_count, format_duration_ms(arena, qres.boot_ns), format_duration_ms(arena, total_ns))
+	out_fmt(arena, "modustool: [PASS] host checks: hex0 through cc_amd64; Formula fixed point; Lex cache; modus QEMU ({}/{} milestones in {}; total {})\n", qres.matched_count, qres.required_count, format_duration_ms(arena, qres.boot_ns), format_duration_ms(arena, total_ns))
 	return EXIT_OK
 }

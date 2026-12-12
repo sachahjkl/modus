@@ -26,6 +26,8 @@ A guest Linux is not the trust root. The chain of stage0, Mes, tcc, gcc and LLVM
 
 ### Formula on modus
 
+The host check has two independent roots. It runs the stage0 programs through `cc_amd64`. Separately, Formula's Linux bootstrap builds the compiler from its own seed. Two release generations must match. The rebuilt compiler and the installed compiler must produce identical system files. This check does not connect the stage0 programs to Formula on modus.
+
 The compiler takes borrowed files in strict path order. A missing file stays absent. Explicit collections replace discovery on the host. A nested workspace inherits this input. The caller owns the output buffer. A refusal must leave that buffer intact.
 
 The comparison runs an external SDK process on the console machine. It uses the library of Formula directly, without a guest or a file system. The process needs a separate budget because the checker reserves its tables before reading the first file. The build and its nested workspace each need a program arena. The interpreter and procedure arenas hold only temporary values.

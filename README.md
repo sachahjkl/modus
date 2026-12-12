@@ -314,7 +314,7 @@ modustool run
 | `machine formula --debug` | Rebuild Formula twice. Rebuild the console modules, kernel, signed image, `BOOTX64.EFI` and FAT32 volume on modus. Compare the bytes and BLAKE3 hashes with Linux. Boot the volume written by modus. |
 | `machine recipes --debug` | Compile `math` in an isolated Formula process. Check both outputs and the next cache hit. |
 | `cache-formula verify --endpoint=IP:PORT` | Check the signed compiler realisation against the last machine run. |
-| `bootstrap-verify` | Prove the full zero-Odin bootstrap chain (`hex0..cc_amd64` -> `chibicc == clang` Formula v0.4.0 -> byte-identical Modus + Lex Object Cache + live QEMU/OVMF boot) |
+| `bootstrap-verify` | Check `hex0` through `cc_amd64` on the host. Separately, rebuild Formula, compare the system files, check the Lex cache and boot the rebuilt image. |
 | `module` | `module <name> with_checks\|without_checks with_debug_information\|without_debug_information [compile\|convert]`: build one module of the table, or run one of its two steps alone (the parallel build runs it for each step) |
 | `module-build` | `module-build <folder> [--system <folder>] [--out <folder>]`: build one module from a folder of another project, with its file `module.lex` ("Build a module of your own", below) |
 | `cache-serve` | `cache-serve --dir <folder> [--listen <host:port>] [--signer-key <path>] [--authorized-key <path>] [--status-listen <host:port>] [--endpoint <host:port>] [--site <address>]`: serve an object cache of objects and signed realisations, and with `--status-listen` its page and `status.json` Open [package search](https://cache.modus.systems/search) to find packages by name, alias or task. |
