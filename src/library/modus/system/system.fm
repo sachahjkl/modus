@@ -490,7 +490,7 @@ budget_used :: proc "contextless" (budget: Handle = 0) -> (processor_time: u64, 
 // process) pays for its pages now. Each page gets its page frame at its
 // first use, or at creation with the flag Frames_Now.
 //
-// - `page_count`: from 1 to `op.MEMORY_PAGE_LIMIT` (1 GiB) for an object
+// - `page_count`: from 1 to `op.MEMORY_PAGE_LIMIT` (4 GiB) for an object
 //   that is not contiguous.
 // - `budget`: a budget handle with **Spend**; 0 is the budget of the
 //   process.

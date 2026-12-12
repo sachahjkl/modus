@@ -66,7 +66,7 @@ ARENA_ALIGNMENT_LIMIT :: PAGE_SIZE
 // object, mapped once with Write. The budget (0: the budget of this
 // process) pays the frame list now and each page at its commit.
 //
-// - `reserve_pages`: from 1 to `op.MEMORY_PAGE_LIMIT` (1 GiB);
+// - `reserve_pages`: from 1 to `op.MEMORY_PAGE_LIMIT` (4 GiB);
 //   `arena_reservation_pages` gives a size from what a budget holds.
 // - `budget`: a budget handle with **Spend**.
 //
@@ -245,7 +245,7 @@ arena_extend_to :: proc "contextless" (arena: ^Arena, minimum_bytes: u64, error:
 		arena_refusal_write(error, arena_record(.Full, 2, minimum_bytes, reserved_bytes, arena.used_bytes))
 		return nil, .Budget_Or_Capacity_Exhausted
 	}
-	// The used bytes are at most the reservation, at most 1 GiB: the double
+	// The used bytes are at most the reservation, at most 4 GiB: the double
 	// does not wrap.
 	target := min(max(arena.used_bytes * 2, minimum_bytes), reserved_bytes)
 	if _, pushed := arena_push(arena, target - arena.used_bytes, 1, error); pushed != .Succeeded {

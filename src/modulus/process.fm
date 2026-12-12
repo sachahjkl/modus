@@ -53,7 +53,7 @@ Process_Set :: slot_set.Slot_Set(PROCESS_CAPACITY_MOST)
 //
 // The frames of an object that is not contiguous are in its frame list:
 // in `frames` for at most REGION_INLINE_PAGES pages; else one list page of
-// 512 frames, or for more pages a top page of list pages. The budget pays
+// 512 frames, or one top page per 512 lists. The budget pays
 // for the list pages too. 0 in the list: the page has no frame yet.
 //
 // A contiguous object has its frames in one block from `physical`, all
@@ -1064,9 +1064,14 @@ region_create :: proc "contextless" (budget: u32, page_count: u64, contiguous :=
 		// between the two saw the budget paid for frames not yet taken.
 		lists := list_pages(page_count)
 		if lists != 0 {
-			region.frames[0] = frame_take()
-			for list in 1 ..< lists {
-				direct(region.frames[0], [LIST_ENTRIES]u64)[list - 1] = frame_take()
+			tops := op.memory_top_pages(page_count)
+			for slot in 0 ..< max(tops, 1) {
+				region.frames[slot] = frame_take()
+			}
+			if tops != 0 {
+				for slot in 0 ..< lists - tops {
+					region_list_entry(region, slot)^ = frame_take()
+				}
 			}
 		}
 		if !uncommitted {
@@ -1083,17 +1088,17 @@ region_create :: proc "contextless" (budget: u32, page_count: u64, contiguous :=
 	if contiguous {
 		frames_zero(region.physical, page_count)
 	} else if lists := list_pages(page_count); lists != 0 {
-		// The top page holds the frames of the other list pages: they are
-		// zero filled first, then the top page keeps their frames.
-		for list in 1 ..< lists {
-			frames_zero(direct(region.frames[0], [LIST_ENTRIES]u64)[list - 1], 1)
-		}
-		if lists == 1 {
+		tops := op.memory_top_pages(page_count)
+		if tops == 0 {
 			frames_zero(region.frames[0], 1)
 		} else {
-			// The top page: zero after its first lists - 1 entries.
-			top := direct(region.frames[0], [LIST_ENTRIES]u64)
-			for &entry in top[lists - 1:] {
+			leaves := lists - tops
+			for slot in 0 ..< leaves {
+				frames_zero(region_list_entry(region, slot)^, 1)
+			}
+			// Only the last top page can have unused entries.
+			last := direct(region.frames[tops - 1], [LIST_ENTRIES]u64)
+			for &entry in last[leaves - (tops - 1) * LIST_ENTRIES:] {
 				entry = 0
 			}
 		}
@@ -1229,6 +1234,12 @@ region_wx_release :: proc "contextless" (region_index: u32, access: memory_wx.Ac
 	}
 }
 
+// The same leaf index must select the same slot during creation, lookup and release.
+region_list_entry :: proc "contextless" (region: ^Region, leaf: u64) -> ^u64 {
+	top := region.frames[leaf / LIST_ENTRIES]
+	return &direct(top, [LIST_ENTRIES]u64)[leaf % LIST_ENTRIES]
+}
+
 // region_slot gives the place of the frame of one page in the frame list of
 // a memory object that is not contiguous.
 region_slot :: proc "contextless" (region: ^Region, page: u64) -> ^u64 {
@@ -1238,7 +1249,7 @@ region_slot :: proc "contextless" (region: ^Region, page: u64) -> ^u64 {
 	case region.page_count <= LIST_ENTRIES:
 		return &direct(region.frames[0], [LIST_ENTRIES]u64)[page]
 	}
-	list := direct(region.frames[0], [LIST_ENTRIES]u64)[page / LIST_ENTRIES]
+	list := region_list_entry(region, page / LIST_ENTRIES)^
 	return &direct(list, [LIST_ENTRIES]u64)[page % LIST_ENTRIES]
 }
 
@@ -1338,11 +1349,16 @@ region_release :: proc "contextless" (index: u32) {
 		}
 		lock_free(&cache.lock, .Cache)
 		lists := list_pages(region.page_count)
-		for list in 1 ..< lists {
-			frames_free_held(direct(region.frames[0], [LIST_ENTRIES]u64)[list - 1], 1)
-		}
 		if lists != 0 {
-			frames_free_held(region.frames[0], 1)
+			tops := op.memory_top_pages(region.page_count)
+			if tops != 0 {
+				for slot in 0 ..< lists - tops {
+					frames_free_held(region_list_entry(region, slot)^, 1)
+				}
+			}
+			for slot in 0 ..< max(tops, 1) {
+				frames_free_held(region.frames[slot], 1)
+			}
 		}
 		// The pages that the budget paid: all, or the committed ones; each
 		// paid page with no frame is a reserved page.

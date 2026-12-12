@@ -306,6 +306,8 @@ A frame list is the record of the page frames of one memory object: in the kerne
 
 Each slot of the list is 8 bytes: the frame, and in its low bits the state of the page (committed, deny write, deny execute, no access). 0 is a page with no frame yet.
 
+Each top page names up to 512 list pages of 512 frames. The four slots of the object can name four top pages, covering 4 GiB.
+
 The design: `docs/ARCHITECTURE.md`, "The state of a page".
 
 Do not use: page list, radix tree.

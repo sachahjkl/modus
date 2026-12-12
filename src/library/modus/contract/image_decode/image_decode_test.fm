@@ -1013,18 +1013,18 @@ the_pixel_bound_replaces_the_bound_of_each_side :: proc(t: ^testing.T) {
 		{65535, 65535, .Decompression_Bomb},
 		{IMAGE_PIXELS_LIMIT + 1, 1, .Decompression_Bomb},
 		{1, IMAGE_PIXELS_LIMIT + 1, .Decompression_Bomb},
-		{16384, 16385, .Decompression_Bomb},
+		{32768, 32769, .Decompression_Bomb},
 	}
 	for each in cases {
 		bytes, refusal := validate_dimensions(each.width, each.height)
 		testing.expect(t, refusal == each.refusal && bytes == 0, "invalid dimensions refusal mismatch")
 	}
-	taken := [?][2]u32{{16384, 16384}, {IMAGE_PIXELS_LIMIT, 1}, {6000, 4000}, {30000, 2000}, {4097, 1}, {1, 1}}
+	taken := [?][2]u32{{32768, 32768}, {16384, 16384}, {IMAGE_PIXELS_LIMIT, 1}, {6000, 4000}, {30000, 2000}, {4097, 1}, {1, 1}}
 	for size in taken {
 		bytes, refusal := validate_dimensions(size[0], size[1])
 		testing.expect(t, refusal == .None && bytes == u64(size[0]) * u64(size[1]) * RGBA_BYTES_PER_PIXEL, "valid dimensions refused")
 	}
-	testing.expect_value(t, u64(IMAGE_PIXELS_LIMIT) * RGBA_BYTES_PER_PIXEL, u64(1) << 30)
+	testing.expect_value(t, u64(IMAGE_PIXELS_LIMIT) * RGBA_BYTES_PER_PIXEL, u64(1) << 32)
 }
 
 // Images wider than 4096 pixels, the old bound of a side. A PNG of 6000 x 2

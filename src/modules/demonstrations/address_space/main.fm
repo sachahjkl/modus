@@ -165,6 +165,50 @@ find_self :: proc "contextless" () {
 	}
 }
 
+// Touch both sides of each top-page boundary. Different values expose
+// aliasing even if the kernel allocates the right number of list pages.
+frame_list_boundaries :: proc "contextless" () {
+	before, _ := system.budget_read()
+	record: errors.Error_Record
+	_, refused := system.memory_create(op.MEMORY_PAGE_LIMIT + 1, flags = {.Uncommitted}, error = &record)
+	after, _ := system.budget_read()
+	if refused != .Argument_Refused || record.kind != i64(errors.Kind.Too_Long) || record.limit != op.MEMORY_PAGE_LIMIT || before.pages != after.pages {
+		fail("the frame list limit did not refuse the extra page without charge")
+		return
+	}
+	memory, status := system.memory_create(op.MEMORY_PAGE_LIMIT, flags = {.Uncommitted})
+	if status != .Succeeded {
+		fail("the largest frame list was refused")
+		return
+	}
+	defer system.close(memory)
+	address, mapped := system.memory_map(memory)
+	if mapped != .Succeeded {
+		fail("the largest frame list could not be mapped")
+		return
+	}
+	defer system.memory_unmap(address)
+	bytes := ([^]u8)(address)
+	ranges: [2 * op.MEMORY_INLINE_PAGES]op.Page_Range
+	for &span, index in ranges {
+		span.first = u64(index / 2) * op.MEMORY_PAGES_PER_TOP + u64(index % 2) * (op.MEMORY_PAGES_PER_TOP - 1)
+		span.page_count = 1
+	}
+	if _, commit := system.memory_commit(memory, ranges[:]); commit != .Succeeded {
+		fail("the frame list boundary pages could not be committed")
+		return
+	}
+	for span, index in ranges {
+		intrinsics.volatile_store(&bytes[span.first * system.PAGE_SIZE], u8(index + 1))
+	}
+	for span, index in ranges {
+		if intrinsics.volatile_load(&bytes[span.first * system.PAGE_SIZE]) != u8(index + 1) {
+			fail("two frame list entries refer to the same page")
+			return
+		}
+	}
+}
+
 // The arena: one range of 1 GiB, pages committed as it grows.
 arena :: proc "contextless" () {
 	before, _ := system.budget_read()
@@ -1764,6 +1808,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	find_self()
 	start_budget, _ := system.budget_read()
 
+	frame_list_boundaries()
 	arena()
 	system.log_fact(.Info, Arena_Measured{frame_list_pages = arena_list_pages, map_time = arena_map_microseconds, pages_one_range = arena_pages_per_second[0], pages_16_ranges = arena_pages_per_second[1], pages_256_ranges = arena_pages_per_second[2], entries_one_range = arena_entries_per_thousand_pages[0], entries_16_ranges = arena_entries_per_thousand_pages[1], entries_256_ranges = arena_entries_per_thousand_pages[2]})
 	sparse()

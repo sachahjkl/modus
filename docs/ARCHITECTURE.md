@@ -664,7 +664,7 @@ The terms are in `glossary/access.md`: uncommitted object, committed page, decom
 
 An example of the whole cycle, as a process writes it with the system library:
 
-1. `Memory_Create` with the flag `Uncommitted` and 262144 pages (1 GiB, the most for one object): the budget pays the frame list only, and at least one page.
+1. `Memory_Create` with the flag `Uncommitted` and 1048576 pages (4 GiB, the most for one object): the budget pays the frame list only, and at least one page.
 2. `Memory_Map` maps the whole object at one address: one of the 1024 mappings of the process.
 3. `Memory_Commit` with a table of one `Page_Range` of 16 pages: the budget pays 16 pages; each one gets its frame at its first touch.
 4. `Memory_Protect` with `No_Access` on the last page of a stack: a guard page. A touch there is a fault, which the process receives in its fault ring if it named a fault handler.

@@ -14,7 +14,7 @@ op :: #import "modus:contract/operation"
 RGBA_BYTES_PER_PIXEL :: 4
 
 // The most pixels of a decoded image: the RGBA pixels of one memory object
-// of the largest size (1 GiB, 268 435 456 pixels). An output buffer is one
+// of the largest size (4 GiB, 1 073 741 824 pixels). An output buffer is one
 // mapping of one object, so a larger image has no buffer to decode into; a
 // header that names more is a decompression bomb. Each side is free: a
 // panorama of 30000 x 2000 decodes as a photo of 6000 x 4000 does. The

@@ -310,7 +310,7 @@ Operation :: enum u32 {
 	// - `budget`: a budget handle with **Spend**. It pays now for each page and for the frame list of the
 	//   object (`memory_cost`). A `Contiguous` object has no frame list; an `Uncommitted` object pays its
 	//   frame list only, and at least one page.
-	// - `pages`: the count of pages, from 1; at most `MEMORY_PAGE_LIMIT` (1 GiB) for an object that is not
+	// - `pages`: the count of pages, from 1; at most `MEMORY_PAGE_LIMIT` (4 GiB) for an object that is not
 	//   contiguous.
 	// - `flags`: a `Memory_Flags`:
 	//   - `Frames_Now`: each page gets its page frame now, not at its first use (a page on first use),
@@ -2727,37 +2727,30 @@ extended_state_refusal :: proc "contextless" (area: []u8, components: u64, mxcsr
 // The kernel keeps the page frames of a memory object in a frame list: in
 // the record of the object for at most MEMORY_INLINE_PAGES pages; else in
 // list pages of MEMORY_LIST_ENTRIES frames each, and for more than one list
-// page, a top page that names them. The budget pays for the list pages too.
+// page, one top page per 512 lists. The budget pays for all these pages.
 //
 // A small object costs only its pages; an object of 5 to 512 pages costs one
 // list page more; a larger one costs one list page for each 512 pages, and
-// the top page (`memory_cost`). See [frame list](term:frame-list).
+// the top pages (`memory_cost`). See [frame list](term:frame-list).
 MEMORY_INLINE_PAGES :: 4 // The frames that the record of a memory object holds itself.
 MEMORY_LIST_ENTRIES :: 512 // The frames that one list page holds: 4096 bytes of 8-byte entries.
-// The pages of one memory object: 1 GiB. The top page names at most 512
-// list pages of 512 frames each. A `Contiguous` object has no frame list and
-// no such limit.
-MEMORY_PAGE_LIMIT :: MEMORY_LIST_ENTRIES * MEMORY_LIST_ENTRIES
+// Each inline slot names one top page of 512 lists of 512 frames.
+// A contiguous object needs no list.
+MEMORY_PAGES_PER_TOP :: MEMORY_LIST_ENTRIES * MEMORY_LIST_ENTRIES
+MEMORY_PAGE_LIMIT :: MEMORY_INLINE_PAGES * MEMORY_PAGES_PER_TOP
 
-// memory_list_pages gives the list pages of a memory object of `page_count`
-// pages that is not contiguous: 0 up to `MEMORY_INLINE_PAGES` pages, 1 up to
-// `MEMORY_LIST_ENTRIES`, else one for each 512 pages and the top page.
+// Round by subtraction so a count near max(u64) cannot wrap.
+memory_top_pages :: proc "contextless" (page_count: u64) -> u64 {
+	if page_count <= MEMORY_LIST_ENTRIES do return 0
+	return 1 + (page_count - 1) / MEMORY_PAGES_PER_TOP
+}
+
+// memory_list_pages includes the top pages. A single list needs no top page.
 //
 // Example: `memory_list_pages(1000)` is 3: two list pages and the top page.
 memory_list_pages :: proc "contextless" (page_count: u64) -> u64 {
-	switch {
-	case page_count <= MEMORY_INLINE_PAGES:
-		return 0
-	case page_count <= MEMORY_LIST_ENTRIES:
-		return 1
-	}
-	// The division rounds up with no sum: a count near the top of the type
-	// would wrap the sum to a few list pages.
-	list_pages := 1 + page_count / MEMORY_LIST_ENTRIES
-	if page_count % MEMORY_LIST_ENTRIES != 0 {
-		list_pages += 1
-	}
-	return list_pages
+	if page_count <= MEMORY_INLINE_PAGES do return 0
+	return 1 + (page_count - 1) / MEMORY_LIST_ENTRIES + memory_top_pages(page_count)
 }
 
 // memory_cost gives the pages that Memory_Create takes from a budget for an

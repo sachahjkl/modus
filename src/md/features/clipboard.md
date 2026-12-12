@@ -49,7 +49,7 @@ A paste goes only at a key of the principal: no record of a process asks for one
 
 ### The size of a content
 
-A content has the size that the process that copies pays: `copy_send` makes a memory object of the pages of the text with its own budget, and a budget that cannot pay them gives `Kernel_Refused` with `No_Budget`, and `Copy_Declined`. The compositor holds the handle, never the bytes, so a large content costs the compositor nothing. `CLIPBOARD_TEXT_LIMIT` is the size of one memory object, 1 GiB: it keeps the count word of `Copy` and of `Pasted` inside one object, and it is no size of a use.
+A content has the size that the process that copies pays: `copy_send` makes a memory object of the pages of the text with its own budget, and a budget that cannot pay them gives `Kernel_Refused` with `No_Budget`, and `Copy_Declined`. The compositor holds the handle, never the bytes, so a large content costs the compositor nothing. `CLIPBOARD_TEXT_LIMIT` is the size of one memory object, 4 GiB: it keeps the count word of `Copy` and of `Pasted` inside one object, and it is no size of a use.
 
 The reader gives the room of the place that pastes: `paste_read` takes `Pasted` with its `byte_count`, and copies only into a room that holds the whole content. A field of a line gives the room of a line, the terminal the room of the keys that its queue takes, the palette the room of its field; `edit` gives a room of the size of the content in its transfer arena, which its budget pays. A place with less room refuses the paste whole: a cut text would be a text that the principal did not copy.
 
