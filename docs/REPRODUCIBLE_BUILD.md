@@ -40,9 +40,13 @@ The test reads the 366,325 bytes of `bridge.hex2` and checks their BLAKE3 hash a
 
 With the `#stage` directive, `proto` compiles the same bridge core into a relocatable body. The native `hex2` links the stage header, `src/bootstrap/bridge/bridge.hex2` and that body. The resulting module compiles the twelve seed sources on modus.
 
-The test reads all 1,657,463 bytes of `seed.hex2` and compares their BLAKE3 hash with the host reference. The seed sources include the Linux adapter for this comparison. The machine does not run seed.
+The test compares the BLAKE3 hash of all 1,657,463 bytes of `seed.hex2` with the host reference. This comparison uses the Linux adapter.
 
-The test requests twelve outputs again with `Cache_Only`. An undefined label and an incomplete procedure in either compiler must each leave no realisation.
+For the native build, bridge compiles `src/bootstrap/seed/stage.fm1` with the pinned compiler sources. The native linker adds `src/bootstrap/seed/seed.hex2`. This seed module reads the pinned Formula source files by relative path and compiles `src/bootstrap`.
+
+The test checks the BLAKE3 hash of all 6,074,368 output bytes against the host build. The machine does not execute this Linux bootstrap binary.
+
+The test requests fifteen outputs again with `Cache_Only`. An undefined label, an incomplete procedure and a truncated source archive must each leave no realisation.
 
 ## Check a module build on an empty cache
 

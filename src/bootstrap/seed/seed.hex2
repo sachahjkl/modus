@@ -1,0 +1,44 @@
+# A 16 MiB stack leaves room for nested calls beyond the first 4 MiB.
+# Bridge reserves 16 MiB for globals. The next 16 MiB hold the recovery
+# stack pointer and compiler state. The seed arena takes another 768 MiB.
+55 53 41 54 41 55 41 56 41 57
+51 56 FF 76 08
+48 81 7A 08 00 00 00 33
+0F 82 %seed_work
+4C 8B 3A
+49 81 C7 00 00 00 01             # r15 = globals above the stack
+49 89 A7 00 00 00 01             # recovery stack
+4C 89 FC                         # rsp = r15
+41 57 56 57                      # main(source, output, work)
+E8 %fn_main
+49 8B A7 00 00 00 01
+48 85 C0
+0F 85 %seed_bad
+48 8B 74 24 08
+48 8B 56 08
+48 2B 14 24
+31 C0
+E9 %seed_done
+
+:seed_work
+48 C7 01 03 00 00 00
+48 C7 41 08 01 00 00 00
+48 C7 41 18 03 00 00 00
+48 8B 42 08
+48 89 41 20
+48 C7 41 28 00 00 00 33
+E9 %seed_failure
+
+:fn_fatal_error
+49 8B A7 00 00 00 01
+:seed_bad
+48 8B 4C 24 10
+48 C7 01 04 00 00 00
+48 C7 41 18 01 00 00 00
+:seed_failure
+B8 01 00 00 00
+31 D2
+:seed_done
+48 83 C4 18
+41 5F 41 5E 41 5D 41 5C 5B 5D
+C3

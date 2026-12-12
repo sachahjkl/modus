@@ -266,8 +266,14 @@ stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: 
 		values[op.CONTEXT_VALUE_SEED + index] = seed[index]
 	}
 	values[op.CONTEXT_VALUE_SEED_STRENGTH] = u64(op.Seed_Strength.None)
-	// Stages use the caller's text, output and work mappings. They need only the host budget.
-	added := system.Call_Host_Context{no_clock = true}
+	// The caller owns the buffers. The host still pays for page tables:
+	// one leaf page per 512 mapped pages, rounded up for each mapping.
+	pages := u64(system.CALL_HOST_PAGES)
+	for size in ([?]int{len(text), len(output), len(work)}) {
+		span := u64(system.PAGE_SIZE * 512)
+		pages += (u64(size) + span - 1) / span
+	}
+	added := system.Call_Host_Context{no_clock = true, pages = pages}
 	load_error: module.Load_Error
 	connection, start_status := system.call_host_start_from_memory(host_file, stage_build.stage_memory, stage_file, "stage", values, &load_error, added = &added)
 	if start_status != .Succeeded {

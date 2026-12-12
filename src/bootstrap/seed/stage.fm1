@@ -1,0 +1,101 @@
+#stage
+#module seed
+
+Stage_Buffer :: struct {
+	data: [^]u8,
+	count: int,
+	capacity: int,
+}
+
+Stage_File :: struct {
+	path: string,
+	data: [^]u8,
+	size: int,
+}
+
+files: [^]Stage_File
+file_count: int
+output: ^Stage_Buffer
+arena_base: rawptr
+
+// compiler_init makes one allocation for the seed arena.
+os_alloc :: proc(size: int) -> rawptr {
+	if size != 768 * 1024 * 1024 do return nil
+	return arena_base
+}
+
+os_write_stderr :: proc(msg: string) {
+	// The entry reports refusal through the stage error record.
+}
+
+os_read_file :: proc(path: string, a: ^Arena, out_len: ^int) -> [^]u8 {
+	for i := 0; i < file_count; i += 1 {
+		if files[i].path == path {
+			out_len^ = files[i].size
+			return files[i].data
+		}
+	}
+	return nil
+}
+
+os_list_dir_fm :: proc(dir: string, a: ^Arena, names: ^[]string) -> bool {
+	start := a.used
+	count := 0
+	for i := 0; i < file_count; i += 1 {
+		path := files[i].path
+		if str_ends_with(path, ".fm") && path_dirname(path) == dir {
+			slot := (^string)(arena_alloc(a, size_of(string), 8))
+			slot^ = path_basename(path)
+			if count == 0 do start = a.used - size_of(string)
+			count += 1
+		}
+	}
+	if count == 0 do return false
+	names^ = ([^]string)(uintptr(a.base) + uintptr(start))[:count]
+	return true
+}
+
+os_write_file :: proc(path: string, data: [^]u8, size: int, executable: bool, a: ^Arena) -> bool {
+	if size < 0 do return false
+	if size <= output.capacity - output.count {
+		mem_copy(([^]u8)(uintptr(output.data) + uintptr(output.count)), data, size)
+	}
+	output.count += size
+	return true
+}
+
+main :: proc(source: ^Stage_Buffer, result: ^Stage_Buffer, work: rawptr) -> int {
+	output = result
+	arena_base = rawptr(uintptr(work) + 32 * 1024 * 1024)
+	c := (^Compiler)(uintptr(work) + 16 * 1024 * 1024 + 16)
+	if size_of(Compiler) > 16 * 1024 * 1024 - 16 do return 1
+	if !compiler_init(c) do return 1
+	c.target = .Linux
+	c.lib_dir = "library"
+	c.root_path = "src/bootstrap"
+
+	pos := 0
+	for pos < source.count {
+		if source.count - pos < 16 do return 1
+		header := ([^]int)(uintptr(source.data) + uintptr(pos))
+		n := header[0]
+		size := header[1]
+		pos += 16
+		if n <= 0 || n > source.count - pos do return 1
+		path := transmute(string)(source.data[pos:pos+n])
+		pos += n
+		if size < 0 || size > source.count - pos do return 1
+		f := (^Stage_File)(arena_alloc(&c.arena, size_of(Stage_File), 8))
+		if file_count == 0 do files = ([^]Stage_File)(f)
+		else if str_cmp(files[file_count-1].path, path) >= 0 do return 1
+		f.path = path
+		f.data = ([^]u8)(uintptr(source.data) + uintptr(pos))
+		f.size = size
+		file_count += 1
+		pos += size
+	}
+	root := module_find_or_add(c, c.root_path, c.root_path)
+	if !check_program(c, root) do return 1
+	if !codegen_and_write(c) do return 1
+	return 0
+}

@@ -1,0 +1,36 @@
+// The stage receives a single ordered source. Only the comparison target
+// needs the host header. The stage entry supplies fatal_error in assembly.
+stage_compile :: proc() -> i64 {
+	s := os_alloc(ARENA_SIZE)
+	src := s + OFF_SRC
+	n := os_read_file(0, src, MAX_SRC, s + OFF_SCRATCH)
+	stage := 0
+	if n >= 7 {
+		if span_eq_cstr(src, 7, "#stage\n") != 0 {
+			stage = 1
+			src = src + 7
+			n = n - 7
+		}
+	}
+	lex_source(s, src, n)
+	push_tok(s, TK_EOF, 0, 0, 0)
+	init_types(s)
+	pass1_discover(s)
+	resolve_all(s)
+	if stage == 0 {
+		compile_all(s)
+	} else {
+		emit_rt_helpers(s)
+		i := 0
+		for i < load64(s + ST_PROC_COUNT) {
+			p := s + OFF_PROCS + (i << 7)
+			if span_eq_cstr(load64(p), load64(p + 8), "fatal_error") == 0 {
+				compile_proc(s, i)
+			}
+			i = i + 1
+		}
+		emit_str_pool(s)
+		emit_cstr(s, "\n:MODULE_end\n")
+	}
+	return os_write_file(0, s + OFF_OUT, load64(s + ST_OUT_POS), s + OFF_SCRATCH)
+}

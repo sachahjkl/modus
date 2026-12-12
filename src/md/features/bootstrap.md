@@ -44,6 +44,12 @@ The service can retry once for the scratch size and once for the output size. On
 
 The seed comparison orders the pinned files as in Formula's reference build. The output is the host-target hex2 text for seed. Running seed requires a separate target and adapter.
 
+### Native seed
+
+Bridge accepts the same leading `#stage` line as proto. Its stage driver emits the string runtime and procedures without the host entry. The seed entry supplies the global block and catches a fatal compiler diagnostic at any stack depth. The work request covers the 16 MiB global block, the compiler state and the 768 MiB arena from the pinned seed. The generated compiler uses multi-megabyte stack frames. Its stack grows down to the lower edge of the work mapping. The call host also needs page tables for the lent memory.
+
+Seed reads a closed, sorted sequence of files from the pinned src and library trees. Each record has two little-endian 64-bit lengths, then the relative path and contents. Directory reads select only direct Formula children. A load can also read a text file. The root is `src/bootstrap`, as in the host build. The output is a Linux executable for hash comparison only.
+
 ### Formula on modus
 
 The host check has two independent roots. It runs the stage0 programs through `cc_amd64`. Separately, Formula's Linux bootstrap builds the compiler from its own seed. Two release generations must match. The rebuilt compiler and the installed compiler must produce identical system files. This check does not connect the stage0 programs to Formula on modus.

@@ -3,7 +3,7 @@
 #
 # Analogous to ELF-amd64.hex2 of stage0-posix: concatenate this file before
 # any hex2 or M1 stage body, define :MODULE_end at the end of the code, and
-# hex2 emits a valid version-9 modus stage module with one 128 KiB RX segment,
+# hex2 emits a valid version-9 modus stage module with one 1 MiB RX segment,
 # zero writable segments, zero rebases, zero imports, and one export:
 #
 #   stage(source: Bytes Read, output: Bytes Append, work: Bytes Change,
@@ -17,7 +17,7 @@
 00 00 00 00 00 00 00 00                         # must_understand: 0
 01 00 00 00                                     # machine: 1, X86_64
 08 00 00 00                                     # table_count: 8 (None to Strings)
-00 00 02 00 00 00 00 00                         # memory_size: 131072 (32 pages)
+00 00 10 00 00 00 00 00                         # memory_size: 1048576 (256 pages)
 00 00 00 00                                     # entry_export: 0
 04                                              # category: 4, Service
 00                                              # processes: 0, Any
@@ -40,7 +40,7 @@
 %MODULE_code>MODULE_base 00 00 00 00            # record 1: file_offset
 %MODULE_end>MODULE_code  00 00 00 00            # file_size
 00 00 00 00 00 00 00 00                         # memory_offset: 0
-00 00 02 00 00 00 00 00                         # memory_size: 131072
+00 00 10 00 00 00 00 00                         # memory_size: 1048576
 05 00 00 00                                     # flags: Read | Execute
 
 :MODULE_exports
