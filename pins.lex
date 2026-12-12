@@ -7,9 +7,9 @@
   },
   std = {
     address = "https://github.com/sachahjkl/formula",
-    commit = "e87081cc48905bbeab10e013c5283ff938acaad0",
+    commit = "360f725e3d452bae2a7e954c8803da14d82ab254",
     path = "library",
-    tree = blake3:940e9aa86bc8565b41c48cb868e688ed4639cfd7d6c3df1aa20f0bd3be8da1c2,
+    tree = blake3:ac350ce9d0d5d9a05909e6cc78c8790229107a20786737c786289d37225ead0a,
   },
   trame = {
     address = "https://github.com/sachahjkl/trame",

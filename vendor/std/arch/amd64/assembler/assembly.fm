@@ -1,4 +1,4 @@
-#module processor
+#module assembler
 
 #import "std:arch/amd64"
 #import "std:collections"
@@ -22,7 +22,9 @@ Reference :: struct {
 Constant :: struct { name: string, value: int }
 
 Assembly :: struct {
-	arena: ^memory.Arena,
+	allocator: Allocator,
+	externals: collections.Array(string),
+	address_macro, address_base, address_start: string,
 	text, data: amd64.Byte_Buffer,
 	in_data: bool,
 	bits: int,
@@ -43,7 +45,7 @@ find :: proc(a: ^Assembly, name: string) -> (Label, bool) {
 qualified :: proc(a: ^Assembly, name: string) -> (string, bool) {
 	if !strings.has_prefix(name, ".") do return name, len(name) > 0
 	parts := [2]string{a.scope, name}
-	full, err := strings.join(parts[:], "", memory.arena_allocator(a.arena))
+	full, err := strings.join(parts[:], "", a.allocator)
 	return full, err == .None
 }
 
@@ -85,7 +87,7 @@ number :: proc(a: ^Assembly, text: string) -> (int, bool) {
 Macro :: struct { name: string, body: []string }
 
 expand :: proc(a: ^Assembly, source: string) -> ([]string, string) {
-	alloc := memory.arena_allocator(a.arena)
+	alloc := a.allocator
 	lines, err := strings.split(source, "\n", alloc)
 	if err != .None do return nil, "cannot split the processor source"
 	for line, index in lines {
@@ -180,9 +182,10 @@ expand :: proc(a: ^Assembly, source: string) -> ([]string, string) {
 	return collections.to_slice(&output), ""
 }
 
-assemble :: proc(arena: ^memory.Arena, source: string) -> ([]u8, string) {
-	alloc := memory.arena_allocator(arena)
-	a := Assembly{arena = arena}
+// Assembles a NASM subset into an AMD64 ELF64 object. The scratch allocator owns the result and all temporary storage.
+assemble :: proc(source: string, alloc: Allocator) -> ([]u8, string) {
+	a := Assembly{allocator = alloc, bits = 64}
+	a.externals = collections.array_make(string, 0, alloc)
 	a.labels = collections.array_make(Label, 0, alloc)
 	a.globals = collections.array_make(string, 0, alloc)
 	a.constants = collections.array_make(Constant, 0, alloc)
@@ -197,12 +200,28 @@ assemble :: proc(arena: ^memory.Arena, source: string) -> ([]u8, string) {
 		line := raw
 		if len(line) == 0 do continue
 		switch line {
-		case "default rel", "extern kernel_interrupt", "%define AP(label) (AP_BASE + label - ap_start_begin)": continue
+		case "default rel": continue
 		case "section .text": a.in_data = false; continue
 		case "section .data": a.in_data = true; continue
 		case "bits 16": a.bits = 16; continue
 		case "bits 32": a.bits = 32; continue
 		case "bits 64": a.bits = 64; continue
+		}
+		if strings.has_prefix(line, "extern ") {
+			name := line[7:]
+			if _, found := external_index(&a, name); found do return nil, line
+			if collections.append(&a.externals, name) != .None do return nil, line
+			continue
+		}
+		// A copied block uses base + label - origin instead of a load-time relocation.
+		if strings.has_prefix(line, "%define ") {
+			key, body, ok := strings.cut(line[8:], "(label) (")
+			if !ok || len(key) == 0 || !strings.has_suffix(body, ")") || len(a.address_macro) != 0 do return nil, line
+			base, origin, valid := strings.cut(body[:len(body)-1], " + label - ")
+			if !valid || len(base) == 0 || len(origin) == 0 do return nil, line
+			a.address_macro = line[8:9+len(key)]
+			a.address_base, a.address_start = base, origin
+			continue
 		}
 		if strings.has_prefix(line, "global ") {
 			if collections.append(&a.globals, line[7:]) != .None do return nil, line

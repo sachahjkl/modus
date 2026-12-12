@@ -1,4 +1,4 @@
-#module kernel_link
+#module linker
 
 #import "std:binary/elf"
 writer :: #import "std:binary/modus"
@@ -32,10 +32,11 @@ name_at :: proc(table: []u8, offset: u32) -> (string, bool) {
 	return "", false
 }
 
-read_object :: proc(arena: ^memory.Arena, file: []u8) -> (Object, bool) {
+read_object :: proc(alloc: Allocator, file: []u8) -> (Object, bool) {
 	h, err := elf.parse_header(file)
 	if err != .None || h.file_type != elf.ET_REL || h.machine != elf.ELF_MACHINE_X86_64 do return {}, false
-	sections := memory.arena_allocate_slice(arena, Section, int(h.section_header_count)) or { return {}, false }
+	sections, sections_error := memory.make_slice(Section, int(h.section_header_count), alloc)
+	if sections_error != .None { return {}, false }
 	obj := Object{sections = sections}
 	for i in 0 ..< len(sections) {
 		header, problem := elf.parse_section_header(file, h, i)
@@ -90,20 +91,25 @@ resolve :: proc(objects: []Object, name: string) -> (u64, bool) {
 
 less :: proc(a, b: u64) -> bool { return a < b }
 
-link :: proc(arena: ^memory.Arena, kernel, processor: []u8, inspection: ^[2][]u8 = nil) -> ([]u8, string) {
-	files := [?][]u8{kernel, processor}
-	objects: [len(files)]Object
+// Links ordered AMD64 ELF64 objects into one modus module. The scratch allocator owns all storage.
+// If supplied, inspection receives one relocated copy per input for disassembly.
+link :: proc(files: [][]u8, entry_name: string, alloc: Allocator, inspection: [][]u8 = nil) -> ([]u8, string) {
+	if len(files) == 0 || len(entry_name) == 0 || (inspection != nil && len(inspection) != len(files)) do return nil, "wrong object list or entry name"
+	objects, allocation := memory.make_slice(Object, len(files), alloc)
+	if allocation != .None do return nil, "cannot reserve the objects"
 	section_count, relocation_count := 0, 0
 	for file, index in files {
-		obj := read_object(arena, file) or { return nil, "cannot read a kernel object" }
+		obj := read_object(alloc, file) or { return nil, "cannot read an object" }
 		objects[index] = obj
 		section_count += len(obj.sections)
 		for section in obj.sections {
 			if section.header.kind == elf.SHT_RELA do relocation_count += len(section.data) / RECORD_SIZE
 		}
 	}
-	segments := memory.arena_allocate_slice(arena, writer.Segment_Part, section_count) or { return nil, "cannot reserve the segments" }
-	rebases := memory.arena_allocate_slice(arena, u64, relocation_count) or { return nil, "cannot reserve the rebases" }
+	segments, segments_error := memory.make_slice(writer.Segment_Part, section_count, alloc)
+	if segments_error != .None { return nil, "cannot reserve the segments" }
+	rebases, rebases_error := memory.make_slice(u64, relocation_count, alloc)
+	if rebases_error != .None { return nil, "cannot reserve the rebases" }
 	count, used := 0, 0
 	cursor: u64
 	for obj in objects {
@@ -113,7 +119,7 @@ link :: proc(arena: ^memory.Arena, kernel, processor: []u8, inspection: ^[2][]u8
 			header := section.header
 			if header.flags & elf.SHF_ALLOC == 0 || header.size == 0 do continue
 			name := name_at(names, header.name_offset) or { return nil, "cannot read a section name" }
-			if header.kind != elf.SHT_PROGBITS || header.alignment > writer.PAGE_SIZE || header.size != u64(len(section.data)) do return nil, "unsupported kernel section"
+			if header.kind != elf.SHT_PROGBITS || header.alignment > writer.PAGE_SIZE || header.size != u64(len(section.data)) do return nil, "unsupported module section"
 			flags: writer.Segment_Flags
 			switch name {
 			case ".text":
@@ -124,12 +130,13 @@ link :: proc(arena: ^memory.Arena, kernel, processor: []u8, inspection: ^[2][]u8
 				flags = {.Read, .Write}
 				if name == ".data.rel.ro" do flags += {.Read_Only_After_Load}
 			case:
-				return nil, "unknown allocated kernel section"
+				return nil, "unknown allocated module section"
 			}
 			size := (header.size + writer.PAGE_SIZE - 1) &~ u64(writer.PAGE_SIZE - 1)
 			// A signed PC-relative displacement must reach across the image.
-			if cursor + size > 1 << 31 do return nil, "kernel exceeds the relative address range"
-			data := memory.arena_allocate_bytes(arena, len(section.data), 8) or { return nil, "cannot reserve a kernel section" }
+			if cursor + size > 1 << 31 do return nil, "module exceeds the relative address range"
+			data, data_error := memory.make_slice(u8, len(section.data), alloc)
+			if data_error != .None { return nil, "cannot reserve a module section" }
 			copy(data, section.data)
 			section.data = data
 			section.address = cursor
@@ -139,7 +146,7 @@ link :: proc(arena: ^memory.Arena, kernel, processor: []u8, inspection: ^[2][]u8
 			count += 1
 		}
 	}
-	entry := resolve(objects[:], "entry") or { return nil, "cannot resolve the kernel entry" }
+	entry := resolve(objects[:], entry_name) or { return nil, "cannot resolve the module entry" }
 	for obj in objects {
 		for section in obj.sections {
 			h := section.header
@@ -158,7 +165,7 @@ link :: proc(arena: ^memory.Arena, kernel, processor: []u8, inspection: ^[2][]u8
 				value: u64
 				if bytes.unchecked_get_u16_le(sym[6:]) == 0 {
 					name := name_at(obj.names, bytes.unchecked_get_u32_le(sym)) or { return nil, "missing external name" }
-					value = resolve(objects[:], name) or { return nil, "unresolved or duplicate kernel symbol" }
+					value = resolve(objects[:], name) or { return nil, "unresolved or duplicate module symbol" }
 				} else {
 					value = symbol_address(obj, sym) or { return nil, "symbol outside its section" }
 				}
@@ -168,7 +175,7 @@ link :: proc(arena: ^memory.Arena, kernel, processor: []u8, inspection: ^[2][]u8
 				result := value + addend
 				switch kind {
 				case elf.R_X86_64_64:
-					if len(dest) < 8 || place % 8 != 0 || target.header.flags & elf.SHF_WRITE == 0 || result > cursor do return nil, "bad kernel pointer relocation"
+					if len(dest) < 8 || place % 8 != 0 || target.header.flags & elf.SHF_WRITE == 0 || result > cursor do return nil, "bad module pointer relocation"
 					bytes.unchecked_put_u64_le(dest, result)
 					rebases[used] = place
 					used += 1
@@ -177,24 +184,26 @@ link :: proc(arena: ^memory.Arena, kernel, processor: []u8, inspection: ^[2][]u8
 					if len(dest) < 4 || i64(i32(delta)) != delta do return nil, "relative reference out of range"
 					bytes.unchecked_put_u32_le(dest, u32(delta))
 				case:
-					return nil, "unsupported kernel relocation"
+					return nil, "unsupported module relocation"
 				}
 			}
 		}
 	}
 	sort.sort_slice(rebases[:used], less)
-	exports := [1]writer.Export_Part{{name = "entry", code_offset = entry}}
+	exports := [1]writer.Export_Part{{name = entry_name, code_offset = entry}}
 	parts := writer.Module_Parts{segments = segments[:count], exports = exports[:], rebases = rebases[:used]}
 	size, issue := writer.file_size_needed(parts)
-	if issue.refusal != .None do return nil, "the module writer refused the kernel layout"
-	output := memory.arena_allocate_bytes(arena, int(size), 8) or { return nil, "cannot reserve the kernel module" }
+	if issue.refusal != .None do return nil, "the module writer refused the module layout"
+	output, output_error := memory.make_slice(u8, int(size), alloc)
+	if output_error != .None { return nil, "cannot reserve the module" }
 	_, refusal := writer.write(parts, output)
-	if refusal.refusal != .None do return nil, "cannot write the kernel module"
+	if refusal.refusal != .None do return nil, "cannot write the module"
 	// Keep the symbol boundaries for disassembly, but check the instruction
 	// bytes after relocation. The compiler inputs remain immutable.
 	if inspection != nil {
 		for obj, index in objects {
-			file := memory.arena_allocate_bytes(arena, len(files[index]), 8) or { return nil, "cannot reserve the disassembly input" }
+			file, file_error := memory.make_slice(u8, len(files[index]), alloc)
+			if file_error != .None { return nil, "cannot reserve the disassembly input" }
 			copy(file, files[index])
 			for section in obj.sections {
 				if section.mapped do copy(file[int(section.header.file_offset):], section.data)

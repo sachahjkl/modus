@@ -57,6 +57,7 @@ probe_paths :: proc(arena: ^memory.Arena, names: ^collections.Array(string), roo
 }
 
 build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool, catalog: []Module_Desc, modules, boot_inputs: []Boot_Image_File) -> (Boot_Image_File, bool) {
+	since := os.monotonic_nanoseconds()
 	alloc := memory.arena_allocator(arena)
 	kernel := read_file_bytes(arena, WORK_KERNEL_DIR + "/objects/kernel_formula.o") or { return {}, false }
 	kernel_hash := blake3_hex(arena, blake3.hash(kernel)) or { return {}, false }
@@ -166,7 +167,9 @@ build_formula_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: strin
 		_ = collections.append(&inputs, Boot_Image_File{name = file, data = data})
 	}
 	_ = collections.append(&inputs, Boot_Image_File{name = "sources.fm", data = transmute([]u8)strings.to_string(&b)})
+	formula_phase(arena, &since, "  collect inputs")
 	built := build_outside_module(arena, tc, "tools/modustool/machine/formula_probe", work_dir, ".", release, tc.formula_source, collections.to_slice(&inputs))
+	formula_phase(arena, &since, "  build test process")
 	if !built.ok {
 		err_str(built.error_text)
 		return {}, false

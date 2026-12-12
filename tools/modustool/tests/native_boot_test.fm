@@ -1,7 +1,7 @@
 #module native_boot_test
 
-#import "../commands/processor"
-#import "../commands/kernel_link"
+#import "std:arch/amd64/assembler"
+#import "std:binary/modus/linker"
 #import "../commands/boot_image"
 #import "std:crypto/ed25519"
 #import "std:memory"
@@ -11,6 +11,7 @@
 
 fixture :: `bits 64
 section .text
+extern kernel_interrupt
 global entry
 entry:
 call kernel_interrupt
@@ -45,22 +46,22 @@ test_processor :: proc(t: ^testing.T) {
 		parts := [2]string{fixture, instruction}
 		source, err := strings.join(parts[:], "", memory.arena_allocator(&arena))
 		if !testing.expect(t, err == .None, "build the test source") do return
-		code, issue := processor.assemble(&arena, source)
+		code, issue := assembler.assemble(source, memory.arena_allocator(&arena))
 		testing.expectf(t, len(code) == 0 && len(issue) > 0, "refuse {}", instruction)
 	}
-	first, issue := processor.assemble(&arena, fixture)
+	first, issue := assembler.assemble(fixture, memory.arena_allocator(&arena))
 	if !testing.expect(t, len(issue) == 0, "assemble the caller") do return
-	second, problem := processor.assemble(&arena, interrupt)
+	second, problem := assembler.assemble(interrupt, memory.arena_allocator(&arena))
 	if !testing.expect(t, len(problem) == 0, "assemble the interrupt entry") do return
 	for size in 0 ..< len(first) {
 		mark := memory.arena_mark(&arena)
-		output, reason := kernel_link.link(&arena, first[:size], second)
+		output, reason := linker.link([][]u8{first[:size], second}, "entry", memory.arena_allocator(&arena))
 		testing.expect(t, len(output) == 0 && len(reason) > 0, "refuse a truncated ELF object")
 		memory.arena_reset(&arena, mark)
 	}
-	duplicate, refusal := kernel_link.link(&arena, first, first)
+	duplicate, refusal := linker.link([][]u8{first, first}, "entry", memory.arena_allocator(&arena))
 	testing.expect(t, len(duplicate) == 0 && len(refusal) > 0, "refuse two kernel entries")
-	module, reason := kernel_link.link(&arena, first, second)
+	module, reason := linker.link([][]u8{first, second}, "entry", memory.arena_allocator(&arena))
 	testing.expectf(t, len(module) > 0 && len(reason) == 0, "resolve an external call: {}", reason)
 	testing.expect(t, first[64] == 0xe8 && first[65] == 0, "leave the original displacement untouched")
 }

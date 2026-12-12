@@ -618,6 +618,12 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 
 CONSOLE_SCENARIO_MODULES :: "root,start_policy,log,wiring,serial_terminal,console,host,assemble,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,math,calendar,calendar_fixed,agenda,tally,sample"
 
+formula_phase :: proc(arena: ^memory.Arena, since: ^i64, phase: string) {
+	now := os.monotonic_nanoseconds()
+	out_fmt(arena, "modustool: [TIME] {}: {}\n", phase, format_duration_ms(arena, now - since^))
+	since^ = now
+}
+
 @(private = "file")
 build_console_scenario_volume :: proc(
 	arena: ^memory.Arena,
@@ -629,11 +635,14 @@ build_console_scenario_volume :: proc(
 	formula: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
+	since := os.monotonic_nanoseconds()
 	if !prepare_source_view(arena, clean) do return "", 0, false
-
+	if formula do formula_phase(arena, &since, "source view")
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
-	mres := build_modules_formula(arena, tc, release, jobs, CONSOLE_SCENARIO_MODULES, clean)
+	if formula do formula_phase(arena, &since, "Linux kernel")
+	mres := build_modules_formula(arena, tc, release, jobs, CONSOLE_SCENARIO_MODULES, clean, verbose = formula)
+	if formula do formula_phase(arena, &since, "Linux modules")
 	if !mres.ok do return "", 0, false
 
 	// Collect every built module in `CONSOLE_SCENARIO_MODULES` (plus transitive imports).
@@ -731,7 +740,9 @@ build_console_scenario_volume :: proc(
 			{name = "test.signature", data = proof.signature[:]}, {name = "system_key.bin", data = key},
 			{name = "console.image", data = image}, {name = "BOOTX64.EFI", data = efi},
 		}
+		formula_phase(arena, &since, "Linux console image, EFI and volume")
 		probe := build_formula_probe(arena, tc, work_dir, release, all_mods, mod_slice, inputs[:]) or { return "", 0, false }
+		formula_phase(arena, &since, "comparison process")
 		if collections.append(&bmods, probe) != .None do return "", 0, false
 		mod_slice = collections.to_slice(&bmods)
 		rows[1].name = probe.name
@@ -749,6 +760,7 @@ build_console_scenario_volume :: proc(
 	vbytes := volume_encode(&varena, vfiles[:]) or { return "", 0, false }
 	vpath, _ := join_path(arena, work_dir, "boot_console_volume.img")
 	if os.write_entire_file(vpath, vbytes) != .None do return "", 0, false
+	if formula do formula_phase(arena, &since, "test image, EFI and volume")
 	return vpath, len(mod_slice), true
 }
 
@@ -896,6 +908,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 	// The default per-process share is one quarter of the available pages.
 	memory_mib := "10240" if formula else "1024"
 	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, formula)
+	since := os.monotonic_nanoseconds()
 	if !vok do return false
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
@@ -923,6 +936,11 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 	}
 
 	if formula {
+		if _, ok := qemu_session_wait_for(arena, &sess, "[formula_probe] formula_probe: starting", 0, timeout_ms); !ok {
+			print_session_failure(arena, "formula", &sess)
+			return false
+		}
+		formula_phase(arena, &since, "QEMU launch and boot")
 		// A slow module can use the whole hang bound. Progress starts a new
 		// wait for the next module. The probe itself has no reference.
 		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
@@ -939,6 +957,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 			print_session_failure(arena, "formula", &sess)
 			return false
 		}
+		formula_phase(arena, &since, "native builds and comparisons")
 		out_fmt(arena, "modustool: {} console modules, kernel.module, signed image, BOOTX64.EFI and FAT32 match Linux byte for byte and by BLAKE3\n", mcnt - 1)
 	}
 	if !qemu_session_send_serial_line(&sess, "shutdown()") {
@@ -952,6 +971,7 @@ run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options,
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
+	if formula do formula_phase(arena, &since, "shutdown")
 	out_fmt(arena, "modustool: [PASS] machine {}: {} modules, usable + clean shutdown() exit {} in {}\n", "formula" if formula else "boot", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
 	return true
 }

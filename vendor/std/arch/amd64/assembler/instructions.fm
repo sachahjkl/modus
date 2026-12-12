@@ -1,4 +1,4 @@
-#module processor
+#module assembler
 
 #import "std:arch/amd64"
 #import "std:collections"
@@ -72,7 +72,7 @@ operand :: proc(a: ^Assembly, text: string) -> (amd64.Assembler_Operand, bool) {
 }
 
 physical :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
-	prefix, suffix, _ := strings.cut(line, "AP(")
+	prefix, suffix, _ := strings.cut(line, a.address_macro)
 	name, tail, closed := strings.cut_byte(suffix, ')')
 	if !closed || !a.in_data do return false
 	op := ""
@@ -91,7 +91,7 @@ physical :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 	}
 	if tail != ("" if selector != 0 || prefix == "dd " else "]") do return false
 	amd64.buffer_append_bytes(b, transmute([]u8)op)
-	short := a.bits == 16 && selector == 0
+	short := a.bits == 16 && selector == 0 && prefix != "dd "
 	ref := Reference{name, int(b.length), .Physical}
 	if short do ref.kind = .Physical_16
 	if collections.append(&a.references, ref) != .None do return false
@@ -107,14 +107,14 @@ emit :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 		amd64.buffer_append_bytes(b, transmute([]u8)code)
 		return true
 	}
-	if strings.contains(line, "AP(") do return physical(a, b, line)
+	if len(a.address_macro) > 0 && strings.contains(line, a.address_macro) do return physical(a, b, line)
 	op, args, _ := strings.cut_byte(line, ' ')
 	left, right, two := strings.cut(args, ", ")
 	if line == "align 8" {
-		for b.length % 8 != 0 do amd64.emit_u8(b, 0x90)
+		for !b.overflowed && b.length % 8 != 0 do amd64.emit_u8(b, 0x90)
 		return true
 	}
-	if op == "dq" && strings.has_prefix(args, "stub_") {
+	if _, numeric := number(a, args); op == "dq" && !numeric {
 		if !a.in_data || collections.append(&a.references, Reference{args, int(b.length), .Pointer}) != .None do return false
 		amd64.emit_u64(b, 0)
 		return true
@@ -151,9 +151,9 @@ emit :: proc(a: ^Assembly, b: ^amd64.Byte_Buffer, line: string) -> bool {
 		amd64.emit_u32(b, 0)
 		return true
 	}
-	if line == "cmp byte [user_access_guard], 0" {
+	if op == "cmp" && strings.has_prefix(left, "byte [") && strings.has_suffix(left, "]") && right == "0" {
 		amd64.emit_u16(b, 0x3d80)
-		if collections.append(&a.references, Reference{"user_access_guard", int(b.length), .Address}) != .None do return false
+		if collections.append(&a.references, Reference{left[6:len(left)-1], int(b.length), .Address}) != .None do return false
 		amd64.emit_u32(b, 0)
 		amd64.emit_u8(b, 0)
 		return true

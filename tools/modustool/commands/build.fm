@@ -11,8 +11,8 @@
 //     `build/boot_volume.img`.
 #module commands
 
-#import "kernel_link"
-#import "processor"
+#import "std:binary/modus/linker"
+#import "std:arch/amd64/assembler"
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:format"
@@ -880,7 +880,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 
 	t_link := os.monotonic_nanoseconds()
 	source := read_text_file(arena, "src/modulus/processor.asm") or { return stats }
-	code, issue := processor.assemble(arena, source)
+	code, issue := assembler.assemble(source, memory.arena_allocator(arena))
 	if len(issue) > 0 {
 		err_fmt(arena, "modustool: cannot assemble processor.asm: {}\n", issue)
 		return stats
@@ -890,7 +890,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	kern_obj := join_path(arena, obj_dir, "kernel_formula.o") or { return stats }
 	kernel := read_file_bytes(arena, kern_obj) or { return stats }
 	inspection: [2][]u8
-	mod_bytes, reason := kernel_link.link(arena, kernel, code, &inspection)
+	mod_bytes, reason := linker.link([][]u8{kernel, code}, "entry", memory.arena_allocator(arena), inspection[:])
 	stats.link_ns = os.monotonic_nanoseconds() - t_link
 	if len(reason) > 0 {
 		err_fmt(arena, "modustool: cannot link the kernel: {}\n", reason)
@@ -2151,7 +2151,7 @@ generate_module_build_fm :: proc(
 	_ = sb_append_str(&b, `	seg_count := 0
 	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, 0, rodata, {.Read, .Execute})
 	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, rodata, data, {.Read, .Write, .Read_Only_After_Load})
-	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, data, len(image_bytes), {.Read, .Write})
+	seg_count = module_image.segment_add(segments[:], seg_count, image_bytes, data, len(image_bytes), {.Read, .Write}, true)
 `)
 	if len(dep_results) > 0 {
 		_ = sb_append_str(&b, "\tif slots_count > 0 {\n\t\tsegments[seg_count] = writer.Segment_Part{memory_offset = slots_base, memory_size = module_image.pages_round(u64(slots_count) * 8), flags = {.Read, .Write, .Read_Only_After_Load}}\n\t\tseg_count += 1\n\t}\n")
@@ -2781,7 +2781,7 @@ Modules_Build_Stats :: struct {
 	workers_used:   int,
 }
 
-build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, jobs: int, filter_csv: string, clean := false, out_dir_override: string = "") -> Modules_Build_Stats {
+build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, jobs: int, filter_csv: string, clean := false, out_dir_override: string = "", verbose := false) -> Modules_Build_Stats {
 	stats: Modules_Build_Stats
 	t_wall := os.monotonic_nanoseconds()
 
@@ -2958,7 +2958,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	// Print a compact summary and sample of built modules with BLAKE3 hashes.
 	shown := 0
 	for r in results {
-		if r.ok && shown < 10 {
+		if r.ok && (verbose || shown < 10) {
 			hex, _ := blake3_hex(arena, r.hash)
 			short_hex := hex[:16] if len(hex) >= 16 else hex
 			tag := "cached" if r.skipped else "built "
