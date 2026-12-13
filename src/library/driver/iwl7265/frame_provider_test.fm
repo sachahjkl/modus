@@ -1,0 +1,45 @@
+#+build !freestanding
+#module iwl7265
+
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/frame"
+#import "modus:contract/ring"
+
+@(test)
+provider_bounds :: proc(t: ^testing.T) {
+	memory: [(1 + frame.RING_CAPACITY / ring.CAPACITY) * ring.PAGE_SIZE / 8]u64
+	calls, opened := ring.open(&memory[0], ring.pages(frame.RING_CAPACITY))
+	region: [frame.PLACE_SIZE]u8
+	provider, other: Frame_Provider
+	s := Radio_Session{state = .Associated, selected = {wpa2 = true}}
+	testing.expect(t, opened && !attach_provider(&provider, &s, &calls, region[:]))
+	s.next_packet = 1
+	testing.expect(t, !attach_provider(&provider, &s, &calls, region[:frame.FRAME_LIMIT-1]))
+	testing.expect(t, attach_provider(&provider, &s, &calls, region[:]))
+	testing.expect(t, !attach_provider(&other, &s, &calls, region[:]))
+	for kind in ([?]frame.Command{.Send,.Receive}) {
+		for offset, index in ([?]u64{max(u64),frame.PLACE_SIZE-1}) {
+			command := ring.Record{kind = u32(kind), tag = 42, values = {offset,max(u64)}}
+			testing.expect(t, frame_request(&provider, command) == .None)
+			reply, found := ring.pop(&calls.completions)
+			problem := errors.completion_record(reply.values)
+			testing.expect(t, found && reply.kind == u32(call_outcome.Call_Outcome.Argument_Refused) && reply.tag == 42)
+			testing.expect(t, problem.kind == i64(errors.Kind.Out_Of_Range) && problem.argument == i64(index+1))
+			if index == 1 do testing.expect(t, problem.limit == 1)
+			testing.expect(t, provider.count == 0 && s.next_packet == 1 && region == ([frame.PLACE_SIZE]u8{}))
+		}
+	}
+	testing.expect(t, frame_request(&provider, {kind = u32(frame.Command.Receive), values = {0,frame.PLACE_SIZE}}) == .None)
+	testing.expect(t, provider.count == 1 && ring.empty(&calls.completions))
+	detach_provider(&provider)
+	testing.expect(t, s.provider == nil && provider.count == 0 && provider_step(&provider) == .Configuration)
+}
+
+run_frame_provider_test :: proc() -> int {
+	t: testing.T
+	provider_bounds(&t)
+	return t.failed
+}

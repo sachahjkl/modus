@@ -461,6 +461,18 @@ receives DISCOVER and REQUEST only after CCMP authentication. Deliver
 OFFER and ACK through group CCMP and the legacy RX queue. A lease
 requires an accepted ACK for the current transaction. The synthetic
 lease grants no network access to a physical service.
+
+Keep the same radio and frame provider across DHCP, ARP and ICMP.
+The simulated network client posts receive places before sending and
+matches completion tags. Do not equate an idle poll with link loss.
+Accept a frame only while the original protected association is live.
+Detach the provider before shutdown and reject further submissions.
+After binding, resolve the router by ARP. Use the learned address for
+two ICMP echo exchanges. The AP sends unicast replies with the pairwise
+key and its own packet counter. Keep the group counter from DHCP.
+The physical startup diagnostic has no network profile or frame grant.
+Its startup deadline remains in force.
+
 The device-independent package `modus:wpa2` validates RSN and EAPOL-Key
 bytes. The driver owns the 802.11 envelope, deadlines and DMA lifetime.
 

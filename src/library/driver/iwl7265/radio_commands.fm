@@ -30,6 +30,7 @@ Radio_Session :: struct {
 	state: Radio_State,
 	selected: Network,
 	association_id: u16,
+	provider: ^Frame_Provider,
 	keys: wpa2.Session_Keys,
 	next_packet: u64,
 	received_packets: Receive_Counters,

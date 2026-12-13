@@ -1,0 +1,76 @@
+#module iwl7265_model
+
+#import "driver:iwl7265"
+#import "modus:contract/call_outcome"
+#import "modus:contract/frame"
+#import "modus:contract/ring"
+
+@(private = "file")
+completed :: proc "contextless" (calls: ^ring.Ring, tag: u32) -> (record: ring.Record, ok: bool) {
+	reply, found := ring.pop(&calls.completions)
+	return reply, found && reply.tag == tag && reply.kind == u32(call_outcome.Call_Outcome.Succeeded)
+}
+
+@(private)
+exercise_network :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
+	if !m.access_point.wpa2 || m.link.step == nil do return .Configuration
+	// One ring head and the command/completion record pages. This client
+	// posts one receive place and reuses a separate transmit place.
+	memory: [(1 + frame.RING_CAPACITY / ring.CAPACITY) * ring.PAGE_SIZE / 8]u64
+	calls, opened := ring.open(&memory[0], ring.pages(frame.RING_CAPACITY))
+	region: [2 * frame.PLACE_SIZE]u8
+	provider: iwl7265.Frame_Provider
+	if !opened || !iwl7265.attach_provider(&provider, s, &calls, region[:]) do return .Configuration
+	defer iwl7265.detach_provider(&provider)
+	if !ring.push(&calls.commands, {kind = u32(frame.Command.Info), tag = 1}) ||
+	   iwl7265.provider_step(&provider) != .None do return .Configuration
+	info, known := completed(&calls, 1)
+	station := frame.hardware(info.values[0])
+	if !known || station != s.radio.address || info.values[1] != 1 || info.values[2] != frame.FRAME_LIMIT do return .Configuration
+
+	input := region[:0]
+	output := region[frame.PLACE_SIZE:]
+	// Two DHCP messages, one ARP request and two echo requests.
+	for round in 0 ..< 5 {
+		length := m.link.step(m.link.user, station, input, output, m.now / 1_000_000)
+		if length <= 0 || length > frame.FRAME_LIMIT do return .Configuration
+		rx := u32(2 + round*2)
+		tx := rx + 1
+		if !ring.push(&calls.commands, {kind = u32(frame.Command.Receive), tag = rx, values = {0,frame.PLACE_SIZE}}) ||
+		   iwl7265.provider_step(&provider) != .None do return .Receive
+		// An idle poll with a posted receive must not complete it or stop DMA.
+		if iwl7265.provider_step(&provider) != .None || !ring.empty(&calls.completions) ||
+		   !m.running || s.state != .Associated || s.provider != &provider do return .Receive
+		if !ring.push(&calls.commands, {kind = u32(frame.Command.Send), tag = tx, values = {frame.PLACE_SIZE,u64(length)}}) do return .Transmit
+		if issue := iwl7265.provider_step(&provider); issue != .None do return issue
+		if round == 1 {
+			if _, sent := completed(&calls, tx); !sent do return .Transmit
+			if iwl7265.provider_step(&provider) != .None || !ring.empty(&calls.completions) ||
+			   s.received_packets.group != 1 do return .Receive
+			// A pending Info command must not starve a posted receive.
+			if !ring.push(&calls.commands, {kind = u32(frame.Command.Info), tag = 13}) ||
+			   iwl7265.provider_step(&provider) != .None do return .Receive
+		}
+		reply, received := completed(&calls, rx)
+		if !received || reply.values[0] == 0 || reply.values[0] > frame.FRAME_LIMIT do return .Receive
+		if round == 1 {
+			if _, answered := completed(&calls, 13); !answered do return .Receive
+		}
+		if round != 1 {
+			if _, sent := completed(&calls, tx); !sent do return .Transmit
+		}
+		if !ring.empty(&calls.completions) || s.received_packets.group != u64(min(round+1, 2)) ||
+		   s.received_packets.pairwise != u64(max(round-1, 0)) || m.last_packet != u64(round+1) do return .Receive
+		input = region[:reply.values[0]]
+	}
+	if m.link.step(m.link.user, station, input, output, m.now / 1_000_000) != 0 do return .Configuration
+	if !ring.push(&calls.commands, {kind = u32(frame.Command.Statistics), tag = 12}) ||
+	   iwl7265.provider_step(&provider) != .None do return .Receive
+	stats, valid := completed(&calls, 12)
+	if !valid || stats.values[0] != 5 || stats.values[1] != 5 || !m.running || s.state != .Associated ||
+	   s.provider != &provider || m.report.stops != 1 do return .Receive
+	m.report.provider_active = true
+	iwl7265.detach_provider(&provider)
+	if iwl7265.provider_step(&provider) != .Configuration || s.provider != nil do return .Receive
+	return .None
+}

@@ -74,6 +74,17 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: WPA2-PSK CCMP, {} EAPOL-Key messages, {} keys installed, {} uplink frames ({} bytes), {} downlink frames ({} bytes), {} MIC refusals, {} replay refusals, {} TX completions, {} RX replies, AID {}, runtime active until explicit stop\n", api, protected.key_messages, protected.installed_keys, protected.encrypted_frames, protected.plaintext_bytes, protected.downlink_frames, protected.downlink_bytes, protected.integrity_refused, protected.replays_refused, protected.tx_completions, protected.responses, protected.association_id)
 		state: Wireless_Lease
+		for fault in ([?]iwl7265_model.Fault{.Wrong_Arp, .Damaged_Echo}) {
+			trial: Wireless_Lease
+			attempt := iwl7265_model.Network_Client{user = &trial, step = wireless_dhcp}
+			refused := iwl7265_model.simulate(&image, dma, storage[:], fault, true, &attempt)
+			if refused.bad_transfer || refused.stops != 2 || trial.client.phase != .Bound || trial.echoes != 0 ||
+			   fault == .Wrong_Arp && (refused.refusal != .Configuration || trial.gateway != ([6]u8{}) || refused.tx_completions != 7) ||
+			   fault == .Damaged_Echo && (refused.refusal != .Receive || trial.gateway != WIRELESS_ROUTER || refused.tx_completions != 8) {
+				err_fmt(arena, "modustool: Intel 7265 local traffic refusal check did not pass for API {}\n", api)
+				return EXIT_FAILURE
+			}
+		}
 		for fault in ([?]iwl7265_model.Fault{.Damaged_Ack, .Unrelated_Ack}) {
 			trial: Wireless_Lease
 			attempt := iwl7265_model.Network_Client{user = &trial, step = wireless_dhcp}
@@ -91,13 +102,16 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 		connected := iwl7265_model.simulate(&image, dma, storage[:], .None, true, &link)
 		lease := state.client.lease
 		if connected.refusal != .None || connected.bad_transfer || connected.dhcp_replies != 2 ||
-		   connected.tx_completions != 6 || connected.stops != 2 || state.client.phase != .Bound ||
+		   connected.tx_completions != 9 || connected.stops != 2 || state.client.phase != .Bound ||
+		   !connected.provider_active || connected.arp_replies != 1 || connected.echo_replies != 2 ||
+		   state.gateway != WIRELESS_ROUTER || state.echoes != 2 ||
 		   lease.address != 0xc000022a || lease.prefix != 24 || lease.router != 0xc0000201 ||
 		   lease.name_server_count != 1 || lease.name_servers[0] != 0xc0000235 || lease.lease_seconds != 3600 {
 			err_fmt(arena, "modustool: Intel 7265 DHCP refused API {} at stage {} after {} replies, client phase {}\n", api, int(connected.refusal), connected.dhcp_replies, int(state.client.phase))
 			return EXIT_FAILURE
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: DHCP bound 192.0.2.42/24, router 192.0.2.1, DNS 192.0.2.53, {} s over CCMP; damaged and unrelated ACKs refused\n", api, lease.lease_seconds)
+		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: same frame provider, ARP resolved 192.0.2.1, {} ICMP replies (17 and 1472 bytes), active until detach\n", api, state.echoes)
 	}
 	return EXIT_OK
 }

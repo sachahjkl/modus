@@ -21,29 +21,46 @@ network_uplink :: proc "contextless" (m: ^Adapter, plain: []u8) -> bool {
 	if !wpa2.ccmp_seal(m.key_slots.pairwise, plain, wire[:size]) ||
 	   !wpa2.ccmp_open(m.key_slots.pairwise, wire[:size], decoded[:len(plain)], &m.last_packet) do return false
 	station := [6]u8{2,17,34,51,68,85}
-	broadcast := [6]u8{255,255,255,255,255,255}
-	if !same(decoded[4:10], []u8{2,0,0,0,0,2}) || !same(decoded[10:16], station[:]) ||
-	   !same(decoded[16:22], broadcast[:]) do return false
+	if !same(decoded[4:10], []u8{2,0,0,0,0,2}) || !same(decoded[10:16], station[:]) do return false
+	destination: [6]u8
+	copy(destination[:], decoded[16:22])
 	request, response: [frame.FRAME_LIMIT]u8
-	n := iwl7265.snap_to_ethernet(decoded[32:len(plain)], request[:], broadcast, station)
+	n := iwl7265.snap_to_ethernet(decoded[32:len(plain)], request[:], destination, station)
 	if n == 0 do return false
-	reply := dhcp_reply(request[:n], response[:], station, m.report.dhcp_replies == 1, m.report.dhcp_replies == 1 && m.fault == .Unrelated_Ack)
-	if reply == 0 do return false
-	// The AP sends both DHCP replies to the broadcast address under GTK 1.
 	source := [6]u8{2,0,0,0,0,3}
+	group := m.report.dhcp_replies < 2
+	reply: int
+	switch {
+	case group:
+		reply = dhcp_reply(request[:n], response[:], station, m.report.dhcp_replies == 1, m.report.dhcp_replies == 1 && m.fault == .Unrelated_Ack)
+	case m.report.arp_replies == 0:
+		reply = arp_reply(request[:n], response[:], station)
+		// A valid CCMP tag cannot make an ARP reply for another IP relevant.
+		if reply != 0 && m.fault == .Wrong_Arp do response[41] ~= 1
+	case:
+		reply = echo_reply(request[:n], response[:], station, u16(m.report.echo_replies+1))
+	}
+	if reply == 0 do return false
 	down: [len(decoded)]u8
 	down[0], down[1] = 8, 0x42
 	copy(down[4:10], response[:6])
 	copy(down[10:16], decoded[4:10])
 	copy(down[16:22], response[6:12])
-	down[24], down[27] = u8(m.report.dhcp_replies + 1), 0x60
+	key := m.key_slots.pairwise
+	defer { #secure key = {} }
+	down[24], down[27] = u8(m.report.arp_replies + m.report.echo_replies + 1), 0x20
+	if group {
+		key = m.key_slots.group
+		down[24], down[27] = u8(m.report.dhcp_replies + 1), 0x60
+	}
 	payload := iwl7265.ethernet_to_snap(response[:reply], down[32:], source)
 	if payload == 0 do return false
 	size = 32 + payload + 8
-	if !wpa2.ccmp_seal_downlink(m.key_slots.group, down[:size-8], wire[:size]) do return false
+	if !wpa2.ccmp_seal_downlink(key, down[:size-8], wire[:size]) do return false
 	phy := [72]u8{0xc0,0,0,0x80}
 	phy[26] = m.channel
 	packet: [len(wire) + 12]u8
+	if !group && m.report.arp_replies != 0 && m.fault == .Damaged_Echo do wire[size-1] ~= 1
 	// Deliver a damaged ACK before the intact copy with the same PN.
 	if m.report.dhcp_replies == 1 {
 		// OFFER precedes TX completion. ACK follows it on the same RX ring.
@@ -57,50 +74,10 @@ network_uplink :: proc "contextless" (m: ^Adapter, plain: []u8) -> bool {
 	}
 	decrypt_mpdu(m, wire[:size], packet[:size+12])
 	if !publish_packet(m, phy[:]) || !publish_packet(m, packet[:size+12]) do return false
-	m.report.dhcp_replies += 1
+	switch {
+	case group: m.report.dhcp_replies += 1
+	case m.report.arp_replies == 0: m.report.arp_replies += 1
+	case: m.report.echo_replies += 1
+	}
 	return true
-}
-
-@(private = "file")
-Inbox :: struct {
-	bytes: [frame.FRAME_LIMIT]u8,
-	length: int,
-	duplicate: bool,
-}
-
-@(private = "file")
-network_delivery :: proc "contextless" (user: rawptr, bytes: []u8) {
-	inbox := (^Inbox)(user)
-	if inbox.length != 0 {
-		inbox.duplicate = true
-		return
-	}
-	inbox.length = copy(inbox.bytes[:], bytes)
-}
-
-@(private)
-exercise_network :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
-	if !m.access_point.wpa2 || m.link.step == nil do return .Configuration
-	inbox: Inbox
-	receiver := iwl7265.Ethernet_Receiver{user = &inbox, deliver = network_delivery}
-	output: [frame.FRAME_LIMIT]u8
-	// DISCOVER/OFFER and REQUEST/ACK each require one confirmed uplink.
-	for round in 0 ..< 2 {
-		length := m.link.step(m.link.user, s.radio.address, inbox.bytes[:inbox.length], output[:], m.now / 1_000_000)
-		if length <= 0 || length > len(output) do return .Configuration
-		inbox.length = 0
-		if issue := iwl7265.send_ethernet(s, output[:length], &receiver); issue != .None do return issue
-		if round == 1 {
-			if inbox.length != 0 || s.received_packets.group != 1 do return .Receive
-			bad, rejected := iwl7265.receive_ethernet(s, inbox.bytes[:])
-			if bad != 0 || rejected != .Integrity || s.received_packets.group != 1 do return .Receive
-			n, outcome := iwl7265.receive_ethernet(s, inbox.bytes[:])
-			if outcome != .Accepted do return .Receive
-			inbox.length = n
-		}
-		if inbox.length == 0 || inbox.duplicate || s.received_packets.group != u64(round + 1) ||
-		   m.last_packet != u64(round + 1) do return .Receive
-	}
-	if m.link.step(m.link.user, s.radio.address, inbox.bytes[:inbox.length], output[:], m.now / 1_000_000) != 0 do return .Configuration
-	return .None
 }

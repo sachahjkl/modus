@@ -1,0 +1,142 @@
+#module iwl7265
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/frame"
+#import "modus:contract/ring"
+
+// The owner supplies a mapped ring and a validated frame region. Never
+// retain either across a radio reset, even if the same station reconnects.
+Frame_Provider :: struct {
+	session: ^Radio_Session,
+	calls: ^ring.Ring,
+	region: []u8,
+	// Each outstanding Receive reserves one completion on the frame ring.
+	waiting: [frame.RING_CAPACITY]ring.Record,
+	first, count: int,
+	sent, received, sent_bytes, received_bytes: u64,
+	broken: bool,
+}
+
+attach_provider :: proc "contextless" (p: ^Frame_Provider, s: ^Radio_Session, calls: ^ring.Ring, region: []u8) -> bool {
+	if p == nil || p.session != nil || s == nil || s.provider != nil || s.state != .Associated ||
+	   !s.selected.wpa2 || s.next_packet == 0 || calls == nil || calls.head == nil ||
+	   ring.capacity(&calls.commands) != frame.RING_CAPACITY || len(region) < frame.FRAME_LIMIT ||
+	   !ring.empty(&calls.commands) || !ring.empty(&calls.completions) do return false
+	p^ = {session = s, calls = calls, region = region}
+	s.provider = p
+	return true
+}
+
+detach_provider :: proc "contextless" (p: ^Frame_Provider) {
+	if p == nil do return
+	if p.session != nil && p.session.provider == p do p.session.provider = nil
+	p^ = {}
+}
+
+@(private = "file")
+frame_complete :: proc "contextless" (p: ^Frame_Provider, tag: u32, outcome: call_outcome.Call_Outcome, values: [7]u64 = {}) {
+	if !ring.push(&p.calls.completions, {tag = tag, kind = u32(outcome), values = values}) do p.broken = true
+}
+
+@(private = "file")
+frame_arrived :: proc "contextless" (user: rawptr, bytes: []u8) {
+	p := (^Frame_Provider)(user)
+	if p.count == 0 || p.broken do return
+	request := p.waiting[p.first]
+	p.first = (p.first + 1) % len(p.waiting)
+	p.count -= 1
+	if u64(len(bytes)) > request.values[1] {
+		frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Too_Small, .Bytes, 2, i64(request.values[1]), i64(len(bytes))))
+		return
+	}
+	copy(p.region[request.values[0]:], bytes)
+	p.received += 1
+	p.received_bytes += u64(len(bytes))
+	frame_complete(p, request.tag, .Succeeded, {0 = u64(len(bytes))})
+}
+
+// Run one request or poll one receive pair. An empty ring leaves the radio
+// running. A broken transport ends the association before memory is reused.
+provider_step :: proc "contextless" (p: ^Frame_Provider) -> Init_Refusal {
+	if p == nil || p.session == nil || p.session.provider != p || p.session.state != .Associated do return .Configuration
+	s := p.session
+	calls := p.calls
+	if p.broken || ring.counters_refused(&calls.commands) || ring.counters_refused(&calls.completions) {
+		if stop_radio(s) != .None do return .Stop
+		return .Receive
+	}
+	// Service RX before a command so continuous Info requests cannot starve it.
+	bytes: [frame.FRAME_LIMIT]u8
+	length, result := receive_ethernet(s, bytes[:])
+	if result == .Transport {
+		if stop_radio(s) != .None do return .Stop
+		return .Receive
+	}
+	if result == .Accepted do frame_arrived(p, bytes[:length])
+	// A send can receive frames before its own TX completion.
+	if ring.count(&calls.completions) + u32(p.count) < frame.RING_CAPACITY {
+		if request, found := ring.pop(&calls.commands); found {
+			return frame_request(p, request)
+		}
+	}
+	return .None
+}
+
+@(private)
+frame_request :: proc "contextless" (p: ^Frame_Provider, request: ring.Record) -> Init_Refusal {
+	kind, known := frame.command_of_ring_word(request.kind)
+	if !known do kind = .None
+	switch kind {
+	case .Info:
+		address: u64
+		for byte, i in p.session.radio.address do address |= u64(byte) << uint(8*i)
+		frame_complete(p, request.tag, .Succeeded, {address,1,frame.FRAME_LIMIT,frame.RING_CAPACITY-1,1})
+	case .Statistics:
+		frame_complete(p, request.tag, .Succeeded, {0 = p.sent, 1 = p.received, 4 = p.sent_bytes, 5 = p.received_bytes})
+	case .None, .Attach, .Read_Region_Add, .Read_Region_Remove:
+		frame_complete(p, request.tag, .Operation_Unsupported, errors.ring_fail(request.kind, .Unsupported, .None, 0, i64(request.kind)))
+	case .Receive, .Send:
+		offset, size := request.values[0], request.values[1]
+		if offset > u64(len(p.region)) {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 1, i64(offset), i64(len(p.region))))
+			return .None
+		}
+		if size > u64(len(p.region)) - offset {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 2, i64(size), i64(u64(len(p.region))-offset)))
+			return .None
+		}
+		if kind == .Receive {
+			if p.count >= len(p.waiting)-1 {
+				frame_complete(p, request.tag, .Callee_Busy, errors.ring_fail(request.kind, .Busy, .Requests, 0, i64(p.count)))
+				return .None
+			}
+			p.waiting[(p.first+p.count) % len(p.waiting)] = request
+			p.count += 1
+			return .None
+		}
+		if request.values[3] != 0 {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Absent, .Region, 5, i64(request.values[4])))
+			return .None
+		}
+		if size < 14 || size > frame.FRAME_LIMIT {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 2, i64(size), frame.FRAME_LIMIT))
+			return .None
+		}
+		receiver := Ethernet_Receiver{user = p, deliver = frame_arrived}
+		// Freeze the sender's bytes before checking addresses and EtherType.
+		bytes: [frame.FRAME_LIMIT]u8
+		copy(bytes[:], p.region[offset:offset+size])
+		// Ethernet requires zero padding up to its minimum frame size.
+		issue := send_ethernet(p.session, bytes[:max(size, frame.FRAME_LEAST)], &receiver)
+		if issue == .Configuration {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Unsupported, .Bytes))
+			return .None
+		}
+		if issue != .None do return issue
+		p.sent += 1
+		p.sent_bytes += size
+		frame_complete(p, request.tag, .Succeeded)
+	}
+	return .None
+}

@@ -1,0 +1,85 @@
+#+build !freestanding
+#module iwl7265_model
+
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:network"
+
+@(test)
+local_peer_arp :: proc(t: ^testing.T) {
+	station := [6]u8{2,17,34,51,68,85}
+	router := [6]u8{2,0,0,0,0,3}
+	request, response: [network.FRAME_LEAST]u8
+	network.arp_frame(request[:], network.ARP_REQUEST, station, 0xc000022a, {}, 0xc0000201)
+	for &value in response do value = 0xaa
+	for i in 0..<network.ETHERNET_HEADER + network.ARP_SIZE {
+		testing.expect(t, arp_reply(request[:i], response[:], station) == 0)
+		request[i] ~= 1
+		testing.expect(t, arp_reply(request[:], response[:], station) == 0)
+		request[i] ~= 1
+	}
+	testing.expect(t, arp_reply(request[:], response[:len(response)-1], station) == 0)
+	for value in response do testing.expect(t, value == 0xaa)
+	size := arp_reply(request[:], response[:], station)
+	testing.expect(t, size == len(response))
+	packet, problem := network.parse(response[:size])
+	testing.expect(t, problem.kind == .None && packet.kind == .Arp && packet.operation == network.ARP_REPLY)
+	testing.expect(t, packet.source == router && packet.destination == station)
+	testing.expect(t, packet.sender_hardware == router && packet.target_hardware == station)
+	testing.expect(t, packet.sender_address == 0xc0000201 && packet.target_address == 0xc000022a)
+}
+
+@(test)
+local_peer_echo :: proc(t: ^testing.T) {
+	station := [6]u8{2,17,34,51,68,85}
+	router := [6]u8{2,0,0,0,0,3}
+	request, response: [network.ICMP_DATA + network.ICMP_DATA_LIMIT]u8
+	for &value, i in request[network.ICMP_DATA:] do value = u8(i)
+	for &value in response do value = 0xaa
+	// Build each wrong address and type with valid checksums.
+	network.echo_frame(request[:], router, station, 0xc000022b, 0xc0000201, network.ICMP_ECHO_REQUEST, 9, 1, 0, 0)
+	testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
+	network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000202, network.ICMP_ECHO_REQUEST, 9, 1, 0, 0)
+	testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
+	network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000201, network.ICMP_ECHO_REPLY, 9, 1, 0, 0)
+	testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
+	unexpected := [?]u16{0,3,max(u16)}
+	for sequence in unexpected {
+		network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000201, network.ICMP_ECHO_REQUEST, 9, sequence, 0, 0)
+		testing.expect(t, echo_reply(request[:], response[:], station, sequence) == 0)
+	}
+	network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000201, network.ICMP_ECHO_REQUEST, 9, 1, network.ICMP_DATA_LIMIT, 0)
+	testing.expect(t, echo_reply(request[:], response[:], station, 2) == 0)
+	testing.expect(t, echo_reply(request[:], response[:len(response)-1], station, 1) == 0)
+	for i in 0..<network.ICMP_DATA {
+		testing.expect(t, echo_reply(request[:i], response[:], station, 1) == 0)
+		request[i] ~= 1
+		testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
+		request[i] ~= 1
+	}
+	request[len(request)-1] ~= 1
+	testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
+	for value in response do testing.expect(t, value == 0xaa)
+
+	lengths := [?]int{network.ICMP_DATA_LIMIT, 19, 1, 0}
+	for length, i in lengths {
+		sequence := u16(1 + i % 2)
+		size := network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000201, network.ICMP_ECHO_REQUEST, 0xabcd, sequence, length, 0)
+		written := echo_reply(request[:size], response[:], station, sequence)
+		testing.expect(t, written == size && size != 0)
+		packet, problem := network.parse(response[:written])
+		testing.expect(t, problem.kind == .None && packet.kind == .Icmp && packet.icmp_kind == network.ICMP_ECHO_REPLY)
+		testing.expect(t, packet.source == router && packet.destination == station)
+		testing.expect(t, packet.source_address == 0xc0000201 && packet.destination_address == 0xc000022a)
+		testing.expect(t, packet.sequence == sequence && packet.identifier == 0xabcd)
+		testing.expect(t, len(packet.data) == length)
+		for value, j in packet.data do testing.expect(t, value == request[network.ICMP_DATA+j])
+	}
+}
+
+run_local_peer_test :: proc() -> int {
+	t: testing.T
+	local_peer_arp(&t)
+	local_peer_echo(&t)
+	return t.failed
+}

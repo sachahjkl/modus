@@ -1,0 +1,33 @@
+#module iwl7265_model
+
+#import "modus:network"
+
+@(private)
+ROUTER_HARDWARE :: network.Hardware{2,0,0,0,0,3}
+@(private)
+ROUTER_ADDRESS :: 0xc0000201
+@(private)
+LEASE_ADDRESS :: 0xc000022a
+
+arp_reply :: proc "contextless" (request, response: []u8, station: [6]u8) -> int {
+	packet, problem := network.parse(request)
+	if problem.kind != .None || packet.kind != .Arp || packet.operation != network.ARP_REQUEST do return 0
+	if packet.source != station || packet.destination != network.BROADCAST do return 0
+	if packet.sender_hardware != station || packet.target_hardware != (network.Hardware{}) do return 0
+	if packet.sender_address != LEASE_ADDRESS || packet.target_address != ROUTER_ADDRESS do return 0
+	return network.arp_frame(response, network.ARP_REPLY, ROUTER_HARDWARE, ROUTER_ADDRESS, station, LEASE_ADDRESS)
+}
+
+echo_reply :: proc "contextless" (request, response: []u8, station: [6]u8, sequence: u16) -> int {
+	packet, problem := network.parse(request)
+	if problem.kind != .None || packet.kind != .Icmp || packet.icmp_kind != network.ICMP_ECHO_REQUEST do return 0
+	if packet.source != station || packet.destination != ROUTER_HARDWARE do return 0
+	if packet.source_address != LEASE_ADDRESS || packet.destination_address != ROUTER_ADDRESS do return 0
+	if packet.ttl == 0 || packet.sequence != sequence || (sequence != 1 && sequence != 2) do return 0
+
+	// echo_frame computes the checksum over the data already in the frame.
+	size := len(packet.data)
+	if size > network.ICMP_DATA_LIMIT || len(response) < max(network.FRAME_LEAST, network.ICMP_DATA + size) do return 0
+	copy(response[network.ICMP_DATA:], packet.data)
+	return network.echo_frame(response, station, ROUTER_HARDWARE, ROUTER_ADDRESS, LEASE_ADDRESS, network.ICMP_ECHO_REPLY, packet.identifier, sequence, size, sequence)
+}

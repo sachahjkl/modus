@@ -115,6 +115,7 @@ stop_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
 // Only the owner of the last exchange can release the queues.
 @(private)
 shutdown_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
+	if s.provider != nil do detach_provider(s.provider)
 	s.state = .Blocked
 	s.selected = {}
 	s.association_id = 0
