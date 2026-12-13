@@ -1,6 +1,6 @@
 # The full check
 
-A full check runs `nix flake check` and `modustool screenshots`. The current Formula flake checks the console with `boot-run`. The host runs the desktop once for pictures because the flake has no desktop capture output.
+A full check runs `nix flake check` and `modustool screenshots`. The flake checks boot with `boot-run`. The `machine-console` check runs the console and an isolated release HTTPS download. The host runs the desktop once for pictures because the flake has no desktop capture output.
 
 The screenshot command uses the desktop test itself. It waits for the compositor to present the newly focused application before requesting a PNG over QMP. It checks each PNG with Formula and keeps it in a new dated devlog directory. A screen capture cannot replace the application's own test of its first frame.
 

@@ -357,7 +357,9 @@ body to another origin, even when both hosts have grants.
 Run `modustool machine https` to fetch `https://source.test/source` from
 the isolated peer. The signed test plan names the peer's test root.
 The guest checks the certificate against the UTC date page. It reads
-the 13-byte HTTP response body and verifies the TLS close notification.
+a gzip archive across HTTP chunks and verifies the TLS close notification.
+The guest checks the 13-byte file inside the archive. The host compares
+both hashes against the compressed bytes and an independent tree encoder.
 The peer has no connection to the public Internet.
 
 For a public test, run `modustool machine github` with Internet access.

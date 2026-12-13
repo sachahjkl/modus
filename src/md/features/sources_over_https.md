@@ -61,6 +61,16 @@ A source value is a record with no effect: forcing it in mode `declaration` read
 
 The resolver and the fetcher of one source share their code in the source module. The resolve also writes the tree that it read into the store of `recipes`, so the first build after an update reads no network again.
 
+### The isolated archive check
+
+Send a gzip member with chunked HTTP framing. The guest verifies TLS
+shutdown before it unpacks the archive. Compare the guest's two hashes
+with the compressed bytes and the independent Formula tree encoder on
+the host. Neither endpoint shares an unpacked directory with the other.
+The guest gives the unpacker an empty, dedicated workspace. Reset it
+only after the last use of the borrowed members. A refusal restores the
+empty workspace. The release check uses no public service.
+
 ### The resolve of each source
 
 - **An archive.** One GET. The resolver computes the BLAKE3 hash of the bytes and the tree hash of the unpacked tree. The pin is `{ address, bytes = blake3:…, tree = blake3:… }`. An address names no state that cannot move: the server can change the file. The pin fixes the first state that the resolve saw, and the fetch refuses any other.

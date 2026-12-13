@@ -76,7 +76,8 @@ The peer never forwards a frame. The host test drives it with the same DHCP and 
 The HTTPS machine opts into one TLS connection on the same link. Its signed image trusts only the peer's test certificate for `source.test`.
 The peer owns the certificate, trust object and record buffers until it closes. The DNS machine needs none of this storage.
 The peer checks the decrypted request across record boundaries. It queues the response and authenticated close before it closes TCP.
-The guest checks the body and TLS close independently. A TCP handshake alone cannot count as a served request.
+The peer splits the gzip header between chunks. The guest checks the file after TLS shutdown.
+The host checks the byte hash and uses Formula's tree encoder to check the tree hash independently.
 The peer authenticates the guest's reciprocal close with the remaining TLS read keys. It records shutdown only after both FINs and the acknowledgment of its own FIN.
 The next TCP deadline bounds the machine poll so a lost segment can trigger retransmission even on a silent link.
 

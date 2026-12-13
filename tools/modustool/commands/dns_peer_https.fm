@@ -6,6 +6,12 @@
 #import "modus:tcp"
 #import "modus:trust_store"
 #import "std:net/tls"
+#import "std:memory"
+#import "std:archive/tar"
+#import "std:compress/gzip"
+#import "std:net/http"
+#import "std:hash/blake3"
+#import "std:hash/tree"
 #import "std:os"
 
 Dns_Peer_Https :: struct {
@@ -21,6 +27,8 @@ Dns_Peer_Https :: struct {
 	buffers: [2 * source_tls.WIRE_SIZE]u8,
 	incoming, outgoing, plaintext: [source_tls.WIRE_SIZE]u8,
 	buffered, matched: int,
+	archive_response: []u8,
+	archive_marker: string,
 }
 
 // The signed test image borrows the object until dns_peer_close.
@@ -48,10 +56,35 @@ dns_peer_https :: proc(peer: ^Dns_Peer) -> (object: []u8, ok: bool) {
 	return object, true
 }
 
+dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
+	allocator := memory.arena_allocator(arena)
+	writer := tar.tar_writer_init(allocator)
+	payload := transmute([]u8)string("modus source\n")
+	if tar.tar_write_entry(&writer, {name = "source", entry_type = .Regular, data = payload}) != .None do return false
+	data, built := tar.tar_writer_finish(&writer)
+	if built != .None do return false
+	compressed, made := gzip.compress(data, {}, allocator)
+	if made != .None do return false
+	entries := [1]tree.Entry{{kind = .Object, name = "source", digest = blake3.hash(payload)}}
+	digest, hashed := tree.hash_entries(entries[:], allocator)
+	if hashed != .None do return false
+	file := blake3_hex(arena, blake3.hash(compressed)) or { return false }
+	folder := blake3_hex(arena, digest) or { return false }
+	state.archive_marker = fmt_arena(arena, "[https_check] Archive {} tree {}", file, folder) or { return false }
+	head :: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
+	buffer := memory.arena_allocate_bytes(arena, tls.MAX_PLAINTEXT_SIZE) or { return false }
+	copy(buffer, head)
+	// Split the gzip header between chunks, independently of TLS records.
+	chunks, framed := http.encode_chunked(buffer[len(head):], compressed, 7)
+	if framed != .None do return false
+	state.archive_response = buffer[:len(head) + len(chunks)]
+	return true
+}
+
 @(private)
 dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 	expected :: "GET /source HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
-	response :: "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nmodus source\n"
+	if len(peer.https.archive_response) == 0 do return false
 	state := peer.https
 	for {
 		total, framed := tls.record_peek_length(state.incoming[:state.buffered])
@@ -88,7 +121,7 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 			state.matched += 1
 		}
 		if state.matched != len(expected) do continue
-		body, sealed := tls.server_write_application_data(&state.server, state.outgoing[:], transmute([]u8)string(response))
+		body, sealed := tls.server_write_application_data(&state.server, state.outgoing[:], state.archive_response)
 		if sealed != .None do return false
 		alert, closed := tls.server_write_close_notify(&state.server, state.outgoing[len(body):])
 		if closed != .None do return false

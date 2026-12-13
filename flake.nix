@@ -623,12 +623,12 @@
       '';
     };
 
-    # Live headless QEMU/OVMF interactive console scenario check.
+    # Both guests use local fixtures so the sandbox needs no Internet access.
     machineConsoleCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-machine-console";
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
+          fileset = lib.fileset.unions [./src ./tools/modustool ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
         };
         nativeBuildInputs = [formula modustoolBinary pkgs.clang pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
         buildPhase = ''
@@ -636,6 +636,7 @@
           export FORMULA_BIN="${formula}/bin/formula"
           export FORMULA_LIBRARY="${formula}/share/formula/library"
           modustool machine console --timeout=60
+          modustool machine https --release --timeout=60 --jobs=2
         '';
         installPhase = ''
           mkdir -p $out
@@ -643,6 +644,9 @@
         '';
       }
       // firmware
+      // ownerPointerTheme
+      // vectorFontSources
+      // scriptFontSources
       // outsideSources);
 
     # Pure-Formula unit test suite across src/modules, src/modulus, src/runtime,

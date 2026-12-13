@@ -1,6 +1,7 @@
 #module https_check
 
 #import "modus:http_client"
+#import "modus:source_archive"
 #import "modus:contract/source_trust"
 #import "modus:random"
 #import "modus:source_transport"
@@ -46,7 +47,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if live {
 		if !icon_valid(body) do refuse(.Response)
 		system.log(.Info, "GitHub icon bytes ", u64(len(body)))
-	} else if !reader.close || reader.chunked || string(body) != "modus source\n" do refuse(.Response)
+	} else {
+		if !reader.close || !reader.chunked do refuse(.Response)
+		system.arena_reset(&scratch)
+		archive, issue := source_archive.unpack_guest(body, &scratch)
+		if issue != .None || len(archive.members) != 1 do refuse(.Response)
+		file := archive.members[0]
+		if file.path != "source" || string(file.data) != "modus source\n" do refuse(.Response)
+		system.log(.Info, "Archive ", system.Hash{bytes = archive.bytes[:]}, " tree ", system.Hash{bytes = archive.tree[:]})
+	}
 	system.log_fact(.Info, Https_Checked{})
 	system.stop(.Done)
 }

@@ -4,6 +4,7 @@
 
 #import "modus:contract/blake3"
 #import "modus:contract/store"
+#import "modus:system"
 #import "modus:contract/tree_hash"
 #import "std:hash/tree"
 standard :: #import "std:hash/blake3"
@@ -103,6 +104,20 @@ check_archive :: proc(t: ^testing.T) {
 	testing.expect(t, padding == .Tar)
 	data[len(data) - 1] = 0
 	wrong: Identity
+	workspace: [system.PAGE_SIZE]u8
+	guest := system.Arena{base = raw_data(workspace[:]), reserved_pages = 1, committed_pages = 1}
+	_, wrong_pin := unpack_guest(data, &guest, &wrong)
+	testing.expect(t, wrong_pin == .Bytes && guest.used_bytes == 0)
+	first, opened := unpack_guest(data, &guest)
+	if !testing.expect(t, opened == .None && len(first.members) == 2) do return
+	_, occupied := unpack_guest(data, &guest)
+	testing.expect(t, occupied == .Space && string(first.members[1].data) == text)
+	system.arena_reset(&guest)
+	_, reopened := unpack_guest(data, &guest)
+	testing.expect(t, reopened == .None)
+	empty: system.Arena
+	_, exhausted := unpack_guest(data, &empty)
+	testing.expect(t, exhausted == .Space && empty.used_bytes == 0)
 	small: [1]u8
 	short := memory.arena_make(small[:])
 	_, full := unpack(data, &short)

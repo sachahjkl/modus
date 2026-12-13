@@ -293,6 +293,11 @@ https :: proc(t: ^testing.T) {
 		object, ok := commands.dns_peer_https(&peer)
 		_, repeated := commands.dns_peer_https(&peer)
 		if !testing.expect(t, ok && !repeated && !peer.https_served) do return
+		buffer, allocated := memory.make_slice(u8, 1024 * 1024, context.allocator)
+		if !testing.expect(t, allocated == .None) do return
+		defer memory.free_slice(buffer, context.allocator)
+		scratch := memory.arena_make(buffer)
+		if !testing.expect(t, commands.dns_peer_archive(&scratch, peer.https)) do return
 		guest := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
 		defer socket.udp_close(&guest)
 		link := Guest_Link{guest = guest, peer = &peer}
@@ -342,7 +347,7 @@ https :: proc(t: ^testing.T) {
 		used, sent := source_tls.send(&stream, wire[5:])
 		if !testing.expect(t, sent == .None && used == len(wire) - 5 && transmit(&link, stream.outbound)) do return
 		stream.outbound = nil
-		expected :: "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nmodus source\n"
+		expected := peer.https.archive_response
 		matched := 0
 		for stream.terminal == .None {
 			if !testing.expect(t, next_segment(&link)) do return

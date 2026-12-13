@@ -1,0 +1,17 @@
+#module source_archive
+
+#import "modus:system"
+#import "std:memory"
+
+// A successful result borrows this dedicated workspace until reset.
+unpack_guest :: proc "contextless" (input: []u8, workspace: ^system.Arena, expected: ^Identity = nil) -> (result: Archive, refusal: Problem) {
+	if workspace == nil || workspace.used_bytes != 0 do return {}, .Space
+	defer if refusal != .None do system.arena_reset(workspace)
+	for {
+		space, status := system.arena_extend_to(workspace, workspace.used_bytes + system.PAGE_SIZE)
+		if status != .Succeeded do return {}, .Space
+		arena := memory.arena_make(space)
+		archive, problem := unpack(input, &arena, expected)
+		if problem != .Space do return archive, problem
+	}
+}
