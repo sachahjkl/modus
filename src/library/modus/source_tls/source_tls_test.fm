@@ -3,6 +3,7 @@
 #module source_tls
 
 #import "modus:trust_store"
+#import "modus:http_client"
 #import "std:net/tls"
 #import "std:testing"
 
@@ -137,9 +138,15 @@ source_session :: proc(t: ^testing.T) {
 		testing.expect(t, status == .None && client.phase == .Connected && client.negotiated_version == .Tls_1_3)
 		_, finish_status := tls.server_process_record(&server, finished, inbound[:], plain[:])
 		testing.expect(t, finish_status == .None && server.phase == .Connected)
-		request :: "GET /source HTTP/1.1\r\nHost: source.test\r\n\r\n"
-		record, sent := tls.client_write_application_data(&client, outbound[:], transmute([]u8)request)
+		hosts := [?]string{host}
+		target: [len("/source")]u8
+		request, made := http_client.request_make(target[:], hosts[:], "https://SOURCE.test/source", .Get)
+		testing.expect(t, made == .None && request.host == host)
+		wire, encoded := http_client.request_write(plain[:], hosts[:], request)
+		testing.expect(t, encoded == .None)
+		record, sent := tls.client_write_application_data(&client, outbound[:], wire)
 		received, opened := tls.server_process_record(&server, record, inbound[:], plain[:])
-		testing.expect(t, sent == .None && opened == .None && transmute(string)received.application_data == request)
+		expected :: "GET /source HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+		testing.expect(t, sent == .None && opened == .None && transmute(string)received.application_data == expected)
 	}
 }

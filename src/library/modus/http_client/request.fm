@@ -1,0 +1,219 @@
+#module http_client
+
+#import "modus:contract/powerbox"
+#import "std:memory"
+#import "std:net/address"
+#import "std:net/http"
+#import "std:strings"
+#import "std:text/ascii"
+#import "std:text/strconv"
+
+// The catalog needs one hop. The plan allows extra hops but ends loops.
+DEFAULT_REDIRECT_LIMIT :: 10
+
+Method :: enum u8 { Get, Post }
+
+Request :: struct {
+	host: string,
+	target: string,
+	method: Method,
+	body: []u8,
+	redirects: uint,
+}
+
+Problem :: enum u8 {
+	None,
+	Address,
+	Host_Not_Granted,
+	Method,
+	Body,
+	Space,
+	Status,
+	Location,
+	Redirect_Limit,
+	Cross_Origin_Post,
+}
+
+@(private)
+granted_host :: proc "contextless" (host: string, hosts: []string) -> (string, Problem) {
+	if !powerbox.host_name_valid(transmute([]u8)host) do return "", .Address
+	if _, err := address.parse_ip4(host); err == .None do return "", .Address
+	for granted in hosts {
+		if strings.ascii_equal_fold(host, granted) do return granted, .None
+	}
+	return "", .Host_Not_Granted
+}
+
+// RFC 3986 pchar plus path and query separators. Never decode a separator.
+@(private)
+component_valid :: proc "contextless" (text: string) -> bool {
+	for index := 0; index < len(text); index += 1 {
+		value := text[index]
+		if value == '%' {
+			if len(text) - index < 3 do return false
+			for offset in 1 ..= 2 {
+				if strings.index_byte("0123456789ABCDEFabcdef", text[index + offset]) < 0 do return false
+			}
+			index += 2
+			continue
+		}
+		if value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9' do continue
+		if strings.index_byte("-._~!$&'()*+,;=:@/?", value) < 0 do return false
+	}
+	return true
+}
+
+@(private)
+request_check :: proc "contextless" (request: Request, hosts: []string) -> (string, Problem) {
+	if request.method != .Get && request.method != .Post do return "", .Method
+	if request.method == .Get && len(request.body) != 0 do return "", .Body
+	if !strings.has_prefix(request.target, "/") || !component_valid(request.target) do return "", .Address
+	return granted_host(request.host, hosts)
+}
+
+request_make :: proc "contextless" (storage: []u8, hosts: []string, url: string, method: Method, body: []u8 = nil) -> (Request, Problem) {
+	if method != .Get && method != .Post do return {}, .Method
+	if method == .Get && len(body) != 0 do return {}, .Body
+	if !ascii.has_prefix_fold(url, "https://") do return {}, .Address
+	return resolve(storage, hosts, Request{method = method, body = body}, url)
+}
+
+redirect :: proc "contextless" (storage: []u8, hosts: []string, previous: Request, response: http.Response, limit: uint = DEFAULT_REDIRECT_LIMIT) -> (Request, Problem) {
+	host, problem := request_check(previous, hosts)
+	if problem != .None do return {}, problem
+	next := previous
+	next.host = host
+	if response.status == .Moved_Permanently || response.status == .Found || response.status == .See_Other {
+		next.method = .Get
+		next.body = nil
+	} else if response.status != .Temporary_Redirect && response.status != .Permanent_Redirect {
+		return {}, .Status
+	}
+	if next.redirects >= limit do return {}, .Redirect_Limit
+	location := ""
+	found := false
+	for header in response.headers {
+		if !strings.ascii_equal_fold(header.name, "Location") do continue
+		if found do return {}, .Location
+		found = true
+		location = header.value
+	}
+	if !found do return {}, .Location
+	next.redirects += 1
+	return resolve(storage, hosts, next, location)
+}
+
+@(private)
+resolve :: proc "contextless" (storage: []u8, hosts: []string, request: Request, reference: string) -> (Request, Problem) {
+	next := request
+	text, fragment, _ := strings.cut_byte(reference, '#')
+	if !component_valid(text) || !component_valid(fragment) do return {}, .Address
+	path, query, has_query := strings.cut_byte(text, '?')
+	prefix := ""
+	first, _, _ := strings.cut_byte(path, '/')
+	if strings.has_prefix(path, "//") || strings.index_byte(first, ':') >= 0 {
+		// Formula parses absolute URLs. Supply the inherited scheme for //host.
+		scheme :: "https:"
+		authority: [len(scheme) + 2 + powerbox.MAX_HOST_BYTES + len(":65535")]u8
+		absolute := path
+		if strings.has_prefix(path, "//") {
+			name, _, slash := strings.cut_byte(path[2:], '/')
+			size := len(scheme) + 2 + len(name)
+			if size > len(authority) do return {}, .Address
+			_ = memory.bytes_copy(authority[:], transmute([]u8)scheme)
+			_ = memory.bytes_copy(authority[len(scheme):], transmute([]u8)path[:2 + len(name)])
+			absolute = string(authority[:size])
+			if slash {
+				path = path[2 + len(name):]
+			} else {
+				path = "/"
+			}
+		}
+		parsed, ok := http.parse_url(absolute)
+		if !ok || !strings.ascii_equal_fold(parsed.scheme, "https") || parsed.has_port && parsed.port != 443 do return {}, .Address
+		host, problem := granted_host(parsed.host, hosts)
+		if problem != .None do return {}, problem
+		if request.host != "" && request.method == .Post && !strings.ascii_equal_fold(host, request.host) do return {}, .Cross_Origin_Post
+		next.host = host
+		if !strings.has_prefix(text, "//") do path = parsed.path
+	} else {
+		base, old_query, had_query := strings.cut_byte(request.target, '?')
+		if path == "" {
+			path = base
+			if !has_query do query, has_query = old_query, had_query
+		} else if path[0] != '/' {
+			prefix = base[:strings.last_index_byte(base, '/') + 1]
+		}
+	}
+
+	required := uint(len(prefix)) + uint(len(path)) + uint(len(query))
+	if has_query do required += 1
+	if required > uint(len(storage)) do return {}, .Space
+	count := memory.bytes_copy(storage, transmute([]u8)prefix)
+	count += memory.bytes_copy(storage[count:], transmute([]u8)path)
+	count = remove_dot_segments(storage[:count])
+	if has_query {
+		storage[count] = '?'
+		count += 1
+		count += memory.bytes_copy(storage[count:], transmute([]u8)query)
+	}
+	next.target = string(storage[:count])
+	return next, .None
+}
+
+// Preserve empty segments: a server can distinguish /a//b from /a/b.
+@(private)
+remove_dot_segments :: proc "contextless" (path: []u8) -> int {
+	written := 0
+	for start := 0; start < len(path); {
+		end := start + 1
+		for end < len(path) && path[end] != '/' do end += 1
+		segment := string(path[start + 1:end])
+		if segment == "." || segment == ".." {
+			if segment == ".." {
+				for written > 0 {
+					written -= 1
+					if path[written] == '/' do break
+				}
+			}
+			if end == len(path) {
+				path[written] = '/'
+				written += 1
+			}
+		} else {
+			for index in start ..< end {
+				path[written] = path[index]
+				written += 1
+			}
+		}
+		start = end
+	}
+	return written
+}
+
+request_write :: proc "contextless" (destination: []u8, hosts: []string, request: Request) -> ([]u8, Problem) {
+	host, problem := request_check(request, hosts)
+	if problem != .None do return nil, problem
+	headers := [?]http.Header{
+		{"Host", host},
+		{"Accept-Encoding", "identity"},
+		{"Connection", "close"},
+		{"Content-Length", ""},
+	}
+	method: http.Method = .Get
+	fields := headers[:3]
+	// Decimal digits of a 64-bit byte count.
+	digits: [20]u8
+	if request.method == .Post {
+		method = .Post
+		headers[3].value, _ = strconv.format_int(digits[:], len(request.body))
+		fields = headers[:]
+	}
+	// The serializer can leave a partial message on short output.
+	size := uint(len(http.method_name(method)) + len("  HTTP/1.1\r\n\r\n")) + uint(len(request.target)) + uint(len(request.body))
+	for field in fields do size += uint(len(field.name) + len(": \r\n") + len(field.value))
+	if size > uint(len(destination)) do return nil, .Space
+	wire, err := http.write_request(destination, method, request.target, fields, request.body)
+	if err != .None do return nil, .Space
+	return wire, .None
+}

@@ -299,7 +299,15 @@ Run `modustool test --filter=source_tls` to check the HTTPS client in
 memory. The client uses TLS 1.3 and the HTTP/1.1 application protocol.
 It requires a host name, a positive Unix time and a decoded trust store.
 The test refuses a matching common name with a different DNS alternative
-name. It then exchanges an HTTP request with the matching DNS name.
+name. It then sends a request from `modus:http_client` through the TLS
+session and checks the decrypted HTTP/1.1 bytes.
+
+Use `request_make` to check a GET or POST against the granted hosts.
+Pass its host spelling to TLS. Use `request_write` to encode the request.
+The client requests identity encoding and closes after one response.
+Pass a parsed response to `redirect` to check the next address. The
+default limit is ten redirects. A 307 or 308 cannot forward a POST
+body to another origin, even when both hosts have grants.
 
 Run `modustool machine link` to interrupt a download after DHCP.
 QEMU forwards only the test server at 10.0.2.100:80 to a local listener.

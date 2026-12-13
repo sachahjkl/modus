@@ -128,7 +128,7 @@ enter a cache.
 
 - **`modus:http_client`**: a GET and a POST of HTTP/1.1 over `tls_tcp` over `tcp`, with `Content-Length` and the chunked transfer coding, no compression of the content (`Accept-Encoding: identity`), one request on each connection. The body goes into the store of the caller in pieces; no bound of the client limits its size. The budget of the process and the quota of its store bound it (computed).
 - **Redirects.** 301, 302, 303, 307 and 308, to a host of the grant only. At most 10 redirects for one request: a plan value. The longest chain that the sources of the catalog give is one redirect; 10 ends a loop and refuses no source that a measure found.
-- **TLS 1.3 only.** `tls_tcp` uses pinned keys between modus machines. `modus:source_tls` uses a certificate path for HTTPS sources. The caller chooses the package before the connection. A refused path never triggers a retry with a pinned key. For HTTPS, the client offers the X.509 certificate type and the signature schemes `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512` and `ed25519`, with the key share X25519 and the server name of the host.
+- **TLS 1.3 only.** `tls_tcp` uses pinned keys between modus machines. `modus:source_tls` uses a certificate path for HTTPS sources. The caller chooses the package before the connection. A refused path never triggers a retry with a pinned key. For HTTPS, the client offers the X.509 certificate type and the signature schemes `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `ecdsa_secp521r1_sha512`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512` and `ed25519`, with the key share X25519 and the server name of the host.
 - **A Certificate message past its inline capacity.** The reassembly buffer of `tls_tcp` holds 64 KiB; real chains measure 3 to 6 KiB. A larger message moves to an arena of the session, as each inline capacity does, and is counted.
 - **Why HTTP/1.1 first.** Each host of the catalog serves it, and a resolve or a fetch is one to three requests whose time is the transfer of the bytes. It is the smallest client that works end to end. HTTP/2 and HTTP/3 over the QUIC library come only when a measure shows that the round trips, and not the bytes, decide the time of a fetch.
 
@@ -139,6 +139,35 @@ Unix time and roots decoded from the plan's immutable object. Formula
 uses zero to skip time checks, so zero must not reach it. The caller
 owns the scratch certificates and handshake buffer until the connection
 ends. Refuse setup before touching the client if any input is missing.
+
+### Source requests and redirect decisions
+
+`modus:http_client` makes decisions before the caller opens a connection.
+`request_make` takes an HTTPS address, a method, body bytes and the names
+granted for port 443. Match a whole DNS name without regard to ASCII case.
+Use the spelling from the grant for the endpoint, TLS and Host.
+`request_write` checks the grant again before serializing with Formula HTTP.
+GET carries no body. POST carries a known length, including zero.
+Both ask for identity encoding and close the connection after one response.
+
+`redirect` reads only the status and headers of a parsed `http.Response`.
+Formula's public `http.parse_response` waits for all Content-Length bytes.
+With that API, a complete header block alone cannot supply the response
+when the declared length is positive. The redirect decision does not
+parse the wire or handle body framing.
+
+Require exactly one Location field. An empty value or a fragment alone
+keeps the previous path and query. Use the current grant's spelling even
+for a relative reference. Resolve relative paths against the previous target. Keep escaped
+bytes and the raw query. Remove literal dot segments and omit fragments.
+Check every new origin before following it. POST becomes GET without a
+body on 301, 302 and 303. On 307 and 308, refuse to replay a POST at
+another origin, even if the grant permits a GET there.
+
+The request borrows the granted name, body and caller's target buffer.
+Keep these separate from the next target and wire buffers. Size a target
+for the merged path and query before dot removal. A refusal leaves the
+destination untouched and consumes no redirect.
 
 ### The certificate path
 
