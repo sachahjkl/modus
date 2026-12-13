@@ -12,6 +12,7 @@
 
 #import "base:intrinsics"
 #import "modus:contract/gpt_disk"
+#import "modus:install_esp"
 #import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
@@ -25,7 +26,6 @@ INSTALL_MIN_DISK_MIB       :: 80
 INSTALL_MIN_BLOCK_DISK_MIB :: 448
 INSTALL_SECTORS_PER_MIB    :: u64(2048)
 INSTALL_STREAM_CHUNK_BYTES :: 4 * 1024 * 1024
-INSTALL_BOOT_SLOT_CONTENT  :: "A\n"
 
 // Linux x86-64 ioctl request code to query block device size in bytes (`u64`).
 @(private = "file")
@@ -225,302 +225,23 @@ derive_install_guid :: proc "contextless" (label: string, seed: blake3.Digest) -
 }
 
 @(private = "file")
-esp_put_le :: proc "contextless" (buf: []u8, offset: int, value: u64, size: int) {
-	for i in 0 ..< size {
-		buf[offset + i] = u8(value >> uint(8 * i))
-	}
+write_esp_extent :: proc "contextless" (state: rawptr, offset: u64, data: []u8) -> bool {
+	fd := cast(^i32)state
+	return pwrite_all(fd^, data, i64(offset))
 }
 
 @(private = "file")
-esp_copy_str :: proc "contextless" (dst: []u8, offset: int, s: string) {
-	b := transmute([]u8)s
-	for i in 0 ..< len(b) {
-		dst[offset + i] = b[i]
+esp_message :: proc "contextless" (problem: install_esp.Problem) -> string {
+	switch problem {
+	case .None:          return ""
+	case .Geometry:      return "The EFI partition cannot hold the installed FAT32 layout."
+	case .Payload:       return "The EFI program or boot image is empty or exceeds the FAT32 file size limit."
+	case .No_Space:      return "ESP partition is too small for BOOTX64.EFI and A/B boot images"
+	case .Scratch:       return "The FAT32 buffer cannot hold one sector."
+	case .No_Writer:     return "No writer is available for the EFI partition."
+	case .Directory:     return "Cannot encode the EFI partition directories."
+	case .Write_Refused: return "Cannot write the EFI partition."
 	}
-}
-
-@(private = "file")
-esp_fat_set :: proc "contextless" (fat: []u8, cluster: u32, value: u32) {
-	esp_put_le(fat, int(cluster) * 4, u64(value), 4)
-}
-
-@(private = "file")
-esp_fat_alloc :: proc "contextless" (fat: []u8, next: ^u32, limit: u32, count: u32) -> (first: u32, ok: bool) {
-	if count == 0 do return 0, true
-	if limit - next^ < count do return 0, false
-	first = next^
-	for i in u32(0) ..< count {
-		val := VOLUME_CHAIN_END if (i + 1 == count) else (first + i + 1)
-		esp_fat_set(fat, first + i, val)
-	}
-	next^ += count
-	return first, true
-}
-
-@(private = "file")
-esp_lfn_checksum :: proc "contextless" (short: [11]u8) -> u8 {
-	sum: u8 = 0
-	for i in 0 ..< 11 {
-		sum = ((sum & 1) << 7) + (sum >> 1) + short[i]
-	}
-	return sum
-}
-
-@(private = "file")
-esp_write_short_entry :: proc "contextless" (
-	dir_sector: []u8,
-	entry_idx: ^int,
-	short: [11]u8,
-	attr: u8,
-	cluster: u32,
-	size: u32,
-) -> bool {
-	if entry_idx^ >= VOLUME_FOLDER_ENTRIES do return false
-	off := entry_idx^ * 32
-	for i in 0 ..< 11 {
-		dir_sector[off + i] = short[i]
-	}
-	dir_sector[off + 11] = attr
-	esp_put_le(dir_sector, off + 16, VOLUME_DATE, 2)
-	esp_put_le(dir_sector, off + 18, VOLUME_DATE, 2)
-	esp_put_le(dir_sector, off + 20, u64(cluster >> 16), 2)
-	esp_put_le(dir_sector, off + 24, VOLUME_DATE, 2)
-	esp_put_le(dir_sector, off + 26, u64(cluster & 0xFFFF), 2)
-	esp_put_le(dir_sector, off + 28, u64(size), 4)
-	entry_idx^ += 1
-	return true
-}
-
-// Writes VFAT Long File Name entries (13 UTF-16LE chars per entry, reverse order)
-// immediately followed by the 32-byte 8.3 short alias entry.
-@(private = "file")
-esp_write_lfn_file_entry :: proc "contextless" (
-	dir_sector: []u8,
-	entry_idx: ^int,
-	long_name: string,
-	short: [11]u8,
-	cluster: u32,
-	size: u32,
-) -> bool {
-	raw := transmute([]u8)long_name
-	if len(raw) == 0 do return false
-	lfn_count := (len(raw) + 12) / 13
-	if entry_idx^ + lfn_count + 1 > VOLUME_FOLDER_ENTRIES do return false
-
-	checksum := esp_lfn_checksum(short)
-	for seq := lfn_count; seq >= 1; seq -= 1 {
-		off := entry_idx^ * 32
-		ord := u8(seq)
-		if seq == lfn_count do ord |= 0x40
-		dir_sector[off + 0] = ord
-		dir_sector[off + 11] = 0x0F // VFAT LFN attribute
-		dir_sector[off + 12] = 0x00
-		dir_sector[off + 13] = checksum
-		dir_sector[off + 26] = 0x00
-		dir_sector[off + 27] = 0x00
-
-		base := (seq - 1) * 13
-		for slot in 0 ..< 13 {
-			idx := base + slot
-			unit: u16
-			if idx < len(raw) {
-				unit = u16(raw[idx])
-			} else if idx == len(raw) {
-				unit = 0x0000
-			} else {
-				unit = 0xFFFF
-			}
-			slot_off: int
-			if slot < 5 {
-				slot_off = off + 1 + slot * 2
-			} else if slot < 11 {
-				slot_off = off + 14 + (slot - 5) * 2
-			} else {
-				slot_off = off + 28 + (slot - 11) * 2
-			}
-			esp_put_le(dir_sector, slot_off, u64(unit), 2)
-		}
-		entry_idx^ += 1
-	}
-	return esp_write_short_entry(dir_sector, entry_idx, short, VOLUME_ATTRIBUTE_FILE, cluster, size)
-}
-
-@(private = "file")
-esp_make_short_alias :: proc "contextless" (s: string) -> [11]u8 {
-	out: [11]u8
-	for i in 0 ..< 11 do out[i] = ' '
-	b := transmute([]u8)s
-	n := len(b)
-	if n > 11 do n = 11
-	for i in 0 ..< n do out[i] = b[i]
-	return out
-}
-
-// Formats Partition 1 as FAT32 sized to the exact GPT partition and writes
-// `\EFI\BOOT\BOOTX64.EFI`, `boot.image`, `boot_a.image`, `boot_b.image`, and
-// `boot_slot.txt` directly to `fd` at `esp_part.first_lba * 512`.
-@(private = "file")
-install_write_esp_fat32 :: proc(
-	fd: i32,
-	esp_part: gpt_disk.Gpt_Partition,
-	efi_bytes: []u8,
-	boot_image_bytes: []u8,
-) -> (err_msg: string, ok: bool) {
-	esp_sectors_u64 := esp_part.last_lba - esp_part.first_lba + 1
-	if esp_sectors_u64 < u64(VOLUME_SECTORS_LEAST) {
-		return "ESP partition is smaller than 64 MiB minimum for FAT32", false
-	}
-	esp_sectors := int(esp_sectors_u64)
-	table_sectors := (esp_sectors + int(VOLUME_FIRST_CLUSTER) + VOLUME_TABLE_ENTRIES_OF_SECTOR - 1) / VOLUME_TABLE_ENTRIES_OF_SECTOR
-	if table_sectors < VOLUME_TABLE_SECTORS_LEAST {
-		table_sectors = VOLUME_TABLE_SECTORS_LEAST
-	}
-	data_clusters := esp_sectors - VOLUME_RESERVED - VOLUME_TABLES * table_sectors
-	if data_clusters < 65525 {
-		return "ESP partition has fewer than 65525 FAT32 data clusters", false
-	}
-
-	fat_bytes := table_sectors * VOLUME_SECTOR
-	fat_buf := os.memory_allocate(fat_bytes) or {
-		return "cannot allocate FAT32 table buffer", false
-	}
-	defer _ = os.memory_free(fat_buf)
-	for i in 0 ..< len(fat_buf) do fat_buf[i] = 0
-
-	esp_fat_set(fat_buf, 0, 0x0FFF_FFF8)
-	esp_fat_set(fat_buf, 1, VOLUME_CHAIN_END)
-
-	next_cl := VOLUME_FIRST_CLUSTER
-	limit_cl := u32(data_clusters) + VOLUME_FIRST_CLUSTER
-
-	root_cl, r_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, 1)
-	efi_dir_cl, ed_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, 1)
-	boot_dir_cl, bd_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, 1)
-	if !r_ok || !ed_ok || !bd_ok {
-		return "cannot allocate FAT32 directory clusters", false
-	}
-
-	efi_clusters := u32((len(efi_bytes) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
-	boot_clusters := u32((len(boot_image_bytes) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
-	slot_bytes := transmute([]u8)string(INSTALL_BOOT_SLOT_CONTENT)
-	slot_clusters := u32((len(slot_bytes) + VOLUME_SECTOR - 1) / VOLUME_SECTOR)
-
-	efi_file_cl, ef_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, efi_clusters)
-	boot_img_cl, bi_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, boot_clusters)
-	boot_a_cl, ba_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, boot_clusters)
-	boot_b_cl, bb_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, boot_clusters)
-	slot_cl, sl_ok := esp_fat_alloc(fat_buf, &next_cl, limit_cl, slot_clusters)
-	if !ef_ok || !bi_ok || !ba_ok || !bb_ok || !sl_ok {
-		return "ESP partition is too small for BOOTX64.EFI and A/B boot images", false
-	}
-
-	// Build Boot Sector + FSInfo (2 sectors, written at sectors 0..1 and backup 6..7).
-	boot_and_info: [2 * VOLUME_SECTOR]u8
-	boot := boot_and_info[0:VOLUME_SECTOR]
-	boot[0] = 0xEB; boot[1] = 0x58; boot[2] = 0x90
-	esp_copy_str(boot, 3, "MODUS   ")
-	esp_put_le(boot, 11, VOLUME_SECTOR, 2)
-	boot[13] = 1
-	esp_put_le(boot, 14, VOLUME_RESERVED, 2)
-	boot[16] = VOLUME_TABLES
-	boot[21] = 0xF8
-	esp_put_le(boot, 24, 63, 2)
-	esp_put_le(boot, 26, 255, 2)
-	esp_put_le(boot, 28, esp_part.first_lba, 4) // BPB_HiddSec
-	esp_put_le(boot, 32, u64(esp_sectors), 4)   // BPB_TotSec32
-	esp_put_le(boot, 36, u64(table_sectors), 4) // BPB_FATSz32
-	esp_put_le(boot, 44, u64(root_cl), 4)       // BPB_RootClus
-	esp_put_le(boot, 48, 1, 2)                  // BPB_FSInfo
-	esp_put_le(boot, 50, 6, 2)                  // BPB_BkBootSec
-	boot[64] = 0x80
-	boot[66] = 0x29
-	esp_put_le(boot, 67, 0x4D4F_4455, 4)
-	esp_copy_str(boot, 71, "MODUS ESP  ")
-	esp_copy_str(boot, 82, "FAT32   ")
-	esp_put_le(boot, 510, 0xAA55, 2)
-
-	info := boot_and_info[VOLUME_SECTOR : 2 * VOLUME_SECTOR]
-	free_clusters := limit_cl - next_cl
-	esp_put_le(info, 0, 0x4161_5252, 4)
-	esp_put_le(info, 484, 0x6141_7272, 4)
-	esp_put_le(info, 488, u64(free_clusters), 4)
-	esp_put_le(info, 492, u64(next_cl), 4)
-	esp_put_le(info, 508, 0xAA55_0000, 4)
-
-	esp_base := i64(esp_part.first_lba) * VOLUME_SECTOR
-	if !pwrite_all(fd, boot_and_info[:], esp_base) ||
-	   !pwrite_all(fd, boot_and_info[:], esp_base + 6 * VOLUME_SECTOR) {
-		return "failed to write FAT32 boot sectors", false
-	}
-
-	// Write both FAT copies.
-	fat1_off := esp_base + i64(VOLUME_RESERVED) * VOLUME_SECTOR
-	fat2_off := esp_base + i64(VOLUME_RESERVED + table_sectors) * VOLUME_SECTOR
-	if !pwrite_all(fd, fat_buf, fat1_off) || !pwrite_all(fd, fat_buf, fat2_off) {
-		return "failed to write FAT32 allocation tables", false
-	}
-
-	cluster_file_off :: proc "contextless" (base: i64, tbl_sec: int, cl: u32) -> i64 {
-		return base + i64(VOLUME_RESERVED + VOLUME_TABLES * tbl_sec + int(cl) - int(VOLUME_FIRST_CLUSTER)) * VOLUME_SECTOR
-	}
-
-	// Build Root Directory sector: EFI/, boot.image, boot_a.image, boot_b.image, boot_slot.txt.
-	root_sec: [VOLUME_SECTOR]u8
-	root_cnt := 0
-	efi_short := volume_name("EFI") or { return "invalid EFI directory name", false }
-	if !esp_write_short_entry(root_sec[:], &root_cnt, efi_short, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) {
-		return "failed to add EFI directory entry", false
-	}
-	if !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot.image", esp_make_short_alias("BOOT~1  IMA"), boot_img_cl, u32(len(boot_image_bytes))) ||
-	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_a.image", esp_make_short_alias("BOOT_A~1IMA"), boot_a_cl, u32(len(boot_image_bytes))) ||
-	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_b.image", esp_make_short_alias("BOOT_B~1IMA"), boot_b_cl, u32(len(boot_image_bytes))) ||
-	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_slot.txt", esp_make_short_alias("BOOT_S~1TXT"), slot_cl, u32(len(slot_bytes))) {
-		return "failed to add root ESP file entries", false
-	}
-
-	// Build EFI/ directory sector: ., .., BOOT/
-	efi_sec: [VOLUME_SECTOR]u8
-	efi_cnt := 0
-	dot := esp_make_short_alias(".")
-	dotdot := esp_make_short_alias("..")
-	boot_short := volume_name("BOOT") or { return "invalid BOOT directory name", false }
-	if !esp_write_short_entry(efi_sec[:], &efi_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) ||
-	   !esp_write_short_entry(efi_sec[:], &efi_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, 0, 0) ||
-	   !esp_write_short_entry(efi_sec[:], &efi_cnt, boot_short, VOLUME_ATTRIBUTE_FOLDER, boot_dir_cl, 0) {
-		return "failed to populate EFI directory", false
-	}
-
-	// Build EFI/BOOT/ directory sector: ., .., BOOTX64.EFI
-	boot_sec: [VOLUME_SECTOR]u8
-	boot_cnt := 0
-	efi_file_short := volume_name("BOOTX64.EFI") or { return "invalid BOOTX64.EFI name", false }
-	if !esp_write_short_entry(boot_sec[:], &boot_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, boot_dir_cl, 0) ||
-	   !esp_write_short_entry(boot_sec[:], &boot_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, efi_dir_cl, 0) ||
-	   !esp_write_short_entry(boot_sec[:], &boot_cnt, efi_file_short, VOLUME_ATTRIBUTE_FILE, efi_file_cl, u32(len(efi_bytes))) {
-		return "failed to populate EFI/BOOT directory", false
-	}
-
-	// Write directories and file payloads.
-	if !pwrite_all(fd, root_sec[:], cluster_file_off(esp_base, table_sectors, root_cl)) ||
-	   !pwrite_all(fd, efi_sec[:], cluster_file_off(esp_base, table_sectors, efi_dir_cl)) ||
-	   !pwrite_all(fd, boot_sec[:], cluster_file_off(esp_base, table_sectors, boot_dir_cl)) {
-		return "failed to write FAT32 directory clusters", false
-	}
-	if len(efi_bytes) > 0 && !pwrite_all(fd, efi_bytes, cluster_file_off(esp_base, table_sectors, efi_file_cl)) {
-		return "failed to write BOOTX64.EFI to ESP", false
-	}
-	if len(boot_image_bytes) > 0 {
-		if !pwrite_all(fd, boot_image_bytes, cluster_file_off(esp_base, table_sectors, boot_img_cl)) ||
-		   !pwrite_all(fd, boot_image_bytes, cluster_file_off(esp_base, table_sectors, boot_a_cl)) ||
-		   !pwrite_all(fd, boot_image_bytes, cluster_file_off(esp_base, table_sectors, boot_b_cl)) {
-			return "failed to write boot.image / A/B slots to ESP", false
-		}
-	}
-	if !pwrite_all(fd, slot_bytes, cluster_file_off(esp_base, table_sectors, slot_cl)) {
-		return "failed to write boot_slot.txt to ESP", false
-	}
-
-	return "", true
 }
 
 // disk_write_at and disk_read_at give the tests, and the tools, one access
@@ -609,9 +330,11 @@ install_update_esp :: proc(arena: ^memory.Arena, cfg: Install_Config, cpath: ^[1
 		return res, false
 	}
 
-	esp_err, esp_ok := install_write_esp_fat32(fd, layout.partitions[0], efi_bytes, boot_bytes)
-	if !esp_ok {
-		res.error_message = esp_err
+	// Batch 128 sectors per host write, independent of partition size.
+	scratch: [128 * install_esp.SCRATCH_MINIMUM]u8
+	problem := install_esp.write(layout.partitions[0], efi_bytes, boot_bytes, scratch[:], &fd, write_esp_extent)
+	if problem != .None {
+		res.error_message = esp_message(problem)
 		return res, false
 	}
 	_ = intrinsics.syscall(SYS_FSYNC, uintptr(fd))
@@ -804,6 +527,14 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		return res, false
 	}
 
+	// Batch 128 sectors per host write, independent of partition size.
+	scratch: [128 * install_esp.SCRATCH_MINIMUM]u8
+	check := install_esp.preflight(layout.partitions[0], u64(len(efi_bytes)), u64(len(boot_bytes)), len(scratch))
+	if check != .None {
+		res.error_message = esp_message(check)
+		return res, false
+	}
+
 	// Open/create regular output image file and size it cleanly.
 	if !is_block_device {
 		fd_raw := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
@@ -833,9 +564,9 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 	}
 
 	// 2. Format Partition 1 (ESP) as FAT32 with BOOTX64.EFI + A/B boot images.
-	esp_err, esp_ok := install_write_esp_fat32(fd, layout.partitions[0], efi_bytes, boot_bytes)
-	if !esp_ok {
-		res.error_message = esp_err
+	problem := install_esp.write(layout.partitions[0], efi_bytes, boot_bytes, scratch[:], &fd, write_esp_extent)
+	if problem != .None {
+		res.error_message = esp_message(problem)
 		return res, false
 	}
 

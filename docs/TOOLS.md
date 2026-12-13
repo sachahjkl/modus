@@ -47,6 +47,13 @@ A tool with no grant to inspect the machine reads nothing. It says so in its win
 | `debugger` | machine, Inspect; boot image; debug image; the commands `Debug`, `Debuggable`, `Debug_Store` and `Debug_Start` of the root ring | `Process_Report`, `Module_Report` and `Thread_Table_Report` of the process that it debugs; the registers and the memory of that process through its handle with `Debug` ("The debugger"). It serves the exports of the debugger |
 | `inspect` | machine, Inspect; boot image; debug image | `Process_Report`, `Module_Report`, and the four reports below, of the process that the principal chooses. It serves `mappings()`, `threads()` and `modules()` |
 
+## Build an installation disk image
+
+Run `modustool install --out=build/installed.img` after building the EFI program and boot image.
+The default disk image holds 768 MiB. Use `--size-mib` to select another size.
+The tool checks that the EFI program and three copies of the boot image fit before it replaces the output file.
+The EFI program starts its embedded image. A successful boot alone does not verify the copies on disk.
+
 ## Sound and network devices
 
 Click the volume or NET button on the bar to open Sound or Network in `settings`.

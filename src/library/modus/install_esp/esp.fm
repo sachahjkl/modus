@@ -1,0 +1,347 @@
+#module install_esp
+
+#import "modus:contract/gpt_disk"
+
+VOLUME_SECTOR :: gpt_disk.GPT_SECTOR_SIZE
+SCRATCH_MINIMUM :: VOLUME_SECTOR
+VOLUME_RESERVED :: 32
+VOLUME_TABLES :: 2
+VOLUME_TABLE_ENTRIES_OF_SECTOR :: VOLUME_SECTOR / 4
+VOLUME_FOLDER_ENTRIES :: VOLUME_SECTOR / 32
+VOLUME_CHAIN_END :: u32(0x0FFF_FFFF)
+VOLUME_ATTRIBUTE_FOLDER :: u8(0x10)
+VOLUME_ATTRIBUTE_FILE :: u8(0x20)
+VOLUME_DATE :: u64(0x0021) // Deterministic 1980-01-01.
+ROOT_CLUSTER :: u32(2)
+EFI_DIRECTORY :: ROOT_CLUSTER + 1
+BOOT_DIRECTORY :: ROOT_CLUSTER + 2
+EFI_FILE :: ROOT_CLUSTER + 3
+
+Problem :: enum {
+	None,
+	Geometry,
+	Payload,
+	No_Space,
+	Scratch,
+	No_Writer,
+	Directory,
+	Write_Refused,
+}
+
+// The callback borrows data until it returns. Offsets are disk byte offsets.
+Writer :: proc "contextless" (state: rawptr, offset: u64, data: []u8) -> bool
+
+@(private = "file")
+Layout :: struct {
+	sectors:       u64,
+	table_sectors: int,
+	boot_image:    u32,
+	boot_a:        u32,
+	boot_b:        u32,
+	slot:          u32,
+	free_clusters: u32,
+}
+
+@(private = "file")
+plan :: proc "contextless" (partition: gpt_disk.Gpt_Partition, efi_size, image_size: u64, scratch_size: int) -> (Layout, Problem) {
+	if scratch_size < SCRATCH_MINIMUM do return {}, .Scratch
+	// Hidden sectors, total sectors and file sizes have 32-bit fields.
+	if !gpt_disk.gpt_guid_equal(partition.type_guid, gpt_disk.GUID_EFI_SYSTEM) ||
+	   partition.first_lba < gpt_disk.GPT_ALIGN_SECTORS || partition.first_lba > 0xFFFF_FFFF ||
+	   partition.first_lba % gpt_disk.GPT_ALIGN_SECTORS != 0 ||
+	   partition.last_lba < partition.first_lba || partition.last_lba - partition.first_lba >= 0xFFFF_FFFF {
+		return {}, .Geometry
+	}
+	sectors := partition.last_lba - partition.first_lba + 1
+	if sectors < VOLUME_RESERVED + 65525 do return {}, .Geometry
+	table := (sectors + 2 + VOLUME_TABLE_ENTRIES_OF_SECTOR - 1) / VOLUME_TABLE_ENTRIES_OF_SECTOR
+	clusters := sectors - VOLUME_RESERVED - VOLUME_TABLES * table
+	// FAT32 starts at 65,525 clusters. Cluster numbers from 0x0FFFFFF0 are reserved.
+	if clusters < 65525 || clusters + 2 > 0x0FFF_FFF0 do return {}, .Geometry
+	if efi_size == 0 || image_size == 0 || efi_size > 0xFFFF_FFFF || image_size > 0xFFFF_FFFF {
+		return {}, .Payload
+	}
+	efi_clusters := (efi_size + VOLUME_SECTOR - 1) / VOLUME_SECTOR
+	image_clusters := (image_size + VOLUME_SECTOR - 1) / VOLUME_SECTOR
+	used := 3 + efi_clusters + 3 * image_clusters + 1
+	if used > clusters do return {}, .No_Space
+	first := EFI_FILE + u32(efi_clusters)
+	return Layout{
+		sectors = sectors, table_sectors = int(table),
+		boot_image = first, boot_a = first + u32(image_clusters),
+		boot_b = first + 2 * u32(image_clusters), slot = first + 3 * u32(image_clusters),
+		free_clusters = u32(clusters - used),
+	}, .None
+}
+
+preflight :: proc "contextless" (partition: gpt_disk.Gpt_Partition, efi_size, image_size: u64, scratch_size: int) -> Problem {
+	_, problem := plan(partition, efi_size, image_size, scratch_size)
+	return problem
+}
+
+@(private = "file")
+clear_bytes :: proc "contextless" (data: []u8) {
+	for i in 0 ..< len(data) do data[i] = 0
+}
+
+@(private = "file")
+table_chunk :: proc "contextless" (layout: Layout, first: u32, data: []u8) {
+	clear_bytes(data)
+	for i in 0 ..< len(data) / 4 {
+		cluster := first + u32(i)
+		if cluster > layout.slot do break
+		next := cluster + 1
+		if cluster == 0 {
+			next = 0x0FFF_FFF8
+		} else if cluster < EFI_FILE || next == layout.boot_image || next == layout.boot_a ||
+		          next == layout.boot_b || next == layout.slot || cluster == layout.slot {
+			next = VOLUME_CHAIN_END
+		}
+		esp_put_le(data, i * 4, u64(next), 4)
+	}
+}
+
+@(private = "file")
+write_file :: proc "contextless" (state: rawptr, emit: Writer, offset: u64, data, scratch: []u8) -> bool {
+	start := 0
+	for len(data) - start >= VOLUME_SECTOR {
+		count := (len(data) - start) / VOLUME_SECTOR * VOLUME_SECTOR
+		if count > len(scratch) do count = len(scratch)
+		if !emit(state, offset + u64(start), data[start:start + count]) do return false
+		start += count
+	}
+	if start == len(data) do return true
+	tail := scratch[:VOLUME_SECTOR]
+	clear_bytes(tail)
+	for i in start ..< len(data) do tail[i - start] = data[i]
+	return emit(state, offset + u64(start), tail)
+}
+
+// Scratch must not overlap either payload.
+write :: proc "contextless" (partition: gpt_disk.Gpt_Partition, efi, image, scratch: []u8, state: rawptr, emit: Writer) -> Problem {
+	layout, problem := plan(partition, u64(len(efi)), u64(len(image)), len(scratch))
+	if problem != .None do return problem
+	if emit == nil do return .No_Writer
+	buffer := scratch[:len(scratch) / VOLUME_SECTOR * VOLUME_SECTOR]
+	base := partition.first_lba * VOLUME_SECTOR
+	boot := buffer[:VOLUME_SECTOR]
+	clear_bytes(boot)
+	boot[0] = 0xEB; boot[1] = 0x58; boot[2] = 0x90
+	esp_copy_str(boot, 3, "MODUS   ")
+	esp_put_le(boot, 11, VOLUME_SECTOR, 2)
+	boot[13] = 1
+	esp_put_le(boot, 14, VOLUME_RESERVED, 2)
+	boot[16] = VOLUME_TABLES
+	boot[21] = 0xF8
+	esp_put_le(boot, 24, 63, 2)
+	esp_put_le(boot, 26, 255, 2)
+	esp_put_le(boot, 28, partition.first_lba, 4) // BPB_HiddSec
+	esp_put_le(boot, 32, layout.sectors, 4)   // BPB_TotSec32
+	esp_put_le(boot, 36, u64(layout.table_sectors), 4) // BPB_FATSz32
+	esp_put_le(boot, 44, u64(ROOT_CLUSTER), 4)       // BPB_RootClus
+	esp_put_le(boot, 48, 1, 2)                  // BPB_FSInfo
+	esp_put_le(boot, 50, 6, 2)                  // BPB_BkBootSec
+	boot[64] = 0x80
+	boot[66] = 0x29
+	esp_put_le(boot, 67, 0x4D4F_4455, 4)
+	esp_copy_str(boot, 71, "MODUS ESP  ")
+	esp_copy_str(boot, 82, "FAT32   ")
+	esp_put_le(boot, 510, 0xAA55, 2)
+
+	if !emit(state, base, boot) || !emit(state, base + 6 * VOLUME_SECTOR, boot) do return .Write_Refused
+
+	info := buffer[:VOLUME_SECTOR]
+	clear_bytes(info)
+	next_free := layout.slot + 1
+	if layout.free_clusters == 0 do next_free = 0xFFFF_FFFF
+	esp_put_le(info, 0, 0x4161_5252, 4)
+	esp_put_le(info, 484, 0x6141_7272, 4)
+	esp_put_le(info, 488, u64(layout.free_clusters), 4)
+	esp_put_le(info, 492, u64(next_free), 4)
+	esp_put_le(info, 508, 0xAA55_0000, 4)
+	if !emit(state, base + VOLUME_SECTOR, info) || !emit(state, base + 7 * VOLUME_SECTOR, info) do return .Write_Refused
+
+	offset := base + VOLUME_RESERVED * VOLUME_SECTOR
+	for _ in 0 ..< VOLUME_TABLES {
+		for sector := 0; sector < layout.table_sectors; {
+			count := layout.table_sectors - sector
+			if count > len(buffer) / VOLUME_SECTOR do count = len(buffer) / VOLUME_SECTOR
+			chunk := buffer[:count * VOLUME_SECTOR]
+			table_chunk(layout, u32(sector * VOLUME_TABLE_ENTRIES_OF_SECTOR), chunk)
+			if !emit(state, offset, chunk) do return .Write_Refused
+			offset += u64(len(chunk))
+			sector += count
+		}
+	}
+
+	slot_bytes := transmute([]u8)string("A\n")
+	// Build Root Directory sector: EFI/, boot.image, boot_a.image, boot_b.image, boot_slot.txt.
+	root_sec := buffer[:VOLUME_SECTOR]
+	clear_bytes(root_sec)
+	root_cnt := 0
+	efi_short := esp_make_short_alias("EFI")
+	if !esp_write_short_entry(root_sec[:], &root_cnt, efi_short, VOLUME_ATTRIBUTE_FOLDER, EFI_DIRECTORY, 0) {
+		return .Directory
+	}
+	if !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot.image", esp_make_short_alias("BOOT~1  IMA"), layout.boot_image, u32(len(image))) ||
+	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_a.image", esp_make_short_alias("BOOT_A~1IMA"), layout.boot_a, u32(len(image))) ||
+	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_b.image", esp_make_short_alias("BOOT_B~1IMA"), layout.boot_b, u32(len(image))) ||
+	   !esp_write_lfn_file_entry(root_sec[:], &root_cnt, "boot_slot.txt", esp_make_short_alias("BOOT_S~1TXT"), layout.slot, u32(len(slot_bytes))) {
+		return .Directory
+	}
+
+	if !emit(state, offset, root_sec) do return .Write_Refused
+	offset += VOLUME_SECTOR
+
+	// Build EFI/ directory sector: ., .., BOOT/
+	efi_sec := buffer[:VOLUME_SECTOR]
+	clear_bytes(efi_sec)
+	efi_cnt := 0
+	dot := esp_make_short_alias(".")
+	dotdot := esp_make_short_alias("..")
+	boot_short := esp_make_short_alias("BOOT")
+	if !esp_write_short_entry(efi_sec[:], &efi_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, EFI_DIRECTORY, 0) ||
+	   !esp_write_short_entry(efi_sec[:], &efi_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, 0, 0) ||
+	   !esp_write_short_entry(efi_sec[:], &efi_cnt, boot_short, VOLUME_ATTRIBUTE_FOLDER, BOOT_DIRECTORY, 0) {
+		return .Directory
+	}
+
+	if !emit(state, offset, efi_sec) do return .Write_Refused
+	offset += VOLUME_SECTOR
+
+	// Build EFI/BOOT/ directory sector: ., .., BOOTX64.EFI
+	boot_sec := buffer[:VOLUME_SECTOR]
+	clear_bytes(boot_sec)
+	boot_cnt := 0
+	efi_file_short := esp_make_short_alias("BOOTX64 EFI")
+	if !esp_write_short_entry(boot_sec[:], &boot_cnt, dot, VOLUME_ATTRIBUTE_FOLDER, BOOT_DIRECTORY, 0) ||
+	   !esp_write_short_entry(boot_sec[:], &boot_cnt, dotdot, VOLUME_ATTRIBUTE_FOLDER, EFI_DIRECTORY, 0) ||
+	   !esp_write_short_entry(boot_sec[:], &boot_cnt, efi_file_short, VOLUME_ATTRIBUTE_FILE, EFI_FILE, u32(len(efi))) {
+		return .Directory
+	}
+
+	if !emit(state, offset, boot_sec) do return .Write_Refused
+	offset += VOLUME_SECTOR
+	if !write_file(state, emit, offset, efi, buffer) do return .Write_Refused
+	offset += u64(layout.boot_image - EFI_FILE) * VOLUME_SECTOR
+	for _ in 0 ..< 3 {
+		if !write_file(state, emit, offset, image, buffer) do return .Write_Refused
+		offset += u64(layout.boot_a - layout.boot_image) * VOLUME_SECTOR
+	}
+	if !write_file(state, emit, offset, slot_bytes, buffer) do return .Write_Refused
+	return .None
+}
+
+@(private = "file")
+esp_put_le :: proc "contextless" (buf: []u8, offset: int, value: u64, size: int) {
+	for i in 0 ..< size {
+		buf[offset + i] = u8(value >> uint(8 * i))
+	}
+}
+
+@(private = "file")
+esp_copy_str :: proc "contextless" (dst: []u8, offset: int, s: string) {
+	b := transmute([]u8)s
+	for i in 0 ..< len(b) {
+		dst[offset + i] = b[i]
+	}
+}
+
+@(private = "file")
+esp_lfn_checksum :: proc "contextless" (short: [11]u8) -> u8 {
+	sum: u8 = 0
+	for i in 0 ..< 11 {
+		sum = ((sum & 1) << 7) + (sum >> 1) + short[i]
+	}
+	return sum
+}
+
+@(private = "file")
+esp_write_short_entry :: proc "contextless" (
+	dir_sector: []u8,
+	entry_idx: ^int,
+	short: [11]u8,
+	attr: u8,
+	cluster: u32,
+	size: u32,
+) -> bool {
+	if entry_idx^ >= VOLUME_FOLDER_ENTRIES do return false
+	off := entry_idx^ * 32
+	for i in 0 ..< 11 {
+		dir_sector[off + i] = short[i]
+	}
+	dir_sector[off + 11] = attr
+	esp_put_le(dir_sector, off + 16, VOLUME_DATE, 2)
+	esp_put_le(dir_sector, off + 18, VOLUME_DATE, 2)
+	esp_put_le(dir_sector, off + 20, u64(cluster >> 16), 2)
+	esp_put_le(dir_sector, off + 24, VOLUME_DATE, 2)
+	esp_put_le(dir_sector, off + 26, u64(cluster & 0xFFFF), 2)
+	esp_put_le(dir_sector, off + 28, u64(size), 4)
+	entry_idx^ += 1
+	return true
+}
+
+// Writes VFAT Long File Name entries (13 UTF-16LE chars per entry, reverse order)
+// immediately followed by the 32-byte 8.3 short alias entry.
+@(private = "file")
+esp_write_lfn_file_entry :: proc "contextless" (
+	dir_sector: []u8,
+	entry_idx: ^int,
+	long_name: string,
+	short: [11]u8,
+	cluster: u32,
+	size: u32,
+) -> bool {
+	raw := transmute([]u8)long_name
+	if len(raw) == 0 do return false
+	lfn_count := (len(raw) + 12) / 13
+	if entry_idx^ + lfn_count + 1 > VOLUME_FOLDER_ENTRIES do return false
+
+	checksum := esp_lfn_checksum(short)
+	for seq := lfn_count; seq >= 1; seq -= 1 {
+		off := entry_idx^ * 32
+		ord := u8(seq)
+		if seq == lfn_count do ord |= 0x40
+		dir_sector[off + 0] = ord
+		dir_sector[off + 11] = 0x0F // VFAT LFN attribute
+		dir_sector[off + 12] = 0x00
+		dir_sector[off + 13] = checksum
+		dir_sector[off + 26] = 0x00
+		dir_sector[off + 27] = 0x00
+
+		base := (seq - 1) * 13
+		for slot in 0 ..< 13 {
+			idx := base + slot
+			unit: u16
+			if idx < len(raw) {
+				unit = u16(raw[idx])
+			} else if idx == len(raw) {
+				unit = 0x0000
+			} else {
+				unit = 0xFFFF
+			}
+			slot_off: int
+			if slot < 5 {
+				slot_off = off + 1 + slot * 2
+			} else if slot < 11 {
+				slot_off = off + 14 + (slot - 5) * 2
+			} else {
+				slot_off = off + 28 + (slot - 11) * 2
+			}
+			esp_put_le(dir_sector, slot_off, u64(unit), 2)
+		}
+		entry_idx^ += 1
+	}
+	return esp_write_short_entry(dir_sector, entry_idx, short, VOLUME_ATTRIBUTE_FILE, cluster, size)
+}
+
+@(private = "file")
+esp_make_short_alias :: proc "contextless" (s: string) -> [11]u8 {
+	out: [11]u8
+	for i in 0 ..< 11 do out[i] = ' '
+	b := transmute([]u8)s
+	n := len(b)
+	if n > 11 do n = 11
+	for i in 0 ..< n do out[i] = b[i]
+	return out
+}

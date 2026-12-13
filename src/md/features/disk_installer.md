@@ -12,7 +12,7 @@ This feature adds a freestanding GPT layout and validation contract in `src/libr
 - **Standard UEFI GPT layout.** Every installed disk contains:
   - LBA 0: Protective MBR with one `0xEE` partition entry covering LBAs `1 .. min(total_sectors - 1, 0xFFFF_FFFF)` and boot signature `0xAA55`.
   - LBAs 1..33: Primary GPT Header (`"EFI PART"`, revision `0x00010000`, 92 bytes) and 128-entry Primary Partition Entry Array (128 bytes per entry, 32 sectors).
-  - Partition 1 (EFI System Partition, `GUID_EFI_SYSTEM`, default 256 MiB, starting at LBA 2048): FAT32 filesystem containing `\EFI\BOOT\BOOTX64.EFI`, `boot.image`, `boot_a.image`, `boot_b.image`, and `boot_slot.txt` (`A\n`).
+  - Partition 1 (EFI System Partition, `GUID_EFI_SYSTEM`, default 384 MiB, starting at LBA 2048): FAT32 filesystem containing `\EFI\BOOT\BOOTX64.EFI`, `boot.image`, `boot_a.image`, `boot_b.image`, and `boot_slot.txt` (`A\n`).
   - Partition 2 (Modus Store, `GUID_MODUS_STORE`): zero-initialized raw partition ready for the storage service to format on first boot.
   - Partition 3 (optional `modus-linux`, `GUID_LINUX_FILESYSTEM`): present when `--linux-rootfs=<path>` is given, holding the raw ext4 rootfs image.
   - Last 33 LBAs (`total_sectors - 33 .. total_sectors - 1`): Backup Partition Entry Array followed by Backup GPT Header at `total_sectors - 1`.
@@ -54,9 +54,24 @@ The service takes ownership of a new region handle received through its ring, ev
 - **Deterministic layout planner.** `gpt_plan_layout` takes total disk sectors, a disk GUID, and up to `GPT_MAX_PARTITIONS` partition specs. A spec with `sectors > 0` gets its exact sector count (rounded up to 2048 sectors for the next partition start). At most one trailing or explicitly sized flexible spec with `sectors == 0` claims the remaining usable sectors up to `last_usable_lba`.
 - **Region-based and full-buffer I/O.** `gpt_write_table_regions` and `gpt_validate_regions` operate on two fixed slices: the 34-sector head (`GPT_HEAD_BYTES = 17408`) and the 33-sector tail (`GPT_TAIL_BYTES = 16896`). `gpt_write_tables` and `gpt_validate` wrap these for in-memory disk slices used by tests.
 
+### Installed FAT32 volume (`modus:install_esp`)
+
+The host and the system use the same encoder. The caller supplies a planned
+or validated GPT partition, immutable EFI and boot image bytes, and separate
+scratch space. Preflight checks the partition type, sector range, FAT32 field
+widths, file sizes and cluster budget before the installer truncates an image
+or writes a GPT. The writer repeats these checks before the first callback.
+
+One sector of scratch suffices. Larger buffers batch whole sectors. Contiguous
+chains let the encoder derive both FAT copies from file boundaries without
+storing either table. The callback consumes each extent synchronously at a
+byte offset from the start of the disk. Partial file sectors have zero padding
+so the caller never reads past a file. A refusal stops the stream
+immediately. The caller owns disk access, synchronization and verification.
+
 ### Host disk installer (`tools/modustool/commands/install.fm`)
 
-- **CLI interface.** `modustool install --out=<path> [--size-mib=512] [--boot-image=<path>] [--efi=<path>] [--linux-rootfs=<path>]`.
+- **CLI interface.** `modustool install --out=<path> [--size-mib=768] [--boot-image=<path>] [--efi=<path>] [--linux-rootfs=<path>]`.
 - **Default inputs.** When `--efi` or `--boot-image` are omitted, the installer locates the built `BOOTX64.EFI` and `boot.image` artifacts under `build/`.
 - **FAT32 ESP with VFAT long file names.** Partition 1 is formatted as FAT32 sized to the exact ESP partition sector count with `HiddenSectors = 2048`. Pure 8.3 paths (`EFI/BOOT/BOOTX64.EFI`) use standard 32-byte directory entries. Long filenames (`boot.image`, `boot_a.image`, `boot_b.image`, `boot_slot.txt`) emit standard VFAT LFN entries paired with unique 8.3 short aliases and valid LFN checksums.
 - **Direct file writes.** The installer creates or opens the target file, sets its size, writes the head and tail GPT regions, writes the FAT32 ESP at byte offset `esp.first_lba * 512`, leaves Partition 2 zeroed, streams `--linux-rootfs` into Partition 3 when given, and re-reads the head and tail regions through `gpt_validate_regions` before returning success.
@@ -72,6 +87,8 @@ The service takes ownership of a new region handle received through its ring, ev
 - **Shortening ESP filenames to 8.3-only names.** Keeping `boot.image`, `boot_a.image`, `boot_b.image`, and `boot_slot.txt` matches the A/B boot slot specification while remaining valid FAT32 for UEFI firmware and Linux mounts.
 
 ## Subtle points and hazards
+
+The host checks a fresh virtual disk independently of the ESP writer. It reads both GPT regions and requires only the ESP followed by the Store. It checks the FAT32 geometry, both tables and the directory names, including the VFAT checksums. The installer allocates consecutive, disjoint chains. Checking each link and each end against the input sizes prevents two equal slots from sharing clusters. The host compares all three images, the EFI program and the slot selector in bounded chunks. A successful boot alone cannot prove that the inactive slot is intact.
 
 - **FAT32 minimum cluster count.** A FAT32 volume must have at least 65,525 data clusters (about 33 MiB at 1 sector per cluster, or 256 MiB at 4 sectors per cluster). For a 256 MiB ESP, 1 sector per cluster yields ~516,000 clusters with two 4,096-sector FATs (4 MiB total), which keeps cluster addressing simple and matches `boot_volume.fm`.
 - **Inclusive GPT `EndingLBA`.** GPT partition entries store `EndingLBA` inclusively (`sector_count = last_lba - first_lba + 1`), unlike half-open byte slices. Every overlap and size check must account for the `+ 1`.

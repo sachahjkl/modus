@@ -883,7 +883,10 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	defer _ = os.remove(tmp_disk3)
 
 	efi_payload := "MZ-MODUS-TEST-EFI-PAYLOAD"
-	boot_payload := "BOTIMAGE-TEST-SLOT-PAYLOAD"
+	// Cross the comparison buffer boundary and end in a partial sector.
+	boot_data: [65537]u8
+	for i in 0 ..< len(boot_data) do boot_data[i] = u8(i)
+	boot_payload := string(boot_data[:])
 	linux_payload := "EXT4-MODUS-LINUX-ROOTFS-MARKER"
 	testing.expect(t, commands.write_text_file(tmp_efi, efi_payload))
 	testing.expect(t, commands.write_text_file(tmp_boot, boot_payload))
@@ -925,6 +928,31 @@ test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena)
 	testing.expect(t, gpt_disk.gpt_guid_equal(res3.layout.partitions[2].type_guid, gpt_disk.GUID_LINUX_FILESYSTEM))
 	testing.expect_value(t, res3.layout.partitions[2].first_lba % gpt_disk.GPT_ALIGN_SECTORS, u64(0))
 	testing.expect_value(t, res3.linux_bytes, len(linux_payload))
+
+	disk_bytes :: 96 * 1024 * 1024
+	efi_data := transmute([]u8)efi_payload
+	testing.expect(t, !commands.installed_disk_check(arena, tmp_disk3, disk_bytes, efi_data, boot_data[:]))
+	testing.expect(t, !commands.installed_disk_check(arena, tmp_disk2, disk_bytes - 512, efi_data, boot_data[:]))
+	// The 64 MiB fixture has two 1,025-sector FATs and one sector per cluster.
+	base := i64(res2.layout.partitions[0].first_lba) * 512
+	fat := base + 32 * 512
+	root := fat + 2 * 1025 * 512
+	slot_b := root + (3 + 1 + 2 * 129) * 512
+	places := [10]i64{
+		512, disk_bytes - 512, base + 13, fat + 6 * 4, fat + 1025 * 512 + 6 * 4,
+		root + 32 + 13, root + 5 * 32 + 1, root + 6 * 32 + 26,
+		slot_b + 65536, slot_b + 129 * 512,
+	}
+	for place in places {
+		value: [1]u8
+		testing.expect(t, commands.disk_read_at(tmp_disk2, place, value[:]))
+		value[0] ~= 1
+		testing.expect(t, commands.disk_write_at(tmp_disk2, place, value[:]))
+		testing.expect(t, !commands.installed_disk_check(arena, tmp_disk2, disk_bytes, efi_data, boot_data[:]))
+		value[0] ~= 1
+		testing.expect(t, commands.disk_write_at(tmp_disk2, place, value[:]))
+	}
+	testing.expect(t, commands.installed_disk_check(arena, tmp_disk2, disk_bytes, efi_data, boot_data[:]))
 
 	// 5. `--update-esp` rewrites Partition 1 and keeps Partition 2 byte for byte.
 	update_args := [3]string{"install", "--out=/tmp/x.img", "--update-esp"}
