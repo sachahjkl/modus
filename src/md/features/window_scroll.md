@@ -25,6 +25,12 @@ At a large scale the work area is small: 960 × 508 logical pixels at 2 on the r
 
 **The facts.** A window that starts to scroll writes `interface: <window>: the layout of <w>x<h> scrolls in a view of <w>x<h>`, one line when the focus moves the view, and one line for each page key (`interface: <window>: the keys move the view to <x>,<y>`): a machine test reads them.
 
+**A tile bounds the view.** A tile can be narrower than the work area.
+For a tiled window, clamp the surface to the tile before the client
+applies its least layout size. Otherwise the compositor clips the
+surface and the client sees no reason to draw a scroll bar. Floating
+windows still use their declared limits for a drag.
+
 ## A process that reads its events
 
 A process that reads its events itself reads them with `interface.window_next_event` in place of `display.next_event`: each event goes first to the scroll of the window (`interface.window_scroll_event`), so no loop can forget it and leave the bars of its window inert. The process says which pointer events its frames take (`interface.Pointer_Input`): `Scroll_Only`, the default, for a window whose elements take no pointer (`budget`, `monitor`, `net`): the pointer goes to the input of the next frame only while the layout scrolls, where the bars take it, so a window that fits shows no hover and takes no press that it never took; `Every_Event` for a process whose frames take the pointer (`tally`, `terminal`, `manual`), in place of its own `input_add`. PageUp and PageDown go to the input only while the layout scrolls. A pointer event comes in the coordinates of the layout; over a bar its place is `WINDOW_POINTER_AWAY`, which no element reaches. A process that draws only when its own state changes also draws when `interface.window_scroll_frame_take` says that the scroll needs a frame (a wheel, a press, a release, a lit or held bar, a page key); a process that waits for a fixed time breaks its wait then. `interface.window_layout_point` gives the place in the layout of one place of the view.

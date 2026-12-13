@@ -460,6 +460,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !ok {
 		system.stop(.Failed)
 	}
+	_, _ = display.resizable_set(&window, {least_width = WIDTH, least_height = HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT})
 	// The list counts the lines of its names in the column of the names, so
 	// the places come before the first read of the list. A window of its
 	// own size always takes its tree.
@@ -497,7 +498,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// its frames take no pointer, so the window layer gives the
 				// pointer to their input only while the layout scrolls, for
 				// the bars of the window.
-				if event.kind == .Key && event.pressed {
+				if event.kind == .Resized {
+					_ = display.surface_resize(&window, event.width, event.height)
+				} else if event.kind == .Surface_Answer || event.kind == .Presentation {
+					interface.draw_whole_window_next(&window_memory.drawing)
+					changed = true
+				} else if event.kind == .Key && event.pressed {
 					key(event)
 					changed = true
 				} else if event.kind == .Pointer && event.buttons & display.BUTTON_LEFT != 0 {

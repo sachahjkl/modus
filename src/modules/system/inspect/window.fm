@@ -17,10 +17,11 @@ op :: #import "modus:contract/operation"
 
 WIDTH :: 1000
 HEIGHT :: 704
-// The tool counts the module, its stack and the window at the largest scale
-// (docs/MODULE_CONTRACT.md, "The floor of a module"); tables and glyph memory
-// fit inside the floor and growth factor.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+// The least layout fits the mapping and thread columns. The largest
+// surface covers the reference desktop at scale one, as in manual.
+LARGEST_WIDTH :: 2560
+LARGEST_HEIGHT :: 1440
+MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = WIDTH, window_least_height = HEIGHT}
 
 LINE :: graphics.LINE_HEIGHT
 // The lengths of the layout at the start of the window, in logical pixels.

@@ -77,7 +77,7 @@ Its owners are sixteen windows of the system, each building its tree at each fra
 - `edit` is resizable with a top band, the text with its scroll bar, a draggable split pane for store versions (`Ctrl+H`), and a status band.
 - `debugger_window` is resizable with a top band, a draggable split pane of two card columns (`THREADS`, `BREAKPOINTS`, `SOURCE`, `MEMORY`, `STACK`, `VARIABLES`), and a status band.
 - `notes` places its lines one under the other and its action bar at the bottom, solving twice so the wrapped status fits cleanly.
-- `inspect` places the process list card at the left and address space / modules / threads / bytes at the right, taking all four tables' columns from `table_columns`.
+- `inspect` places the process list card at the left and address space / modules / threads / bytes at the right, taking all four tables' columns from `table_columns`. The smallest layout keeps the original 1000 × 704 pixels for the mapping and thread columns. A smaller tile scrolls over that layout. A larger tile expands the tables. A surface change preserves the selected process, the filter and the frozen sample.
 - `log` places the counts, process cards, column heads, and records table columns from `table_columns`.
 - `assistant` places the conversation view, its scroll bar, the request input field, and the running Stop button in two rows with dark and light element tokens ([assistant.md](assistant.md)).
 - `manual` places the left module list pane (filter field, exports header, module rows) beside the right page pane (heading, text column, scroll bar) and footer row (action bar, row status) with dark and light element tokens.

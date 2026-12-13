@@ -1693,14 +1693,14 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 
 window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	folder := screenshot_folder(arena) or { return false }
-	Window_Case :: struct {name, title: string, fixed: bool}
+	Window_Case :: struct {name, title: string}
 	cases := [?]Window_Case{
 		{name = "clock"}, {name = "notes"}, {name = "files"}, {name = "code"},
 		{name = "edit"}, {name = "grants"}, {name = "manual"}, {name = "monitor"},
 		{name = "settings"}, {name = "browser"}, {name = "installer"},
 		{name = "gears", title = "3D Gears"}, {name = "kino", title = "Kino"},
 		{name = "trame_demo", title = "Trame on Modus"},
-		{name = "inspect", fixed = true},
+		{name = "inspect"},
 	}
 	cursor := len(strings.to_string(&sess.com1_log))
 	for item in cases {
@@ -1711,14 +1711,33 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 		opened := fmt_arena(arena, "[compositor] #00000000:087d70 {}", title_hex) or { return false }
 		if !qmp_type_ascii_line(arena, sess, command) do return false
 		shown := qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or { return false }
-		if !item.fixed {
-			for size, index in ([3]string{"764x816", "1532x816", "764x816"}) {
-				if index > 0 && !qmp_send_key_combo(arena, sess, "alt", "f") do return false
-				frame := fmt_arena(arena, "[{}] display: {}: the first picture of {} after a resize", item.name, title, size) or { return false }
-				cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
+		for size, index in ([3]string{"764x816", "1532x816", "764x816"}) {
+			if item.name == "inspect" && index == 1 {
+				if !qmp_tap_keys(arena, sess, []string{"c", "o", "n", "s", "o", "l", "e", "ret", "spc"}) do return false
+				cursor = qemu_session_wait_for(arena, sess, "[inspect] #00000000:99e7fe 66726f7a656e", cursor, timeout_ms) or { return false }
 			}
+			if index > 0 && !qmp_send_key_combo(arena, sess, "alt", "f") do return false
+			if item.name == "inspect" && index == 2 {
+				cursor = qemu_session_wait_for(arena, sess, "[inspect] interface: inspect: the layout of 1000x816 scrolls in a view of 764x816", cursor, timeout_ms) or { return false }
+			}
+			frame := fmt_arena(arena, "[{}] display: {}: the first picture of {} after a resize", item.name, title, size) or { return false }
+			cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
 		}
 		cursor = max(cursor, shown)
+		if item.name == "inspect" {
+			if !qmp_tap_keys(arena, sess, []string{"tab", "tab", "spc"}) do return false
+			for fact in ([?]string{"cf4a7b", "a46b02 636f6e736f6c65", "99e7fe 6c697665"}) {
+				marker := fmt_arena(arena, "[inspect] #00000000:{}", fact) or { return false }
+				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+			}
+		}
+		if item.name == "manual" {
+			if !qmp_tap_keys(arena, sess, []string{"n", "o", "t", "e", "s", "esc", "down", "up"}) do return false
+			cursor = qemu_session_wait_for(arena, sess, "[manual] #00000000:99e7fe 01m05i6e6f746573", cursor, timeout_ms) or { return false }
+			for _ in 0 ..< 2 {
+				cursor = qemu_session_wait_for(arena, sess, "[manual] #00000000:0e49d5 ", cursor, timeout_ms) or { return false }
+			}
+		}
 		if !capture_application(arena, sess, folder, item.name) do return false
 		if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
 		cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }

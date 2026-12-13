@@ -724,8 +724,8 @@ window_frame_take :: proc "contextless" (client: ^Client, x, y, outer_width, out
 }
 
 // window_place_and_size_take moves a window and asks its process for a new
-// size (window_size_ask). The size stays within the limits that the process
-// declared; a fixed window is asked its wanted size, which the work area
+// size (window_size_ask). A tile bounds the view, not the layout.
+// A fixed window is asked its wanted size, which the work area
 // can cut. The top left corner stays where it is when the new surface
 // comes, so the window fills the frame that it asked.
 window_place_and_size_take :: proc "contextless" (client: ^Client, x, y, width, height: int) {
@@ -735,8 +735,10 @@ window_place_and_size_take :: proc "contextless" (client: ^Client, x, y, width, 
 	asked_width, asked_height := client.wanted_width, client.wanted_height
 	if client.resizable {
 		limits := size_range_of(client)
-		asked_width = clamp(width, limits.least_width, limits.largest_width)
-		asked_height = clamp(height, limits.least_height, limits.largest_height)
+		// In a tile the client needs the actual view to scroll a larger layout.
+		tiled := tiling_window_is_tiled_client(client)
+		asked_width = clamp(width, 1 if tiled else limits.least_width, limits.largest_width)
+		asked_height = clamp(height, 1 if tiled else limits.least_height, limits.largest_height)
 	}
 	if asked_width != client.width || asked_height != client.height {
 		// Defer (x, y) until the resized surface arrives so position and size
