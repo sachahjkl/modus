@@ -40,7 +40,6 @@ STORE_RESERVE_MIB :: u64(512) // Modus Store keeps at least this much.
 GPT_OVERHEAD_MIB :: u64(2) // Alignment gap before the first partition and backup GPT after the last.
 KEYBOARD_FILTER_CAPACITY :: 24
 KEYBOARD_DROPDOWN_ROWS :: 6
-MAX_CANDIDATE_DISKS :: 6
 KEYBOARD_LAYOUT_COUNT :: 16
 TIMEZONE_COUNT :: 6
 WIZARD_STEP_COUNT :: 4
@@ -101,8 +100,10 @@ Install_Workspace :: struct {
 // Step 4: 0 = Done / Close button
 Wizard_State :: struct {
 	step:                  Wizard_Step,
-	disks:                 [MAX_CANDIDATE_DISKS]Candidate_Disk,
-	disk_count:            int,
+	disks:                 []Candidate_Disk,
+	disk_list:             interface.List_View_State,
+	disk_height:           int,
+	show_cursor:           bool,
 	selected_disk:         int,
 	cursor_disk:           int,
 	protection_notice:     string,
@@ -130,7 +131,7 @@ Wizard_State :: struct {
 
 // Hit-test rectangles updated on every draw for pointer interaction.
 Hit_Rects :: struct {
-	disk_rows:      [MAX_CANDIDATE_DISKS]interface.Area,
+	disk_view:      Disk_View,
 	linux_toggle:   interface.Area,
 	esp_slider:     interface.Area,
 	linux_slider:   interface.Area,
@@ -364,18 +365,19 @@ installer_part_guid :: proc "contextless" (disk_idx: int, slot: u8) -> gpt_disk.
 	return gpt_disk.gpt_guid_make(d1, 0x5400 | u16(disk_idx & 0xFF), 0x4200, {0x92, slot, 0x4D, 0x4F, 0x44, 0x55, 0x53, slot})
 }
 
-wizard_start :: proc "contextless" (s: ^Wizard_State) {
+wizard_start :: proc "contextless" (s: ^Wizard_State, disks: []Candidate_Disk = nil) {
 	s^ = {}
 	s.step = .Target_Disk
 	s.selected_disk = -1
-	s.cursor_disk = -1
+	s.disks = disks
+	s.cursor_disk = 0 if len(disks) != 0 else -1
 	s.esp_size_mib = ESP_DEFAULT_MIB
 	s.linux_size_mib = LINUXATOR_DEFAULT_MIB
 	s.keyboard_layout_index = int(settings.Keyboard_Layout.United_States)
 }
 
 wizard_selected_disk :: proc "contextless" (s: ^Wizard_State) -> (disk: Candidate_Disk, ok: bool) {
-	if s.selected_disk < 0 || s.selected_disk >= s.disk_count {
+	if s.selected_disk < 0 || s.selected_disk >= len(s.disks) {
 		return {}, false
 	}
 	return s.disks[s.selected_disk], true
@@ -383,10 +385,11 @@ wizard_selected_disk :: proc "contextless" (s: ^Wizard_State) -> (disk: Candidat
 
 // Attempts to select candidate disk `idx`. Live boot media is strictly refused.
 wizard_select_disk :: proc "contextless" (s: ^Wizard_State, idx: int) -> bool {
-	if idx < 0 || idx >= s.disk_count {
+	if idx < 0 || idx >= len(s.disks) {
 		return false
 	}
 	s.cursor_disk = idx
+	s.show_cursor = true
 	if s.disks[idx].is_live_media {
 		s.protection_notice = "Protected — live boot media cannot be selected as an installation target."
 		return false
@@ -851,7 +854,7 @@ wizard_focus_move :: proc "contextless" (s: ^Wizard_State, delta: int) {
 
 // Pure keyboard handler covering Tab, Up/Down, Left/Right, Enter/Space, and Esc.
 wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers: u32) -> bool {
-	if s.disk_count == 0 do return false
+	if len(s.disks) == 0 do return false
 	if s.step == .Partition_Options && s.keyboard_open {
 		return wizard_keyboard_handle_key(s, code)
 	}
@@ -870,16 +873,16 @@ wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers:
 	case .Target_Disk:
 		switch code {
 		case display.KEY_UP:
-			if s.focus_index == 0 && s.disk_count > 0 {
-				next := (s.cursor_disk - 1 + s.disk_count) % s.disk_count
+			if s.focus_index == 0 && len(s.disks) > 0 {
+				next := (s.cursor_disk - 1 + len(s.disks)) % len(s.disks)
 				_ = wizard_select_disk(s, next)
 				return true
 			}
 			s.focus_index = 0
 			return true
 		case display.KEY_DOWN:
-			if s.focus_index == 0 && s.disk_count > 0 {
-				next := (s.cursor_disk + 1) % s.disk_count
+			if s.focus_index == 0 && len(s.disks) > 0 {
+				next := (s.cursor_disk + 1) % len(s.disks)
 				_ = wizard_select_disk(s, next)
 				return true
 			}
@@ -1142,6 +1145,35 @@ draw_step_indicator :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wiz
 	}
 }
 
+DISK_ROW_HEIGHT :: 56
+DISK_ROW_STEP :: DISK_ROW_HEIGHT + 10
+
+Disk_View :: struct {
+	area: interface.Area,
+	first: int,
+}
+
+disk_view :: proc "contextless" (s: ^Wizard_State, area: interface.Area) -> Disk_View {
+	rows := max(area.height, 0) / DISK_ROW_STEP
+	height := rows * DISK_ROW_STEP
+	if height != s.disk_height || s.show_cursor {
+		if s.cursor_disk >= 0 do interface.list_view_scroll_to_row(&s.disk_list, s.cursor_disk, height, DISK_ROW_STEP, len(s.disks))
+		s.show_cursor = false
+		s.disk_height = height
+	}
+	first, count := interface.list_view_visible_range(&s.disk_list, height, DISK_ROW_STEP, len(s.disks))
+	view := Disk_View{area = area, first = first}
+	view.area.height = count * DISK_ROW_STEP
+	return view
+}
+
+disk_at :: proc "contextless" (view: Disk_View, x, y: int) -> int {
+	if !area_contains(view.area, x, y) do return -1
+	offset := y - view.area.y
+	if offset % DISK_ROW_STEP >= DISK_ROW_HEIGHT do return -1
+	return view.first + offset / DISK_ROW_STEP
+}
+
 draw_step_target_disk :: proc "contextless" (table: ^interface.Draw_Table, s: ^Wizard_State, content: interface.Area) {
 	interface.draw_section_card(
 		table,
@@ -1155,15 +1187,13 @@ draw_step_target_disk :: proc "contextless" (table: ^interface.Draw_Table, s: ^W
 	)
 
 	y := content.y + CARD_HEADER_HEIGHT + 12
-	row_h := 56
-	row_gap := 10
 	inner_x := content.x + 14
 	inner_w := max(content.width - 28, 0)
-
-	for i in 0 ..< s.disk_count {
+	view := disk_view(s, {x = inner_x, y = y, width = inner_w, height = content.y + content.height - y})
+	hit_rects.disk_view = view
+	for i in view.first ..< view.first + view.area.height / DISK_ROW_STEP {
 		disk := s.disks[i]
-		row := interface.Area{x = inner_x, y = y, width = inner_w, height = row_h}
-		hit_rects.disk_rows[i] = row
+		row := interface.Area{x = inner_x, y = y, width = inner_w, height = DISK_ROW_HEIGHT}
 
 		selected := i == s.selected_disk
 		focused := s.focus_index == 0 && i == s.cursor_disk
@@ -1235,7 +1265,7 @@ draw_step_target_disk :: proc "contextless" (table: ^interface.Draw_Table, s: ^W
 			_ = draw_pill_badge(table, rx, badge_y, badge_h, iface_text, graphics.colors.card_top, graphics.colors.edge, graphics.colors.text)
 		}
 
-		y += row_h + row_gap
+		y += DISK_ROW_STEP
 	}
 
 	if len(s.protection_notice) > 0 && y + 32 <= content.y + content.height - 8 {
@@ -1803,7 +1833,7 @@ draw_wizard :: proc "contextless" (window: ^display.Window, s: ^Wizard_State) {
 	hit_rects = {}
 	interface.draw_rectangle(table, 0, 0, width, height, graphics.colors.background)
 
-	if s.disk_count == 0 {
+	if len(s.disks) == 0 {
 		interface.draw_section_card(table, CONTENT_PAD, CONTENT_PAD, width - 2 * CONTENT_PAD, CARD_HEADER_HEIGHT,
 			lucide.HARD_DRIVE, "No installation disk available", "The system has not granted the installer access to a disk.")
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
@@ -1846,7 +1876,7 @@ wizard_drag_slider :: proc "contextless" (s: ^Wizard_State, x: int) {
 }
 
 handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
-	if s.disk_count == 0 do return
+	if len(s.disks) == 0 do return
 	if s.step == .Partition_Options && s.keyboard_open {
 		// The open dropdown owns the pointer: a row chooses, the panel keeps it open, anything else closes it.
 		for r in 0 ..< KEYBOARD_DROPDOWN_ROWS {
@@ -1875,12 +1905,9 @@ handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
 
 	switch s.step {
 	case .Target_Disk:
-		for i in 0 ..< s.disk_count {
-			if area_contains(hit_rects.disk_rows[i], x, y) {
-				s.focus_index = 0
-				_ = wizard_select_disk(s, i)
-				return
-			}
+		if i := disk_at(hit_rects.disk_view, x, y); i >= 0 {
+			s.focus_index = 0
+			_ = wizard_select_disk(s, i)
 		}
 	case .Partition_Options:
 		if area_contains(hit_rects.linux_toggle, x, y) {
@@ -1979,7 +2006,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		draw_wizard(&window, &wizard)
 		if first_frame {
 			first_frame = false
-			system.log_fact(.Info, Window_Ready{disks = u64(wizard.disk_count)})
+			system.log_fact(.Info, Window_Ready{disks = u64(len(wizard.disks))})
 		}
 		if wizard.close_requested {
 			system.stop(.Done)
@@ -2003,6 +2030,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					slider_drag = 0
 				} else if slider_drag != 0 {
 					wizard_drag_slider(&wizard, event.x)
+				}
+				if event.wheel != 0 && wizard.step == .Target_Disk {
+					wizard.disk_list.scroll_px += event.wheel * DISK_ROW_STEP
 				}
 				if event.wheel != 0 && wizard.step == .Partition_Options && wizard.keyboard_open {
 					wizard_keyboard_scroll(&wizard, event.wheel)

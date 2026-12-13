@@ -7,31 +7,63 @@
 #import "modus:display"
 #import "std:testing"
 
-wizard_init :: proc "contextless" (s: ^Wizard_State) {
-	wizard_start(s)
-	s.disk_count = 3
-	s.disks[0] = Candidate_Disk{
+@(rodata)
+test_disks := [?]Candidate_Disk{
+	{
 		name          = "Modus Live USB / Boot Volume",
 		device_path   = "virtio-blk0",
 		iface         = .VirtIO_Blk,
 		total_sectors = 4096 * SECTORS_PER_MIB, // 4 GiB
 		is_live_media = true,
-	}
-	s.disks[1] = Candidate_Disk{
+	},
+	{
 		name          = "VirtIO-Blk System Disk",
 		device_path   = "virtio-blk1",
 		iface         = .VirtIO_Blk,
 		total_sectors = 16384 * SECTORS_PER_MIB, // 16 GiB
 		is_live_media = false,
-	}
-	s.disks[2] = Candidate_Disk{
+	},
+	{
 		name          = "NVMe Workstation SSD",
 		device_path   = "nvme0n1",
 		iface         = .NVMe,
 		total_sectors = 65536 * SECTORS_PER_MIB, // 64 GiB
 		is_live_media = false,
-	}
+	},
+}
+
+wizard_init :: proc "contextless" (s: ^Wizard_State) {
+	wizard_start(s, test_disks[:])
 	_ = wizard_select_disk(s, 1)
+}
+
+@(test)
+installer_target_view :: proc(t: ^testing.T) {
+	s: Wizard_State
+	wizard_init(&s)
+	// Cross the former six-disk limit and keep the last row in view on resize.
+	disks: [9]Candidate_Disk
+	for &disk in disks do disk = test_disks[1]
+	disks[6] = test_disks[0]
+	wizard_start(&s, disks[:])
+	testing.expect(t, wizard_select_disk(&s, 8))
+	view := disk_view(&s, {x = 10, y = 20, width = 300, height = 3 * DISK_ROW_STEP})
+	testing.expect(t, view.first == 6 && disk_at(view, 10, 20) == 6)
+	testing.expect(t, disk_at(view, 10, 20 + DISK_ROW_HEIGHT) == -1)
+	testing.expect(t, disk_at(view, 310, 20) == -1 && disk_at(view, 10, 20 + view.area.height) == -1)
+	testing.expect(t, !wizard_select_disk(&s, 6) && s.selected_disk == 8)
+	testing.expect(t, wizard_select_disk(&s, 8))
+	view = disk_view(&s, {width = 300, height = DISK_ROW_STEP})
+	testing.expect(t, view.first == 8 && disk_at(view, 0, 0) == 8)
+	s.disk_list.scroll_px -= DISK_ROW_STEP
+	view = disk_view(&s, view.area)
+	testing.expect(t, disk_at(view, 0, 0) == 7 && s.selected_disk == 8)
+	testing.expect(t, wizard_handle_key(&s, display.KEY_DOWN, 0))
+	view = disk_view(&s, view.area)
+	testing.expect(t, view.first == 0 && s.selected_disk == 0)
+	s.confirm_erase = true
+	wizard_start(&s, disks[:1])
+	testing.expect(t, !s.confirm_erase && s.selected_disk == -1 && !wizard_next(&s))
 }
 
 @(test)
@@ -39,7 +71,7 @@ installer_without_a_disk :: proc(t: ^testing.T) {
 	s: Wizard_State
 	wizard_init(&s)
 	wizard_start(&s)
-	testing.expect(t, s.disk_count == 0 && s.selected_disk == -1 && s.cursor_disk == -1)
+	testing.expect(t, len(s.disks) == 0 && s.selected_disk == -1 && s.cursor_disk == -1)
 	for key in ([?]u32{display.KEY_TAB, display.KEY_DOWN, display.KEY_ENTER, display.KEY_SPACE}) {
 		testing.expect(t, !wizard_handle_key(&s, key, 0))
 	}
@@ -366,6 +398,7 @@ installer_keyboard_dropdown_filter_and_select :: proc(t: ^testing.T) {
 run_installer_test :: proc() -> int {
 	state: testing.T
 	installer_without_a_disk(&state)
+	installer_target_view(&state)
 	installer_live_media_protection_refuses_selection(&state)
 	installer_confirmation_gate_and_four_step_state_machine(&state)
 	installer_gpt_plan_write_and_validate_roundtrip(&state)

@@ -30,6 +30,8 @@ grants no target disks. The window says so and offers no installation
 action. The three example disks and the in-memory partition exercise
 belong to the host tests. They cannot establish that a disk was written.
 
+The window borrows an immutable list of granted targets. Its length is the only disk count. The window draws whole rows that fit in the card. A click uses the first row and geometry of the displayed frame, so scrolling never turns a gap into a target. Wheel input changes only the view. A new list clears the previous selection and confirmation.
+
 ### Freestanding contract (`src/library/modus/contract/gpt_disk/gpt.fm`)
 
 - **Mixed-endian UEFI GUIDs.** `Gpt_Guid` is `[16]u8`. `gpt_guid_make` packs `(data1: u32, data2: u16, data3: u16, data4: [8]u8)` in UEFI mixed-endian order. Standard type constants are `GUID_EFI_SYSTEM` (`C12A7328-F81F-11D2-BA4B-00A0C93EB93B`), `GUID_MODUS_STORE` (`4D4F4455-5353-544F-5245-4449534B0001`), and `GUID_LINUX_FILESYSTEM` (`0FC63DAF-8483-4772-8E79-3D69D8477DE4`).
