@@ -363,6 +363,8 @@ form_send :: proc "contextless" (form: u32) {
 		return
 	}
 	if page_load(writer_text(&writer), true) {
+		// The submitted field no longer belongs to the displayed document.
+		window_memory.drawing.state.focus = interface.identity("browser address field")
 		system.log_fact(.Info, Form_Sent{fields = u64(fields)}, writer_text(&writer))
 	}
 }

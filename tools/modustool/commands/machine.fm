@@ -2730,6 +2730,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		out_fmt(arena, "modustool: [PASS] DHCP, link down and up in settings, {} bytes stored and read back, BLAKE3 {}\n", len(body), hash)
 		return true
 	}
+	if opts.subcommand == "unlock" {
+		if unlock_check(arena, &sess, timeout_ms) do return true
+		print_session_failure(arena, "unlock", &sess)
+		return false
+	}
 	if opts.subcommand == "close" {
 		if notes_close_check(arena, &sess, timeout_ms) do return true
 		print_session_failure(arena, "close", &sess)
@@ -2767,6 +2772,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 		out_fmt(arena, "modustool: [PASS] USB desktop accepted shutdown() from the {} keyboard\n", "USB" if disks == .Usb_Only else "PS/2")
 		return true
+	}
+	if opts.subcommand == "browser" {
+		if browser_check(arena, &sess, timeout_ms) do return true
+		print_session_failure(arena, "browser", &sess)
+		return false
 	}
 	if opts.subcommand == "settings" {
 		folder := screenshot_folder(arena) or { return false }
@@ -3203,10 +3213,12 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
+		out_str("  browser          Check offline navigation, history and form values with the desktop keyboard\n")
 		out_str("  viewer /absolute/viewer viewer-public-key --out=new-directory   Check two view-only connections to a fresh desktop\n")
 		out_str("  viewer_control /absolute/viewer viewer-public-key --out=new-directory   Check remote input on a disposable memory screen\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
 		out_str("  remote_window    Check remote resize, keyboard focus, scrolling and close on an isolated desktop\n")
+		out_str("  unlock           Check local session selection, lock and unlock on a fresh desktop\n")
 		out_str("  close            Check a refused save in Notes and a window that never answers\n")
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
@@ -3341,7 +3353,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK
 	case "https":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts, .Redirect) else EXIT_FAILURE
-	case "desktop", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_wire", "git_pin", "git_build", "mozilla":
+	case "desktop", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_wire", "git_pin", "git_build", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

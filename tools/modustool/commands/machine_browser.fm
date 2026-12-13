@@ -1,0 +1,80 @@
+#module commands
+
+encoding :: #import "std:encoding/base"
+#import "std:memory"
+#import "std:strings"
+
+// Page_Loaded ends with the canonical address. Check the kind on that same
+// line: Form_Sent also ends with the address, but does not prove a load.
+browser_page :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start: int, timeout_ms: i64, kind, address: string, submitted := false) -> bool {
+	allocator := memory.arena_allocator(arena)
+	encoded := encoding.hex_encode(transmute([]u8)address, false, allocator) or { return false }
+	suffix := fmt_arena(arena, "{}\r", encoded) or { return false }
+	end := qemu_session_wait_for(arena, sess, suffix, start, timeout_ms, max(int)) or { return false }
+	log := strings.to_string(&sess.com1_log)[start:end]
+	line := log[last_index_string(log, "\n") + 1:]
+	label := encoding.hex_encode(transmute([]u8)kind, false, allocator) or { return false }
+	if !strings.contains(line, "[browser] #") || !strings.contains(line, label) {
+		sess.failure_reason = "the browser did not report the expected page kind"
+		return false
+	}
+	if submitted {
+		// Forward loads the same address. Only Form_Sent follows the load
+		// with a second fact containing the field count (two in a u64).
+		sent := qemu_session_wait_for(arena, sess, suffix, end, timeout_ms, max(int)) or { return false }
+		tail := strings.to_string(&sess.com1_log)[end:sent]
+		form := tail[last_index_string(tail, "\n") + 1:]
+		if !strings.contains(form, "[browser] #") || !strings.contains(form, " 02m") {
+			sess.failure_reason = "the browser did not submit both form fields"
+			return false
+		}
+	}
+	return true
+}
+
+browser_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	built_in :: "a page built into the browser"
+	answer :: "the answer to a form"
+	result :: "modus://forms/result?name=modus&query=red+fox"
+	start := len(strings.to_string(&sess.com1_log))
+	if !qmp_type_ascii_line(arena, sess, `start("browser")`) do return false
+	if !browser_page(arena, sess, start, timeout_ms, built_in, "modus://welcome") do return false
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:087d70 62726f77736572", start, timeout_ms) or { return false }
+
+	for page in ([2][3]string{
+		{"offline.test", "no network in this window", "https://offline.test"},
+		{"forms", built_in, "modus://forms"},
+	}) {
+		start = len(strings.to_string(&sess.com1_log))
+		if !qmp_send_key_combo(arena, sess, "ctrl", "a") || !qmp_type_ascii_line(arena, sess, page[0]) do return false
+		if !browser_page(arena, sess, start, timeout_ms, page[1], page[2]) do return false
+	}
+
+	// From the address, walk back through Reload, Forward and Back to Query.
+	// Submission returns focus to the address. History buttons retain focus.
+	// The second submission must reproduce the query without more typing.
+	Step :: struct {
+		tabs: int,
+		text, kind, address: string,
+		submitted: bool,
+	}
+	for step in ([5]Step{
+		{-4, "red fox", answer, result, true},
+		{-3, "", built_in, "modus://forms", false},
+		{1, "", answer, result, false},
+		{-1, "", built_in, "modus://forms", false},
+		{-1, "", answer, result, true},
+	}) {
+		start = len(strings.to_string(&sess.com1_log))
+		for _ in 0 ..< abs(step.tabs) {
+			if !qmp_send_key_combo(arena, sess, "shift" if step.tabs < 0 else "", "tab") do return false
+		}
+		if !qmp_type_ascii_line(arena, sess, step.text) || !browser_page(arena, sess, start, timeout_ms, step.kind, step.address, step.submitted) do return false
+	}
+	start = len(strings.to_string(&sess.com1_log))
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", start, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
+	out_str("modustool: [PASS] browser recovered offline and restored the submitted query across Back, Forward and Back\n")
+	return true
+}

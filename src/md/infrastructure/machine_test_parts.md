@@ -59,6 +59,17 @@ The pool is the path of `modustool test` on a host. The full check does not use 
 
 **The times.** Each part keeps its own times. The report joins them in the order of the table, writes `build/test_times.txt` with the part of each machine, and prints the time of each part, the longest first, as a measure.
 
+## The local unlock machine
+
+The first desktop session starts with a named principal created through the boot console on a new disk.
+The machine supplies keys through the local keyboard. The protected window never needs a capture or a second input path.
+The compositor reports a changed session choice only when the set of actions changes.
+The test uses that fact to distinguish a working picker from keys that never leave the passphrase field.
+
+The boot console belongs to the machine. Its return alone proves nothing about the named session.
+The root service must start a new console for the same principal after the lock.
+The refusal must come from the seal before the new session starts.
+
 ## The isolated DNS machine
 
 The DNS test needs to count questions on the wire. A host resolver can hide a question in its cache or forward it outside the test.
