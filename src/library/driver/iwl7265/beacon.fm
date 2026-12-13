@@ -10,6 +10,7 @@ Network :: struct {
 	beacon_interval: u16,
 	privacy: bool,
 	wpa2: bool,
+	advertisement: wpa2.Announcement,
 	infrastructure: bool,
 }
 
@@ -59,7 +60,9 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 			if found_protection do return {}, false
 			found_protection = true
 			// Keep unsupported networks visible but never eligible as open.
-			network.wpa2 = network.privacy && wpa2.matches_wpa2(elements[:2 + size])
+			if network.privacy {
+				network.advertisement, network.wpa2 = wpa2.select_psk(elements[:2 + size])
+			}
 			network.privacy = true
 		}
 		switch elements[0] {

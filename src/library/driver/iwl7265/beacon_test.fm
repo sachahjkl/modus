@@ -116,8 +116,64 @@ beacon_requires_one_supported_profile :: proc(t: ^testing.T) {
 	testing.expect(t, ok && network.privacy && network.wpa2)
 }
 
+@(private = "file")
+expect_unsupported_beacon :: proc(t: ^testing.T, frame: []u8) {
+	network, ok := parse_beacon(frame, 36)
+	testing.expect(t, ok && network.privacy && !network.wpa2)
+}
+
+@(test)
+beacon_selects_psk_from_transition_network :: proc(t: ^testing.T) {
+	transition := [?]u8{
+		48, 24, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4,
+		2, 0, 0, 15, 172, 2, 0, 15, 172, 8, 140, 0,
+	}
+	// A one-byte SSID ends at offset 39. Reserve room for a duplicate RSN.
+	frame: [39 + 2 * len(transition)]u8
+	frame[0], frame[16], frame[34] = 0x80, 2, 1
+	frame[37], frame[38] = 1, 'a'
+	end := 39 + len(transition)
+	rsn := frame[39:end]
+	copy(rsn, transition[:])
+	expect_unsupported_beacon(t, frame[:end])
+	frame[34] = 0x11
+	copy(frame[end:], transition[:])
+	expect_beacon_refusal(t, frame[:], 36)
+	expect_beacon_refusal(t, frame[:end - 1], 36)
+
+	// Keep the outer element complete when testing the inner lengths.
+	for size in ([]int{23, 25}) {
+		rsn[1] = u8(size)
+		expect_unsupported_beacon(t, frame[:41 + size])
+	}
+	rsn[1] = 24
+	// Refuse inconsistent AKM counts, foreign selectors, repeated suites and required PMF.
+	for change in ([][2]u8{
+		{14, 0}, {14, 1}, {14, 3}, {15, 1},
+		{4, 1}, {7, 2}, {10, 1}, {13, 2},
+		{16, 1}, {19, 1}, {19, 8}, {20, 1}, {23, 1}, {23, 2},
+		{24, 0xcc},
+	}) {
+		rsn[change[0]] = change[1]
+		expect_unsupported_beacon(t, frame[:end])
+		rsn[change[0]] = transition[change[0]]
+	}
+	// Remove PSK and keep the SAE selector and capabilities together.
+	rsn[1], rsn[14] = 20, 1
+	copy(rsn[16:], transition[20:])
+	expect_unsupported_beacon(t, frame[:end - 4])
+
+	copy(rsn, transition[:])
+	network, ok := parse_beacon(frame[:end], 36)
+	testing.expect(t, ok && network.privacy && network.wpa2)
+	rsn[19], rsn[23] = 8, 2
+	reversed, accepted := parse_beacon(frame[:end], 36)
+	testing.expect(t, accepted && reversed.privacy && reversed.wpa2)
+}
+
 run_beacon_test :: proc() -> int {
 	state: _ft.T
+	beacon_selects_psk_from_transition_network(&state)
 	beacon_requires_one_supported_profile(&state)
 	beacon_checks_header_and_elements(&state)
 	beacon_accepts_hidden_and_full_names(&state)

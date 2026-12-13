@@ -66,7 +66,11 @@ Report :: struct {
 }
 
 @(private)
+Rsn_Fixture :: enum {Psk, Transition, Transition_With_Psk_Reply, Transition_With_Reordered_Reply}
+
+@(private)
 Adapter :: struct {
+	rsn: Rsn_Fixture,
 	registers: [iwl7265.BAR_BYTES / 4]u32,
 	dma: driver_harness.Dma_Memory,
 	now: u64,
@@ -85,8 +89,8 @@ Adapter :: struct {
 	management_enabled: bool,
 	management_index: u8,
 	completions_pending: int,
-	// Message three carries 56 wrapped bytes after the EAPOL-Key header.
-	management_reply: [32 + 99 + 56]u8,
+	// The transition RSN and GTK use 56 padded bytes plus the 8-byte wrap overhead.
+	management_reply: [32 + 99 + 64]u8,
 	reply_length: int,
 	phy_pending: bool,
 	stop_during_scan: ^iwl7265.Radio_Session,
@@ -105,7 +109,7 @@ Adapter :: struct {
 	sequence: u16,
 	notification: int,
 	// RX envelope, non-QoS header and largest wrapped EAPOL-Key message.
-	packet: [12 + 32 + 99 + 56]u8,
+	packet: [12 + 32 + 99 + 64]u8,
 }
 
 @(private)
@@ -277,7 +281,12 @@ RECORDS :: 2 + 4 + 1
 COMMANDS :: 2 + 2 * 2 + RECORDS + 1 // NVM, antennas and PHY per stage, replay and queue allocation.
 
 simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault = .None, wpa2: bool = false, link: ^Network_Client = nil) -> Report {
-	m := Adapter{dma = dma, image = image, fault = fault}
+	return simulate_fixture(image, dma, storage, fault, wpa2, link, .Psk)
+}
+
+@(private)
+simulate_fixture :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault, wpa2: bool, link: ^Network_Client, rsn: Rsn_Fixture) -> Report {
+	m := Adapter{dma = dma, image = image, fault = fault, rsn = rsn}
 	m.link = link
 	m.access_point.wpa2 = wpa2
 	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}

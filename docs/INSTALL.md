@@ -345,8 +345,12 @@ Enter the passphrase on a local keyboard. Use 8 to 63 printable ASCII
 characters. To skip Wi-Fi, leave the field empty and press Enter.
 Only the derived key goes to the root service. It lasts for this boot.
 The first network request starts association. The prompt does not
-confirm that the access point accepted the key. An access point that
-also advertises WPA3 can have an unsupported security announcement.
+confirm that the access point accepted the key.
+
+On a mixed WPA2/WPA3 network, modus selects WPA2-PSK if the access
+point offers PSK and SAE with CCMP for both unicast and group traffic.
+Management frame protection must be optional. The driver rejects
+WPA3-only networks and never retries a protected network as open.
 
 ### Build a Wi-Fi desktop
 

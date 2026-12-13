@@ -186,7 +186,22 @@ test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 	interleaved := simulate(image, dma, storage, .Interleaved_Data, true)
 	testing.expect_value(t, interleaved.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !interleaved.bad_transfer && interleaved.downlink_frames == 2 && interleaved.downlink_bytes == 82 && interleaved.tx_completions == 6)
-	result := simulate(image, dma, storage, .None, true)
+	// Both replies have valid MICs. Reordering also preserves the wrapped length.
+	for mismatch_kind in ([?]Rsn_Fixture{.Transition_With_Psk_Reply, .Transition_With_Reordered_Reply}) {
+		mismatch := simulate_fixture(image, dma, storage, .None, true, nil, mismatch_kind)
+		testing.expect_value(t, mismatch.refusal, iwl7265.Init_Refusal.Key_Exchange)
+		testing.expect(t, !mismatch.bad_transfer && mismatch.stops == 2 && mismatch.key_messages == 3)
+		testing.expect(t, !mismatch.active_association && mismatch.association_id == 0 && !mismatch.keys_verified)
+		testing.expect(t, mismatch.installed_keys == 0 && mismatch.encrypted_frames == 0)
+	}
+
+	for rsn in ([?]Rsn_Fixture{.Psk, .Transition}) {
+		result := simulate_fixture(image, dma, storage, .None, true, nil, rsn)
+		check_protected_exchange(t, result)
+	}
+}
+
+check_protected_exchange :: proc(t: ^testing.T, result: Report) {
 	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, result.active_association && result.association_id == 42 && result.keys_verified)
 	testing.expect(t, !result.bad_transfer && result.stops == 2 && result.key_messages == 4 && result.tx_completions == 6)

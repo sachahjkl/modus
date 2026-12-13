@@ -412,9 +412,19 @@ itself never joins. Select by BSSID from the most recent results, not by
 name. A later scan replaces those results. Keep the same runtime and DMA
 grant through authentication and association. Require an infrastructure
 network with a visible SSID. Select open or WPA2-Personal explicitly.
-The initial WPA2 profile uses one CCMP suite for group and pairwise
-traffic, PSK authentication and no optional RSN features. Never treat
-an unsupported protected network as open.
+The station requests only PSK with CCMP for group and pairwise traffic.
+A transition access point can advertise both PSK and SAE in either
+order. It can advertise replay counter capacity and optional protected
+management frames. Refuse mandatory protection, SAE alone and any other
+suite. Never treat an unsupported protected network as open.
+
+Keep the exact access point RSN element with the selected BSSID.
+The association request and message two carry the station selection.
+Message three must authenticate the original advertisement, including
+the order of the suites and the capabilities. Its wrapped data length
+follows from that element, the group key element and AES wrapping.
+An authenticated replacement with the narrower station selection is
+still a mismatch.
 
 An association identifier establishes neither key agreement nor IP access.
 For WPA2 keep it private until all four EAPOL-Key messages succeed.

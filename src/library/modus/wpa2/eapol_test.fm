@@ -6,6 +6,9 @@
 // Python hmac and OpenSSL AES_wrap_key supply independent public vectors.
 @(test)
 eapol_exchange :: proc(t: ^testing.T) {
+	rsn := wpa2_element()
+	advertisement, supported := select_psk(rsn[:])
+	testing.expect(t, supported)
 	station := [6]u8{2, 17, 34, 51, 68, 85}
 	peer := [6]u8{2, 0, 0, 0, 0, 2}
 	pmk, snonce: [32]u8
@@ -79,12 +82,12 @@ eapol_exchange :: proc(t: ^testing.T) {
 	testing.expect(t, started)
 	for end in 0 ..< len(third) {
 		state := candidate
-		keys, ok := wpa2_fourth(&state, third[:end], fourth[:])
+		keys, ok := wpa2_fourth(&state, advertisement, third[:end], fourth[:])
 		testing.expect(t, !ok && keys == (Session_Keys{}) && state == (Four_Way{}) && fourth == before_fourth)
 	}
 	for end in 0 ..< len(fourth) {
 		state := candidate
-		keys, ok := wpa2_fourth(&state, third[:], fourth[:end])
+		keys, ok := wpa2_fourth(&state, advertisement, third[:], fourth[:end])
 		testing.expect(t, !ok && keys == (Session_Keys{}) && state == (Four_Way{}) && fourth == before_fourth)
 	}
 	for index in 0 ..< len(third) {
@@ -94,7 +97,7 @@ eapol_exchange :: proc(t: ^testing.T) {
 		// Authenticate malformed fields to test the parser independently of the MIC.
 		if index == 16 do bad[index] = 1
 		if index < 9 || index >= 16 && index < 81 || index >= 97 do sign_eapol(bad[:], state.confirmation[:])
-		keys, ok := wpa2_fourth(&state, bad[:], fourth[:])
+		keys, ok := wpa2_fourth(&state, advertisement, bad[:], fourth[:])
 		testing.expect(t, !ok && keys == (Session_Keys{}) && state == (Four_Way{}) && fourth == before_fourth)
 	}
 	plain := [48]u8{
@@ -107,7 +110,7 @@ eapol_exchange :: proc(t: ^testing.T) {
 		if index >= 30 && index < 46 do continue
 		bad := plain
 		bad[index] ~= 1
-		testing.expect(t, !group_data_valid(&bad))
+		testing.expect(t, !group_data_valid(bad[:], advertisement))
 	}
 	expected_second := [121]u8{
 		0x02, 0x03, 0x00, 0x75, 0x02, 0x01, 0x0a, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -135,10 +138,10 @@ eapol_exchange :: proc(t: ^testing.T) {
 	}
 	expected_pairwise := [16]u8{0x39, 0xb2, 0x02, 0xae, 0x83, 0x97, 0x89, 0x2b, 0x4b, 0xac, 0x0f, 0xa3, 0xde, 0x98, 0x65, 0x7b}
 	expected_group := [16]u8{0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f}
-	keys, ok := wpa2_fourth(&candidate, third[:], fourth[:])
+	keys, ok := wpa2_fourth(&candidate, advertisement, third[:], fourth[:])
 	testing.expect(t, ok && candidate == (Four_Way{}) && second == expected_second && fourth == expected_fourth)
 	testing.expect(t, keys.pairwise == expected_pairwise && keys.group == expected_group)
-	repeated, reused := wpa2_fourth(&candidate, third[:], fourth[:])
+	repeated, reused := wpa2_fourth(&candidate, advertisement, third[:], fourth[:])
 	testing.expect(t, !reused && repeated == (Session_Keys{}) && fourth == expected_fourth)
 }
 
@@ -192,9 +195,30 @@ passphrase_key :: proc(t: ^testing.T) {
 	})
 }
 
+@(test)
+announcement_management_cipher :: proc(t: ^testing.T) {
+	element := [?]u8{48,30,1,0,0,15,172,4,1,0,0,15,172,4,2,0,0,15,172,2,0,15,172,8,140,0,0,0,0,15,172,6}
+	for index in ([]int{26,27,28,29,30,31}) {
+		bad := element
+		bad[index] ~= 1
+		_, accepted := select_psk(bad[:])
+		testing.expect(t, !accepted)
+	}
+	for length in 26 ..= len(element) {
+		element[1] = u8(length - 2)
+		announcement, accepted := select_psk(element[:length])
+		valid := length == 26 || length == 28 || length == 32
+		testing.expect(t, accepted == valid && third_size(announcement) == (163 if valid else 0))
+	}
+	element[24] = 12
+	_, accepted := select_psk(element[:])
+	testing.expect(t, !accepted)
+}
+
 run_eapol_test :: proc() -> int {
 	state: testing.T
 	passphrase_key(&state)
+	announcement_management_cipher(&state)
 	eapol_exchange(&state)
 	return state.failed
 }

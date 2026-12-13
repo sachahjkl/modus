@@ -67,7 +67,7 @@ discovery_packet :: proc "contextless" (scan: ^Discovery, id: u8, body: []u8) ->
 		for &previous in scan.results[:scan.count] {
 			if previous.bssid == network.bssid {
 				if previous.privacy != network.privacy || previous.infrastructure != network.infrastructure ||
-				   previous.channel != network.channel do return false, .Scan
+				   previous.channel != network.channel || previous.advertisement != network.advertisement do return false, .Scan
 				if network.length != 0 || previous.length == 0 do previous = network
 				return false, .None
 			}

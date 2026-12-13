@@ -57,7 +57,7 @@ Each claim names the module that shows it, and its picture below.
 - **In your browser:** open **[modus.systems](https://modus.systems/)** to boot the full desktop in WebAssembly with no install.
 - **In a local VM:** the Nix flake supplies every tool. Run `nix develop -c modustool run` (or `modustool run --console` for a headless serial console). In the machine, type `help()` in the console, or open the start menu from the bar.
 - **On real hardware:** verify the compressed image with `modustool verify` before writing the release disk image to a USB key ([`docs/INSTALL.md`](docs/INSTALL.md)). For a development image, use `modustool usb-kit create <directory>` after the USB rehearsal. For a first boot, run `modustool hardware` under Linux to identify the input devices and display connectors. See the [USB rehearsal](docs/INSTALL.md#usb-rehearsal).
-- **Intel 7265:** [Test startup, discovery, station setup, open Wi-Fi, two-way WPA2 traffic, DHCP, ARP and ICMP](docs/INSTALL.md#prepare-the-intel-7265-firmware) through the simulated PCI queues. The Acer diagnostic checks startup only.
+- **Intel 7265:** [Test startup, discovery, station setup, open Wi-Fi, WPA2 traffic on PSK-only and mixed WPA2/WPA3 networks, DHCP, ARP and ICMP](docs/INSTALL.md#prepare-the-intel-7265-firmware) through the simulated PCI queues. The Acer diagnostic checks startup only.
 - [Test the native SSH server](docs/NETWORK.md#the-ssh-server) with OpenSSH and an authorized Ed25519 key.
 - [Build a Wi-Fi desktop](docs/INSTALL.md#build-a-wi-fi-desktop) with an encrypted machine profile or [enter a Wi-Fi passphrase locally](docs/INSTALL.md#use-wi-fi-without-a-data-disk) for one session.
 

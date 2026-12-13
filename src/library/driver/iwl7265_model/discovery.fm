@@ -72,9 +72,17 @@ scan_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 	frame[44] = 2 if step == 8 else 3
 	if step == 6 && m.access_point.wpa2 {
 		frame[34] |= 0x10
-		copy(frame[44:], []u8{48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0})
-		p[4], frame[66] = 66, 3
-		return p[:78]
+		rsn := []u8{48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0}
+		if m.rsn != .Psk {
+			rsn = []u8{48,24,1,0,0,15,172,4,1,0,0,15,172,4,2,0,0,15,172,2,0,15,172,8,140,0}
+			if m.rsn == .Transition_With_Reordered_Reply {
+				rsn = []u8{48,24,1,0,0,15,172,4,1,0,0,15,172,4,2,0,0,15,172,8,0,15,172,2,140,0}
+			}
+		}
+		copy(frame[44:], rsn)
+		size := 44 + len(rsn)
+		p[4], frame[size] = u8(size), 3
+		return p[:12 + size]
 	}
 	return p[:56]
 }

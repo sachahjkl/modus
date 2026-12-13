@@ -71,14 +71,16 @@ exchange_keys :: proc "contextless" (s: ^Radio_Session, material: ^Wpa2_Input) -
 	// Fixed EAPOL-Key descriptor, RSN element and wrapped RSN/GTK payload.
 	first, fourth: [99]u8
 	second: [99 + 22]u8
-	third: [99 + 56]u8
+	third: [wpa2.MAX_THIRD_SIZE]u8
+	size := wpa2.third_size(s.selected.advertisement)
+	if size == 0 do return .Key_Exchange
 	if issue := key_receive(s, start, first[:]); issue != .None do return issue
 	state, valid := wpa2.wpa2_second(material.pmk, material.nonce, s.radio.address, s.selected.bssid, first[:], second[:])
 	if !valid do return .Key_Exchange
 	defer { #secure state = {} }
 	if !key_send(s, second[:]) do return .Transmit
-	if issue := key_receive(s, start, third[:]); issue != .None do return issue
-	keys, accepted := wpa2.wpa2_fourth(&state, third[:], fourth[:])
+	if issue := key_receive(s, start, third[:size]); issue != .None do return issue
+	keys, accepted := wpa2.wpa2_fourth(&state, s.selected.advertisement, third[:size], fourth[:])
 	if !accepted do return .Key_Exchange
 	defer { #secure keys = {} }
 	if !key_send(s, fourth[:]) do return .Transmit
