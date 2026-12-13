@@ -3,6 +3,8 @@
 #module archive_source
 
 #import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/source_trust"
 #import "modus:system"
 #import "std:testing"
 
@@ -10,6 +12,7 @@ run_archive_source_test :: proc() -> int {
 	state: testing.T
 	signed_origin(&state)
 	connection_identity(&state)
+	connection_end(&state)
 	return state.failed
 }
 
@@ -31,9 +34,43 @@ connection_identity :: proc(t: ^testing.T) {
 	testing.expect(t, outcome == .Grant_Or_Right_Missing && size == 0 && error.kind == i64(errors.Kind.Refused))
 	testing.expect(t, session.serial == 0 && len(session.body) == 0)
 	caller := system.Connection{serial = 4}
-	copy(caller.caller[:], "other")
-	testing.expect(t, !owns_archive(&caller, 4))
 	copy(caller.caller[:], "recipes")
+	role := isolated.caller_grant_make(u64(source_trust.Archive_Caller.Recipes), 7, false)
+	wrong_grants := [8]u64{
+		0, isolated.caller_grant_make(0, 7, true), isolated.caller_grant_make(2, 7, false),
+		isolated.CALLER_AMOUNT_MASK, role | isolated.CALLER_READS_ONLY,
+		role | isolated.CALLER_ERASES_VERSIONS, role | isolated.CALLER_UNVERSIONED,
+		role | isolated.CALLER_ACTS_FOR_PRINCIPAL,
+	}
+	for grant in wrong_grants {
+		caller.grant = grant
+		testing.expect(t, !recipes_caller(&caller) && !owns_archive(&caller, 4))
+	}
+	caller = system.Connection{grant = role}
+	copy(caller.caller[:], "other_holder")
+	testing.expect(t, !recipes_caller(&caller) && !owns_archive(&caller, 0))
+	caller.serial = 4
+	testing.expect(t, !owns_archive(&caller, 0))
 	testing.expect(t, !owns_archive(&caller, 3))
 	testing.expect(t, owns_archive(&caller, 4))
+	caller.grant = isolated.caller_grant_make(0, 7, false)
+	testing.expect(t, !owns_archive(&caller, 4))
+}
+
+@(test)
+connection_end :: proc(t: ^testing.T) {
+	defer session = {}
+	caller: system.Connection
+	disconnected(nil, nil)
+	disconnected(nil, &caller)
+	testing.expect(t, !session.disconnected)
+	caller.serial = 4
+	disconnected(nil, &caller)
+	testing.expect(t, session.disconnected)
+	session = Session{serial = 3}
+	disconnected(nil, &caller)
+	testing.expect(t, !session.disconnected && session.serial == 3)
+	caller.serial = 3
+	disconnected(nil, &caller)
+	testing.expect(t, session.disconnected)
 }

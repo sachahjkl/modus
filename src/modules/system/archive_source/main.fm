@@ -2,6 +2,7 @@
 
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
+#import "modus:contract/isolated"
 #import "modus:contract/lexicon_pins"
 #import "modus:contract/source_trust"
 #import "modus:source_transport"
@@ -20,7 +21,8 @@ Session :: struct {
 session: Session
 
 recipes_caller :: proc "contextless" (caller: ^system.Connection) -> bool {
-	return caller != nil && caller.serial != 0 && system.name_of(caller.caller[:]) == "recipes"
+	if caller == nil || caller.serial == 0 do return false
+	return caller.grant &~ isolated.CALLER_PRINCIPAL_MASK == u64(source_trust.Archive_Caller.Recipes)
 }
 
 origin_check :: proc "contextless" (address, host: string, port: u16) -> call_outcome.Call_Outcome {
@@ -101,7 +103,8 @@ copy_archive :: proc "c" (output: system.Lent({.Read, .Write}), error: ^errors.E
 }
 
 disconnected :: proc "contextless" (service: ^system.Service, caller: ^system.Connection) {
-	if recipes_caller(caller) && (session.serial == 0 || session.serial == caller.serial) {
+	// Root can withdraw the grant before it sends Disconnect.
+	if caller != nil && caller.serial != 0 && (session.serial == 0 || session.serial == caller.serial) {
 		session.disconnected = true
 	}
 }

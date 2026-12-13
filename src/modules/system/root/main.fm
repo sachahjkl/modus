@@ -109,6 +109,7 @@ info :: #import "modus:contract/boot_info"
 #import "modus:contract/call_outcome"
 #import "modus:contract/isolated"
 #import "modus:contract/plans_recipes"
+#import "modus:contract/source_trust"
 #import "modus:contract/remote"
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
@@ -237,12 +238,21 @@ COMPOSITOR_VALUE_FILE_SIZE :: 5
 // a value of its screen.
 COMPOSITOR_VALUE_STORAGE_FILE_SIZE :: 8
 
+archive_caller :: proc "contextless" (caller: ^Started) -> source_trust.Archive_Caller {
+	if caller.from_disk || !is_role_holder(system.name_of(caller.name[:]), .Recipes) do return .None
+	return .Recipes
+}
+
 // grant_for gives what a caller receives in a service (isolated.Service_Command).
 // The storage service: the private store of the caller, with the limit of
 // blocks of its start grant set. Each service: the principal of the session of the
 // caller, and the flag that the caller acts for that principal (the manual
 // gives what runs only to such a caller).
 grant_for :: proc "contextless" (caller: ^Started, service: ^Started) -> u64 {
+	// Recheck the role on each Grant, including a change of holder.
+	if system.name_of(service.name[:]) == "archive_source" {
+		return isolated.caller_grant_make(u64(archive_caller(caller)), caller.principal, false)
+	}
 	// The connection of the service disk_processes, for the read of the
 	// module file of a disk process and of its imports: the store of the
 	// module files, with its limit, the flag that it reads only, and no
@@ -2729,7 +2739,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	service_principal := target_scope == .Session ? target_principal : principals.MACHINE
 	one_shot := name == "archive_source"
 	if one_shot {
-		if caller.from_disk || !is_role_holder(system.name_of(caller.name[:]), .Recipes) || client.place != 0 {
+		if archive_caller(caller) != .Recipes || client.place != 0 || history || store_override != "" || fonts_only {
 			return nil, nil, 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, kind, .No_Grant, .Connection, 1)
 		}
 		// A previous instance can still be reading its Disconnect.
@@ -2856,8 +2866,6 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 				return nil, nil, 0, 0, root_ring.refuse(refusal, .Argument_Refused, kind, .Too_Long, .Bytes, 1, 0, i64(len(store_name) - 1))
 			}
 		}
-	} else if one_shot {
-		copy(store_name[:], "recipes")
 	} else {
 		copy(store_name[:len(store_name) - 1], system.name_of(caller.name[:]))
 	}

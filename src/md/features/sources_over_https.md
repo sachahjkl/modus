@@ -85,17 +85,20 @@ still protects objects shared with another receipt or recipe.
 
 Root starts a fresh archive_source for each connection, even if the
 previous process has not exited. Only the active Recipes role can open
-the connection. Root gives that role its canonical name on this channel.
-The archive_source service has Serve and Network only. It accepts one
-download from the connection that root names recipes. Check the archive
+the connection from a boot module. Root encodes that role in the grant
+amount and recomputes it when the holder changes. The caller name is
+for identification only. A module named recipes has no special right.
+The archive_source service has Serve and Network only. It checks the
+current grant and a nonzero connection serial for both calls. Check the archive
 address against the signed host and port before opening the endpoint.
 Only the signed trust store and the system date enter the transport.
 
 Return the authenticated length first. An empty file needs no loan.
 Its BLAKE3 hash still has to match. For nonempty bodies, lend just enough
 pages for copy_archive. Keep the authenticated body private until the
-same connection serial supplies those pages. A second connection with
-the same name cannot take the result. Only recipes checks the pin and
+same connection serial supplies those pages. Losing the role prevents
+the copy. Disconnect still ends the process after revocation or before
+the first call: cleanup needs no download right. Only Recipes checks the pin and
 writes the tree. The network process needs no store.
 
 Even a refused download consumes the attempt. Wait for disconnect so

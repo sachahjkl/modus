@@ -391,6 +391,10 @@ downloads the archive. The recipe service stores the files and directories
 by hash. It returns `archive_hash` for the downloaded bytes and
 `tree_hash` for the root directory.
 
+Only the active boot module for the Recipes role can open a download.
+If the role changes before the copy, the previous holder loses access
+to the downloaded bytes. The module name alone gives no access.
+
 To keep the bytes without unpacking them, use `recipes.fetch_file(address, hash)`.
 Give the BLAKE3 hash of the file as 64 lowercase hexadecimal digits.
 The signed plan must grant the download host to `archive_source`.
