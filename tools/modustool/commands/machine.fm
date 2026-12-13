@@ -2869,12 +2869,12 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			_ = qemu_session_wait_for(arena, &sess, "[console]   outcome    Callee_Unavailable\r", offset, timeout_ms) or { print_session_failure(arena, "fetch_file", &sess); return false }
 			if strings.contains(strings.to_string(&sess.com1_log)[offset:], "[console] Archive_Reference") do return false
 		} else if opts.subcommand == "git_pin" {
-			invalid := fmt_arena(arena, `recipes.fetch_git("https://source.test/old?query","3adb83c9da1b9751776e0922d6a00ceb1f4702ac","{}")`, cached_archive.tree_hash) or { return false }
+			invalid := fmt_arena(arena, `recipes.fetch_git("https://source.test/old?query","` + GIT_UPDATE_COMMIT + `","{}")`, cached_archive.tree_hash) or { return false }
 			if !qmp_type_ascii_line(arena, &sess, invalid) do return false
 			_ = qemu_session_wait_for(arena, &sess, "[console]   outcome    Argument_Refused\r", 0, timeout_ms) or { print_session_failure(arena, "git_pin", &sess); return false }
-			command := fmt_arena(arena, `recipes.fetch_git("https://source.test/old","3adb83c9da1b9751776e0922d6a00ceb1f4702ac","{}")`, cached_archive.tree_hash) or { return false }
+			command := fmt_arena(arena, `recipes.fetch_git("https://source.test/old","` + GIT_UPDATE_COMMIT + `","{}")`, cached_archive.tree_hash) or { return false }
 			if !qmp_type_ascii_line(arena, &sess, command) do return false
-			row := fmt_arena(arena, "[console] Git_Reference\r\n[console]   commit     3adb83c9da1b9751776e0922d6a00ceb1f4702ac\r\n[console]   tree_hash  {}\r", cached_archive.tree_hash) or { return false }
+			row := fmt_arena(arena, "[console] Git_Reference\r\n[console]   commit     " + GIT_UPDATE_COMMIT + "\r\n[console]   tree_hash  {}\r", cached_archive.tree_hash) or { return false }
 			_ = qemu_session_wait_for(arena, &sess, row, 0, timeout_ms) or { print_session_failure(arena, "git_pin", &sess); return false }
 		} else {
 			origin := "https://github.com/owner/repo/releases/download/v1/tools.tar.gz" if cached_archive.release_asset else "https://source.test/source"
@@ -2974,7 +2974,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 					}
 				} else {
 					if opts.subcommand == "git_pin" {
-						out_str("modustool: [PASS] verified the Git reference, commit and tree before collection\n")
+						out_str("modustool: [PASS] verified Git pin, one submodule commit and one LFS pointer against the expected tree\n")
 					} else {
 						out_str("modustool: [PASS] verified both archive hashes and collected unreferenced objects\n")
 					}

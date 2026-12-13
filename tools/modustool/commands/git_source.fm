@@ -4,6 +4,10 @@
 #import "modus:contract/declaration_eval"
 #import "modus:contract/lexicon_pins"
 #import "std:memory"
+#import "std:hash/blake3"
+#import "std:hash/tree"
+
+GIT_UPDATE_COMMIT :: "ecaec76ee16abf162d2dfa99fcb228f1a1c322b6"
 
 git_check_pin :: proc(arena: ^memory.Arena, fixture_tree: string) -> ([]u8, bool) {
 	source: string
@@ -28,8 +32,9 @@ git_check_pin :: proc(arena: ^memory.Arena, fixture_tree: string) -> ([]u8, bool
 // The peer compares the wire bytes independently of the guest encoder.
 git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, build := false, tagged := false) -> bool {
 	file := "src/library/modus/source_git/lexicon.pack" if build else "src/library/modus/source_git/one_file.pack"
+	if update do file = "src/library/modus/source_git/references.pack"
 	pack := read_file_bytes(arena, file) or_return
-	if len(pack) != (242 if build else 213) do return false
+	if len(pack) != (313 if update else (242 if build else 213)) do return false
 	headers :: " HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\nGit-Protocol: version=2\r\nAccept: application/x-git-upload-pack-"
 	discovery :: "/info/refs?service=git-upload-pack" + headers + "advertisement\r\n\r\n"
 	post :: "POST /new/git-upload-pack" + headers + "result\r\nContent-Type: application/x-git-upload-pack-request\r\nContent-Length: "
@@ -43,6 +48,19 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, bui
 	result :: ok + "result\r\nConnection: close\r\nContent-Length: "
 	prefix := result + "235\r\n\r\n000dpackfile\n00da\x01"
 	if build do prefix = result + "264\r\n\r\n000dpackfile\n00f7\x01"
+	if update {
+		// Independent tree oracle: neither the foreign commit nor the LFS object is in the pack.
+		pointer :: "version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 12\n"
+		entries := [?]tree.Entry{
+			{kind = .Object, name = "asset", digest = blake3.hash(transmute([]u8)pointer)},
+			{kind = .Object, name = "dep", digest = blake3.hash(transmute([]u8)string("abcdef0123456789abcdef0123456789abcdef01"))},
+		}
+		digest, issue := tree.hash_entries(entries[:], memory.arena_allocator(arena))
+		if issue != .None do return false
+		state.tree_hash = blake3_hex(arena, digest) or_return
+		state.git_requests[3] = post + "114\r\n\r\n0012command=fetch\n00010010no-progress\n000ddeepen 1\n0032want " + GIT_UPDATE_COMMIT + "\n0009done\n0000"
+		prefix = result + "335\r\n\r\n000dpackfile\n013e\x01"
+	}
 	wire := memory.arena_allocate_bytes(arena, len(prefix) + len(pack) + 4) or_return
 	copy(wire, prefix)
 	copy(wire[len(prefix):], pack)
@@ -53,10 +71,10 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, bui
 		result + "65\r\n\r\n" + "003d02a29ae0bdd71d07cd2af48f987c4482ac81f1a6 refs/heads/main\n0000",
 		string(wire),
 	}
-	if update do state.git_responses[2] = result + "65\r\n\r\n003d3adb83c9da1b9751776e0922d6a00ceb1f4702ac refs/heads/main\n0000"
+	if update do state.git_responses[2] = result + "65\r\n\r\n003d" + GIT_UPDATE_COMMIT + " refs/heads/main\n0000"
 	if tagged {
 		state.git_requests[2] = post + "79\r\n\r\n0014command=ls-refs\n0001000csymrefs\n0009peel\n001eref-prefix refs/tags/main\n0000"
-		state.git_responses[2] = result + "112\r\n\r\n006c02a29ae0bdd71d07cd2af48f987c4482ac81f1a6 refs/tags/main peeled:3adb83c9da1b9751776e0922d6a00ceb1f4702ac\n0000"
+		state.git_responses[2] = result + "112\r\n\r\n006c02a29ae0bdd71d07cd2af48f987c4482ac81f1a6 refs/tags/main peeled:" + GIT_UPDATE_COMMIT + "\n0000"
 	}
 	state.git_exchanges = len(state.git_requests)
 	if build {

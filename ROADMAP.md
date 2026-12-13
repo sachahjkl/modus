@@ -19,7 +19,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **User-space hardware driver system for `house-desktop`.** Add USB class device services over `modus:contract/usb` and Stage 3 RTX 4070 SUPER display/GPU and MT7927 Wi-Fi via native port or IOMMU driver domain. [Design](src/md/features/device_services.md)
 - **Exact causes in each refusal.** The guest builder, the SQLite adapter, `c_builder`, the TPM flush, the entropy ring border, the block device faults and the partial switches of the contract packages report the cause that happened, and a failed write leaves no part of an object.
 - **Lex input under the fuzzer, with places in each refusal.** Fuzz targets read Lex lines, declaration bundles and outputs, and each refusal names its file, its line and its column.
-- **Git submodules and LFS pointers.** Keep the referenced commit of each submodule and identify LFS pointer files in the result of an update. [Design](src/md/features/sources_over_https.md)
 - **Two signed releases with the same disk format.** Run `machine round_trip` on the next pair of compatible release images. [Design](src/md/features/data_evolution.md)
 
 - **Boot the Acer from a USB key.** Verify that the Swift 3 SF314-54 starts from removable media with internal disks excluded. Check input from a USB mouse separately from the built-in pointer. [Design](src/md/features/device_services.md)

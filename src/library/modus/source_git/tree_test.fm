@@ -46,6 +46,10 @@ check_git_tree :: proc(t: ^testing.T) {
 	damaged, checksum := tree_hash(pack, commit, space)
 	testing.expect(t, checksum == .Pack && damaged == zero)
 	pack[len(pack)-1] = last
+	before := References{submodules = 3, lfs_pointers = 2}
+	references := before
+	_, refused := prepare(space, pack, commit, &zero, &references)
+	testing.expect(t, refused == .Tree && references == before)
 	expected, ok := canonical.file_tree(blake3.hash(transmute([]u8)"modus source\n"))
 	low, high := 0, len(space)
 	for high - low > 1 {
@@ -101,7 +105,7 @@ check_git_objects :: proc(t: ^testing.T) {
 	arena := memory.arena_make(space)
 	duplicate, repeated := walk(objects[:], commit.id, &arena)
 	testing.expect(t, repeated == .Duplicate && duplicate == zero)
-	for header in ([?]string{"120000 x", "160000 x", "100644 x"}) {
+	for header in ([?]string{"120000 x", "100644 x"}) {
 		length := test_entry(child[:], header, 4)
 		objects[2].data = child[:length]
 		arena = memory.arena_make(space)
@@ -126,6 +130,28 @@ check_git_objects :: proc(t: ^testing.T) {
 	arena = memory.arena_make(space)
 	actual, issue := walk(objects[:4], commit.id, &arena)
 	testing.expect(t, issue == .None && actual == blake3.Hash(expected))
+
+	// Both paths to the shared subtree must count. The foreign commit is absent.
+	pointer :: "version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 12\n"
+	child = {}
+	length = test_entry(child[:], "160000 x", 0)
+	length += test_entry(child[length:], "100644 y", 4)
+	objects[2].data = child[:length]
+	objects[3].data = transmute([]u8)pointer
+	references: References
+	arena = memory.arena_make(space)
+	bad, invalid := walk(objects[:4], commit.id, &arena, nil, &references)
+	testing.expect(t, bad == zero && invalid != .None && references == (References{}))
+	child[len("160000 x")+1] = 0xab
+	files[0].digest = standard.hash(transmute([]u8)string("ab00000000000000000000000000000000000000"))
+	files[1].digest = standard.hash(transmute([]u8)pointer)
+	folder, _ = tree.hash_entries(files[:])
+	folders[0].digest, folders[1].digest = folder, folder
+	expected, _ = tree.hash_entries(folders[:])
+	arena = memory.arena_make(space)
+	actual, issue = walk(objects[:4], commit.id, &arena, nil, &references)
+	testing.expect(t, issue == .None && actual == blake3.Hash(expected))
+	testing.expect(t, references.submodules == 2 && references.lfs_pointers == 2)
 }
 
 @(test)

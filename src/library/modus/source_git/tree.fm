@@ -44,8 +44,12 @@ Folder :: struct {
 	reader: git_tree.Reader,
 }
 
+References :: struct {
+	submodules, lfs_pointers: i64,
+}
+
 @(private)
-walk :: proc(objects: []git_pack.Object, commit: sha1.Digest, arena: ^memory.Arena, output: ^source_archive.Archive = nil) -> (blake3.Hash, Problem) {
+walk :: proc(objects: []git_pack.Object, commit: sha1.Digest, arena: ^memory.Arena, output: ^source_archive.Archive = nil, references: ^References = nil) -> (blake3.Hash, Problem) {
 	sort.sort_slice(objects, before)
 	for index := 1; index < len(objects); index += 1 {
 		if objects[index].id == objects[index-1].id do return {}, .Duplicate
@@ -58,6 +62,7 @@ walk :: proc(objects: []git_pack.Object, commit: sha1.Digest, arena: ^memory.Are
 	stack[0].reader = git_tree.reader_make(objects[tree].data)
 	allocator := memory.arena_allocator(arena)
 	members := collections.array_make(source_archive.Member, 0, allocator)
+	found: References
 	top := 0
 	for top >= 0 {
 		folder := &stack[top]
@@ -77,13 +82,25 @@ walk :: proc(objects: []git_pack.Object, commit: sha1.Digest, arena: ^memory.Are
 		case .Regular, .Executable:
 			member.object_index = find(objects, entry.digest, .Blob) or { return {}, .Missing }
 			member.data = objects[member.object_index].data
+			if references != nil && lfs_pointer(member.data) do found.lfs_pointers += 1
+		case .Gitlink:
+			// A gitlink identifies a commit outside this pack. It has no blob cache slot.
+			if entry.digest == (sha1.Digest{}) do return {}, .Commit
+			member.object_index = -1
+			member.data = memory.arena_allocate_bytes(arena, lexicon_pins.COMMIT_LENGTH, 1) or { return {}, .Space }
+			// Use the same fixed-buffer formatter as Git packets. The table encoder wrote zeros in the guest.
+			text := strings.builder_from_bytes(member.data)
+			for byte in entry.digest {
+				if _, err := strings.builder_write_hex(&text, u64(byte), 2); err != .None do return {}, .Space
+			}
+			found.submodules += 1
 		case .Directory:
 			if top == store.NESTING_LIMIT do return {}, .Path
 			child := find(objects, entry.digest, .Tree) or { return {}, .Missing }
 			member.directory = true
 			top += 1
 			stack[top] = {path = path, reader = git_tree.reader_make(objects[child].data)}
-		case .Symbolic_Link, .Gitlink:
+		case .Symbolic_Link:
 			return {}, .Kind
 		}
 		if collections.append(&members, member) != .None do return {}, .Space
@@ -92,6 +109,7 @@ walk :: proc(objects: []git_pack.Object, commit: sha1.Digest, arena: ^memory.Are
 	if problem == .Space do return {}, .Space
 	if problem != .None do return {}, .Tree
 	if output != nil do output^ = {tree = hash, members = collections.to_slice(&members)}
+	if references != nil do references^ = found
 	return hash, .None
 }
 
@@ -100,11 +118,12 @@ receipt_key :: proc "contextless" (commit: string) -> (blake3.Hash, bool) {
 	return blake3.derive_key("modus git commit receipt v1", transmute([]u8)commit), true
 }
 
-prepare :: proc "contextless" (space, pack: []u8, commit: string, expected: ^blake3.Hash) -> (source_archive.Prepared, source_archive.Problem) {
+prepare :: proc "contextless" (space, pack: []u8, commit: string, expected: ^blake3.Hash, references: ^References = nil) -> (source_archive.Prepared, source_archive.Problem) {
 	key := receipt_key(commit) or { return {}, .Bytes }
 	archive: source_archive.Archive
 	arena: memory.Arena
-	hash, issue := read_tree(pack, commit, space, &archive, &arena)
+	found: References
+	hash, issue := read_tree(pack, commit, space, &archive, &arena, &found if references != nil else nil)
 	switch issue {
 	case .None:
 	case .Space: return {}, .Space
@@ -116,7 +135,9 @@ prepare :: proc "contextless" (space, pack: []u8, commit: string, expected: ^bla
 	}
 	if expected != nil && hash != expected^ do return {}, .Tree
 	archive.bytes = key
-	return source_archive.prepare_checked(arena, archive)
+	prepared, problem := source_archive.prepare_checked(arena, archive)
+	if problem == .None && references != nil do references^ = found
+	return prepared, problem
 }
 
 tree_hash :: proc "contextless" (pack: []u8, commit: string, space: []u8) -> (blake3.Hash, Problem) {
@@ -127,7 +148,7 @@ tree_hash :: proc "contextless" (pack: []u8, commit: string, space: []u8) -> (bl
 // The PACK header supplies the object count. The caller budgets both the
 // inflated objects and the expanded paths, including shared subtrees.
 @(private)
-read_tree :: proc "contextless" (pack: []u8, commit: string, space: []u8, output: ^source_archive.Archive, paths: ^memory.Arena) -> (blake3.Hash, Problem) {
+read_tree :: proc "contextless" (pack: []u8, commit: string, space: []u8, output: ^source_archive.Archive, paths: ^memory.Arena, references: ^References = nil) -> (blake3.Hash, Problem) {
 	context = empty_context()
 	id: sha1.Digest
 	if !lexicon_pins.commit_valid(commit) do return {}, .Commit
@@ -146,7 +167,7 @@ read_tree :: proc "contextless" (pack: []u8, commit: string, space: []u8, output
 	if fault == .Storage do return {}, .Space
 	if fault != .None do return {}, .Pack
 	paths^ = memory.arena_make(storage[used:])
-	return walk(objects, id, paths, output)
+	return walk(objects, id, paths, output, references)
 }
 
 guest_tree_hash :: proc "contextless" (pack: []u8, commit: string, workspace: ^system.Arena) -> (blake3.Hash, Problem) {

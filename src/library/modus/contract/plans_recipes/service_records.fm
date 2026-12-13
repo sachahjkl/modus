@@ -167,6 +167,14 @@ Git_Reference :: struct {
 
 #assert(len(Git_Reference{}.commit) == lexicon_pins.COMMIT_LENGTH)
 
+Git_Resolution :: struct {
+	commit: [40]u8,
+	tree_hash: value_kinds.Hash_Field,
+	submodules, lfs_pointers: i64,
+}
+
+#assert(len(Git_Resolution{}.commit) == lexicon_pins.COMMIT_LENGTH)
+
 Archive_Reference :: struct {
 	archive_hash, tree_hash: value_kinds.Hash_Field,
 }
@@ -251,6 +259,16 @@ Pin_Row :: struct {
 #assert(size_of(Pin_Row) == 176)
 #assert(len(Pin_Row{}.name) == lexicon_pins.NAME_BYTES_MOST)
 #assert(len(Pin_Row{}.commit) == lexicon_pins.COMMIT_LENGTH)
+
+// Counts describe the import. They do not form part of the stored pin.
+Pin_Resolution :: struct {
+	source_kind:  plans_recipes_status.Pin_Source_Kind_Word,
+	tree_hash:    value_kinds.Hash_Field,
+	archive_hash: value_kinds.Hash_Field,
+	name:         [64]u8,
+	commit:       [40]u8,
+	submodules, lfs_pointers: i64,
+}
 
 // The pin that lexicons.set_tree moved, and the one line of pins.lex that
 // changed: changed_lines is 0 when the pin already had the new hash.

@@ -212,12 +212,11 @@ new_lexicon :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> 
 	return .Succeeded, 0
 }
 
-// Return exactly the row that a later read of pins will show.
 @(export, link_name = "update")
 update :: proc "c" (
 	lexicon_name: ^string,
 	input_name: ^string,
-	result: ^[]pr.Pin_Row,
+	result: ^[]pr.Pin_Resolution,
 	error: ^errors.Error_Record,
 ) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	principal, failure, allowed := caller_principal(true, error)
@@ -229,6 +228,7 @@ update :: proc "c" (
 	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
 
 	updated: lexicons_core.Pin_Update_Outcome
+	submodules, lfs_pointers: i64
 	address, refusal := lexicons_core.archive_pin_address(&loaded_lexicons, &service_state, principal, name, input)
 	if refusal == .None {
 		rows: [2]pr.Archive_Reference
@@ -240,13 +240,19 @@ update :: proc "c" (
 			return lexicon_refusal_fail(error, issue, 2)
 		}
 		url, reference := pr.git_address(&source), pr.git_reference(&source)
-		rows: [2]pr.Git_Reference
+		rows: [2]pr.Git_Resolution
 		if resolved := resolve_source(url, &source, ([^]u8)(&rows)[:size_of(rows)], error); resolved != .Succeeded do return resolved, 0
+		submodules, lfs_pointers = rows[0].submodules, rows[0].lfs_pointers
+		if submodules < 0 || lfs_pointers < 0 do return call_outcome.fail(error, .Answer_Unreadable, .Bad_Value, .Records)
 		updated, refusal = lexicons_core.update_git_pin(&loaded_lexicons, &service_state, principal, name, input, url, source.reference_kind, reference,
 			string(rows[0].commit[:]), blake3.Hash(rows[0].tree_hash), old_pins_text[:], new_pins_text[:])
 	}
 	if refusal != .None do return lexicon_refusal_fail(error, refusal, refusal == .Unknown_Lexicon ? 1 : 2)
-	result[0] = updated.published
+	pin := updated.published
+	result[0] = {
+		source_kind = pin.source_kind, tree_hash = pin.tree_hash, archive_hash = pin.archive_hash,
+		name = pin.name, commit = pin.commit, submodules = submodules, lfs_pointers = lfs_pointers,
+	}
 	return .Succeeded, 1
 }
 
@@ -334,17 +340,22 @@ source_result_matches :: proc "contextless" (file: []u8, export: u32, operation:
 	}
 	git := operation == "resolve_git" || operation == "resolve_git_tag"
 	if !git && operation != "resolve_archive" do return false
-	size := size_of(pr.Git_Reference) if git else size_of(pr.Archive_Reference)
-	if record.size != u32(size) || record.field_count != 2 do return false
+	size := size_of(pr.Git_Resolution) if git else size_of(pr.Archive_Reference)
+	names := [?]string{"commit" if git else "archive_hash", "tree_hash", "submodules", "lfs_pointers"}
+	fields := len(names) if git else 2
+	if record.size != u32(size) || int(record.field_count) != fields do return false
 	offset: u32
-	for name, index in ([?]string{"commit" if git else "archive_hash", "tree_hash"}) {
+	for name, index in names[:fields] {
 		field := module.field(file, record, u32(index)) or { return false }
 		kind := module.field_kind(field) or { return false }
 		if field.offset != offset || module.string_at(file, field.name_offset, field.name_count) != name do return false
 		if git && index == 0 {
 			if kind != .Plain || field.type != u8(module.Type.Text) || field.detail != lexicon_pins.COMMIT_LENGTH do return false
+		} else if index >= 2 {
+			if kind != .Plain || field.type != u8(module.Type.Integer) || field.unsigned ||
+			   module.field_size(field) != size_of(i64) || field.integer_unit != {} do return false
 		} else if kind != .Hash || field.detail != size_of(blake3.Hash) do return false
-		offset += field.detail
+		offset += module.field_size(field)
 	}
 	return true
 }

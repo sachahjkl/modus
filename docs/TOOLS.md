@@ -1464,7 +1464,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine github_release` | Create the first release pin on an isolated network. Reopen it offline. Build twice on fresh disks and refuse changes to either hash. |
 | `machine git` | Resolve `main` and verify the pinned lexpkgs commit and tree over Git Smart HTTP v2 in the guest. Requires Internet access. |
 | `machine git_wire` | Refuse a Git redirect to an archive host before DNS. Follow a same-host redirect and verify the branch query and pinned fetch. |
-| `machine git_pin` | Pin a branch on one disk. On another, refuse a mismatched child before any network request, then refresh an annotated tag with a nested pin. Collect unused objects and verify each saved commit and tree after an offline restart. |
+| `machine git_pin` | Pin a branch on one disk. On another, refuse a mismatched child before any network request, then refresh an annotated tag with a nested pin. Check the submodule commit, the unchanged LFS pointer and both counts. Collect unused objects and verify each saved commit and tree after an offline restart. |
 | `machine git_build` | Build twice from clean disks. Reject a wrong commit and a wrong tree separately. Repeat offline. |
 | `machine mozilla` | Download NSS in the guest, build the debug or release catalog recipe and compare the exported roots with the [signed desktop trust store](NETWORK.md#build-a-trust-store). Requires Internet access. |
 | `machine power` | Record a storage commit. Restart after each data block, root sector and flush. Check both objects and compare the final disk with the recording. |

@@ -110,7 +110,7 @@ development_module :: proc(t: ^testing.T) {
 tag_without_caller :: proc(t: ^testing.T) {
 	address := "https://source.test/source"
 	tag := "v1"
-	rows: [1]pr.Git_Reference
+	rows: [1]pr.Git_Resolution
 	rows[0].commit[0] = 'a'
 	before := rows[0]
 	result := rows[:]

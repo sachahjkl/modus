@@ -1,0 +1,64 @@
+#+build !freestanding
+#+build !modus
+#module source_git
+
+#import "std:testing"
+
+run_lfs_test :: proc() -> int {
+	state: testing.T
+	check_lfs_pointer(&state)
+	return state.failed
+}
+
+@(test)
+check_lfs_pointer :: proc(t: ^testing.T) {
+	version :: "version https://git-lfs.github.com/spec/v1\n"
+	hash :: "4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393"
+	value :: " sha256:" + hash + "\n"
+	body :: "oid" + value + "size 12345\n"
+	pointer :: version + body
+	for length in 0 ..< len(pointer) {
+		testing.expect(t, !lfs_pointer(transmute([]u8)pointer[:length]))
+	}
+	for wrong in ([?]string{
+		"version https://hawser.github.com/spec/v1\n" + body,
+		version + "size 12345\noid" + value,
+		version + "oid sha1:" + hash + "\nsize 1\n",
+		version + "oid sha256:abcd\nsize 1\n",
+		version + "oid " + value + "size 1\n",
+		pointer + "\n", pointer + "extra line\n",
+	}) {
+		testing.expect(t, !lfs_pointer(transmute([]u8)wrong))
+	}
+	size :: version + "oid" + value + "size "
+	first :: "ext-0-a" + value
+	last :: "ext-9-filter.v2" + value
+	for data in ([?]string{
+		size + "\n", size + "-1\n", size + "+1\n", size + "00\n", size + "01\n",
+		size + " 1\n", size + "1 \n", size + "1\r\n", size + "1_2\n", size + "9223372036854775808\n",
+		version + "ext-0-" + value + body,
+		version + "ext-1-A" + value + body,
+		version + "ext-10-a" + value + body,
+		version + "ext-1-a sha256:bad\n" + body,
+		version + first + "ext-0-b" + value + body,
+		version + last + first + body,
+	}) {
+		testing.expect(t, !lfs_pointer(transmute([]u8)data))
+	}
+	buffer: [1024]u8
+	copy(buffer[:], transmute([]u8)pointer)
+	buffer[len(version + "oid sha256:")] = 'A'
+	testing.expect(t, !lfs_pointer(buffer[:len(pointer)]))
+	start :: version + "ext-0-"
+	end :: value + body
+	copy(buffer[:], transmute([]u8)start)
+	for index in len(start) ..< len(buffer) - len(end) do buffer[index] = 'a'
+	copy(buffer[len(buffer)-len(end):], transmute([]u8)end)
+	testing.expect(t, !lfs_pointer(buffer[:]))
+	copy(buffer[len(buffer)-len(end)-1:], transmute([]u8)end)
+	testing.expect(t, lfs_pointer(buffer[:1023]))
+	testing.expect(t, lfs_pointer(transmute([]u8)pointer))
+	testing.expect(t, lfs_pointer(transmute([]u8)(version + first + last + body)))
+	testing.expect(t, lfs_pointer(transmute([]u8)(version + "oid" + value + "size 0\n")))
+	testing.expect(t, lfs_pointer(transmute([]u8)(version + "oid" + value + "size 9223372036854775807\n")))
+}

@@ -476,8 +476,17 @@ With Internet access, run `modustool machine git` to verify the
 the commit from `pins.lex` over Git Smart HTTP version 2. A newer branch
 tip does not change the requested commit. The guest checks the pack,
 reconstructs the objects, and compares the BLAKE3 tree hash with the pin.
-This check accepts regular files, executable files and directories.
-It refuses symbolic links and submodules.
+This check accepts regular files, executable files, directories and
+submodule references. It refuses symbolic links.
+
+At each submodule path, the tree contains the commit identifier as 40
+lowercase hexadecimal digits without a newline. To use the contents,
+declare the other repository as a separate input. The resolver does
+not follow URLs in `.gitmodules`.
+
+Git LFS pointers remain files with their original bytes. The resolver
+counts canonical version 1 pointers by path. It does not download the
+large objects. Two paths to the same pointer count twice.
 
 Use `recipes.fetch_git(address, commit, tree_hash)` to verify a pinned source.
 Use the repository URL without a query or fragment. On a cache miss the

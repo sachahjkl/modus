@@ -12,6 +12,7 @@ pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/tree_hash"
 #import "modus:contract/value_kinds"
 #import "modus:source_archive"
+#import "modus:source_git"
 #import "modus:system"
 
 archive_root: system.Handle
@@ -175,17 +176,17 @@ forget_archive :: proc "c" (archive_hash, tree_hash: ^string, error: ^errors.Err
 }
 
 @(export, link_name = "resolve_git")
-resolve_git :: proc "c" (address, branch: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+resolve_git :: proc "c" (address, branch: ^string, result: ^[]pr.Git_Resolution, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	return resolve_git_reference(address, .Branch, branch, result, error)
 }
 
 @(export, link_name = "resolve_git_tag")
-resolve_git_tag :: proc "c" (address, tag: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+resolve_git_tag :: proc "c" (address, tag: ^string, result: ^[]pr.Git_Resolution, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	return resolve_git_reference(address, .Tag, tag, result, error)
 }
 
 @(private = "file")
-resolve_git_reference :: proc "contextless" (address: ^string, kind: lexicon_pins.Git_Reference_Kind, reference: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+resolve_git_reference :: proc "contextless" (address: ^string, kind: lexicon_pins.Git_Reference_Kind, reference: ^string, result: ^[]pr.Git_Resolution, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
 	if failure, ok := caller_check(false, error); !ok do return failure, 0
 	if !resolver_caller() do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
 	if reference == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
@@ -195,7 +196,15 @@ resolve_git_reference :: proc "contextless" (address: ^string, kind: lexicon_pin
 	name := string(buffer[:copy(buffer[:], view)])
 	if !lexicon_pins.git_reference_valid(kind, name) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
 	request := Source_Request{kind = .Git, reference_kind = kind, reference = name}
-	return git_request(address, &request, result, error)
+	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
+	status, count := source_request(address, &request, error)
+	if status == .Succeeded {
+		result[0] = {
+			commit = request.commit, tree_hash = value_kinds.Hash_Field(request.identity.tree),
+			submodules = request.submodules, lfs_pointers = request.lfs_pointers,
+		}
+	}
+	return status, count
 }
 
 @(private = "file")
@@ -238,6 +247,7 @@ Source_Request :: struct {
 	commit: [lexicon_pins.COMMIT_LENGTH]u8,
 	expected: ^source_archive.Identity,
 	identity: source_archive.Identity,
+	submodules, lfs_pointers: i64,
 }
 
 @(private = "file")
@@ -345,7 +355,9 @@ import_download :: proc "contextless" (received: []u8, request: ^Source_Request,
 		refusal: pr.Recipe_Refusal
 		switch kind {
 		case .Git:
-			identity.tree, problem, refusal = recipes_core.import_git(&service_state, space, input, string(request.commit[:]), pinned_tree)
+			references: source_git.References
+			identity.tree, problem, refusal = recipes_core.import_git(&service_state, space, input, string(request.commit[:]), pinned_tree, &references if pinned_tree == nil else nil)
+			request.submodules, request.lfs_pointers = references.submodules, references.lfs_pointers
 		case .Archive:
 			if expected == nil {
 				identity, problem, refusal = recipes_core.resolve_archive(&service_state, space, input)

@@ -63,11 +63,14 @@ import_git :: proc "contextless" (
 	space, pack: []u8,
 	commit: string,
 	expected: ^blake3.Hash,
+	references: ^source_git.References = nil,
 ) -> (blake3.Hash, source_archive.Problem, pr.Recipe_Refusal) {
-	prepared, problem := source_git.prepare(space, pack, commit, expected)
+	found: source_git.References
+	prepared, problem := source_git.prepare(space, pack, commit, expected, &found if references != nil else nil)
 	if problem != .None do return {}, problem, .None
 	written, refusal := store_archive(state, &prepared, .Git)
 	if written != .None || refusal != .None do return {}, written, refusal
+	if references != nil do references^ = found
 	return prepared.archive.tree, .None, .None
 }
 

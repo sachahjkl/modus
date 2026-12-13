@@ -529,9 +529,15 @@ commit, even if main has advanced. Compare the tree with the BLAKE3
 pin rather than a second download or a host checkout.
 
 The host-pin check accepts the same files and directories as the host.
-Reject links and submodules in this check. A gitlink is not a blob,
-and a symbolic link cannot silently become a regular file. Both file
-modes map to bytes: modus trees have no executable bit. Resolve each
+Reject symbolic links. At a gitlink path, store the referenced commit
+as 40 lowercase hexadecimal bytes without a newline. The commit belongs
+to another repository. Never look it up in this pack or use a URL from
+.gitmodules. Keep Git LFS pointer bytes unchanged. Count paths, not
+unique objects, in the resolution and update results. A pinned cache
+hit returns the identity only: it does not repeat resolution.
+
+Both regular file modes map to bytes: modus trees have no executable
+bit. Resolve each
 entry by its computed Git identifier and expected kind, starting at
 the exact commit. Ignore unrelated objects. A repeated subtree can
 expand into many paths. Charge paths and members to the caller's arena
