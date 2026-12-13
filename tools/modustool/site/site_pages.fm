@@ -833,7 +833,7 @@ site_license_row_ids :: proc(licenses: Site_Licenses) -> (system_ids: []string, 
 
 // site_license_table writes the rows of one table of licenses.
 site_license_table :: proc(site: ^Site, b: ^strings.Builder, name: string, rows: []Site_License_Row, ids: []string) {
-	cols := [6]Site_Column{{"What", .Prose}, {"Where", .Name}, {"License", .Short}, {"Author or origin", .Prose}, {"Version or pin", .Short}, {"In the boot image", .Short}}
+	cols := [6]Site_Column{{"What", .Prose}, {"Where", .Name}, {"License", .Short}, {"Author or origin", .Prose}, {"Version or pin", .Short}, {"In the desktop image", .Short}}
 	vals := [6]value_kinds.Value_Kind{.None, .File, .None, .None, .Version, .None}
 	licenses_table := site_table_start(b, name, cols[:], vals[:])
 	for row, index in rows {

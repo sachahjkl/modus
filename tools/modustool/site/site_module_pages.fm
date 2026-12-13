@@ -74,8 +74,7 @@ site_start_grant_set_row_of :: proc(rows: []foundation.Start_Grant_Set_Row, name
 	return foundation.Start_Grant_Set_Row{}, false
 }
 
-// site_boot_image_entry gives the entry of a module in the boot image of
-// the last build.
+// A resource with the same name does not count as a module.
 site_boot_image_entry :: proc(site: ^Site, name: string) -> (entry: Site_Image_Entry, found: bool) {
 	for candidate in site.boot_image {
 		if !candidate.resource && candidate.name == name {
@@ -105,7 +104,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^collections.Array(Site_Refe
 		b := rt.sb_make()
 		in_image := 0
 		for item in reference.modules {
-			if foundation.module_in_boot_image(item.build) {
+			if _, found := site_boot_image_entry(site, item.build.name); found {
 				in_image += 1
 			}
 		}
@@ -113,7 +112,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^collections.Array(Site_Refe
 		rt.sb_write_int(&b, len(reference.modules))
 		rt.sb_write(&b, " modules that the tool builds, ")
 		rt.sb_write_int(&b, in_image)
-		rt.sb_write(&b, " of them in the boot image. A kernel runs in kernel mode; a module with an entry is one that the root service starts as a process; the others are modules that a process loads or calls. The source of each is in <code>" + foundation.SOURCE_FOLDER_MODULES + "/</code>, in the folder of its group: <code>system</code>, <code>libraries</code>, <code>demonstrations</code> or <code>tests</code>. The purpose of each is the first sentence of the comment before <code>package</code> in its source.</p>\n")
+		rt.sb_write(&b, " of them in the desktop image. A kernel runs in kernel mode; a module with an entry is one that the root service starts as a process; the others are modules that a process loads or calls. Each module page links to its source folder.</p>\n")
 		rt.sb_write(&b, "<p>The <a href=\"")
 		rt.sb_write(&b, site_page_link(site, modules_page, site_page_file(SITE_MODULE_GRAPH_FOLDER)))
 		rt.sb_write(&b, "\">module graph</a> shows who imports whom: ")
@@ -137,7 +136,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^collections.Array(Site_Refe
 			rt.sb_write(&b, "\">")
 			rt.sb_write(&b, site_module_group_titles[group])
 			rt.sb_write(&b, "</h2>\n")
-			cols := [5]Site_Column{{"Module", .Name}, {"Boot image", .Short}, {"Exports", .Number}, {"Imports", .List}, {"Purpose", .Prose}}
+			cols := [5]Site_Column{{"Module", .Name}, {"Desktop image", .Short}, {"Exports", .Number}, {"Imports", .List}, {"Purpose", .Prose}}
 			vals := [5]value_kinds.Value_Kind{.Module, .None, .None, .Module, .None}
 			modules_table := site_table_start(&b, site_module_group_titles[group], cols[:], vals[:])
 			for item in reference.modules {
@@ -150,7 +149,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^collections.Array(Site_Refe
 				site_module_link(site, &b, modules_page, item.build.name)
 				// A column of two states: each cell has the icon of its state.
 				rt.sb_write(&b, "</td><td>")
-				in_boot := foundation.module_in_boot_image(item.build)
+				_, in_boot := site_boot_image_entry(site, item.build.name)
 				site_value(&b, in_boot ? value_kinds.Value_Kind.Yes : value_kinds.Value_Kind.No, in_boot ? "yes" : "no", true)
 				rt.sb_write(&b, "</td><td>")
 				rt.sb_write_int(&b, len(item.description.exports))
@@ -170,7 +169,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^collections.Array(Site_Refe
 		rt.sb_write(&b, "<p class=\"source\">Read from the <code>module.lex</code> of each module folder, by the reader of the module descriptions in <a href=\"")
 		foundation.html_escape(&b, site_repository_file(site, SITE_MODULES_FILE))
 		rt.sb_write(&b, "\"><code>" + SITE_MODULES_FILE + "</code></a>, and from the source folder of each module.</p>\n")
-		desc := foundation.join("The ", rt.fmt_int(len(reference.modules)), " modules of ", SITE_SYSTEM_NAME, ", ", rt.fmt_int(in_image), " of them in the boot image, with their purpose, their exports and their imports.")
+		desc := foundation.join("The ", rt.fmt_int(len(reference.modules)), " modules of ", SITE_SYSTEM_NAME, ", ", rt.fmt_int(in_image), " of them in the desktop image, with their purpose, their exports and their imports.")
 		site_page_add(site, Site_Page{path = modules_page, is_index = true, title = "Modules", description = site_description_cut(desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(SITE_MODULES_FILE), layout = .Documentation})
 		rt.arr_push(entries, Site_Reference_Entry{path = modules_page, title = "Modules", what = "Each module, with a page for each: its documentation, its exports, its imports, and for a module with an entry its grants and its budget.", source = SITE_MODULES_FILE, count = len(reference.modules), kind = .Module})
 	}
@@ -216,21 +215,11 @@ site_module_pages_add :: proc(site: ^Site, entries: ^collections.Array(Site_Refe
 		// The facts hold values of several kinds: each value has its icon.
 		rt.sb_write(&b, "<tr><td>Source</td><td class=\"name\">")
 		site_value_link(&b, .File, site_folder_address(site, module_build.source), module_build.source, true)
-		rt.sb_write(&b, "</td></tr>\n<tr><td>Boot image</td><td>")
-		if !foundation.module_in_boot_image(module_build) {
-			site_value(&b, .No, "no", true)
-			rt.sb_write(&b, ": not in the boot image")
-		} else if entry, found := site_boot_image_entry(site, module_build.name); found {
-			site_value(&b, .Yes, "yes", true)
-			rt.sb_write(&b, ": in the boot image, ")
+		rt.sb_write(&b, "</td></tr>\n<tr><td>Desktop image</td><td>")
+		if entry, found := site_boot_image_entry(site, module_build.name); found {
 			site_value(&b, .Size, foundation.join(rt.fmt_u64(entry.size), " bytes"), true)
-			rt.sb_write(&b, " in this build")
-		} else if len(site.boot_image) == 0 {
-			site_value(&b, .Yes, "yes", true)
-			rt.sb_write(&b, ": in the boot image; the image is not built, so its size is not known")
 		} else {
-			site_value(&b, .No, "no", true)
-			rt.sb_write(&b, ": in the list of the boot image, not in the image of the last build")
+			site_value(&b, .No, "not included", true)
 		}
 		rt.sb_write(&b, "</td></tr>\n")
 		if module_build.form == .Kernel {
@@ -498,8 +487,8 @@ site_export_symbol_write :: proc(site: ^Site, b: ^strings.Builder, page, module_
 	site_symbol_write(site, b, Site_Symbol{id = foundation.join("export-", foundation.text_slug(export.name)), name = export.name, signature = site_export_signature(description, export), signature_html = site_export_signature_html(site, module_name, description, export), description = export.markdown, page = page, facts = rt.arr_slice(&facts), source = export.file, line = export.line})
 }
 
-// The tiles of the boot image on the home: one tile for each module of the
-// image of the last build, its width from its size, its color from the
+// The tiles of the desktop image on the home: one tile for each module,
+// its width from its size, its color from the
 // first byte of its hash (graphics.hue_color). The colors go into the style sheet: the pages hold
 // no inline style.
 SITE_TILE_ROWS :: 5
@@ -513,66 +502,50 @@ site_tiles_write :: proc(site: ^Site, b: ^strings.Builder, page: string) {
 			rt.arr_push(&entries, entry)
 		}
 	}
-	built := entries.count > 0
-	if !built {
-		for module_build in foundation.module_descriptions() {
-			if foundation.module_in_boot_image(module_build) {
-				rt.arr_push(&entries, Site_Image_Entry{name = module_build.name})
-			}
-		}
-	}
 	entries_slice := rt.arr_slice(&entries)
-	total: u64 = 1
+	total: u64
 	for entry in entries_slice {
 		total += entry.size
 	}
 	rules := rt.sb_make()
-	rt.sb_write(b, "<section class=\"card accent-boot\" aria-labelledby=\"boot-image\">\n<h2 id=\"boot-image\">The boot image</h2>\n<ul class=\"tiles\">\n")
+	rt.sb_write(b, "<section class=\"card accent-boot\" aria-labelledby=\"boot-image\">\n<h2 id=\"boot-image\">The desktop boot image</h2>\n<ul class=\"tiles\">\n")
 	for entry in entries_slice {
 		class := foundation.join("tile-", foundation.text_slug(entry.name))
-		if built {
-			width := max(int(entry.size * SITE_TILE_ROWS * SITE_TILE_ROW_WIDTH / total), SITE_TILE_LEAST)
-			color := graphics.hue_color(entry.hash[0])
-			rt.sb_write(&rules, ".tiles .")
-			rt.sb_write(&rules, class)
-			rt.sb_write(&rules, " { flex-basis: ")
-			rt.sb_write_int(&rules, width)
-			rt.sb_write(&rules, "px; background: linear-gradient(")
-			rt.sb_write(&rules, site_color(graphics.shade(color, 70)))
-			rt.sb_write(&rules, ", ")
-			rt.sb_write(&rules, site_color(graphics.shade(color, 40)))
-			rt.sb_write(&rules, "); border-bottom-color: ")
-			rt.sb_write(&rules, site_color(color))
-			rt.sb_write(&rules, "; color: ")
-			rt.sb_write(&rules, site_color(graphics.shade(color, 175)))
-			rt.sb_write(&rules, "; }\n")
-		}
+		width := max(int(entry.size * SITE_TILE_ROWS * SITE_TILE_ROW_WIDTH / total), SITE_TILE_LEAST)
+		color := graphics.hue_color(entry.hash[0])
+		rt.sb_write(&rules, ".tiles .")
+		rt.sb_write(&rules, class)
+		rt.sb_write(&rules, " { flex-basis: ")
+		rt.sb_write_int(&rules, width)
+		rt.sb_write(&rules, "px; background: linear-gradient(")
+		rt.sb_write(&rules, site_color(graphics.shade(color, 70)))
+		rt.sb_write(&rules, ", ")
+		rt.sb_write(&rules, site_color(graphics.shade(color, 40)))
+		rt.sb_write(&rules, "); border-bottom-color: ")
+		rt.sb_write(&rules, site_color(color))
+		rt.sb_write(&rules, "; color: ")
+		rt.sb_write(&rules, site_color(graphics.shade(color, 175)))
+		rt.sb_write(&rules, "; }\n")
 		rt.sb_write(b, "<li class=\"tile ")
 		rt.sb_write(b, class)
+		rt.sb_write(b, "\" title=\"")
+		rt.sb_write_u64(b, entry.size)
+		rt.sb_write(b, " bytes\">")
+		rt.sb_write(b, "<a href=\"")
+		rt.sb_write(b, site_page_link(site, page, site_module_page(entry.name)))
 		rt.sb_write(b, "\">")
-		if item, found := site_module_by_name(site, entry.name); found {
-			rt.sb_write(b, "<a href=\"")
-			rt.sb_write(b, site_page_link(site, page, item.page))
-			rt.sb_write(b, "\">")
-			foundation.html_escape(b, entry.name)
-			rt.sb_write(b, "</a>")
-		} else {
-			foundation.html_escape(b, entry.name)
-		}
+		foundation.html_escape(b, entry.name)
+		rt.sb_write(b, "</a>")
 		rt.sb_write(b, "</li>\n")
 	}
 	rt.sb_write(b, "</ul>\n")
-	if built {
-		rt.sb_write(b, "<p class=\"source\">")
-		rt.sb_write_int(b, len(entries_slice))
-		rt.sb_write(b, " modules, ")
-		rt.sb_write_u64(b, (total - 1) / 1024)
-		rt.sb_write(b, " KiB, in <code>")
-		rt.sb_write(b, build.BOOT_IMAGE)
-		rt.sb_write(b, "</code> of the last build. A tile is a module: its width follows its size, and is at least the width of its name; its color comes from its hash.</p>\n")
-	} else {
-		rt.sb_write(b, "<p class=\"missing\">The boot image is not built: the tiles are the modules of the module descriptions that it holds, with no size and no color.</p>\n")
-	}
+	rt.sb_write(b, "<p class=\"source\">")
+	rt.sb_write_int(b, len(entries_slice))
+	rt.sb_write(b, " modules, ")
+	rt.sb_write_u64(b, total)
+	rt.sb_write(b, " bytes excluding resources and padding. Source: <code>")
+	rt.sb_write(b, build.DESKTOP_IMAGE)
+	rt.sb_write(b, "</code>. Tile width follows module size. Color comes from the module hash.</p>\n")
 	rt.sb_write(b, "</section>\n")
 	site.tile_rules = rt.sb_str(&rules)
 }

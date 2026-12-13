@@ -31,10 +31,7 @@ SITE_SEARCH_SCRIPT :: "search.js"
 SITE_SEARCH_TEXT_LIMIT :: 120
 // The bytes of a title: the match reads no more of a name.
 SITE_SEARCH_TITLE_LIMIT :: line_editor.NAME_SCAN_LIMIT
-// The entries of the index: a ranking of the console reads no more names, and
-// the script reads all of them only under this count.
-SITE_SEARCH_ENTRY_LIMIT :: line_editor.CANDIDATE_SCAN_LIMIT
-// The bytes of the index: the script fetches it whole on the first key.
+// The worker fetches the whole index on the first query.
 SITE_SEARCH_INDEX_BYTE_LIMIT :: 1024 * 1024
 // The rows of the list, as the completion list of the console.
 SITE_SEARCH_ROWS :: 8
@@ -415,9 +412,6 @@ site_search_entries :: proc(site: ^Site) -> []Site_Search_Entry {
 // entry, and each entry names a page and an id of that page.
 site_search_problems :: proc(entries: []Site_Search_Entry, written: collections.Map(string, string)) -> []string {
 	problems := rt.arr_make(string)
-	if len(entries) > SITE_SEARCH_ENTRY_LIMIT {
-		rt.arr_push(&problems, rt.fmt3("{}: {} entries; at most {}, the names that one ranking of the console reads", SITE_SEARCH_INDEX, len(entries), SITE_SEARCH_ENTRY_LIMIT))
-	}
 	ids := rt.map_str_make(collections.Map(string, bool))
 	for item in written.entries {
 		if item.state != .Occupied {
@@ -523,8 +517,6 @@ site_search_rule_json :: proc() -> string {
 	rt.sb_write_int(&b, line_editor.NAME_SCAN_LIMIT)
 	rt.sb_write(&b, ",\"queryLimit\":")
 	rt.sb_write_int(&b, line_editor.QUERY_LIMIT)
-	rt.sb_write(&b, ",\"candidateScanLimit\":")
-	rt.sb_write_int(&b, line_editor.CANDIDATE_SCAN_LIMIT)
 	rt.sb_write(&b, ",\"rankedCapacity\":")
 	rt.sb_write_int(&b, line_editor.RANKED_CAPACITY)
 	rt.sb_write(&b, ",\"rows\":")
@@ -708,7 +700,7 @@ SITE_SEARCH_MATCH_SOURCE :: foundation.SOURCE_FOLDER_PUBLIC + "/line_editor/fuzz
 // ranked_before and rank_candidates (with no skip of equal names), on the
 // UTF-8 bytes of the query and of the name, as the console reads them.
 SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool site (tools/modustool/site/site_search.fm).
-// It reads search.json of this site on the first key; no other request.
+// The worker reads search.json of this site on the first query.
 // The match and the order are those of the console of the system:
 // ` + SITE_SEARCH_MATCH_SOURCE + ` (fuzzy_match, ranked_before,
 // rank_candidates), ported rule for rule; docs/CONSOLE.md, section 3.
@@ -720,7 +712,6 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
   const CASES = /*CASES*/null;
   const encoder = new TextEncoder();
   const decoder = new TextDecoder();
-  const script = document.currentScript;
 
   function lower(c) { return c >= 65 && c <= 90 ? c + 32 : c; }
 
@@ -797,12 +788,11 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
   // entry of the index. With only >= 0, the list keeps and counts the
   // matches of that tie order alone; byTie still counts all of them.
   function rank(query, candidates, capacity, only) {
-    const read = Math.min(candidates.length, RULE.candidateScanLimit);
     const ranked = [];
     const byTie = new Map();
     const restricted = typeof only === "number" && only >= 0;
     let matched = 0;
-    for (let index = 0; index < read; index++) {
+    for (let index = 0; index < candidates.length; index++) {
       const candidate = candidates[index];
       const found = fuzzyMatch(query, candidate.bytes);
       if (!found) continue;
@@ -825,8 +815,7 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
   function countsFor(query, candidates) {
     if (query.length === 0) {
       const whole = new Map();
-      const read = Math.min(candidates.length, RULE.candidateScanLimit);
-      for (let index = 0; index < read; index++) {
+      for (let index = 0; index < candidates.length; index++) {
         const tie = candidates[index].tie;
         whole.set(tie, (whole.get(tie) || 0) + 1);
       }
@@ -921,6 +910,31 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
     return first === "" ? "search self test: " + passed + " of " + count + " cases pass" :
       "search self test: FAIL, " + passed + " of " + count + " cases pass; the first that fails: " + first;
   }
+  // The same versioned script supplies the matcher to the page self-test
+  // and to the worker. Only the worker sees the full index.
+  if (typeof document === "undefined") {
+    let index;
+    self.onmessage = async ({ data: { file, query, only } }) => {
+      try {
+        if (!index) {
+          const answer = await fetch(file, { mode: "same-origin" });
+          if (!answer.ok) throw new Error("status " + answer.status);
+          const data = await answer.json();
+          index = data.entries.map(([title, page, anchor, tie, text]) => ({
+            bytes: encoder.encode(title), page: data.pages[page], anchor, tie, text,
+            kind: data.kinds[tie][0], value: data.kinds[tie][1]
+          }));
+        }
+        const result = rank(encoder.encode(query), index, RULE.rows, only);
+        result.ranked = result.ranked.map(row => ({ ...index[row.index], places: row.places }));
+        self.postMessage(result);
+      } catch {
+        self.postMessage(null);
+      }
+    };
+    return;
+  }
+  const script = document.currentScript;
   // The line of the self test is printed when the script runs, during the
   // load of the page, and again when the list opens: a capture of the
   // console that starts after the load still reads it. It is also the
@@ -1117,25 +1131,42 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
   const hint = document.getElementById("site-search-hint");
   const detail = document.getElementById("site-search-detail");
   const root = new URL(".", script.src);
-  let index = null, loading = null, shown = [], active = -1;
+  const file = new URL(script.dataset.index || "search.json", root).href;
+  let worker, pending, running, shown = [], active = -1;
   search.hidden = false;
 
-  function load() {
-    if (!loading) {
-      // The address of the index, with the version of its bytes, is an
-      // attribute of the script element, relative to the folder of the script.
-      loading = fetch(new URL(script.dataset.index || "search.json", root)).then(answer => {
-        if (!answer.ok) throw new Error("status " + answer.status);
-        return answer.json();
-      }).then(data => {
-        index = data.entries.map(e => ({ title: e[0], page: data.pages[e[1]], anchor: e[2], kind: data.kinds[e[3]][0], value: data.kinds[e[3]][1], text: e[4], bytes: encoder.encode(e[0]), tie: e[3] }));
-      }).catch(() => {
-        index = [];
-        hint.textContent = "The index of the search cannot be read: a page opened from a file cannot read another file. Every page is reachable by its links.";
-        open();
-      });
+  // One reply per request. While it runs, retain only the latest input.
+  function dispatch() {
+    if (running || !pending) return;
+    running = pending;
+    try {
+      if (!worker) {
+        worker = new Worker(script.src);
+        worker.onmessage = event => finish(event.data);
+        worker.onerror = () => finish(null);
+      }
+      worker.postMessage(running);
+    } catch {
+      finish(null);
     }
-    return loading;
+  }
+
+  function finish(result) {
+    const current = running === pending;
+    running = null;
+    if (!result && worker) {
+      worker.terminate();
+      worker = null;
+    }
+    if (!current) { dispatch(); return; }
+    pending = null;
+    if (result) render(result);
+    else {
+      hint.textContent = location.protocol === "file:" ?
+        "A page opened from a file cannot read the search index. Every page is reachable by its links." :
+        "The search index is unavailable. Use the page links or try again.";
+      open();
+    }
   }
 
   function address(item) {
@@ -1170,6 +1201,9 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
     box.setAttribute("aria-expanded", "true");
   }
   function close() {
+    pending = null;
+    shown = [];
+    active = -1;
     panel.hidden = true;
     box.setAttribute("aria-expanded", "false");
     box.removeAttribute("aria-activedescendant");
@@ -1181,7 +1215,7 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
     for (let i = 0; i < rows.length; i++) rows[i].setAttribute("aria-selected", i === active ? "true" : "false");
     if (active >= 0) {
       box.setAttribute("aria-activedescendant", rows[active].id);
-      detail.textContent = index[shown[active].index].text;
+      detail.textContent = shown[active].text;
     } else {
       box.removeAttribute("aria-activedescendant");
       detail.textContent = "";
@@ -1208,6 +1242,7 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
   const chartMatched = document.getElementById("search-chart-matched");
   const chartMatchedCount = document.getElementById("search-chart-matched-count");
   const chartWords = document.getElementById("search-chart-words");
+  const totals = new Map(chartRows.map(item => [item.kind, Number(item.row.dataset.count)]));
   // The kind that the list keeps, or -1 for every kind.
   let only = -1;
   let chartButtons = false;
@@ -1264,8 +1299,7 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
   function keepKind(kind) {
     only = only === kind ? -1 : kind;
     chartAsButtons(chartButtons);
-    box.focus();
-    load().then(render);
+    focusSearch();
   }
 
   if (chart) {
@@ -1293,24 +1327,32 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
     });
   }
 
-  function render() {
-    const query = box.value;
+  function focusSearch() {
+    if (document.activeElement === box) requestSearch();
+    else box.focus();
+  }
+
+  function requestSearch() {
+    close();
     list.textContent = "";
-    shown = [];
-    if (query === "") only = -1;
-    // An index that cannot be read leaves the chart as the tool wrote it.
-    if (index && index.length > 0 && query === "") drawChart(countsFor("", index), false);
-    if (!index || query === "") { close(); return; }
-    if (index.length === 0) { open(); return; }
-    const result = rank(encoder.encode(query), index, RULE.rows, only);
+    detail.textContent = "";
+    if (!box.value) {
+      only = -1;
+      drawChart(totals, false);
+      return;
+    }
+    pending = { file, query: box.value, only };
+    dispatch();
+  }
+
+  function render(result) {
     drawChart(result.byTie, true);
     shown = result.ranked;
     const rest = result.matched - shown.length;
     const kept = only >= 0 ? "Only " + kindPlural(only) + ". " : "";
     hint.textContent = kept + (result.matched === 0 ? "No entry matches. Escape: close" :
       result.matched + (result.matched === 1 ? " entry matches" : " entries match") + (rest > 0 ? ", " + rest + " more not shown" : "") + ". Up, Down: choose. Enter: open. Escape: close");
-    shown.forEach((ranked, number) => {
-      const item = index[ranked.index];
+    shown.forEach((item, number) => {
       const row = document.createElement("li");
       row.id = "site-search-row-" + number;
       row.setAttribute("role", "option");
@@ -1319,7 +1361,7 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
       link.tabIndex = -1;
       const name = document.createElement("span");
       name.className = "search-name";
-      marked(name, ranked.bytes, ranked.places);
+      marked(name, item.bytes, item.places);
       // The kind with the icon and the color of its value kind, as the
       // chart of the docs home shows it; the words stay dim.
       const what = document.createElement("span");
@@ -1340,15 +1382,15 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
     const url = new URL(location.href);
     if (box.value) url.searchParams.set("q", box.value); else url.searchParams.delete("q");
     history.replaceState(history.state, "", url);
-    load().then(render);
+    requestSearch();
   }
 
   box.addEventListener("input", update);
-  box.addEventListener("focus", () => { load(); if (box.value) load().then(render); });
+  box.addEventListener("focus", requestSearch);
   box.addEventListener("keydown", event => {
     if (event.key === "ArrowDown" && shown.length > 0) { choose((active + 1) % shown.length); event.preventDefault(); }
     else if (event.key === "ArrowUp" && shown.length > 0) { choose((active + shown.length - 1) % shown.length); event.preventDefault(); }
-    else if (event.key === "Enter" && active >= 0) { location.href = address(index[shown[active].index]); event.preventDefault(); }
+    else if (event.key === "Enter" && active >= 0) { location.href = address(shown[active]); event.preventDefault(); }
     else if (event.key === "Escape") { if (panel.hidden) box.blur(); else close(); event.preventDefault(); }
   });
   search.addEventListener("focusout", event => { if (!search.contains(event.relatedTarget)) close(); });
@@ -1358,6 +1400,6 @@ SITE_SEARCH_SCRIPT_SOURCE :: `// The search of the site, written by modustool si
     if (event.key === "/" && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) { showField(); box.focus(); event.preventDefault(); }
   });
   const asked = new URLSearchParams(location.search).get("q");
-  if (asked) { showField(); box.value = asked; box.focus(); load().then(render); }
+  if (asked) { showField(); box.value = asked; focusSearch(); }
 })();
 `

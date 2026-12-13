@@ -8,7 +8,6 @@
 
 #import "std:collections"
 #import "std:strings"
-#import "modus:contract/blake3"
 #import "modus:contract/value_kinds"
 #import "modus:graphics"
 #import "rt"
@@ -409,7 +408,7 @@ site_graph_importer_count :: proc(layout: Site_Graph_Layout, node: int) -> (coun
 
 // site_graph_size_text gives the size of a module for a reader.
 site_graph_size_text :: proc(size: u64) -> string {
-	return size == 0 ? "size not known" : foundation.join(rt.fmt_u64(size), " bytes")
+	return size == 0 ? "outside the desktop image" : foundation.join(rt.fmt_u64(size), " bytes")
 }
 
 // site_graph_hash_text gives a hash in hexadecimal, 64 digits.
@@ -554,7 +553,7 @@ site_graph_legend :: proc(b: ^strings.Builder) {
 	rt.sb_write_int(b, SITE_GRAPH_BAR_MOST)
 	rt.sb_write(b, " pixels for the largest, ")
 	rt.sb_write_int(b, SITE_GRAPH_BAR_LEAST)
-	rt.sb_write(b, " for the smallest; an empty bar: the size is not known</li>\n")
+	rt.sb_write(b, " for the smallest; an empty bar: outside the desktop image</li>\n")
 	rt.sb_write(b, "</ul>\n")
 }
 
@@ -646,7 +645,7 @@ site_module_card_write :: proc(site: ^Site, b: ^strings.Builder, page: string, c
 	rt.sb_write(b, site_graph_kind_names[card.kind])
 	rt.sb_write(b, "</span></p>\n<dl class=\"module-card-facts\">\n")
 	rt.sb_write(b, "<dt>Hash</dt><dd>")
-	site_value(b, .Version, card.hash_known ? site_graph_hash_text(card.hash) : "not known: the module is not built", false)
+	site_value(b, .Version, card.hash_known ? site_graph_hash_text(card.hash) : "outside the desktop image", false)
 	rt.sb_write(b, "</dd>\n<dt>Size</dt><dd>")
 	site_value(b, .Size, site_graph_size_text(card.size), false)
 	rt.sb_write(b, "</dd>\n<dt>Exports</dt><dd>")
@@ -719,10 +718,7 @@ site_graph_table :: proc(site: ^Site, b: ^strings.Builder, page: string, inputs:
 	site_table_end(b, table)
 }
 
-// site_module_graph_inputs gives the node of each module of the build: its
-// kind, and its size and hash from the boot image of the last build, or
-// from its module file for a module that is not in the image. A module
-// that is not built has no size and no hash.
+// Cached files outside the desktop image can belong to a different build.
 site_module_graph_inputs :: proc(site: ^Site) -> []Site_Graph_Input {
 	inputs := rt.alloc_slice(Site_Graph_Input, len(site.reference.modules))
 	for item, index in site.reference.modules {
@@ -739,10 +735,6 @@ site_module_graph_inputs :: proc(site: ^Site) -> []Site_Graph_Input {
 		if entry, found := site_boot_image_entry(site, item.build.name); found {
 			input.size = entry.size
 			input.hash = entry.hash
-			input.hash_known = true
-		} else if data, read_ok := rt.read_file(foundation.module_path(item.build.name)); read_ok {
-			input.size = u64(len(data))
-			input.hash = blake3.hash(data)
 			input.hash_known = true
 		}
 		inputs[index] = input
@@ -878,8 +870,8 @@ site_module_graph_page_add :: proc(site: ^Site, entries: ^collections.Array(Site
 	rt.sb_write(&b, site_repository_file(site, SITE_MODULES_FILE))
 	rt.sb_write(&b, "\"><code>")
 	rt.sb_write(&b, SITE_MODULES_FILE)
-	rt.sb_write(&b, "</code></a>, the boot image of the last build and the module files of <code>")
-	rt.sb_write(&b, foundation.MODULE_BUILD_FOLDER)
+	rt.sb_write(&b, "</code></a> and the desktop image <code>")
+	rt.sb_write(&b, build.DESKTOP_IMAGE)
 	rt.sb_write(&b, "</code>.</p>\n")
 	desc := foundation.join("The ", rt.fmt_int(len(inputs)), " modules of ", SITE_SYSTEM_NAME, " as a graph: ", rt.fmt_int(len(layout.edges)), " imports, in layers by depth, with the identity card of each module.")
 	site_page_add(site, Site_Page{path = path, title = "The module graph", description = site_description_cut(desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(SITE_MODULES_FILE), layout = .Documentation, script = SITE_MODULE_GRAPH_SCRIPT})

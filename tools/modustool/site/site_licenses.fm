@@ -313,9 +313,6 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		return false
 	}
 	in_image :: proc(boot_image: []Site_Image_Entry, name: string) -> string {
-		if len(boot_image) == 0 {
-			return SITE_NOT_RECORDED
-		}
 		for entry in boot_image {
 			if entry.name == name {
 				return "yes"
@@ -395,7 +392,7 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		row.in_boot_image = "no"
 		outline_fonts := resources.FONT_OUTLINES_FONTS
 		for name in outline_fonts {
-			if candidate.name == name {
+			if candidate.name == name && in_image(boot_image, "font_outlines") == "yes" {
 				row.in_boot_image = "yes, in the font outlines"
 			}
 		}
@@ -446,10 +443,7 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		resource := manifest_path == SITE_POSY_MANIFEST ? "pointers_posy" : "pointers_system"
 		row.in_boot_image = in_image(boot_image, resource)
 		if manifest_path == SITE_POSY_MANIFEST {
-			// flake.nix allows this one package of nixpkgs by its name; the
-			// repository holds no file of the theme, and no release image
-			// holds it.
-			row.version = flake.unfree_allowed != "" ? foundation.join("package ", flake.unfree_allowed, ", ", nixpkgs_version, "; not redistributed: allowed by name in flake.nix, converted at each build of the development shell, never in a release image") : ""
+			row.version = flake.unfree_allowed != "" ? foundation.join("package ", flake.unfree_allowed, ", ", nixpkgs_version) : ""
 		}
 		rt.arr_push(&system_rows, row)
 	}
@@ -581,15 +575,10 @@ Site_Image_Entry :: struct {
 	resource: bool,
 }
 
-// site_boot_image_read reads the table of the boot image of the last build
-// (src/library/modus/contract/boot_info: a header, then one entry for each module and each
-// resource). An absent file gives no entry: the image is not built.
+// The boot test and the browser machine have different module sets.
 site_boot_image_read :: proc(path: string) -> (entries: []Site_Image_Entry, problem: string) {
-	if !rt.file_exists(path) {
-		return nil, ""
-	}
 	data := rt.read_file(path) or {
-		return nil, foundation.join(path, ": cannot read")
+		return nil, foundation.join(path, ": cannot read the desktop image. Run modustool build desktop --release.")
 	}
 	return site_boot_image_entries(data, path)
 }
@@ -617,6 +606,9 @@ site_boot_image_entries :: proc(data: []u8, path: string) -> (entries: []Site_Im
 	list := rt.alloc_slice(Site_Image_Entry, len(modules) + len(res_entries))
 	for index in 0 ..< len(list) {
 		entry := index < len(modules) ? modules[index] : res_entries[index - len(modules)]
+		if _, valid := info.image_entry_bytes(data, &entry); !valid || (index < len(modules) && entry.size == 0) {
+			return nil, foundation.join(path, ": the boot image has an incomplete entry")
+		}
 		name_end := 0
 		for name_end < len(entry.name) && entry.name[name_end] != 0 {
 			name_end += 1

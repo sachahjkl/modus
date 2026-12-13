@@ -678,6 +678,16 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	site.terms = site_glossary_terms(site.glossary)
 	// The sources of the reference tables are read before any guide is
 	// rendered: a code span of a guide links to their rows.
+	image_problem: string
+	site.boot_image, image_problem = site_boot_image_read(build.DESKTOP_IMAGE)
+	if image_problem != "" {
+		rt.err_str(foundation.join("modustool: site: ", image_problem, "\n"))
+		return false
+	}
+	if _, found := site_boot_image_entry(&site, "compositor"); !found {
+		rt.err_str("modustool: site: the desktop image has no compositor. Run modustool build desktop --release.\n")
+		return false
+	}
 	site_reference_read(&site) or_return
 	// The declarations of the sources, before any guide is rendered: a code
 	// span of a guide links to them.
@@ -770,12 +780,6 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	boot_log: string
 	boot_log, site.boot_source = site_boot_log_choose(site.measure_record)
 	site.boot_stages = site_boot_stages(boot_log)
-	image_problem: string
-	site.boot_image, image_problem = site_boot_image_read(build.BOOT_IMAGE)
-	if image_problem != "" {
-		rt.err_str(foundation.join("modustool: site: ", image_problem, "\n"))
-		return false
-	}
 	licenses_ok: bool
 	site.licenses, licenses_ok = site_licenses_read(site.boot_image, site.release)
 	if !licenses_ok {
@@ -1002,7 +1006,7 @@ site_build_to_folder :: proc(output_folder: string, address: string, commands: [
 	}
 	rt.out_str(foundation.join("modustool: site: ", SITE_STYLE_SHEET, ": ", rt.fmt_int(len(style_sheet)), " bytes, with ", rt.fmt_int(site_style_sheet_icon_count(style_sheet)), " icons of the kinds of values inside\n"))
 	search_script_bytes, _ := rt.map_str_get(&site.files, SITE_SEARCH_SCRIPT)
-	rt.out_str(foundation.join("modustool: site: ", SITE_SEARCH_INDEX, ": ", rt.fmt_int(len(search_entries)), " entries of at most ", rt.fmt_int(SITE_SEARCH_ENTRY_LIMIT), ", ", rt.fmt_int(len(search_index)), " bytes of at most ", rt.fmt_int(SITE_SEARCH_INDEX_BYTE_LIMIT), "; ", SITE_SEARCH_SCRIPT, ": ", rt.fmt_int(search_script_bytes), " bytes\n"))
+	rt.out_str(foundation.join("modustool: site: ", SITE_SEARCH_INDEX, ": ", rt.fmt_int(len(search_entries)), " entries, ", rt.fmt_int(len(search_index)), " bytes of at most ", rt.fmt_int(SITE_SEARCH_INDEX_BYTE_LIMIT), "; ", SITE_SEARCH_SCRIPT, ": ", rt.fmt_int(search_script_bytes), " bytes\n"))
 	commit_text: string = site.commit != "" ? site.commit : "not readable (links to files go to master)"
 	rt.out_str(foundation.join("modustool: site: ", rt.fmt_int(site.guides.count), " guides, ", rt.fmt_int(len(site.terms)), " terms of the glossary, ", rt.fmt_int(len(site.news)), " news entries, the commit ", commit_text, ", the release ", site.release, "\n"))
 	// A symbol with no comment in its source shows no text on its page: the

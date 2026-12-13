@@ -8,6 +8,7 @@
 module :: #import "modus:contract/module"
 modus_writer :: #import "std:binary/modus"
 op :: #import "modus:contract/operation"
+#import "modus:contract/reference_screen"
 #import "modus:contract/ring"
 #import "modus:contract/scale_factor"
 #import "modus:contract/value_kinds"
@@ -771,7 +772,11 @@ integer_size_str :: proc(state: ^Describe_State, prefix, text: string) -> (size:
 	case "i16": return 2, false
 	case "u16": return 2, true
 	case "i8":  return 1, false
-	case "u8":  return 1, true
+	case "u8", "bool": return 1, true
+	}
+	// The module writer encodes the pin source as an unsigned transport word.
+	if contract_type_name_str(state, t, "plans_recipes_status", prefix) == "Pin_Source_Kind_Word" {
+		return 8, true
 	}
 	if prefix != "" {
 		if found, is_enum := rt.map_str_get(&state.enums, foundation.join(prefix, t)); is_enum && found.decl.backing_text != "" {
@@ -1215,7 +1220,17 @@ parse_budget_literal :: proc(pf: Fm_Parsed_Source, decl_idx, rhs_idx: int, decl_
 			if window_index < 0 {
 				return describe_fail_line(pf.path, val_tok.line, foundation.join("MODULE_BUDGET: part ", field_name, " must be a literal"))
 			}
-			window_names[window_index] = val_tok.text
+			if val_tok.text == "reference_screen" && val_idx + 2 < close && tokens[val_idx + 1].text == "." {
+				val_idx += 2
+				switch tokens[val_idx].text {
+				case "WIDTH":  place^ = reference_screen.WIDTH
+				case "HEIGHT": place^ = reference_screen.HEIGHT
+				case:
+					return describe_fail_line(pf.path, val_tok.line, "MODULE_BUDGET: unknown reference screen dimension")
+				}
+			} else {
+				window_names[window_index] = val_tok.text
+			}
 		} else if val_tok.kind == .Number {
 			v, ok := parse_u64_prefixed(val_tok.text)
 			if !ok {

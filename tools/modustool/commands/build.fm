@@ -1884,6 +1884,16 @@ cmd_modules :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	t_all := os.monotonic_nanoseconds()
 	tc := discover_toolchain(arena)
+	if opts.subcommand == "desktop" {
+		if !opts.release || opts.module_filter != "" || len(opts.positional) != 1 {
+			err_str("modustool: use build desktop --release without a module filter\n")
+			return EXIT_FAILURE
+		}
+		_, count, ok := build_desktop_scenario_volume(arena, tc, "build/desktop-release", opts.release, opts.jobs, opts.clean)
+		if !ok do return EXIT_FAILURE
+		out_fmt(arena, "modustool: build/desktop-release/boot_desktop.image: {} modules\n", count)
+		return EXIT_OK
+	}
 	if !prepare_source_view(arena, opts.clean) do return EXIT_FAILURE
 
 	kres := build_kernel_formula(arena, tc, opts.release)

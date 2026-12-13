@@ -290,8 +290,33 @@ site_reference_read :: proc(site: ^Site) -> bool {
 
 	// The modules: each module description, with the description that the
 	// build writes into the module, read from the same source.
+	described := rt.arr_make(foundation.Module_Description)
+	rt.arr_push_slice(&described, foundation.module_descriptions())
+	// The desktop can also contain modules built outside the system catalog.
+	for entry in site.boot_image {
+		if entry.resource do continue
+		known := false
+		for item in rt.arr_slice(&described) {
+			if item.name == entry.name {
+				known = true
+				break
+			}
+		}
+		if known do continue
+		if !foundation.is_odin_identifier(entry.name) {
+			rt.err_str("modustool: site: expected a module name in the desktop image\n")
+			return false
+		}
+		folder := foundation.join(foundation.TOOL_SOURCE_FOLDER, "/machine/", entry.name)
+		outside, issue := foundation.module_descriptions_of_folder(folder)
+		if issue.refusal != .None || len(outside) != 1 || outside[0].name != entry.name {
+			rt.err_str(foundation.join("modustool: site: no description for desktop module ", entry.name, "\n"))
+			return false
+		}
+		rt.arr_push(&described, outside[0])
+	}
 	modules := rt.arr_make(Site_Module)
-	for module_build in foundation.module_descriptions() {
+	for module_build in rt.arr_slice(&described) {
 		description: build.Source_Description
 		if module_build.target == .Hex0 {
 			description = build.bootstrap_seed_source_description(module_build.about) or_return

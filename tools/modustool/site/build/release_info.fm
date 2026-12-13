@@ -18,8 +18,7 @@ foundation :: #import "../foundation"
 // modules.odin, release_no_tests.odin, secure_boot.odin, system_description.odin)
 // ============================================================================
 
-BOOT_IMAGE                        :: foundation.BUILD_FOLDER + "/boot.image"
-BOOT_IMAGE_RELEASE                :: foundation.BUILD_FOLDER + "/boot_release.image"
+DESKTOP_IMAGE                     :: foundation.BUILD_FOLDER + "/desktop-release/boot_desktop.image"
 RELEASE_NUMBER_SOURCE             :: foundation.SOURCE_FOLDER_CONTRACT + "/release/release.fm"
 SIGNING_KEY_PUBLIC_SUFFIX         :: ".public"
 FIRMWARE_CERTIFICATE_FILE_NAME    :: "firmware_signing_key.crt"
