@@ -223,7 +223,7 @@ Source_File :: struct {
 	name:  string, // The name that a load error gives the hash: for a file of a store, the name of its entry. It names no module.
 }
 
-MODULE_SPACE_CAPACITY :: op.PROCESS_MODULE_CAPACITY // The modules of one space: the module records that the kernel keeps for one process.
+MODULE_SPACE_CAPACITY :: op.PROCESS_MODULE_CAPACITY
 // The imports of one module that this loader binds: each import of a
 // module can be another module of the space, so the bound follows the
 // module records of a process. A load keeps one table of bound imports on
@@ -1168,7 +1168,7 @@ source_closure :: proc "contextless" (source: Load_Source, file: []u8, files: ^[
 //             instruction (src/md/features/record_and_replay.md).
 // The module is at PROCESS_BASE, its imports after it.
 // The process stops when the last handle to it closes.
-process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTEXT_HANDLES]Grant, values: [op.CONTEXT_VALUES]u64, amounts: Budget_Amounts, mappings: []Mapping = nil, prepared: ^Prepared_Modules = nil, source: Load_Source = {}, error: ^module.Load_Error = nil, from_budget: Handle = 0, wiring: ^Start_Wiring = nil, held_entry: ^u64 = nil, ready: ^Ready_Ring = nil, process_flags: op.Process_Flags = {}) -> (process: Handle, status: call_outcome.Call_Outcome) {
+process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTEXT_HANDLES]Grant, values: [op.CONTEXT_VALUES]u64, amounts: Budget_Amounts, mappings: []Mapping = nil, prepared: ^Prepared_Modules = nil, source: Load_Source = {}, error: ^module.Load_Error = nil, from_budget: Handle = 0, wiring: ^Start_Wiring = nil, held_entry: ^u64 = nil, ready: ^Ready_Ring = nil, process_flags: op.Process_Flags = {}, start_modules: ^Start_Modules = nil) -> (process: Handle, status: call_outcome.Call_Outcome) {
 	if len(file) == 0 || module.validate(file) != .None || grants[op.CONTEXT_BUDGET].handle != 0 || grants[op.CONTEXT_WIRING_RING].handle != 0 || grants[op.CONTEXT_LOG_OUTPUT].handle != 0 || grants[op.CONTEXT_LOG_OUTPUT_END].handle != 0 || grants[op.CONTEXT_READY_RING].handle != 0 {
 		return 0, .Argument_Refused
 	}
@@ -1235,6 +1235,16 @@ process_start :: proc "contextless" (file: []u8, name: string, grants: [op.CONTE
 	}
 	if status == .Succeeded {
 		status = process_fill(process, budget, given, values, mappings, file, wiring)
+	}
+	if status == .Succeeded {
+		if start_modules != nil {
+			slot, serial, placed := process_place(process)
+			if placed == .Succeeded {
+				start_modules_publish(start_modules, slot, serial, &space)
+			} else {
+				status = placed
+			}
+		}
 	}
 	if status == .Succeeded {
 		if held_entry != nil {

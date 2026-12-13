@@ -91,7 +91,7 @@ tpm_service_start :: proc "contextless" () {
 		} else if tpm_budget, budget_ok = budget_of(image_file_checked(tpm_name), tpm_name); !budget_ok {
 			status = .Budget_Or_Capacity_Exhausted
 		} else {
-			process, status = system.process_start(image_file_checked(tpm_name), tpm_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), tpm_budget.amounts, tpm_mappings[:tpm_mapping_count], nil, load_source(), ready = &tpm_ready)
+			process, status = system.process_start(image_file_checked(tpm_name), tpm_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), tpm_budget.amounts, tpm_mappings[:tpm_mapping_count], nil, load_source(), ready = &tpm_ready, start_modules = start_modules)
 		}
 	}
 	if status != .Succeeded {

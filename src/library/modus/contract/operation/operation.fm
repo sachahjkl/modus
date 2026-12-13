@@ -38,7 +38,7 @@
 // - `Guest_Registers`, `Guest_Exit_Kind`: a guest (`Guest_Run`).
 // - `Log_Head`, `Log_Record`, `Log_Level`: the log of the kernel.
 // - The reports of `Inspect`: `System_Report`, `Process_Report`,
-//   `Processor_Report`, `Boot_Report`, `Mapping_Report`, `Module_Report`,
+//   `Processor_Report`, `Boot_Report`, `Mapping_Report`,
 //   `Process_Mapping_Report`, `Thread_Table_Report`, `Stop_Report`,
 //   `Page_Report`.
 // - The fixed addresses of a process (`PROCESS_BASE` to `USER_END`) and the
@@ -661,7 +661,7 @@ Operation :: enum u32 {
 	// - `Boot`: the `Boot_Report`;
 	// - `Mappings`: the `Mapping_Report` of the page table: `index` 0 for the kernel half of the addresses,
 	//   another value for the half of the process that asks;
-	// - `Modules`: the `Module_Report` of the process slot `index`;
+
 	// - `Process_Mappings`, `Threads`, `Stop`: the reports of a developer tool for the process slot `index`:
 	//   `Process_Mapping_Report`, `Thread_Table_Report`, `Stop_Report`;
 	// - `Pages`: the `Page_Report` of the process that asks, for the address that it wrote in the record;
@@ -1629,42 +1629,22 @@ Guest_Exit_Kind :: enum u64 {
 	Writes_Own_Page = 11,
 }
 
-// A module record: one module that a loader put in a process (Process_Module).
-// The identity of a process that runs is the list of its module records: the
-// hash of each module, and the hash that a replacement put it in place of.
-//
-// A loader writes it with `Process_Module`; the kernel keeps at most
-// `PROCESS_MODULE_CAPACITY` for each process and gives them in a
-// `Module_Report`, in a `Stop_Report` and in each `Stop_Frame`. The kernel
-// does not check the hash: it is what the loader asserted. The kernel writes
-// `writer`: a record of the writer `Starter` is a claim of the starter of
-// the process, which the process cannot change; a record of the writer
-// `Process` is a claim of the process. 88 bytes. See
-// [module record](term:module-record).
-//
-// The writer is a word, not a member: a reader takes it from a report of
-// the kernel through module_writer_of_word, and refuses a word that names
-// no writer.
+// A [module record](term:module-record) describes one loader placement.
+// The root service publishes the records at start. The process can
+// change its address space later.
 Module_Record :: struct {
 	base:     u64, // The address of the first byte of the module in the process.
 	size:     u64, // The bytes of addresses of the module. 0: no module.
 	hash:     [32]u8, // The hash of the module that is loaded: BLAKE3 of its file, the name of the module in the module store.
 	replaces: [32]u8, // Zero, or the hash that an import names and that a replacement changed to `hash`.
-	writer:   u64, // Who wrote the record: the word of a Module_Writer. The kernel writes it; `Process_Module` does not read it.
+	writer:   u64, // The word of a Module_Writer.
 }
 #assert(size_of(Module_Record) == 88)
 
-// Who wrote a module record (`Module_Record.writer`). The kernel knows it at
-// each `Process_Module`: it compares the process of the record with the
-// process that calls.
-//
-// Example: the root service starts `imports` and writes the record of its
-// module: `Starter`. `imports` loads `agenda` in its own memory and writes
-// its record: `Process`. `imports` cannot remove the first record, nor unmap
-// or map at its addresses (`Grant_Or_Right_Missing`).
+// The writer of a placement, not a guarantee about the current mapping.
 Module_Writer :: enum u64 {
 	Process = 0, // The process wrote the record for itself. It can replace or remove it.
-	Starter = 1, // Another process wrote it, through the process handle with Control: the starter, or a process to which it gave that handle. The kernel writes the record of the root service so. The process cannot change it.
+	Starter = 1, // The starter placed the module before the first instruction.
 }
 
 // The most bytes of the word of a writer: the field `writer` of a row of
@@ -1699,11 +1679,8 @@ module_writer_name :: proc "contextless" (writer: Module_Writer) -> string {
 	return MODULE_WRITER_NAMES[writer]
 }
 
-// The module records of one process: its own module, the modules that
-// it imports and the modules that it loads while it runs. `Process_Module`
-// gives `Budget_Or_Capacity_Exhausted` for one more. 64 records hold a program with tens of
-// libraries and plugins; each record is 88 bytes of the process table of
-// the kernel, and a `Module_Report` holds all of them.
+// Format property: the loader and its start report have one place
+// for the main module and each import, up to 64 modules in all.
 PROCESS_MODULE_CAPACITY :: 64
 
 // Where a process stopped on a fault (Process_State). Zero: the process
@@ -1763,9 +1740,8 @@ Stop_Frame :: struct {
 	hash:    [32]u8, // The hash of that module.
 }
 
-// The module records of one process, in the order of their addresses.
-// `Inspect` with the kind `Modules` writes it, with the right **Inspect** of
-// the machine. The developer tools name each address of a sample with it.
+// The root service publishes the initial placements in address order.
+// A reader checks the serial against the sampled process.
 Module_Report :: struct {
 	count:   u64, // The records in `modules`: at most `PROCESS_MODULE_CAPACITY`.
 	modules: [PROCESS_MODULE_CAPACITY]Module_Record,

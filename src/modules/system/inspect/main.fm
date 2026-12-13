@@ -89,6 +89,7 @@ Sample :: struct {
 }
 
 machine: system.Handle
+start_modules: ^system.Start_Modules
 image: []u8
 debug_names: system.Debug_Names // The debug image and the verdicts of its objects. With no image, the frames are "module + offset".
 // The tables of the processes, one entry for each process slot of this
@@ -158,14 +159,14 @@ tables_take :: proc "contextless" () {
 }
 
 // slot_of gives the slot of the process with a name, or 0.
-slot_of :: proc "contextless" (name: string) -> u64 {
+slot_of :: proc "contextless" (name: string) -> (u64, u64) {
 	for slot in 1 ..< process_slots() {
 		report: op.Process_Report
 		if inspect_call(.Process, slot, &report, size_of(report)) && report.state != .None && system.name_of(report.name[:]) == name {
-			return slot
+			return slot, report.process_serial
 		}
 	}
-	return 0
+	return 0, 0
 }
 
 // list_read reads the processes of the machine, and keeps the ones that the
@@ -223,6 +224,7 @@ sample_take :: proc "contextless" () {
 		// A new process in the slot between two reports: the sample mixes two
 		// processes, and the window keeps the sample before.
 		serial := selected_process_serial
+		system.start_modules_read(start_modules, slot, serial, &fresh.modules)
 		if fresh.process.process_serial != serial || fresh.mappings.process_serial != serial || fresh.threads.process_serial != serial || fresh.stop.process_serial != serial {
 			dropped_samples += 1
 			if dropped_samples <= 4 {
@@ -467,6 +469,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	element_tokens, _ = layout.tokens_for(graphics.appearance, .Standard)
 	places, _ = inspect_layout(window.width, window.height, element_tokens)
 	machine = ctx.handles[system.GRANT_MACHINE]
+	start_modules = system.start_modules_of(ctx)
 	tables_take()
 	if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]

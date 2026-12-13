@@ -5,6 +5,7 @@
 #import "modus:contract/isolated"
 op :: #import "modus:contract/operation"
 #import "internal:inspect/addresses"
+#import "modus:disk_process"
 #import "modus:system"
 
 // The same facts as the window, as tables of records, not text: a caller
@@ -47,7 +48,7 @@ Module :: struct {
 	hash:   [64]u8,
 	base:   i64,
 	size:   i64,
-	writer: [8]u8, // starter: the starter wrote the record, and the process cannot change it; process: the process wrote it.
+	writer: [8]u8, // The starter reports the initial placements.
 }
 #assert(size_of(Module) - offset_of(Module, writer) == op.MODULE_WRITER_NAME_CAPACITY)
 
@@ -58,24 +59,24 @@ call_modules: op.Module_Report
 call_threads: op.Thread_Table_Report
 
 @(private = "file")
-process_find :: proc "contextless" (name: ^string, error: ^errors.Error_Record) -> (slot: u64, outcome: call_outcome.Call_Outcome) {
+process_find :: proc "contextless" (name: ^string, error: ^errors.Error_Record) -> (slot, serial: u64, outcome: call_outcome.Call_Outcome) {
 	if caller := system.service_caller(); caller != nil && caller.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL == 0 {
 		outcome, _ = call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
-		return 0, outcome
+		return 0, 0, outcome
 	}
 	// One copy: the caller can change the call region during the call.
 	copied: [32]u8
 	if len(name^) >= len(copied) {
 		outcome, _ = call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
-		return 0, outcome
+		return 0, 0, outcome
 	}
 	count := copy(copied[:], name^)
-	slot = slot_of(string(copied[:count]))
+	slot, serial = slot_of(string(copied[:count]))
 	if slot == 0 {
 		outcome, _ = call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
-		return 0, outcome
+		return 0, 0, outcome
 	}
-	return slot, .Succeeded
+	return slot, serial, .Succeeded
 }
 
 // mappings gives one row for each mapping of the process with this name, in the order of the addresses: the address, the module and the offset when a module holds it, the pages, the pages with a page frame, the kind, the rights, the memory object and how many handles and mappings name it. The result is the count of rows, or a failure with its call outcome and an error record. The error kinds: No_Grant (the caller does not act for the principal); Absent (no process has this name); Absent (a new process took the slot during the call, three times).
@@ -112,13 +113,17 @@ process_find :: proc "contextless" (name: ^string, error: ^errors.Error_Record) 
 // ```
 @(export, link_name = "mappings")
 mappings :: proc "c" (process: ^string, result: ^[]Mapping, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	slot, found := process_find(process, error)
+	slot, serial, found := process_find(process, error)
 	if found != .Succeeded {
 		return found, 0
 	}
 	inspect_call(.Process_Mappings, slot, &call_mappings, size_of(call_mappings))
-	call_modules = {}
-	modules := call_modules.modules[:0]
+	if call_mappings.process_serial != serial {
+		outcome, _ = call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
+		return outcome, 0
+	}
+	system.start_modules_read(start_modules, slot, serial, &call_modules)
+	modules := call_modules.modules[:call_modules.count]
 	count := int(min(call_mappings.count, op.MAPPING_REPORT_CAPACITY))
 	for &item, number in call_mappings.mappings[:count] {
 		if number >= len(result^) {
@@ -174,11 +179,15 @@ thread_states := [op.Process_State]string {
 // ```
 @(export, link_name = "threads")
 threads :: proc "c" (process: ^string, result: ^[]Thread, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	slot, found := process_find(process, error)
+	slot, serial, found := process_find(process, error)
 	if found != .Succeeded {
 		return found, 0
 	}
 	inspect_call(.Threads, slot, &call_threads, size_of(call_threads))
+	if call_threads.process_serial != serial {
+		outcome, _ = call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Processes, 1)
+		return outcome, 0
+	}
 	count := int(min(call_threads.count, op.THREAD_REPORT_CAPACITY))
 	for &item, number in call_threads.threads[:count] {
 		if number >= len(result^) {
@@ -205,12 +214,9 @@ threads :: proc "c" (process: ^string, result: ^[]Thread, error: ^errors.Error_R
 
 // modules gives one row for each module record of the process with this name: the name in the boot image, the hash, the base, the size and the writer. The result is the count of rows, or a failure with its call outcome and an error record. The error kinds: No_Grant (the caller does not act for the principal); Absent (no process has this name).
 //
-// A process holds one module, its own, until a loader puts more in it: the
-// console after `load`, a process with imports. Each row is one
-// [module record](term:module-record) of the kernel: the identity of the
-// code that the process runs. A row with the writer `starter` is true: the
-// process cannot change it, nor map other code at its addresses. A row with
-// the writer `process` is what the process says of itself.
+// The root service records the initial module and its imports before
+// the process runs. Later loads are outside this list. A process started
+// by another service has no records here.
 //
 // **Parameter**: `process`, the name of a process that runs, as
 // `processes()` lists it (at most 31 bytes). If two processes have that name,
@@ -221,8 +227,7 @@ threads :: proc "c" (process: ^string, result: ^[]Thread, error: ^errors.Error_R
 //
 // **A row** (`Module`): `name`, the name in the boot image, or empty when
 // no module of the boot image has the hash; `hash`, the BLAKE3 hash in hex;
-// `base` and `size`, its place in the address space; `writer`, `starter`
-// or `process`.
+// `base` and `size`, its initial place in the address space; `writer`, `starter`.
 //
 // **Errors**: `No_Grant`, the caller does not act for the principal;
 // `Absent`, no process has this name.
@@ -233,10 +238,20 @@ threads :: proc "c" (process: ^string, result: ^[]Thread, error: ^errors.Error_R
 // ```
 @(export, link_name = "modules")
 modules :: proc "c" (process: ^string, result: ^[]Module, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	_, found := process_find(process, error)
+	slot, serial, found := process_find(process, error)
 	if found != .Succeeded {
 		return found, 0
 	}
-	_ = result
-	return .Succeeded, 0
+	system.start_modules_read(start_modules, slot, serial, &call_modules)
+	for &record, index in call_modules.modules[:call_modules.count] {
+		if index >= len(result^) do break
+		row := &result[index]
+		row^ = {base = i64(record.base), size = i64(record.size)}
+		if entry := system.image_entry_of(image, record.hash); entry != nil {
+			copy(row.name[:len(row.name) - 1], system.name_of(entry.name[:]))
+		}
+		disk_process.hash_write(&row.hash, record.hash)
+		copy(row.writer[:], "starter")
+	}
+	return .Succeeded, i64(call_modules.count)
 }

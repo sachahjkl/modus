@@ -602,13 +602,17 @@ draw_map :: proc "contextless" (frame: ^interface.Frame) {
 }
 
 draw_modules :: proc "contextless" (frame: ^interface.Frame) {
-	inside := card_at(frame, places.modules_card, "MODULES", "op.Module_Report", element_tokens.expected)
+	inside := card_at(frame, places.modules_card, "AT START", "op.Module_Report", element_tokens.expected)
 	if current.slot == 0 {
 		return
 	}
 	// The name has the room before the size, a number of at most five
 	// digits and its unit; the base and the start of the hash have the
 	// width of the card. Each goes on more lines when it is wider.
+	if current.modules.count == 0 {
+		write(inside, 0, 0, "no start record", element_tokens.text_dim)
+		return
+	}
 	name_room := max(inside.width - 16 - 10 * graphics.CELL_WIDTH, graphics.CELL_WIDTH)
 	modules := current.modules.modules[:min(current.modules.count, op.PROCESS_MODULE_CAPACITY)]
 	y := 0

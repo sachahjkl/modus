@@ -29,9 +29,9 @@ terminal :: #import "modus:terminal"
 
 // The mappings of a start: the storage file, the date page, the fresh
 // bytes page, the settings page, the file of a service, the debug image,
-// the disk process page and the font outlines: 8 places for the union, and
-// the largest start grant set uses 7.
-START_MAPPING_LIMIT :: 8
+// the disk process page, the edit target, the presentation page and
+// the start module table. Reserve one place for each.
+START_MAPPING_LIMIT :: 10
 
 // How a start lets the process run (debug_start.odin).
 Start_Hold :: enum u8 {
@@ -896,6 +896,8 @@ start_pages_give :: proc "contextless" (work: ^Start_Work) {
 	// their nicknames and the hashes that this service checked.
 	if .Inspect in grants {
 		disk_process_page_give(work.mappings[:], &work.mapping_count, &work.values)
+		start_mapping_add(work, "the start module table", {memory = start_modules_memory, address = fixed_addresses.START_MODULES_ADDRESS, page_count = system.START_MODULE_PAGES})
+		system.range_mapped_put(&work.values, .Start_Modules)
 	}
 	// The start policy draws no text: it reads the machine parts page and
 	// its list.
@@ -997,7 +999,7 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 	// recorded ready and wiring ring handles are answered from the history.
 	wiring_arg := work.hold == .For_Replay ? nil : &work.wiring
 	ready_ring := work.hold == .For_Replay ? nil : &work.slot.ready
-	work.slot.process, status = system.process_start(work.file, name, work.grants.grants, seeded_values, process_budget, work.mappings[:work.mapping_count], &prepared, load_source(), &load_error, from_budget = start_budget.from_budget, wiring = wiring_arg, held_entry = held_entry, ready = ready_ring)
+	work.slot.process, status = system.process_start(work.file, name, work.grants.grants, seeded_values, process_budget, work.mappings[:work.mapping_count], &prepared, load_source(), &load_error, from_budget = start_budget.from_budget, wiring = wiring_arg, held_entry = held_entry, ready = ready_ring, start_modules = start_modules)
 	if status == .Succeeded {
 		start_budget_note(work.slot, start_budget)
 		// A process with a window of its own: the compositor ties the time

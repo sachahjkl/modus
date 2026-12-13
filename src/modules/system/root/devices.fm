@@ -218,7 +218,7 @@ usb_hid_service_start :: proc "contextless" () -> bool {
 	} else if hid_budget, budget_ok = budget_of(module_bytes, "usb_hid"); !budget_ok {
 		status = .Budget_Or_Capacity_Exhausted
 	} else {
-		process, status = system.process_start(module_bytes, "usb_hid", context_grants.grants, random.values_with_seed(&process_generator, values.values), hid_budget.amounts, mappings[:mapping_count], nil, load_source(), ready = &hid_ready)
+		process, status = system.process_start(module_bytes, "usb_hid", context_grants.grants, random.values_with_seed(&process_generator, values.values), hid_budget.amounts, mappings[:mapping_count], nil, load_source(), ready = &hid_ready, start_modules = start_modules)
 	}
 	if status != .Succeeded {
 		fresh_bytes_forget(slot)
@@ -737,7 +737,7 @@ driver_start :: proc "contextless" (
 		} else if driver_budget, budget_ok = budget_of(image_file_checked(service_name), service_name); !budget_ok {
 			status = .Budget_Or_Capacity_Exhausted
 		} else {
-			driver.process, status = system.process_start(image_file_checked(service_name), service_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), driver_budget.amounts, driver_mappings[:driver_mapping_count], &prepared, load_source(), ready = &driver.ready)
+			driver.process, status = system.process_start(image_file_checked(service_name), service_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), driver_budget.amounts, driver_mappings[:driver_mapping_count], &prepared, load_source(), ready = &driver.ready, start_modules = start_modules)
 		}
 	}
 	if status != .Succeeded {

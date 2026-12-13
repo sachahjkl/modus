@@ -144,6 +144,7 @@ a_chain_of_the_most_modules_loads_whole :: proc(t: ^testing.T) {
 	next_hash: [32]u8
 	for index := CHAIN - 1; index >= 0; index -= 1 {
 		file := module_importing(storages[index][:], next_hash, index < CHAIN - 1, u8(index))
+		(^module.Header)(&file[0]).memory_size = u64(index + 1) * PAGE_SIZE
 		next_hash = blake3.hash(file)
 		files[index] = {hash = next_hash, bytes = file, name = "chain"}
 	}
@@ -164,6 +165,30 @@ a_chain_of_the_most_modules_loads_whole :: proc(t: ^testing.T) {
 	for item in chain.space.modules {
 		testing.expect_value(t, item.users, u32(1))
 		testing.expect(t, !item.loading)
+	}
+	table_memory := _rt.heap_alloc(size_of(Start_Modules))
+	defer _rt.heap_free(table_memory)
+	table := (^Start_Modules)(table_memory)
+	slot := u64(len(table^) - 1)
+	report: op.Module_Report
+	start_modules_publish(table, slot, 7, &chain.space)
+	for refused in ([?]u64{0, 6, 8, max(u64)}) {
+		report.count = 1
+		start_modules_read(table, slot, refused, &report)
+		testing.expect(t, report.count == 0 && report.process_serial == 0)
+	}
+	for outside in ([?]u64{0, slot + 1, max(u64)}) {
+		start_modules_read(table, outside, 7, &report)
+		testing.expect(t, report.count == 0)
+	}
+	start_modules_publish(table, slot, 8, &chain.space)
+	start_modules_read(table, slot, 7, &report)
+	testing.expect(t, report.count == 0)
+	start_modules_read(table, slot, 8, &report)
+	testing.expect(t, report.count == CHAIN && report.process_serial == 8)
+	for record, index in report.modules {
+		testing.expect(t, record.hash == files[index].hash && record.base == chain.space.modules[index].base)
+		testing.expect(t, record.size == u64(index + 1) * PAGE_SIZE && record.writer == u64(op.Module_Writer.Starter))
 	}
 	// The place of a module is the order of its first sight: the first
 	// module has the place 0, its import 1, and the last of the chain is

@@ -527,7 +527,7 @@ disk_process_run :: proc "contextless" (name: string, file: []u8, hash: [disk_pr
 		} else {
 			source := load_source()
 			source.files = store_files
-			process, status = system.process_start(file, name, context_grants.grants, random.values_with_seed(&process_generator, values.values), process_budget.amounts, mappings[:mapping_count], nil, source, load_error, disk_processes, ready = &slot.ready)
+			process, status = system.process_start(file, name, context_grants.grants, random.values_with_seed(&process_generator, values.values), process_budget.amounts, mappings[:mapping_count], nil, source, load_error, disk_processes, ready = &slot.ready, start_modules = start_modules)
 			if status == .Budget_Or_Capacity_Exhausted {
 				budget_refusal_log(name, process_budget.amounts, disk_processes, "the disk processes")
 			}

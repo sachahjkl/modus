@@ -676,7 +676,7 @@ shortage_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 		processor   = own.processor,
 		log_records = LOG_RECORDS_OF_A_PROCESS,
 	}
-	process, status := system.process_start(image_file_checked("shortage"), "shortage", context_grants.grants, random.values_with_seed(&process_generator, values.values), amounts, nil, &prepared, load_source())
+	process, status := system.process_start(image_file_checked("shortage"), "shortage", context_grants.grants, random.values_with_seed(&process_generator, values.values), amounts, nil, &prepared, load_source(), start_modules = start_modules)
 	if status != .Succeeded {
 		system.log_fact(.Info, Shortage_Start_Failed{status = status})
 		shortage_failed()
@@ -752,7 +752,7 @@ operation_fuzzing_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 		processor   = own.processor,
 		log_records = LOG_RECORDS_OF_A_PROCESS,
 	}
-	process, status := system.process_start(image_file_checked(OPERATION_FUZZING_NAME), OPERATION_FUZZING_NAME, context_grants.grants, random.values_with_seed(&process_generator, values.values), amounts, nil, &prepared, load_source())
+	process, status := system.process_start(image_file_checked(OPERATION_FUZZING_NAME), OPERATION_FUZZING_NAME, context_grants.grants, random.values_with_seed(&process_generator, values.values), amounts, nil, &prepared, load_source(), start_modules = start_modules)
 	if status != .Succeeded {
 		system.log_fact(.Error, Operation_Fuzzing_Start_Failed{status = status})
 		return status
@@ -934,6 +934,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	text_settings_create()
 	date_page_create()
 	disk_process_page_create()
+	start_modules_create()
 	fresh_bytes_create() // fresh_bytes.odin
 	presentation_pages_create() // presentation_pages.odin
 	plan_values_owner_pages_create() // plan_values.odin
@@ -1154,7 +1155,7 @@ input_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 		device_arm_undo(&tablet)
 		return .Budget_Or_Capacity_Exhausted
 	}
-	process, status := system.process_start(image_file_checked(input_name), input_name, context_grants.grants, random.values_with_seed(&process_generator, input_values.values), input_budget.amounts, input_mappings[:input_mapping_count], &prepared, load_source(), ready = &slot.ready)
+	process, status := system.process_start(image_file_checked(input_name), input_name, context_grants.grants, random.values_with_seed(&process_generator, input_values.values), input_budget.amounts, input_mappings[:input_mapping_count], &prepared, load_source(), ready = &slot.ready, start_modules = start_modules)
 	if status != .Succeeded {
 		fresh_bytes_forget(slot)
 		device_arm_undo(&tablet)
@@ -1340,7 +1341,7 @@ display_holder_start :: proc "contextless" (screen_of_memory: [2]u32 = {}) -> ca
 		return .Budget_Or_Capacity_Exhausted
 	}
 	display_wiring: system.Start_Wiring
-	display_holder, status = system.process_start(image_file_checked(display_name), display_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), display_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &display_holder_load_error, wiring = &display_wiring, ready = &served.ready)
+	display_holder, status = system.process_start(image_file_checked(display_name), display_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), display_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &display_holder_load_error, wiring = &display_wiring, ready = &served.ready, start_modules = start_modules)
 	if status != .Succeeded {
 		if display_holder_load_error.stage != u32(module.Load_Stage.None) {
 			system.log_fact(.Error, Compositor_Load_Refused{})
@@ -2438,7 +2439,7 @@ renderer_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started,
 		fresh_bytes_forget(view)
 		return .Budget_Or_Capacity_Exhausted
 	}
-	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, from_budget = terminal_budget.from_budget, ready = &view.ready)
+	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, from_budget = terminal_budget.from_budget, ready = &view.ready, start_modules = start_modules)
 	if status != .Succeeded {
 		fresh_bytes_forget(view)
 		if load_error.stage != u32(module.Load_Stage.None) {
@@ -2564,7 +2565,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Remove), values = {0 = u64(client)}})
 		return .Budget_Or_Capacity_Exhausted
 	}
-	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, from_budget = terminal_budget.from_budget, ready = &view.ready)
+	process, status := system.process_start(image_file_checked(terminal_name), terminal_name, context_grants.grants, random.values_with_seed(&process_generator, values.values), terminal_budget.amounts, mappings[:mapping_count], &prepared, load_source(), &load_error, from_budget = terminal_budget.from_budget, ready = &view.ready, start_modules = start_modules)
 	if status != .Succeeded {
 		if store_conn != nil {
 			disconnect(store_conn)

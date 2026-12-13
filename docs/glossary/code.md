@@ -358,23 +358,17 @@ Do not use: backtrace, call stack (for this), unwind.
 
 ### Module record
 
-A module record is what the kernel keeps of one module in a process (`op.Module_Record`, 88 bytes): its base address, its size, its hash, the hash that a replacement put it in place of, and its module writer.
+A module record describes one module that a loader placed in a process.
 
-The loader writes the record with `Process_Module` after it mapped the module. The kernel does not read the module: the record is what the loader asserts. The kernel uses it to name the module of a fault address and of each frame of a stack trace, and `Inspect` gives the records of a process. A process has at most 64 module records (`op.PROCESS_MODULE_CAPACITY`).
-
-The module records of a process that runs are its identity: `manual.running()` and `manual.edges()` read them.
-
-The design: `docs/MODULE_CONTRACT.md`, "2. Loading".
+It gives the base, size, hash, replaced hash and module writer. The root service publishes the initial records for `inspect.modules()`. The records do not track later loads or changes to mappings.
 
 Do not use: link map entry, loaded image list.
 
 ### Module writer
 
-The module writer of a module record is the party that wrote it: the process itself (`process`), or a holder of its process handle with Control, its starter (`starter`).
+The module writer identifies who recorded a module placement.
 
-The kernel sets it at each `Process_Module`, from the caller and the target. A process cannot replace or remove a record of the writer `starter`, or map memory at its addresses. So a record of the writer `starter` names the code that the starter put there, and a record of the writer `process` is what the process says of itself. Example: the root service starts `imports`, whose module has the writer `starter`; `imports` loads `calendar`, whose record has the writer `process`. It is not the `system.Writer` of a text.
-
-The design: `docs/MODULE_CONTRACT.md`, "The writer of a module record".
+The root service writes the initial records as `starter`. A process that records a later load for itself is the writer `process`. The start table only includes records from the starter.
 
 Do not use: owner, author.
 

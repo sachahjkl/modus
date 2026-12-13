@@ -1,0 +1,58 @@
+#module system
+
+#import "base:intrinsics"
+#import "modus:contract/fixed_addresses"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+
+// The kernel slot and the loader capacity bound the table. The process
+// serial is unique for each use of a slot, so a reader never needs to spin.
+Start_Modules :: [op.PROCESS_SLOTS_MOST]op.Module_Report
+START_MODULE_PAGES :: (size_of(Start_Modules) + PAGE_SIZE - 1) / PAGE_SIZE
+#assert(size_of(Start_Modules) <= fixed_addresses.RANGE_SPAN)
+#assert(size_of(op.Module_Record) % size_of(u64) == 0)
+
+start_modules_of :: proc "contextless" (ctx: ^Context) -> ^Start_Modules {
+	if .Start_Modules not_in fixed_addresses.ranges_mapped(&ctx.values) do return nil
+	return (^Start_Modules)(uintptr(fixed_addresses.START_MODULES_ADDRESS))
+}
+
+start_modules_publish :: proc "contextless" (table: ^Start_Modules, slot, serial: u64, space: ^Module_Space) {
+	row := &table[slot]
+	intrinsics.atomic_store(&row.process_serial, u64(0))
+	count := u64(0)
+	for &item in space.modules {
+		if item.users == 0 do continue
+		head, _ := module.header(item.file)
+		record := op.Module_Record{base = item.base, size = head.memory_size, hash = item.hash, replaces = item.replaces, writer = u64(op.Module_Writer.Starter)}
+		source := ([^]u64)(&record)
+		target := ([^]u64)(&row.modules[count])
+		for word in 0 ..< size_of(op.Module_Record) / size_of(u64) {
+			intrinsics.atomic_store(&target[word], source[word])
+		}
+		count += 1
+	}
+	intrinsics.atomic_store(&row.count, count)
+	intrinsics.atomic_store(&row.process_serial, serial)
+}
+
+start_modules_read :: proc "contextless" (table: ^Start_Modules, slot, serial: u64, report: ^op.Module_Report) {
+	report^ = {}
+	if table == nil || slot == 0 || slot >= len(table^) || serial == 0 do return
+	row := &table[slot]
+	if intrinsics.atomic_load(&row.process_serial) != serial do return
+	count := intrinsics.atomic_load(&row.count)
+	if count > len(report.modules) do return
+	for index in 0 ..< count {
+		source := ([^]u64)(&row.modules[index])
+		target := ([^]u64)(&report.modules[index])
+		for word in 0 ..< size_of(op.Module_Record) / size_of(u64) {
+			target[word] = intrinsics.atomic_load(&source[word])
+		}
+	}
+	if intrinsics.atomic_load(&row.process_serial) != serial {
+		report^ = {}
+		return
+	}
+	report.count, report.process_serial = count, serial
+}
