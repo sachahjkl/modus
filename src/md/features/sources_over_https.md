@@ -96,9 +96,17 @@ The resolver and the fetcher each get a host name grant: the host names of the s
 
 - **`modus:http_client`**: a GET and a POST of HTTP/1.1 over `tls_tcp` over `tcp`, with `Content-Length` and the chunked transfer coding, no compression of the content (`Accept-Encoding: identity`), one request on each connection. The body goes into the store of the caller in pieces; no bound of the client limits its size. The budget of the process and the quota of its store bound it (computed).
 - **Redirects.** 301, 302, 303, 307 and 308, to a host of the grant only. At most 10 redirects for one request: a plan value. The longest chain that the sources of the catalog give is one redirect; 10 ends a loop and refuses no source that a measure found.
-- **TLS 1.3 only.** `tls_tcp` selects one of two client modes: `Pinned_Key`, as today for the machines of modus, or `Certificate_Path` with the Formula TLS engine and a trust store. In the second mode, the client offers the X.509 certificate type and the signature schemes `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512` and `ed25519`, with the key share X25519 and the server name of the host.
+- **TLS 1.3 only.** `tls_tcp` uses pinned keys between modus machines. `modus:source_tls` uses a certificate path for HTTPS sources. The caller chooses the package before the connection. A refused path never triggers a retry with a pinned key. For HTTPS, the client offers the X.509 certificate type and the signature schemes `ecdsa_secp256r1_sha256`, `ecdsa_secp384r1_sha384`, `rsa_pss_rsae_sha256`, `rsa_pss_rsae_sha384`, `rsa_pss_rsae_sha512` and `ed25519`, with the key share X25519 and the server name of the host.
 - **A Certificate message past its inline capacity.** The reassembly buffer of `tls_tcp` holds 64 KiB; real chains measure 3 to 6 KiB. A larger message moves to an arena of the session, as each inline capacity does, and is counted.
 - **Why HTTP/1.1 first.** Each host of the catalog serves it, and a resolve or a fetch is one to three requests whose time is the transfer of the bytes. It is the smallest client that works end to end. HTTP/2 and HTTP/3 over the QUIC library come only when a measure shows that the round trips, and not the bytes, decide the time of a fetch.
+
+The HTTPS client takes one host name from the authorized endpoint.
+Use the same value for SNI and certificate matching. Never take a second
+name from an HTTP header. Before the first record, require a positive
+Unix time and roots decoded from the plan's immutable object. Formula
+uses zero to skip time checks, so zero must not reach it. The caller
+owns the scratch certificates and handshake buffer until the connection
+ends. Refuse setup before touching the client if any input is missing.
 
 ### The certificate path
 
@@ -194,6 +202,6 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 
 ## State
 
-The pinned Formula library checks server certificate paths, subject alternative names, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. The HTTPS client and trust store recipe are not yet connected to Lex.
+The pinned Formula library checks server certificate paths, subject alternative names, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The HTTPS client and trust store recipe are not yet connected to Lex.
 
 Left: integration of the six layers above, the token of a private repository, and the "Maybe" entries of `ROADMAP.md` (TLS 1.2, a filter of revoked certificates, DNS over HTTPS, HTTP/2 and HTTP/3).

@@ -284,6 +284,12 @@ If a certificate restricts extended key usage, it must allow server authenticati
 A root's distrust date applies to the leaf's start of validity.
 The TLS connections between modus machines still use pinned keys.
 
+Run `modustool test --filter=source_tls` to check the HTTPS client in
+memory. The client uses TLS 1.3 and the HTTP/1.1 application protocol.
+It requires a host name, a positive Unix time and a decoded trust store.
+The test refuses a matching common name with a different DNS alternative
+name. It then exchanges an HTTP request with the matching DNS name.
+
 Run `modustool machine link` to interrupt a download after DHCP.
 QEMU forwards only the test server at 10.0.2.100:80 to a local listener.
 The listener sends half of a 128 KiB response. After `module_files` stages

@@ -1,0 +1,82 @@
+#+build !freestanding
+#+build !modus
+#module source_tls
+
+#import "modus:trust_store"
+#import "std:net/tls"
+#import "std:testing"
+
+run_source_tls_test :: proc() -> int {
+	t: testing.T
+	source_session(&t)
+	return t.failed
+}
+
+@(test)
+source_session :: proc(t: ^testing.T) {
+	der, object_buffer: [1024]u8
+	seed: [32]u8
+	client_entropy, server_entropy: [64]u8
+	for i in 0 ..< 64 {
+		client_entropy[i] = u8(i + 1)
+		server_entropy[i] = u8(i + 80)
+	}
+	cert, made := tls.x509_make_self_signed_ed25519(der[:], seed, "other.test", "source.test")
+	testing.expect(t, made == .None)
+	parsed, parsed_status := tls.x509_parse(cert)
+	testing.expect(t, parsed_status == .None)
+	roots := [1]trust_store.Root{{subject = parsed.subject_raw, der = cert}}
+	object, encoded := trust_store.encode(roots[:], object_buffer[:])
+	testing.expect(t, encoded)
+	client: tls.Client_State
+	scratch: [1]tls.X509_Certificate
+	handshake: [tls.HANDSHAKE_BUFFER_CAPACITY]u8
+	now :: 1780000000
+	client.current_unix_time = 17
+	testing.expect(t, start(nil, "source.test", now, client_entropy, object, scratch[:], handshake[:]) == .Client)
+	for host in ([3]string{"", "a..test", "source.test:443"}) {
+		testing.expect(t, start(&client, host, now, client_entropy, object, scratch[:], handshake[:]) == .Host)
+	}
+	for date in ([2]i64{-1, 0}) {
+		testing.expect(t, start(&client, "source.test", date, client_entropy, object, scratch[:], handshake[:]) == .Date)
+	}
+	testing.expect(t, start(&client, "source.test", now, client_entropy, nil, scratch[:], handshake[:]) == .Trust_Store)
+	testing.expect(t, client.current_unix_time == 17)
+
+	for host in ([2]string{"other.test", "source.test"}) {
+		server: tls.Server_State
+		testing.expect(t, start(&client, host, now, client_entropy, object, scratch[:], handshake[:]) == .None)
+		testing.expect(t, tls.server_init(&server, server_entropy, seed, cert, "http/1.1") == .None)
+		outbound, inbound, plain: [4096]u8
+		hello, write_status := tls.client_write_client_hello(&client, outbound[:])
+		testing.expect(t, write_status == .None)
+		flight, server_status := tls.server_process_record(&server, hello, inbound[:], plain[:])
+		testing.expect(t, server_status == .None)
+		testing.expect(t, transmute(string)server.client_sni[:server.client_sni_length] == host)
+		remaining := flight.response
+		status: tls.Tls_Error
+		finished: []u8
+		for len(remaining) > 0 {
+			result, err := tls.client_process_record(&client, remaining, outbound[:], plain[:])
+			status = err
+			if status != .None do break
+			if result.consumed <= 0 {
+				testing.expect(t, false)
+				return
+			}
+			remaining = remaining[result.consumed:]
+			if len(result.response) > 0 do finished = result.response
+		}
+		if host == "other.test" {
+			testing.expect(t, status == .Bad_Certificate && client.phase != .Connected && len(finished) == 0)
+			continue
+		}
+		testing.expect(t, status == .None && client.phase == .Connected && client.negotiated_version == .Tls_1_3)
+		_, finish_status := tls.server_process_record(&server, finished, inbound[:], plain[:])
+		testing.expect(t, finish_status == .None && server.phase == .Connected)
+		request :: "GET /source HTTP/1.1\r\nHost: source.test\r\n\r\n"
+		record, sent := tls.client_write_application_data(&client, outbound[:], transmute([]u8)request)
+		received, opened := tls.server_process_record(&server, record, inbound[:], plain[:])
+		testing.expect(t, sent == .None && opened == .None && transmute(string)received.application_data == request)
+	}
+}

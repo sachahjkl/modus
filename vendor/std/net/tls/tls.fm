@@ -929,11 +929,17 @@ Process_Result :: struct {
 // Freestanding TLS 1.3 Client State Machine
 // ============================================================================
 
-// Caller-owned freestanding TLS 1.3 client connection state.
+Client_Versions :: enum {
+	Both,
+	Tls_1_3_Only,
+	Tls_1_2_Only,
+}
+
+// Caller-owned freestanding TLS client connection state.
 Client_State :: struct {
 	phase:                        Handshake_Phase,
 	negotiated_version:           Protocol_Version,
-	max_version:                  Protocol_Version,
+	versions:                     Client_Versions,
 	preferred_cipher_suite:       Cipher_Suite,
 	negotiated_cipher_suite:      Cipher_Suite,
 	tls12_extended_master_secret: bool,
@@ -1001,7 +1007,7 @@ client_init :: proc "contextless" (
 	if state == nil do return
 	state^ = {}
 	state.phase = .Initial
-	state.max_version = .Tls_1_3
+	state.versions = .Both
 	state.preferred_cipher_suite = preferred_cipher_suite
 	if !cipher_suite_is_supported(state.preferred_cipher_suite) {
 		state.preferred_cipher_suite = .Tls_Aes_128_Gcm_Sha256
@@ -1106,10 +1112,11 @@ client_build_client_hello :: proc "contextless" (
 	for index in 0 ..< 32 do msg[cursor + index] = state.legacy_session_id[index]
 	cursor += 32
 
-	// cipher_suites: TLS 1.3 suites (when max_version >= TLS 1.3) followed by TLS 1.2 AEAD ECDHE suites.
+	// Put the preferred TLS 1.3 suite first when both versions are enabled.
 	suites: [9]Cipher_Suite
 	suite_count := 0
-	offer_tls13 := state.max_version != .Tls_1_2
+	offer_tls13 := state.versions != .Tls_1_2_Only
+	offer_tls12 := state.versions != .Tls_1_3_Only
 	if offer_tls13 {
 		suites[0] = state.preferred_cipher_suite
 		suite_count = 1
@@ -1129,9 +1136,11 @@ client_build_client_hello :: proc "contextless" (
 		.Tls_Ecdhe_Ecdsa_With_Chacha20_Poly1305_Sha256,
 		.Tls_Ecdhe_Rsa_With_Chacha20_Poly1305_Sha256,
 	}
-	for s in tls12_suites {
-		suites[suite_count] = s
-		suite_count += 1
+	if offer_tls12 {
+		for s in tls12_suites {
+			suites[suite_count] = s
+			suite_count += 1
+		}
 	}
 	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(suite_count * 2))
 	cursor += 2
@@ -1171,40 +1180,44 @@ client_build_client_hello :: proc "contextless" (
 		}
 	}
 
-	// 2. supported_versions = [TLS 1.3, TLS 1.2] when TLS 1.3 is enabled (omitted for strict TLS 1.2).
 	if offer_tls13 {
 		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Supported_Versions))
 		cursor += 2
-		byte_codec.unchecked_put_u16_be(msg[cursor:], 5)
+		version_bytes := 4 if offer_tls12 else 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(1 + version_bytes))
 		cursor += 2
-		msg[cursor] = 4
+		msg[cursor] = u8(version_bytes)
 		cursor += 1
 		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Protocol_Version.Tls_1_3))
 		cursor += 2
-		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Protocol_Version.Tls_1_2))
-		cursor += 2
+		if offer_tls12 {
+			byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Protocol_Version.Tls_1_2))
+			cursor += 2
+		}
 	}
 
-	// 2b. TLS 1.2 compatibility extensions: ec_point_formats ([uncompressed]), extended_master_secret (RFC 7627), renegotiation_info (RFC 5746).
-	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Ec_Point_Formats))
-	cursor += 2
-	byte_codec.unchecked_put_u16_be(msg[cursor:], 2)
-	cursor += 2
-	msg[cursor] = 1
-	msg[cursor + 1] = 0
-	cursor += 2
+	if offer_tls12 {
+		// 2b. TLS 1.2 compatibility extensions: ec_point_formats ([uncompressed]), extended_master_secret (RFC 7627), renegotiation_info (RFC 5746).
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Ec_Point_Formats))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 2)
+		cursor += 2
+		msg[cursor] = 1
+		msg[cursor + 1] = 0
+		cursor += 2
 
-	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Extended_Master_Secret))
-	cursor += 2
-	byte_codec.unchecked_put_u16_be(msg[cursor:], 0)
-	cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Extended_Master_Secret))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 0)
+		cursor += 2
 
-	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Renegotiation_Info))
-	cursor += 2
-	byte_codec.unchecked_put_u16_be(msg[cursor:], 1)
-	cursor += 2
-	msg[cursor] = 0
-	cursor += 1
+		byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Renegotiation_Info))
+		cursor += 2
+		byte_codec.unchecked_put_u16_be(msg[cursor:], 1)
+		cursor += 2
+		msg[cursor] = 0
+		cursor += 1
+	}
 
 	// 3. supported_groups = [X25519 (0x001D), Secp256r1 (0x0017)]
 	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Supported_Groups))
@@ -1456,9 +1469,10 @@ client_handle_server_hello :: proc "contextless" (
 
 	// Branch 1: TLS 1.2 ServerHello (no supported_versions = 0x0304).
 	if !saw_tls13 {
+		if state.versions == .Tls_1_3_Only do return nil, .Unsupported_Version
 		if is_hrr do return nil, .Handshake_Failure
 		// RFC 8446 Section 4.1.3 downgrade protection when we offered TLS 1.3.
-		if state.max_version != .Tls_1_2 {
+		if state.versions != .Tls_1_2_Only {
 			dg12 := TLS13_DOWNGRADE_SENTINEL_12
 			dg11 := TLS13_DOWNGRADE_SENTINEL_11
 			if crypto.constant_time_equal(server_random[24:32], dg12[:]) ||
@@ -1475,7 +1489,7 @@ client_handle_server_hello :: proc "contextless" (
 	}
 
 	// Branch 2: TLS 1.3 ServerHello / HelloRetryRequest.
-	if state.max_version == .Tls_1_2 do return nil, .Unsupported_Version
+	if state.versions == .Tls_1_2_Only do return nil, .Unsupported_Version
 	if sid_len != 32 || !crypto.constant_time_equal(server_sid, state.legacy_session_id[:]) {
 		return nil, .Handshake_Failure
 	}

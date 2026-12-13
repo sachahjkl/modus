@@ -1,0 +1,35 @@
+#module source_tls
+
+#import "modus:contract/powerbox"
+#import "modus:trust_store"
+#import "std:net/tls"
+
+Refusal :: enum {
+	None,
+	Client,
+	Host,
+	Date,
+	Trust_Store,
+}
+
+// The grant supplies the only name. The caller retains the immutable object,
+// decoded roots and handshake storage while the client borrows them.
+start :: proc "contextless" (
+	client: ^tls.Client_State,
+	host: string,
+	now_unix: i64,
+	entropy: [64]u8,
+	object: []u8,
+	roots: []tls.X509_Certificate,
+	handshake: []u8,
+) -> Refusal {
+	if client == nil do return .Client
+	if !powerbox.host_name_valid(transmute([]u8)host) do return .Host
+	if now_unix <= 0 do return .Date
+	certificates := trust_store.decode(object, roots) or { return .Trust_Store }
+	tls.client_init(client, entropy, host, .Tls_Aes_128_Gcm_Sha256, "http/1.1", true)
+	client.versions = .Tls_1_3_Only
+	tls.client_set_trust_roots(client, certificates, now_unix)
+	tls.client_set_handshake_buffer(client, handshake)
+	return .None
+}
