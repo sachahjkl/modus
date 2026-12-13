@@ -79,6 +79,20 @@ The window thread makes no call of the storage service: no read, no write, no li
 - **The store thread reads and writes a note in pieces.** It reads the size, then `read_range` in pieces of 32 KiB, into the read memory grown to that size; it writes a note larger than one call with `set_size`, `write_range` in pieces and one `commit`, so a note is one version whatever its size (`storage.read_whole`, `storage.write_whole`, which `edit` uses too). A version is read into the read memory sized by the bytes of its row.
 - **The window thread still enters the kernel for the queues**: the wake of the store thread, and a lock that it takes only for the copy of one record. These are the hand over of the work, not a call of a service.
 
+## Preparing a load
+
+The store thread owns one spare text and one spare layout. It cleans
+the bytes directly into the spare text and wraps it at the width carried
+by the request. The read hold protects both objects, even for an empty
+file. Only an accepted serial can exchange the spare pointers with the
+window's pointers. Each object keeps its own arena. A stale result releases
+the hold without changing either visible pane.
+
+If the width changed during the read, the window needs the new width
+before it can use the rows. If cleaning or wrapping runs out of space,
+report the note as too large and keep it locked. An empty editable note
+in place of unread bytes can overwrite the original.
+
 ## The refused forms
 
 - **A commit for each key.** It made a version of each key, 35 for one sentence, and a store that grew at each key. It stays the form of `persistence_check`, whose test needs it.
@@ -106,4 +120,4 @@ The window thread makes no call of the storage service: no read, no write, no li
 
 ## State
 
-Built: the store thread with its two queues and its two arenas, the list of the notes with their titles, a new note, the deletion with its question, the text with its keys, the selection by keys and by the pointer, the clipboard, the wrap by word at the width of the window, the scroll bar, the commit after a pause or a change of note, the pane of the versions with the restore, and the machine steps of the main test., notes of any size in arenas of the two threads. Left: a search in the notes, and an undo by key.
+Built: the store thread with its queues and prepared loads, the list of the notes with their titles, a new note, the deletion with its question, the text with its keys, the selection by keys and by the pointer, the clipboard, the wrap by word at the width of the window, the scroll bar, the commit after a pause or a change of note, the pane of the versions with the restore, and the machine steps of the main test. Left: a search in the notes, and an undo by key.

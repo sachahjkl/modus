@@ -82,6 +82,18 @@ text_init_buffer :: proc "contextless" (text: ^Text, buffer: []u8, grow: Buffer_
 	text.tier_moves = 0
 }
 
+// A load replaces the previous document. The source must not alias the
+// text. Unlike an edit, it needs no comparison with the previous bytes.
+text_load :: proc "contextless" (text: ^Text, source: []u8) -> (replaced: int, ok: bool) {
+	text.before_count, text.after_count = 0, 0
+	text.caret, text.anchor, text.has_goal = 0, 0, false
+	if !text_ensure_capacity(text, text_clean_length(source)) do return 0, false
+	count, replacements, problem := text_clean(source, text_storage(text))
+	if problem != .None do return 0, false
+	text.before_count = count
+	return replacements, true
+}
+
 // text_storage returns the active backing slice of text.
 @(private)
 text_storage :: proc "contextless" (text: ^Text) -> []u8 {

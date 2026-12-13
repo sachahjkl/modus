@@ -6,6 +6,7 @@
 #import "internal:notes/store_work"
 #import "modus:storage"
 #import "modus:system"
+#import "modus:text_model"
 
 // The store thread: the one thread of notes that calls the storage
 // service. The window thread never waits for the store: it puts a request
@@ -51,9 +52,7 @@ write_arena: system.Arena
 read_hold: store_work.Read_Hold
 read_released_event: system.Event // The window thread released the read memory.
 
-// read_room gives the read memory from its start, at least `minimum`
-// bytes, after the window released it. The store thread alone calls it.
-read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u8, ok: bool) {
+read_wait_free :: proc "contextless" () {
 	for {
 		seen := system.event_count(&read_released_event)
 		if store_work.read_hold_free(&read_hold) {
@@ -61,6 +60,25 @@ read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u8, ok:
 		}
 		system.event_wait(&read_released_event, seen)
 	}
+}
+
+// Even an empty read can skip the storage callback that waits for the hold.
+prepare_read :: proc "contextless" (result: ^store_work.Result, bytes: []u8, width: int) {
+	read_wait_free()
+	result.byte_count = len(bytes)
+	replaced, ok := text_model.text_load(spare_text, bytes)
+	if !ok || text_model.layout_compute(spare_layout, spare_text, width, .Word) != .None {
+		result.status = .Too_Long
+		return
+	}
+	spare_replaced = replaced
+	result.holds_read = true
+}
+
+// read_room gives the read memory from its start, at least `minimum`
+// bytes, after the window released it. The store thread alone calls it.
+read_room :: proc "contextless" (data: rawptr, minimum: int) -> (room: []u8, ok: bool) {
+	read_wait_free()
 	if minimum <= STORE_INLINE_BYTES {
 		read_uses_inline = true
 		read_inline_used = max(minimum, 0)
@@ -204,8 +222,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 				result.byte_count = int(max(size, 0))
 			}
 		case:
-			result.byte_count = len(bytes)
-			result.holds_read = true
+			prepare_read(result, bytes, request.columns)
 		}
 	case .Write:
 		// The window writes nothing in the write memory until this result
@@ -256,8 +273,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 		case status != .Ok:
 			result.status = store_failed(.Version, status, &error)
 		case:
-			result.byte_count = len(bytes)
-			result.holds_read = true
+			prepare_read(result, bytes, request.columns)
 		}
 	case .Restore:
 		commit, status := storage.restore(&store_client, storage.ROOT, name, request.generation, &error)

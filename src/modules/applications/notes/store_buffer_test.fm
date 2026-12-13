@@ -5,6 +5,7 @@
 #import "std:testing"
 #import "modus:text_model"
 #import "internal:notes/note_list"
+#import "internal:notes/store_work"
 
 // Verify that notes save + reload buffers succeed via the static inline tier
 // even when runtime arenas are unallocated (zero Arena under budget pressure).
@@ -34,8 +35,7 @@ notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T)
 	stored_len := copy(stored[:], write_inline[:write_inline_used])
 	testing.expect_value(t, string(stored[:stored_len]), payload)
 
-	// 2. Reload path: read_room + read_memory + text_take (using transfer_inline)
-	// restore the saved bytes into a fresh text_model.Text.
+	// Reload into a fresh text without the clipboard arena.
 	room, read_ok := read_room(nil, stored_len)
 	testing.expect(t, read_ok)
 	testing.expect(t, read_uses_inline)
@@ -46,7 +46,7 @@ notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T)
 	testing.expect_value(t, string(reloaded_bytes), payload)
 
 	loaded: text_model.Text
-	replaced, take_ok := text_take(&loaded, reloaded_bytes)
+	replaced, take_ok := text_model.text_load(&loaded, reloaded_bytes)
 	testing.expect(t, take_ok)
 	testing.expect_value(t, replaced, 0)
 	testing.expect_value(t, string(text_model.text_bytes(&loaded)), payload)
@@ -67,7 +67,7 @@ notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
 	session = {listed = true, keeping = true}
 	shown = 0
 	payload := "last edit"
-	_, loaded := text_take(&text, transmute([]u8)payload)
+	_, loaded := text_model.text_load(text, transmute([]u8)payload)
 	testing.expect(t, loaded)
 	_, _ = note_list.list_add_new(&notes)
 	_, _ = note_list.list_add_new(&notes)
@@ -77,7 +77,7 @@ notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
 		notes = {}
 		session = {}
 		shown = -1
-		text = {}
+		text^ = {}
 		change_wait = {}
 		write_gate = {}
 		problem_shown = .None
@@ -91,7 +91,7 @@ notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, problem_shown == .Busy)
 		testing.expect(t, shown == 0 && notes.count == 2)
-		testing.expect_value(t, string(text_model.text_bytes(&text)), payload)
+		testing.expect_value(t, string(text_model.text_bytes(text)), payload)
 		testing.expect(t, change_wait.waiting && write_gate.in_flight && !session.versions_asked)
 		testing.expect(t, requests.count == 0 && note_list.note_at(&notes, shown).name_count == 0)
 	}
@@ -99,9 +99,40 @@ notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
 	testing.expect(t, commit_before_navigation(0) && write_gate.in_flight)
 }
 
+@(test)
+notes_prepared_load_ownership :: proc(t: ^testing.T) {
+	columns = 32
+	visible_rows = 8
+	text_model.layout_init_buffer(layout, nil)
+	text_model.layout_init_buffer(spare_layout, nil)
+	before_text, before_layout := text, layout
+	ready_text, ready_layout := spare_text, spare_layout
+	session = {listed = true, keeping = true, loading = true, load_serial = 2}
+	first := store_work.Result{kind = .Load, serial = 1, status = .Done}
+	prepare_read(&first, transmute([]u8)"old", columns)
+	result_apply(&first)
+	testing.expect(t, session.loading && text == before_text && layout == before_layout)
+	too_large: [text_model.TEXT_CAPACITY + 1]u8
+	for &byte in too_large do byte = 'a'
+	refused := store_work.Result{kind = .Load, serial = 2, status = .Done}
+	prepare_read(&refused, too_large[:], columns)
+	testing.expect(t, refused.status == .Too_Long && !refused.holds_read)
+	last := store_work.Result{kind = .Load, serial = 2, status = .Done}
+	prepare_read(&last, transmute([]u8)"one\ntwo", columns)
+	testing.expect(t, last.holds_read && last.status == .Done)
+	result_apply(&last)
+	testing.expect(t, !session.loading && text == ready_text && layout == ready_layout)
+	testing.expect(t, spare_text == before_text && spare_layout == before_layout)
+	testing.expect(t, layout.row_count == 2 && layout.byte_count == 7)
+	prepare_read(&first, nil, columns)
+	testing.expect_value(t, string(text_model.text_bytes(text)), "one\ntwo")
+	testing.expect(t, layout.row_count == 2 && spare_layout.row_count == 1)
+}
+
 run_store_buffer_test :: proc() -> int {
 	state: testing.T
 	notes_inline_store_buffers_save_and_reload_without_arenas(&state)
 	notes_pending_edit_stays_with_its_note(&state)
+	notes_prepared_load_ownership(&state)
 	return state.failed
 }

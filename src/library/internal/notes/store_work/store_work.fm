@@ -50,6 +50,7 @@ Result_Status :: enum u8 {
 
 Request :: struct {
 	kind:       Request_Kind,
+	columns:    int, // The width at the time of a load or version request.
 	serial:     u64, // Given by the window: a result names its request.
 	name:       [NAME_BYTES]u8,
 	name_count: int,
