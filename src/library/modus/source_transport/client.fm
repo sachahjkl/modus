@@ -1,0 +1,251 @@
+#module source_transport
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/date"
+#import "modus:contract/source_trust"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:http_client"
+#import "modus:random"
+#import "modus:source_tls"
+#import "modus:system"
+#import "modus:tcp"
+#import "std:net/tls"
+
+WINDOW :: source_tls.WIRE_SIZE
+PLACES :: (WINDOW + tcp.MSS_LOCAL - 1) / tcp.MSS_LOCAL
+ROOM :: datagram.SEGMENT_LIMIT
+#assert(2 * PLACES + 1 <= datagram.RING_CAPACITY)
+#assert(2 * PLACES * ROOM <= datagram.REGION_PAGES * system.PAGE_SIZE)
+
+Problem :: enum {
+	None,
+	Request,
+	Entropy,
+	Setup,
+	Endpoint,
+	Admission,
+	Tcp,
+	Tls,
+	Response,
+	Deadline,
+}
+
+Consume :: proc "contextless" (user: rawptr, bytes: []u8) -> bool
+
+Client :: struct {
+	stream: source_tls.Stream,
+	table: tcp.Table,
+	connections: [1]tcp.Connection,
+	buffers: [2 * WINDOW]u8,
+	input: [WINDOW]u8,
+	unread: []u8,
+	request: []u8,
+	endpoint: ring.Ring,
+	region: []u8,
+	sending: [PLACES]bool,
+	deadline: u64,
+}
+
+wait_reply :: proc "contextless" (client: ^Client, deadline: u64) {
+	wait := system.wait_begin()
+	system.wait_records(&wait, &client.endpoint.completions)
+	system.wait_end(&wait, deadline)
+}
+
+// A control command owns the tag after the two ranges of place indices.
+control :: proc "contextless" (client: ^Client, command: datagram.Command, port: u64 = 0) -> (ring.Record, Problem) {
+	tag :: 2 * PLACES
+	// Close is cleanup even after a timeout. The ring reserves one
+	// control slot besides all posted receive and send commands.
+	if command != .Close_Name && system.time() >= client.deadline do return {}, .Deadline
+	message := ring.Record{kind = u32(command), tag = tag, values = {0 = port}}
+	if !system.send(&client.endpoint.commands, message) do return {}, .Endpoint
+	for system.time() < client.deadline {
+		if record, ready := system.receive(&client.endpoint.completions); ready {
+			if command == .Close_Name && record.tag < tag do continue
+			if record.tag != tag do return {}, .Endpoint
+			if record.kind != u32(call_outcome.Call_Outcome.Succeeded) do return {}, .Admission
+			return record, .None
+		}
+		wait_reply(client, client.deadline)
+	}
+	if command == .Open_Name {
+		message.kind = u32(datagram.Command.Close_Name)
+		message.tag += 1
+		if !system.send(&client.endpoint.commands, message) do return {}, .Endpoint
+	}
+	return {}, .Deadline
+}
+
+post :: proc "contextless" (client: ^Client, place: u32) -> bool {
+	return system.send(&client.endpoint.commands, ring.Record{
+		kind = u32(datagram.Command.Receive), tag = place,
+		values = {0 = u64(place) * ROOM, 1 = ROOM},
+	})
+}
+
+// Leave a partial TCP write and coalesced input in place across waits.
+advance :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> (Problem, bool) {
+	stream := &client.stream
+	for {
+		if len(stream.outbound) != 0 {
+			count, problem := tcp.write(&client.table, 0, stream.outbound)
+			if problem.kind != 0 do return .Tcp, false
+			stream.outbound = stream.outbound[count:]
+			if len(stream.outbound) != 0 do return .None, false
+		}
+		if stream.terminal == .Closed {
+			if tcp.close(&client.table, 0).kind != 0 do return .Tcp, false
+			return .None, true
+		}
+		if len(stream.plaintext) != 0 {
+			if len(client.request) != 0 || !consume(user, stream.plaintext) do return .Response, false
+			stream.plaintext = nil
+		}
+		if stream.client.phase == .Connected && len(client.request) != 0 {
+			count, status := source_tls.send(stream, client.request)
+			if status != .None || count == 0 do return .Tls, false
+			client.request = client.request[count:]
+			continue
+		}
+		if len(client.unread) == 0 {
+			count, problem := tcp.read(&client.table, 0, client.input[:])
+			if problem.kind != 0 do return .Tcp, false
+			if count == 0 {
+				if client.connections[0].state == .Close_Wait {
+					_ = source_tls.end_input(stream)
+					return .Tls, false
+				}
+				return .None, false
+			}
+			client.unread = client.input[:count]
+		}
+		used, status := source_tls.receive(stream, client.unread)
+		client.unread = client.unread[used:]
+		if status == .Closed {
+			if len(client.request) != 0 do return .Response, false
+			reply, sent := tls.client_write_close_notify(&stream.client, stream.outgoing[:])
+			if sent != .None do return .Tls, false
+			stream.outbound = reply
+		} else if status != .None || used == 0 {
+			return .Tls, false
+		}
+	}
+}
+
+pump :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> Problem {
+	for place in 0 ..< PLACES {
+		if !post(client, u32(place)) do return .Endpoint
+	}
+	closing := false
+	for system.time() < client.deadline {
+		if !closing {
+			problem: Problem
+			problem, closing = advance(client, consume, user)
+			if problem != .None do return problem
+		}
+		incoming: [PLACES]tcp.Incoming
+		used: [PLACES]u32
+		count := 0
+		for record in system.receive(&client.endpoint.completions) {
+			if record.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Endpoint
+			if record.tag >= PLACES {
+				slot := record.tag - PLACES
+				if slot >= PLACES || !client.sending[slot] do return .Endpoint
+				client.sending[slot] = false
+				continue
+			}
+			offset, length, address := record.values[0], record.values[1], record.values[2]
+			if count >= PLACES || offset != u64(record.tag) * ROOM || length > ROOM || length < datagram.SEGMENT_LEAST || address != u64(client.connections[0].remote_address) do return .Endpoint
+			incoming[count] = {remote_address = u32(address), segment = client.region[offset:][:length]}
+			used[count] = record.tag
+			count += 1
+		}
+		free: [PLACES]u32
+		room := 0
+		for busy, index in client.sending {
+			if !busy {
+				free[room] = u32(index) + PLACES
+				room += 1
+			}
+		}
+		segments: [PLACES]tcp.Outgoing
+		events: [1]tcp.Event
+		output := tcp.Output{memory = client.region, place_size = ROOM, places = free[:room], segments = segments[:]}
+		next, event_count := tcp.step(&client.table, incoming[:count], system.nanoseconds() / 1000, &output, events[:])
+		for item in segments[:output.count] {
+			client.sending[item.place - PLACES] = true
+			if !system.send(&client.endpoint.commands, ring.Record{
+				kind = u32(datagram.Command.Send), tag = item.place,
+				values = {0 = u64(item.place) * ROOM, 1 = u64(item.length), 2 = u64(item.remote_address), 3 = u64(item.remote_port)},
+			}) do return .Endpoint
+		}
+		for event in events[:event_count] {
+			if .Reset in event.kinds || .Timed_Out in event.kinds || .Refused in event.kinds do return .Tcp
+		}
+		if closing && room == PLACES && output.count == 0 {
+			state := client.connections[0].state
+			if state == .Closed || state == .Time_Wait do return .None
+		}
+		for place in used[:count] {
+			if !post(client, place) do return .Endpoint
+		}
+		if event_count != 0 || count != 0 || output.count != 0 do continue
+		limit := client.deadline
+		if next != max(u64) && room != 0 do limit = min(limit, next / 1000 + 1)
+		wait_reply(client, limit)
+	}
+	return .Deadline
+}
+
+// Supply a fresh client and endpoint. The consumer borrows each fragment
+// until it returns. Commit the response only when exchange returns None.
+exchange :: proc "contextless" (
+	client: ^Client, ctx: ^system.Context, generator: ^random.Generator,
+	roots: []tls.X509_Certificate, handshake: []u8,
+	request: http_client.Request, wire: []u8, consume: Consume, user: rawptr, deadline: u64,
+) -> Problem {
+	if client == nil || ctx == nil || consume == nil || client.stream.client.phase != .Initial do return .Request
+	host, port, object, selected := source_trust.inputs(ctx)
+	if !selected || port != 443 do return .Setup
+	milliseconds, known_date := date.milliseconds_now(date.page_of(ctx), system.time())
+	if !known_date || milliseconds <= 0 do return .Setup
+	now := milliseconds / 1000
+	hosts := [1]string{host}
+	bytes, problem := http_client.request_write(wire, hosts[:], request)
+	if problem != .None do return .Request
+	entropy: [64]u8
+	secret: [32]u8
+	error: errors.Error_Record
+	if generator == nil || !random.fill_for_a_key(generator, entropy[:], .Processor, &error) do return .Entropy
+	random.fill(generator, secret[:])
+	if source_tls.begin(&client.stream, host, now, entropy, object, roots, handshake) != .None do return .Setup
+	client.request, client.deadline = bytes, deadline
+	endpoint, opened := system.ring_open(ctx.handles[datagram.GRANT_RING])
+	if opened != .Succeeded do return .Endpoint
+	client.endpoint = endpoint
+	info, info_status := control(client, .Info)
+	if info_status != .None do return info_status
+	grant, valid := datagram.grant_unpack(info.values[6])
+	local, first := info.values[0], info.values[1]
+	if !valid || !datagram.by_name(grant) || grant.inspect || grant.port != 443 || local == 0 || local > u64(max(u32)) || first == 0 || first > 65536 - datagram.PORT_BLOCK do return .Admission
+	address, mapped := system.memory_map(ctx.handles[datagram.GRANT_REGION], {.Write})
+	if mapped != .Succeeded do return .Endpoint
+	defer system.memory_unmap(address)
+	client.region = ([^]u8)(address)[:datagram.REGION_PAGES * system.PAGE_SIZE]
+	if tcp.table_init(&client.table, client.connections[:], client.buffers[:], WINDOW, WINDOW, u32(local), secret).kind != 0 do return .Tcp
+	client.table.port_first, client.table.port_count = u16(first), 1
+	peer, admission := control(client, .Open_Name, first)
+	if admission != .None do return admission
+	result := Problem.Admission
+	if peer.values[0] != 0 && peer.values[0] <= u64(max(u32)) && peer.values[1] == u64(grant.port) {
+		_, connect_error := tcp.connect(&client.table, u32(peer.values[0]), grant.port, system.nanoseconds() / 1000)
+		result = .Tcp
+		if connect_error.kind == 0 do result = pump(client, consume, user)
+	}
+	_, released := control(client, .Close_Name, first)
+	if result == .None do return released
+	return result
+}

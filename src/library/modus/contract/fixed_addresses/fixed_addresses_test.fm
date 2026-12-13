@@ -45,6 +45,7 @@ no_two_ranges_overlap :: proc(t: ^testing.T) {
 		{.Edit_Target_Page, EDIT_TARGET_PAGE_ADDRESS},
 		{.Start_Modules, START_MODULES_ADDRESS},
 		{.Usb_Keyboard, USB_KEYBOARD_ADDRESS},
+		{.Source_Trust, SOURCE_TRUST_ADDRESS},
 	}
 	for each in named {
 		testing.expect(t, each.address == range_of(each.range).address, "%v: the named address is the address of its member")
@@ -118,6 +119,7 @@ the_members_keep_their_values :: proc(t: ^testing.T) {
 		{.Edit_Target_Page, 17},
 		{.Start_Modules, 18},
 		{.Usb_Keyboard, 19},
+		{.Source_Trust, 20},
 	}
 	count := 0
 	for range in Fixed_Range {

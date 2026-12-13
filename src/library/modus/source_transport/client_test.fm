@@ -1,0 +1,61 @@
+#+build !freestanding
+#+build !modus
+#module source_transport
+
+#import "modus:tcp"
+#import "std:testing"
+#import "std:net/tls"
+
+run_client_test :: proc() -> int {
+	state: testing.T
+	check_truncation(&state)
+	check_final_read(&state)
+	return state.failed
+}
+
+@(test)
+check_truncation :: proc(t: ^testing.T) {
+	client: Client
+	if !testing.expect(t, tcp.table_init(&client.table, client.connections[:], client.buffers[:], WINDOW, WINDOW, 1, {}).kind == 0) do return
+	client.connections[0].state = .Close_Wait
+	client.stream.client.phase = .Connected
+	// A partial record followed by FIN must not look like close_notify.
+	client.unread = client.input[:1]
+	client.input[0] = 23
+	problem, complete := advance(&client, nil, nil)
+	testing.expect(t, problem == .Tls && !complete && client.stream.terminal == .Transport_Error)
+}
+
+accept :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
+	seen := (^bool)(user)
+	if seen^ || string(bytes) != "response" do return false
+	seen^ = true
+	return true
+}
+
+@(test)
+check_final_read :: proc(t: ^testing.T) {
+	client: Client
+	if !testing.expect(t, tcp.table_init(&client.table, client.connections[:], client.buffers[:], WINDOW, WINDOW, 1, {}).kind == 0) do return
+	client.connections[0].state = .Close_Wait
+	keys := tls.Traffic_Keys{active = true, cipher_suite = .Tls_Aes_128_Gcm_Sha256}
+	server := tls.Server_State{phase = .Connected, write_keys = keys}
+	client.stream.client.phase = .Connected
+	client.stream.client.read_keys = keys
+	client.stream.client.write_keys = keys
+	buffer := tcp.receive_buffer(&client.table, 0)
+	data, status := tls.server_write_application_data(&server, buffer, transmute([]u8)string("response"))
+	if !testing.expect(t, status == .None) do return
+	close, sealed := tls.server_write_close_notify(&server, buffer[len(data):])
+	if !testing.expect(t, sealed == .None) do return
+	client.connections[0].receive_ready = u32(len(data) + len(close))
+	// The peer sent the last data and FIN together. Only one byte of our
+	// close alert fits before the next ACK frees the send window.
+	client.connections[0].send_length = WINDOW - 1
+	seen := false
+	problem, complete := advance(&client, accept, &seen)
+	testing.expect(t, seen && problem == .None && !complete && len(client.stream.outbound) == len(close) - 1)
+	client.connections[0].send_length = 0
+	problem, complete = advance(&client, accept, &seen)
+	testing.expect(t, problem == .None && complete && client.stream.terminal == .Closed && client.connections[0].fin_queued)
+}

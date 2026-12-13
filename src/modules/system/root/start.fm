@@ -27,11 +27,11 @@ op :: #import "modus:contract/operation"
 #import "modus:system"
 terminal :: #import "modus:terminal"
 
-// The mappings of a start: the storage file, the date page, the fresh
-// bytes page, the settings page, the file of a service, the debug image,
-// the disk process page, the edit target, the presentation page and
-// the start module table. Reserve one place for each.
-START_MAPPING_LIMIT :: 10
+// Reserve the storage and service files, date, fresh bytes, debug image,
+// disk processes, start modules, plan values and edit target. The two
+// start policy pages replace the single settings or presentation page.
+// A named HTTPS client also receives the origin and the trust store.
+START_MAPPING_LIMIT :: 9 + 2 + 2
 
 // How a start lets the process run (debug_start.odin).
 Start_Hold :: enum u8 {
@@ -70,6 +70,7 @@ Start_Work :: struct {
 	store_region:   system.Handle,
 	endpoint_ring:  system.Handle,
 	endpoint_region: system.Handle,
+	source_origin: system.Handle,
 	clock_ports:    system.Handle,
 	display_ring:   system.Handle, // Extra compositor ring when display_window is set alongside Terminal.
 	shared:         [2]system.Handle, // The ring to the compositor; or the terminal ring and the text region.
@@ -451,7 +452,7 @@ start_abandon :: proc "contextless" (work: ^Start_Work) {
 // made for the process and does not keep.
 start_handles_close :: proc "contextless" (work: ^Start_Work) {
 	device_ring := work.borrowed_sound_driver ? system.Handle(0) : work.device_ring
-	handles := [?]system.Handle{device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
+	handles := [?]system.Handle{device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.source_origin, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
 	for handle in handles {
 		if handle != 0 {
 			system.close(handle)
@@ -770,7 +771,7 @@ start_rings_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	}
 	if .Network in grants {
 		outcome: call_outcome.Call_Outcome
-		if work.endpoint_ring, work.endpoint_region, outcome = endpoint_open(slot, work.name, work.refusal); outcome != .Succeeded {
+		if work.endpoint_ring, work.endpoint_region, outcome = endpoint_open(slot, work.name, work.refusal, work); outcome != .Succeeded {
 			return outcome
 		}
 		start_grant_put(work, .Datagram_Ring, {work.endpoint_ring, {.Read, .Write}})

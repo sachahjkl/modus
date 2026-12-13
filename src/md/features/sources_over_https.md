@@ -157,6 +157,23 @@ ends the admission. Revocation and removal end all admissions.
 The service keeps no TCP buffers, acknowledgements or retransmission
 timers. The TCP client owns those.
 
+### Boot inputs for an HTTPS client
+
+The same signed owner row can select the trust store with its lowercase
+BLAKE3 hash in `trust_store`. Require the host and port in that row.
+Do not combine a name from a replacement row with older trust roots.
+The boot image supplies the object as a page-aligned resource. Check
+its hash before mapping its pages read-only. This mapping grants no
+image handle. A separate read-only page gives the host, port and exact
+byte count. The client never sees the network service's grant page.
+A change of the live plan cannot change SNI on an existing endpoint.
+
+The transport takes the origin and roots from the start mapping. A
+request can supply a path but cannot override these inputs or UTC.
+Read UTC from the date page, not from the transport. If the date is
+unknown, refuse the handshake. The isolated test uses a test authority
+in its signed image only. No ordinary image trusts the test authority.
+
 ### The machine check of a name grant
 
 An isolated Ethernet peer supplies the address and its DNS server by
@@ -250,6 +267,30 @@ coalesced records with the caller. A transport end without authenticated
 close_notify is premature, even at a record boundary. Keep the first
 terminal result and the peer alert for the caller.
 
+### One request on a named endpoint
+
+`modus:source_transport` takes exclusive use of a fresh endpoint for one
+request. Serialize the request against the single granted name before
+opening the port. Draw the TCP secret and TLS entropy separately from
+the process generator. Use only the address and port from Open_Name.
+
+The pump in module_files owns a service-wide TCP table and its queues.
+This client instead owns one connection and one stationary TLS stream.
+Give each direction a TCP window of one maximum TLS record. Post enough
+segment buffers for that window at the local MSS. Reserve a ring slot
+per buffer and one for control. Return a send buffer only on completion.
+Use the TCP timer or the caller's deadline, whichever comes first.
+
+Deliver plaintext in order to the caller. The caller treats all bytes
+as provisional until the peer authenticates close_notify. A FIN alone
+cannot complete a response. Queue the reciprocal alert and FIN once.
+Keep stepping TCP until both FINs are acknowledged and all sends have
+completed. Release the admission with Close_Name. A deadline stops new
+work, but cleanup must still enqueue Close_Name after an unanswered
+Open_Name. The service cancels a pending resolution or releases the
+port if an answer won the race. It completes both commands in order.
+Outstanding receive buffers belong to the endpoint until process exit.
+
 ### Source requests and redirect decisions
 
 `modus:http_client` makes decisions before the caller opens a connection.
@@ -335,7 +376,7 @@ A private repository needs a token. A token is a secret of the principal: an obj
 Each layer adds one capability to a system that works, and each is a tested commit.
 
 1. **The certificate path and the trust store.** Use Formula `std:net/tls` and build the trust store from pinned Mozilla NSS data. Host tests read chains of `github.com`, `release-assets.githubusercontent.com`, `codeberg.org` and `gitlab.com`, captured as test vectors with the date of their capture, and try to break the check: an expired chain, a chain before its date, a wrong name, a wildcard in a second label, a missing intermediate, a trust root that the store does not hold, a root after its date of distrust, SHA-1, a broken name constraint, a cut DER at each length, a path longer than the bound.
-2. **HTTPS with a host name grant.** The mode `Certificate_Path` of `tls_tcp`, `modus:http_client`, the DNS client of the network service and the host name grant. The peer of the machine tests serves HTTPS with a certificate of a test trust root, and answers DNS for its names; the machine test refuses a name outside the grant, a redirect to another host, and a certificate of another name.
+2. **HTTPS with a host name grant.** `modus:source_transport`, `modus:source_tls`, `modus:http_client`, the DNS client of the network service and the host name grant. The peer of the machine tests serves HTTPS with a certificate of a test trust root, and answers DNS for its names; the machine test refuses a name outside the grant, a redirect to another host, and a certificate of another name.
 3. **The archive source end to end.** The resolver and the fetcher of `catalog.archive.source`, gzip and tar into a modus tree, `pins.lex` written by `lexicons.update`, and the fetch by the pin. It needs the resolver path of `lexicons` and the fetcher of `recipes`, which [declarations.md](declarations.md) and [recipes.md](recipes.md) list as left.
 4. **The git source.** Smart HTTP version 2, `ls-refs` and `fetch` of one commit, the pack with its deltas, the SHA-1 of each object, the tree of the commit as a modus tree. `catalog.jj.source` takes its fetch from here.
 5. **The GitHub sources.** `catalog.github.source` and `catalog.github.release` over layers 3 and 4, with the hosts of GitHub.
@@ -380,7 +421,7 @@ a real DHCP exchange, two DNS queries and a TCP handshake with an
 isolated peer. The client receives the address and port
 for its checksum. It cannot change the hostname or the remote port.
 
-The pinned Formula library checks server certificate paths, subject alternative names, issuer signing rights, path length, critical extensions, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The HTTPS client and trust store recipe are not yet connected to Lex.
+The pinned Formula library checks server certificate paths, subject alternative names, issuer signing rights, path length, critical extensions, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The isolated guest fetches a source over TCP with the signed trust store. The catalog and the trust store recipe are not yet connected to Lex.
 
 The offline host test reads the certificates sent by GitHub, its
 download hosts, Codeberg and GitLab against the pinned Mozilla object.

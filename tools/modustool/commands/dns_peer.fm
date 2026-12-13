@@ -17,6 +17,8 @@ Dns_Peer :: struct {
 	// The handshake carries no application data.
 	buffers: [2]u8,
 	questions_at_accept: int,
+	https: ^Dns_Peer_Https,
+	https_served, https_closed: bool,
 }
 
 DNS_PEER_ROUTER :: u32(0x0A00_0202)
@@ -40,23 +42,50 @@ dns_peer_open :: proc(peer: ^Dns_Peer) -> bool {
 
 dns_peer_close :: proc(peer: ^Dns_Peer) {
 	socket.udp_close(&peer.wire)
+	if peer.https != nil {
+		memory := peer.https.memory
+		peer.https = nil
+		peer.server = {}
+		_ = os.memory_free(memory)
+	}
+}
+
+dns_peer_timeout_ms :: proc(peer: ^Dns_Peer, limit: i32) -> i32 {
+	if peer == nil || peer.https == nil || peer.https.deadline == max(u64) do return limit
+	now := u64(os.monotonic_nanoseconds() / 1000)
+	if peer.https.deadline <= now do return 0
+	remaining := (peer.https.deadline - now + 999) / 1000
+	if limit >= 0 && remaining >= u64(limit) do return limit
+	return i32(min(remaining, u64(max(i32))))
 }
 
 dns_peer_step :: proc(peer: ^Dns_Peer) -> bool {
 	// One extra byte distinguishes an oversized datagram from a full frame.
 	input: [DNS_PEER_FRAME + 1]u8
 	length, sender, err := socket.udp_recv_from(peer.wire, input[:])
-	if err == .Timed_Out || err == .Would_Block do return true
-	if err != .None do return false
+	idle := err == .Timed_Out || err == .Would_Block
+	if idle {
+		if peer.guest_port == 0 || dns_peer_timeout_ms(peer, 1) != 0 do return true
+	} else if err != .None do return false
 	port := peer.guest_port if peer.guest_port != 0 else sender.port
 	guest := net.Socket_Address{address = net.IP4_LOOPBACK, port = port}
-	if !net.socket_address_equal(sender, guest) || length > DNS_PEER_FRAME do return true
 	output: [DNS_PEER_FRAME]u8
-	count := dns_peer_reply(peer, input[:length], output[:])
-	if count == 0 do return true
-	peer.guest_port = port
-	sent, send_error := socket.udp_send_to(peer.wire, output[:count], guest)
-	return send_error == .None && sent == count
+	count: int
+	if idle {
+		count = dns_peer_tcp(peer, nil, peer.https.hardware, output[:])
+	} else {
+		if !net.socket_address_equal(sender, guest) || length > DNS_PEER_FRAME do return true
+		count = dns_peer_reply(peer, input[:length], output[:])
+	}
+	// A standalone ACK can precede the TLS flight.
+	for count != 0 {
+		peer.guest_port = port
+		sent, send_error := socket.udp_send_to(peer.wire, output[:count], guest)
+		if send_error != .None || sent != count do return false
+		if peer.https == nil do break
+		count = dns_peer_tcp(peer, nil, peer.https.hardware, output[:])
+	}
+	return true
 }
 
 dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
@@ -75,14 +104,7 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 			peer.server.listen_port = 443
 		}
 		input := [1]tcp.Incoming{{remote_address = DNS_PEER_GUEST, segment = packet.data}}
-		places := [1]u32{0}
-		segments: [1]tcp.Outgoing
-		events: [1]tcp.Event
-		output := tcp.Output{memory = reply[network.IPV4_DATA:], place_size = network.MTU - network.IPV4_HEADER, places = places[:], segments = segments[:]}
-		_, count := tcp.step(&peer.server, input[:], u64(os.monotonic_nanoseconds() / 1000), &output, events[:])
-		if count == 1 && .Accepted in events[0].kinds do peer.questions_at_accept = peer.questions
-		if output.count == 0 do return 0
-		return network.ipv4_frame(reply, packet.source, DNS_PEER_HARDWARE, DNS_PEER_SOURCE, DNS_PEER_GUEST, network.PROTOCOL_TCP, int(segments[0].length), 0)
+		return dns_peer_tcp(peer, input[:], packet.source, reply)
 	}
 	if packet.kind != .Udp do return 0
 	request := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify) or { return 0 }
@@ -101,6 +123,32 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 	if length == 0 do return 0
 	payload := network.udp_header_write(reply[network.IPV4_DATA:], source, target, packet.destination_port, packet.source_port, length)
 	return network.ipv4_frame(reply, hardware, DNS_PEER_HARDWARE, source, target, network.PROTOCOL_UDP, payload, 0)
+}
+
+@(private)
+dns_peer_tcp :: proc(peer: ^Dns_Peer, input: []tcp.Incoming, hardware: network.Hardware, reply: []u8) -> int {
+	places := [1]u32{0}
+	segments: [1]tcp.Outgoing
+	events: [1]tcp.Event
+	output := tcp.Output{memory = reply[network.IPV4_DATA:], place_size = network.MTU - network.IPV4_HEADER, places = places[:], segments = segments[:]}
+	now := u64(os.monotonic_nanoseconds() / 1000)
+	deadline, count := tcp.step(&peer.server, input, now, &output, events[:])
+	if count == 1 && .Accepted in events[0].kinds {
+		peer.questions_at_accept = peer.questions
+	}
+	if peer.https != nil && count == 1 && .Readable in events[0].kinds {
+		// A split TLS record can leave the sender waiting for an ACK.
+		if output.count == 0 do peer.connection[0].ack_now = true
+		if !dns_peer_records(peer) do _ = tcp.abort(&peer.server, 0)
+		if output.count == 0 do deadline, _ = tcp.step(&peer.server, nil, now, &output, events[:])
+	}
+	if peer.https != nil {
+		peer.https.deadline = deadline
+		if len(input) != 0 do peer.https.hardware = hardware
+		if peer.https.close_received && peer.connection[0].state == .Time_Wait do peer.https_closed = true
+	}
+	if output.count == 0 do return 0
+	return network.ipv4_frame(reply, hardware, DNS_PEER_HARDWARE, DNS_PEER_SOURCE, DNS_PEER_GUEST, network.PROTOCOL_TCP, int(segments[0].length), 0)
 }
 
 @(private)

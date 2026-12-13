@@ -1,29 +1,43 @@
 #module endpoint_policy
 
+#import "modus:contract/blake3"
+#import "modus:contract/plans_recipes"
 #import "modus:contract/chosen_values"
 #import "modus:contract/datagram"
 #import "modus:contract/plan_values"
 #import "modus:contract/powerbox"
 
+Trust :: struct {
+	selected: bool,
+	hash: blake3.Hash,
+}
+
 // A zero length with ok means no override. A refusal must never select
 // the address grant. Both fields must come from the same signed set.
-lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string) -> (grant: datagram.Name_Grant, ok: bool) {
+lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string, trust: ^Trust = nil) -> (grant: datagram.Name_Grant, ok: bool) {
+	if trust != nil do trust^ = {}
 	if principal != 0 do return {}, true
 	layers := [?][]u8{test, defaults}
 	for layer in layers {
 		if len(layer) == 0 do continue
 		values, found := plan_values.owner_values_of(layer, name)
 		if !found do continue
-		if chosen_values.contains(values.locks, "network_host") || chosen_values.contains(values.locks, "network_port") {
+		if chosen_values.contains(values.locks, "network_host") || chosen_values.contains(values.locks, "network_port") || chosen_values.contains(values.locks, "trust_store") {
 			return {}, false
 		}
-		if !chosen_values.contains(values.defaults, "network_host") && !chosen_values.contains(values.defaults, "network_port") {
+		if !chosen_values.contains(values.defaults, "network_host") && !chosen_values.contains(values.defaults, "network_port") && !chosen_values.contains(values.defaults, "trust_store") {
 			continue
 		}
 		host, has_host := chosen_values.find_text(values.defaults, "network_host")
 		port, has_port := chosen_values.find(values.defaults, "network_port")
 		if !has_host || !has_port || port == 0 || port > u64(max(u16)) || !powerbox.host_name_valid(transmute([]u8)host) {
 			return {}, false
+		}
+		if chosen_values.contains(values.defaults, "trust_store") {
+			text, present := chosen_values.find_text(values.defaults, "trust_store")
+			hash, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8)text)
+			if !present || !valid || trust == nil do return {}, false
+			trust^ = {selected = true, hash = hash}
 		}
 		grant = {length = u8(len(host)), port = u16(port)}
 		copy(grant.host[:], host)

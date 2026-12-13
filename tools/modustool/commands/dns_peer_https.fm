@@ -1,0 +1,100 @@
+#module commands
+
+#import "modus:contract/format_header"
+#import "modus:network"
+#import "modus:source_tls"
+#import "modus:tcp"
+#import "modus:trust_store"
+#import "std:net/tls"
+#import "std:os"
+
+Dns_Peer_Https :: struct {
+	memory: []u8,
+	hardware: network.Hardware,
+	deadline: u64,
+	close_received: bool,
+	server: tls.Server_State,
+	certificate: [tls.MAX_CERTIFICATE_SIZE]u8,
+	// MODROOTS header, count, DER length, cutoff and one certificate.
+	object: [format_header.HEADER_SIZE + 4 + 4 + 8 + tls.MAX_CERTIFICATE_SIZE]u8,
+	// One full TLS record per TCP direction covers either fixture flight.
+	buffers: [2 * source_tls.WIRE_SIZE]u8,
+	incoming, outgoing, plaintext: [source_tls.WIRE_SIZE]u8,
+	buffered, matched: int,
+}
+
+// The signed test image borrows the object until dns_peer_close.
+dns_peer_https :: proc(peer: ^Dns_Peer) -> (object: []u8, ok: bool) {
+	if peer == nil || !peer.wire.handle.open || peer.server.listen_port != 0 do return nil, false
+	memory := os.memory_allocate(size_of(Dns_Peer_Https)) or { return nil, false }
+	defer if peer.https == nil do _ = os.memory_free(memory)
+	state := (^Dns_Peer_Https)(raw_data(memory))
+	state.memory = memory
+	state.deadline = max(u64)
+	// Fixed test keys reproduce the source_tls fixture on the isolated link.
+	seed: [32]u8
+	entropy: [64]u8
+	for i in 0 ..< len(entropy) do entropy[i] = u8(i + 80)
+	cert, made := tls.x509_make_self_signed_ed25519(state.certificate[:], seed, "other.test", "source.test")
+	if made != .None do return nil, false
+	parsed, status := tls.x509_parse(cert)
+	if status != .None do return nil, false
+	roots := [1]trust_store.Root{{subject = parsed.subject_raw, der = cert}}
+	object, ok = trust_store.encode(roots[:], state.object[:])
+	if !ok || tls.server_init(&state.server, entropy, seed, cert, "http/1.1") != .None do return nil, false
+	if tcp.table_init(&peer.server, peer.connection[:], state.buffers[:], source_tls.WIRE_SIZE, source_tls.WIRE_SIZE, DNS_PEER_SOURCE, {}).kind != 0 do return nil, false
+	peer.server.listen_port = 443
+	peer.https = state
+	return object, true
+}
+
+@(private)
+dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
+	expected :: "GET /source HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+	response :: "HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nmodus source\n"
+	state := peer.https
+	for {
+		total, framed := tls.record_peek_length(state.incoming[:state.buffered])
+		if framed == .Incomplete {
+			if total == 0 do total = tls.RECORD_HEADER_SIZE
+			count, problem := tcp.read(&peer.server, 0, state.incoming[state.buffered:total])
+			if problem.kind != 0 do return false
+			if count == 0 do return true
+			if state.close_received do return false
+			state.buffered += count
+			continue
+		}
+		if framed != .None do return false
+		if peer.https_served {
+			// Writing close_notify ends the server state machine, but the
+			// read keys still authenticate the guest's final record.
+			alert, kind, consumed, status := tls.record_decrypt(state.plaintext[:], &state.server.read_keys, state.incoming[:total])
+			if status != .None || consumed != total || kind != .Alert || len(alert) != 2 do return false
+			if alert[0] != u8(tls.Alert_Level.Warning) || alert[1] != u8(tls.Alert_Description.Close_Notify) do return false
+			state.close_received = true
+			state.buffered = 0
+			continue
+		}
+		result, opened := tls.server_process_record(&state.server, state.incoming[:total], state.outgoing[:], state.plaintext[:])
+		state.buffered = 0
+		if opened != .None do return false
+		if len(result.response) != 0 {
+			if transmute(string)state.server.client_sni[:state.server.client_sni_length] != "source.test" do return false
+			count, problem := tcp.write(&peer.server, 0, result.response)
+			if problem.kind != 0 || count != len(result.response) do return false
+		}
+		for value in result.application_data {
+			if state.matched == len(expected) || value != expected[state.matched] do return false
+			state.matched += 1
+		}
+		if state.matched != len(expected) do continue
+		body, sealed := tls.server_write_application_data(&state.server, state.outgoing[:], transmute([]u8)string(response))
+		if sealed != .None do return false
+		alert, closed := tls.server_write_close_notify(&state.server, state.outgoing[len(body):])
+		if closed != .None do return false
+		reply := state.outgoing[:len(body) + len(alert)]
+		count, problem := tcp.write(&peer.server, 0, reply)
+		if problem.kind != 0 || count != len(reply) || tcp.close(&peer.server, 0).kind != 0 do return false
+		peer.https_served = true
+	}
+}

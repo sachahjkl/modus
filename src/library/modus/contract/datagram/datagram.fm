@@ -193,7 +193,8 @@ Command :: enum u32 {
 	Validate   = 9,
 	// A TCP endpoint with a name grant: values[0] is one local port.
 	// Open_Name returns the admitted IPv4 address and remote port.
-	// Close_Name releases that admission before the local port is reused.
+	// Close_Name releases the admission. If Open_Name is pending, it
+	// completes with Callee_Unavailable before Close_Name succeeds.
 	Open_Name  = 10,
 	Close_Name = 11,
 }

@@ -4,6 +4,10 @@
 #import "modus:trust_store"
 #import "std:net/tls"
 
+Certificate :: tls.X509_Certificate
+HANDSHAKE_CAPACITY :: tls.HANDSHAKE_BUFFER_CAPACITY
+PLAINTEXT_LIMIT :: tls.MAX_PLAINTEXT_SIZE
+
 Refusal :: enum {
 	None,
 	Client,

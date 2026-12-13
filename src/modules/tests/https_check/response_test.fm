@@ -1,0 +1,39 @@
+#+build !freestanding
+#+build !modus
+#module https_check
+
+#import "std:testing"
+
+run_response_test :: proc() -> int {
+	state: testing.T
+	check_response(&state)
+	return state.failed
+}
+
+@(test)
+check_response :: proc(t: ^testing.T) {
+	status :: "HTTP/1.1 200 OK\r\n"
+	fields :: "Content-Length: 13\r\nConnection: close\r\n"
+	body :: "\r\nmodus source\n"
+	wire :: status + fields + body
+	for wrong in ([?]string{
+		"HTTP/1.1 404 Not Found\r\n" + fields + body,
+		status + "Connection: close\r\n" + body,
+		status + "Content-Length: 13\r\n" + body,
+		status + "Content-Length: 12\r\nConnection: close\r\n" + body,
+		status + "Connection: keep-alive\r\n" + fields + body,
+		status + "Transfer-Encoding: chunked\r\n" + fields + body,
+		status + "Content-Encoding: gzip\r\n" + fields + body,
+		status + "Content-Length: 13\r\n" + fields + body,
+		status + fields + "\r\nmodus source!",
+		wire + "x",
+	}) {
+		testing.expect(t, !matches(transmute([]u8)wrong))
+	}
+	bytes := transmute([]u8)wire
+	for cut in 0 ..< len(bytes) do testing.expect(t, !matches(bytes[:cut]))
+	result: Response
+	for index in 0 ..< len(bytes) do testing.expect(t, collect(&result, bytes[index:index + 1]))
+	testing.expect(t, !collect(&result, result.bytes[:]))
+	testing.expect(t, matches(result.bytes[:result.count]))
+}

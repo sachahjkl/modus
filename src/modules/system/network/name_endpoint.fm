@@ -66,6 +66,14 @@ name_command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: rin
 	local := u16(word)
 	connection := &named.connections[local - endpoint.local_port]
 	if !open {
+		if named.resolving_port == local {
+			pending_tag := dns_requests[index].tag
+			dns_cancel(index)
+			named.resolving_port = 0
+			complete_taken(endpoint, pending_tag, .Callee_Unavailable, errors.ring_fail(u32(datagram.Command.Open_Name), .Refused, .None))
+			complete(endpoint, tag, .Succeeded)
+			return
+		}
 		if connection.phase == .Free {
 			complete(endpoint, tag, .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .None, 1, i64(local)))
 			return

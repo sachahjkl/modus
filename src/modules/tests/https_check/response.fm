@@ -1,0 +1,24 @@
+#module https_check
+
+#import "modus:http_client"
+#import "modus:source_tls"
+
+// The peer fixture fits in one plaintext record, even when fragmented.
+Response :: struct {
+	bytes: [source_tls.PLAINTEXT_LIMIT]u8,
+	count: int,
+}
+
+collect :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
+	response := (^Response)(user)
+	if len(bytes) > len(response.bytes) - response.count do return false
+	response.count += copy(response.bytes[response.count:], bytes)
+	return true
+}
+
+matches :: proc "contextless" (wire: []u8) -> bool {
+	// The shortest HTTP field occupies four bytes: a name, colon and CRLF.
+	headers: [source_tls.PLAINTEXT_LIMIT / 4]http_client.Header
+	body := http_client.fixed_body(wire, headers[:]) or { return false }
+	return string(body) == "modus source\n"
+}

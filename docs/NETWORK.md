@@ -171,6 +171,14 @@ example, use `network_host = "source.example", network_port = 443`.
 The module must already have the Network start grant. The name grant
 applies only to principal 0. The signed test plan can replace the pair.
 A missing field in a pair prevents the module from starting.
+
+For HTTPS, add `trust_store` to that owner row. Use the 64 lowercase
+hexadecimal digits of the BLAKE3 hash of the MODROOTS object. Supply
+the object as the signed image resource `trust_store`. The client reads
+its origin and the object from read-only mappings. A mismatched hash
+prevents startup. Replacing the host and port without a hash removes
+the trust selection.
+
 Start reports creation of the process. The process runs its first
 instruction only after the network service accepts the endpoint. If
 the service refuses, stops or misses the answer deadline, root stops
@@ -345,6 +353,17 @@ The client requests identity encoding and closes after one response.
 Pass a parsed response to `redirect` to check the next address. The
 default limit is ten redirects. A 307 or 308 cannot forward a POST
 body to another origin, even when both hosts have grants.
+
+Run `modustool machine https` to fetch `https://source.test/source` from
+the isolated peer. The signed test plan names the peer's test root.
+The guest checks the certificate against the UTC date page. It reads
+the 13-byte HTTP response body and verifies the TLS close notification.
+The peer has no connection to the public Internet.
+
+Use `modus:source_transport.exchange` with a fresh endpoint for one
+HTTPS request. The callback receives borrowed fragments. Publish the
+result only after the call succeeds. If the deadline expires during
+resolution, the client sends `Close_Name` to cancel the pending open.
 
 Run `modustool machine link` to interrupt a download after DHCP.
 QEMU forwards only the test server at 10.0.2.100:80 to a local listener.

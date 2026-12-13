@@ -1,0 +1,31 @@
+#module root
+
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/source_trust"
+#import "modus:system"
+
+source_trust_give :: proc "contextless" (work: ^Start_Work, named: datagram.Name_Grant, hash: blake3.Hash) -> call_outcome.Call_Outcome {
+	entry := system.image_resource_find(image, source_trust.RESOURCE)
+	if entry == nil || entry.hash != hash || entry.size == 0 || entry.size > source_trust.OBJECT_LIMIT || entry.offset % system.PAGE_SIZE != 0 {
+		return start_refuse(work, .Data_Damaged, .Damaged, .Records)
+	}
+	object, valid := image_entry_mapping(entry, source_trust.OBJECT_ADDRESS)
+	if !valid do return start_refuse(work, .Data_Damaged, .Damaged, .Records)
+
+	// The client gets neither the control page nor a handle to the image.
+	status: call_outcome.Call_Outcome
+	work.source_origin, status = system.memory_create(1)
+	if status != .Succeeded do return start_kernel_refused(work, status)
+	address, mapped := system.memory_map(work.source_origin, {.Write})
+	if mapped != .Succeeded do return start_kernel_refused(work, mapped)
+	origin := (^source_trust.Origin)(address)
+	origin^ = {size = entry.size, host = named.host, length = named.length, port = named.port}
+	if released := system.memory_unmap(address); released != .Succeeded do return start_kernel_refused(work, released)
+	start_mapping_add(work, "the HTTPS origin", {memory = work.source_origin, address = fixed_addresses.SOURCE_TRUST_ADDRESS, page_count = 1})
+	start_mapping_add(work, "the trust store", object)
+	system.range_mapped_put(&work.values, .Source_Trust)
+	return .Succeeded
+}

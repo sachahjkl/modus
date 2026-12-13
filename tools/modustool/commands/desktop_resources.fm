@@ -6,6 +6,7 @@
 #import "modus:contract/chosen_values"
 #import "modus:contract/plan_values"
 #import "modus:contract/powerbox"
+#import "modus:contract/plans_recipes"
 
 #import "std:collections"
 #import "std:hash/blake3"
@@ -277,7 +278,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 		has_owner := false
 		has_pages := false
 		has_share := false
-		has_host, has_port := false, false
+		has_host, has_port, has_trust := false, false, false
 		fields := collections.array_make(chosen_values.Change, 0, memory.arena_allocator(arena))
 
 		for {
@@ -296,6 +297,12 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 				if !vok || !chosen_values.name_valid(v) do return nil, false
 				owner_name = v
 				has_owner = true
+			} else if field == "trust_store" {
+				text, read := plan_plain_string(&r)
+				_, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8)text)
+				if has_trust || !read || !valid do return nil, false
+				has_trust = true
+				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose_Text, text = text}) != .None do return nil, false
 			} else if field == "network_host" {
 				host, read := plan_plain_string(&r)
 				if has_host || !read || !powerbox.host_name_valid(transmute([]u8)host) do return nil, false
@@ -327,7 +334,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 			}
 		}
 
-		if !has_owner || has_host != has_port || (has_pages && has_share) || fields.count == 0 do return nil, false
+		if !has_owner || has_host != has_port || (has_trust && !has_host) || (has_pages && has_share) || fields.count == 0 do return nil, false
 		for existing in collections.to_slice(&arr) {
 			if existing.owner == owner_name do return nil, false
 		}

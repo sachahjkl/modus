@@ -461,6 +461,9 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	_, bad_conflict_ok := commands.parse_default_plan_lex(arena, `owners = [ { owner = "linux", budget_pages = 100, budget_share_parts = 256 } ]`)
 	testing.expect(t, !bad_conflict_ok)
 	bad_endpoints := [?]string{
+		`owners = [{owner = "source", trust_store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]`,
+		`owners = [{owner = "source", network_host = "a.test", network_port = 443, trust_store = "bad"}]`,
+		`owners = [{owner = "source", network_host = "a.test", network_port = 443, trust_store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", trust_store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]`,
 		`owners = [{owner = "source", network_host = "a.test", network_port = "443"}]`,
 		`owners = [{owner = "source", network_host = "a\.test", network_port = 443}]`,
 		`owners = [{owner = "source", network_host = "a.test"}]`,
@@ -475,7 +478,7 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 		_, accepted := commands.parse_default_plan_lex(arena, bad_endpoint)
 		testing.expect(t, !accepted)
 	}
-	owners, parsed := commands.parse_default_plan_lex(arena, `owners = [{owner = "source", network_host = "a.test", budget_pages = 16, network_port = 443}]`)
+	owners, parsed := commands.parse_default_plan_lex(arena, `owners = [{owner = "source", network_host = "a.test", budget_pages = 16, network_port = 443, trust_store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]`)
 	testing.expect(t, parsed)
 	encoded_plan, encoded := commands.encode_plan_values_v2(arena, owners)
 	parts := [1]commands.Boot_Image_File{{name = "root", data = transmute([]u8)string("test root")}}
@@ -488,6 +491,8 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	if entry == nil do return
 	owner_values, found_owner := plan_values.owner_values_of(image[entry.offset:][:entry.size], "source")
 	host, found_host := chosen_values.find_text(owner_values.defaults, "network_host")
+	pin, found_pin := chosen_values.find_text(owner_values.defaults, "trust_store")
+	testing.expect(t, found_pin && pin == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
 	port, found_port := chosen_values.find(owner_values.defaults, "network_port")
 	testing.expect(t, encoded && found_owner && found_host && found_port && host == "a.test" && port == 443)
 

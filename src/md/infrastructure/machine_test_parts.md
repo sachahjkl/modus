@@ -73,6 +73,13 @@ On the first open the guest and peer run the TCP state machine through the final
 The second lookup follows the ACK on the same link. A DNS result alone cannot prove that the name grant admits TCP traffic.
 The peer never forwards a frame. The host test drives it with the same DHCP and DNS clients as the guest.
 
+The HTTPS machine opts into one TLS connection on the same link. Its signed image trusts only the peer's test certificate for `source.test`.
+The peer owns the certificate, trust object and record buffers until it closes. The DNS machine needs none of this storage.
+The peer checks the decrypted request across record boundaries. It queues the response and authenticated close before it closes TCP.
+The guest checks the body and TLS close independently. A TCP handshake alone cannot count as a served request.
+The peer authenticates the guest's reciprocal close with the remaining TLS read keys. It records shutdown only after both FINs and the acknowledgment of its own FIN.
+The next TCP deadline bounds the machine poll so a lost segment can trigger retransmission even on a silent link.
+
 ## Refused forms
 
 - **The state in the machine record.** The values that a step Remember keeps are compared by the step Distinct of a later machine of the same part, and a later machine types the screen text that an earlier one read. The record of one machine cannot hold them; the record of the part can.

@@ -1,0 +1,9 @@
+#module https_check
+
+@(log_fact = "https_check: refused the source request at stage {problem}")
+Https_Refused :: struct {
+	problem: u64,
+}
+
+@(log_fact = "https_check: verified source.test/source, 13 bytes and authenticated close_notify")
+Https_Checked :: struct {}

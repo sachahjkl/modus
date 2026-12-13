@@ -1,0 +1,28 @@
+#module source_trust
+
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
+#import "modus:contract/powerbox"
+
+RESOURCE :: "trust_store"
+
+// The next page starts the exact MODROOTS object. A client cannot
+// select a different origin by changing a shared plan page.
+Origin :: struct {
+	size: u64,
+	port: u16,
+	length: u8,
+	host: [powerbox.MAX_HOST_BYTES]u8,
+}
+
+#assert(size_of(Origin) <= op.PAGE_SIZE)
+OBJECT_ADDRESS :: fixed_addresses.SOURCE_TRUST_ADDRESS + op.PAGE_SIZE
+OBJECT_LIMIT :: fixed_addresses.RANGE_SPAN - op.PAGE_SIZE
+
+inputs :: proc "contextless" (ctx: ^op.Context) -> (host: string, port: u16, object: []u8, ok: bool) {
+	if ctx == nil || .Source_Trust not_in fixed_addresses.ranges_mapped(&ctx.values) do return "", 0, nil, false
+	origin := (^Origin)(uintptr(fixed_addresses.SOURCE_TRUST_ADDRESS))
+	if origin.size == 0 || origin.size > OBJECT_LIMIT || origin.port == 0 || int(origin.length) > len(origin.host) do return "", 0, nil, false
+	if !powerbox.host_name_valid(origin.host[:origin.length]) do return "", 0, nil, false
+	return string(origin.host[:origin.length]), origin.port, ([^]u8)(uintptr(OBJECT_ADDRESS))[:origin.size], true
+}

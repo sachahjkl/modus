@@ -195,7 +195,7 @@ endpoint_removals_flush :: proc "contextless" (service: ^Started, stopped: bool)
 // starts the process. Else (no IOMMU, a device that no unit covers, a unit
 // of too few bits) it is contiguous, as the device needs one address. It
 // gives the two handles: give them to the process, then close them.
-endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]u64) -> (ring_memory, region_memory: system.Handle, outcome: call_outcome.Call_Outcome) {
+endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]u64, work: ^Start_Work = nil) -> (ring_memory, region_memory: system.Handle, outcome: call_outcome.Call_Outcome) {
 	kind := u32(root_ring.Root_Command.Start)
 	service: ^Started
 	named: datagram.Name_Grant
@@ -203,9 +203,13 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 		valid: bool
 		test_plan: []u8
 		if plan_values_image_loaded do test_plan = plan_values_image[:]
-		named, valid = endpoint_policy.lookup(plan_values_default_image[:], test_plan, slot.principal, name)
-		if plan_values_image_refused || !valid {
+		trust: endpoint_policy.Trust
+		named, valid = endpoint_policy.lookup(plan_values_default_image[:], test_plan, slot.principal, name, &trust)
+		if plan_values_image_refused || !valid || (trust.selected && work == nil) {
 			return 0, 0, root_ring.refuse(refusal, .Data_Damaged, kind, .Damaged, .Records)
+		}
+		if trust.selected {
+			if result := source_trust_give(work, named, trust.hash); result != .Succeeded do return 0, 0, result
 		}
 	}
 	if service, outcome = network_service(refusal); outcome != .Succeeded {

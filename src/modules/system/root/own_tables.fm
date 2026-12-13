@@ -16,14 +16,11 @@ op :: #import "modus:contract/operation"
 // The process slot of this service, found once by its name; 0 until then.
 own_slot: u64
 
-// The handles that one start takes in this service while it runs, past
-// the parts of its modules: the handles of the start grant set that the start closes
-// at its end (8: the ring of a device, the ring and the region of a store,
-// the ring and the region of an endpoint, the clock ports, two shared
-// objects), the process, its budget and the copy kept for a sender of Wire,
-// its stack and its context record, its root ring, its service ring or the
-// control ring of the network, and its wiring ring.
-START_HANDLES_MOST :: 16
+// Reserve all eleven temporary handles in start_handles_close, including
+// the HTTPS origin. Also reserve the process, budget, retained budget,
+// stack, context, root ring, service ring, network control and wiring.
+// The network service takes its name page before the loader uses this margin.
+START_HANDLES_MOST :: 11 + 9
 
 // The handles that the loader takes for one module that the table does not
 // hold: its part Code and its part Fixed, kept, and one object that it
