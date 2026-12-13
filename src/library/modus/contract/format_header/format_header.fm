@@ -71,6 +71,7 @@ Format :: enum u16 {
 	// The disk and the objects of a store.
 	Store_Root,
 	Content_Tree,
+	Trust_Store,
 	Typed_Object,
 	Binary_Fuse_Filter,
 	Chosen_Values,
@@ -196,6 +197,8 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 		return {magic = "MODSTORE", version = 8, name = "the root block of the data disk"}
 	case .Content_Tree:
 		return {magic = "MODTREEC", version = 3, name = "the content tree"}
+	case .Trust_Store:
+		return {magic = "MODROOTS", version = 1, name = "the trust store"}
 	case .Typed_Object:
 		return {magic = "MODTYPED", version = 2, name = "the typed object"}
 	case .Binary_Fuse_Filter:

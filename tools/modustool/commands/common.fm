@@ -57,6 +57,7 @@ Cli_Command :: enum u8 {
 	Machine,
 	Hardware,
 	Verify,
+	Trust_Store,
 	Browser_Machine,
 	Install,
 	Store_List,
@@ -556,6 +557,14 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Cache_Serve
 	case "screenshots":
 		opts.command = .Screenshots
+	case "trust-store":
+		opts.command = .Trust_Store
+		if len(args) != 4 {
+			opts.error_message = "trust-store needs certdata.txt, its SHA-256 and the output path"
+		} else {
+			opts.positional = args[1:]
+		}
+		return opts
 	case "verify":
 		opts.command = .Verify
 		if len(args) != 3 {

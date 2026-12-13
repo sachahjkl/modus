@@ -72,13 +72,18 @@ trust_store_grow :: proc(store: ^Trust_Store, location := #caller_location) -> b
 // Copies and parses a single DER-encoded X.509 certificate into `store`.
 @(require_results)
 trust_store_add_der :: proc(store: ^Trust_Store, der: []u8, location := #caller_location) -> Tls_Error {
+	return trust_store_copy_der(store, der, false, location)
+}
+
+@(private)
+trust_store_copy_der :: proc(store: ^Trust_Store, der: []u8, keep_unsupported: bool, location := #caller_location) -> Tls_Error {
 	if store == nil || len(der) == 0 do return .Invalid_Argument
 	owned, alloc_err := memory.allocate_bytes(len(der), 1, store.allocator, location)
 	if alloc_err != .None do return .Out_Of_Memory
 	for i in 0 ..< len(der) do owned[i] = der[i]
 
 	parsed, p_err := x509_parse(owned)
-	if p_err != .None || parsed.public_key_kind == .Unknown {
+	if p_err != .None || (!keep_unsupported && parsed.public_key_kind == .Unknown) {
 		memory.free_slice(owned, store.allocator, location)
 		return .Bad_Certificate
 	}

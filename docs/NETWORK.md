@@ -256,6 +256,25 @@ The MSL of RFC 9293 is 2 minutes. The library takes 5 s, as an MSL for one link:
 
 RFC 6528 needs a secret that an attacker cannot guess: with it, a remote cannot predict the first sequence number of a new connection and inject a segment into it. `server` and `fetch` take the secret from their random generator (`random.generator_from_context`): each process has one, seeded by its starter (`docs/RANDOMNESS.md`). A process with no seed in its context stops: `server` writes "server: no random seed in the context" and stops with the stop outcome `Refused`.
 
+## Build a trust store
+
+Read [Mozilla NSS certdata.txt](https://raw.githubusercontent.com/mozilla/nss/8c60e757c30b1b239bae46532b4f6d4ebb1e1cad/lib/ckfw/builtins/certdata.txt) at the linked revision.
+Save it as `certdata.txt`. Run the following command from the repository root:
+
+```sh
+nix develop -c modustool trust-store certdata.txt 6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292 build/mozilla.roots
+```
+
+This input selects 113 server roots. Four have distrust dates. One uses
+P-521. The object retains this certificate, but Formula cannot verify a
+path through it. The resulting object contains 121,338 bytes.
+Its SHA-256 is `cde628c58ca9cba66ac5a305d7f8d1574ffe2db86736e2a3b449d5ad42bad6df`.
+
+The command checks the source digest before reading the trust records.
+It matches each certificate to the NSS trust record by fingerprint.
+Only the server authentication decision selects a root. The command
+reads back the object before it writes the output.
+
 ## The tests
 
 The pinned Formula library checks X.509 server paths with `std:net/tls`.

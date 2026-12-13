@@ -1,0 +1,67 @@
+#+build !freestanding
+#+build !modus
+#module trust_store
+
+#import "modus:contract/format_header"
+#import "std:net/tls"
+#import "std:testing"
+
+run_trust_store_test :: proc() -> int {
+	state: testing.T
+	trust_store_records(&state)
+	return state.failed
+}
+
+@(test)
+trust_store_records :: proc(t: ^testing.T) {
+	der: [2][1024]u8
+	roots: [2]Root
+	for name, i in ([2]string{"z.test", "a.test"}) {
+		certificate, err := tls.x509_make_self_signed_ed25519(der[i][:], {}, name, name)
+		testing.expect(t, err == .None)
+		parsed, status := tls.x509_parse(certificate)
+		testing.expect(t, status == .None)
+		roots[i] = {subject = parsed.subject_raw, der = certificate, cutoff = i64(i)}
+	}
+	output, copy_buffer: [4096]u8
+	scratch: [2]tls.X509_Certificate
+	duplicates := [2]Root{roots[0], roots[0]}
+	_, duplicate := encode(duplicates[:], output[:])
+	testing.expect(t, !duplicate)
+	object, encoded := encode(roots[:], output[:])
+	testing.expect(t, encoded)
+	if !encoded do return
+	for length in 0 ..< len(object) {
+		result, accepted := decode(object[:length], scratch[:])
+		testing.expect(t, !accepted && len(result) == 0)
+	}
+	for fault in ([6]format_header.Header_Case{.Version_Zero, .Version_Before, .Version_Next, .Version_Largest, .Other_Magic, .Cut}) {
+		copy(copy_buffer[:], object)
+		broken := format_header.header_case_write(copy_buffer[:len(object)], .Trust_Store, fault)
+		_, accepted := decode(broken, scratch[:])
+		testing.expect(t, !accepted)
+	}
+	_, extra := decode(output[:len(object)+1], scratch[:])
+	testing.expect(t, !extra)
+	_, short := decode(object, scratch[:1])
+	testing.expect(t, !short)
+	// Count, first length, high byte of the cutoff and first DER tag.
+	for index in ([4]int{12, 16, 27, 28}) {
+		copy(copy_buffer[:], object)
+		copy_buffer[index] = 0xff
+		_, accepted := decode(copy_buffer[:len(object)], scratch[:])
+		testing.expect(t, !accepted)
+	}
+	// The two test names have equal length. Reverse the records on disk.
+	middle := 16 + (len(object) - 16) / 2
+	copy(copy_buffer[:16], object[:16])
+	copy(copy_buffer[16:middle], object[middle:])
+	copy(copy_buffer[middle:], object[16:middle])
+	_, reversed := decode(copy_buffer[:len(object)], scratch[:])
+	testing.expect(t, !reversed)
+	decoded, valid := decode(object, scratch[:])
+	testing.expect(t, valid && len(decoded) == 2)
+	if !valid do return
+	testing.expect(t, decoded[0].subject_common_name == "a.test" && decoded[0].server_distrust_after_unix == 1)
+	testing.expect(t, decoded[1].subject_common_name == "z.test" && decoded[1].server_distrust_after_unix == 0)
+}

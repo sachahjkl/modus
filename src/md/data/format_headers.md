@@ -74,6 +74,7 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 | `Interface_Language_Pack` | `modus:contract/interface_messages` | `MODLANG1`, u32 version 1 | yes: an object | `MODLANGP` v2 |
 | `Store_Root` | `modus:contract/store` | u64 `STORAGE7`: the digit is the version | yes: the data disk | `MODSTORE` v8 |
 | `Content_Tree` | `modus:contract/tree_hash` | `MODTREE2`: the digit is the version | yes: an object | `MODTREEC` v3 |
+| `Trust_Store` | `modus:trust_store` | new | yes: an object | `MODROOTS` v1 |
 | `Typed_Object` | `modus:contract/data_evolution` | `MODTYPE1`, u32 version 1 | yes: an object | `MODTYPED` v2 |
 | `Binary_Fuse_Filter` | `modus:contract/xor_filter` | `MODBF8V1`, no separate version | yes: an object of the cache | `MODBFUS8` v2 |
 | `Chosen_Values` | `modus:contract/chosen_values` | u64 `CHOSEN02`: the digits are the version | yes: a store object | `CHOSENVL` v3 |

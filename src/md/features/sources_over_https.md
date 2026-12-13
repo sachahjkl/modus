@@ -118,6 +118,20 @@ implementation, never the signature policy for certificates.
 
 ### The trust store
 
+The host command `modustool trust-store <certdata.txt> <sha256> <output>`
+accepts the source digest separately. It checks the input bytes before
+parsing. The same bytes must yield one object regardless of NSS record
+order. Sort by DER subject, then by certificate DER. Refuse duplicates.
+
+The object starts with the `Trust_Store` format header and an unsigned 32-bit
+little endian root count. This detects a cut between records. Each record holds the
+DER length (unsigned 32-bit little endian), the distrust date (unsigned
+64-bit little endian Unix seconds, zero for none), then the certificate.
+Trailing bytes, an empty list, an incomplete record,
+a date outside signed 64-bit time or a noncanonical order stops the read.
+The reader borrows the DER from the immutable object. Unsupported keys
+remain in the object, but cannot end a verified path.
+
 - **An object by hash.** The trust store is one object: the trust roots, each the DER of its certificate with its date of distrust when it has one, sorted by the DER of the subject. A recipe makes it from an explicit, hash-pinned `certdata.txt` input from Mozilla NSS, and takes only the roots with the trust bit of server authentication.
 - **The catalog names it.** `catalog.trust_store` is that object by its hash, and a release of the system carries it in its signed image ([../infrastructure/release_image.md](../infrastructure/release_image.md)).
 - **The plan selects it.** The plan of a principal names its trust store; with none, the one of the catalog. A change is a line of the difference on the trusted display, with the trust roots that it adds and removes by the name of their subject ([declarations.md](declarations.md), "Apply, the difference and the rollback"). So a principal adds the trust root of its own network, or removes one, through `plans.apply` and nothing else.
@@ -180,6 +194,6 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 
 ## State
 
-The pinned Formula library checks server certificate paths, subject alternative names, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. The running system still uses pinned Ed25519 keys in `tls_tcp`. The HTTPS client and trust store recipe are not yet connected to Lex.
+The pinned Formula library checks server certificate paths, subject alternative names, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. The HTTPS client and trust store recipe are not yet connected to Lex.
 
 Left: integration of the six layers above, the token of a private repository, and the "Maybe" entries of `ROADMAP.md` (TLS 1.2, a filter of revoked certificates, DNS over HTTPS, HTTP/2 and HTTP/3).

@@ -50,6 +50,7 @@ run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> in
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
 		{name = "hardware", about = "list firmware, PCI, USB, ACPI, input and display devices on the host"},
 		{name = "verify", about = "verify the release signature and compressed image checksum"},
+		{name = "trust-store", about = "build a trust store from pinned Mozilla NSS data"},
 		{name = "browser-machine", about = "build and boot the WebAssembly browser machine"},
 		{name = "install", about = "write a bootable GPT + FAT32 ESP + Modus Store disk image"},
 		{name = "store-list", about = "list stores or objects inside a Modus Store disk image"},
@@ -102,6 +103,7 @@ print_help :: proc() {
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
 	commands.out_str("  hardware                             List firmware, PCI, USB, ACPI, input and display devices on the host\n")
 	commands.out_str("  verify <image> <checksum-list>       Verify the release signature and image checksum\n")
+	commands.out_str("  trust-store <certdata.txt> <sha256> <output>  Build a server trust store\n")
 	commands.out_str("  browser-machine [build|console|boot [IMG]|console-boot [IMG]]\n")
 	commands.out_str("                                       Build and boot the WebAssembly browser machine\n")
 	commands.out_str("  install --out=PATH [--size-mib=512] [--boot-image=PATH] [--efi=PATH] [--linux-rootfs=PATH] [--yes-wipe-device] [--update-esp]\n")
@@ -198,6 +200,8 @@ main :: proc() -> int {
 		return commands.cmd_cache_serve(&arena, opts)
 	case .Verify:
 		return commands.cmd_verify(&arena, opts)
+	case .Trust_Store:
+		return commands.cmd_trust_store(&arena, opts)
 	case .Hardware:
 		return commands.cmd_hardware(&arena)
 	case .Machine, .Screenshots:

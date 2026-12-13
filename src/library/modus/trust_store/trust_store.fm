@@ -1,0 +1,59 @@
+#module trust_store
+
+#import "modus:contract/format_header"
+#import "std:bytes"
+#import "std:net/tls"
+#import "std:sort"
+
+Root :: struct {
+	subject: []u8,
+	der: []u8,
+	cutoff: i64,
+}
+
+@(private)
+before :: proc "contextless" (left, right: Root) -> bool {
+	order := bytes.compare(left.subject, right.subject)
+	if order != 0 do return order < 0
+	return bytes.compare(left.der, right.der) < 0
+}
+
+encode :: proc(roots: []Root, output: []u8) -> (object: []u8, ok: bool) {
+	if len(roots) == 0 || u64(len(roots)) > u64(max(u32)) do return nil, false
+	sort.sort_slice(roots, before)
+	if !format_header.header_write(output, .Trust_Store) do return nil, false
+	w := bytes.writer_make(output[format_header.HEADER_SIZE:])
+	if !bytes.write_u32_le(&w, u32(len(roots))) do return nil, false
+	for root, i in roots {
+		if i > 0 && !before(roots[i-1], root) do return nil, false
+		if root.cutoff < 0 || len(root.der) == 0 || u64(len(root.der)) > u64(max(u32)) do return nil, false
+		if !bytes.write_u32_le(&w, u32(len(root.der))) ||
+		   !bytes.write_u64_le(&w, u64(root.cutoff)) ||
+		   !bytes.write_bytes(&w, root.der) do return nil, false
+	}
+	return output[:format_header.HEADER_SIZE + len(bytes.writer_written(&w))], true
+}
+
+// Only the returned slice is valid. Its certificates borrow the immutable object.
+decode :: proc "contextless" (object: []u8, scratch: []tls.X509_Certificate) -> (roots: []tls.X509_Certificate, ok: bool) {
+	if format_header.header_read(object, .Trust_Store).refusal != .Accepted do return nil, false
+	r := bytes.reader_make(object[format_header.HEADER_SIZE:])
+	count := bytes.read_u32_le(&r) or { return nil, false }
+	if count == 0 || u64(count) > u64(len(scratch)) do return nil, false
+	previous: Root
+	for i in 0 ..< int(count) {
+		size := bytes.read_u32_le(&r) or { return nil, false }
+		cutoff := bytes.read_u64_le(&r) or { return nil, false }
+		if cutoff > u64(max(i64)) || u64(size) > u64(bytes.reader_remaining(&r)) do return nil, false
+		der := bytes.read_bytes(&r, int(size)) or { return nil, false }
+		cert, status := tls.x509_parse(der)
+		if status != .None do return nil, false
+		cert.server_distrust_after_unix = i64(cutoff)
+		root := Root{subject = cert.subject_raw, der = der, cutoff = i64(cutoff)}
+		if i > 0 && !before(previous, root) do return nil, false
+		scratch[i] = cert
+		previous = root
+	}
+	if bytes.reader_remaining(&r) != 0 do return nil, false
+	return scratch[:int(count)], true
+}
