@@ -2,8 +2,7 @@
 
 // The Network tab: real multi-adapter manager backed by the `network` service
 // (`modus:contract/network_mgmt`). All RPCs run on the worker thread in
-// `live.fm`. When the network service is offline, a read-only fallback view
-// of `eth0` and `lo` is shown.
+// `live.fm`. The service supplies the adapter inventory.
 
 #import "modus:contract/network_mgmt"
 #import "modus:graphics"
@@ -19,14 +18,13 @@ NET_FIELD_ROW_HEIGHT :: 28
 NET_FIELD_COUNT :: 4
 NET_FIELD_LABEL_WIDTH :: 96
 
-NET_OFFLINE_NOTE :: "The network service is offline: showing fallback adapters."
+NET_OFFLINE_NOTE :: "The network service is unavailable."
+NET_EMPTY_NOTE :: "No network adapters."
 NET_TRAFFIC_TITLE :: "Live traffic"
 NET_TRAFFIC_SUBTITLE :: "60-second rolling RX and TX throughput"
 NET_CONFIG_TITLE :: "IPv4 configuration"
 NET_CONFIG_SUBTITLE :: "DHCP automatic lease or static IPv4 settings"
 
-net_fallback: Network_Snapshot
-net_fallback_ready: bool
 net_list_state: interface.List_View_State
 net_selected_id: i64 = 1
 
@@ -45,45 +43,6 @@ net_edit_dns_len: int
 // Per-row subtitle buffers for the adapter List_View (zero-heap, valid for the frame).
 net_row_subtitles: [network_mgmt.MAX_ADAPTERS][96]u8
 net_row_subtitle_lens: [network_mgmt.MAX_ADAPTERS]int
-
-// network_view returns the live snapshot from `network`, or a fallback snapshot
-// containing `eth0` and `lo` when offline.
-network_view :: proc "contextless" () -> ^Network_Snapshot {
-	view := live_network()
-	if view.connected && view.adapter_count > 0 {
-		return view
-	}
-	if !net_fallback_ready {
-		net_fallback_ready = true
-		net_fallback.adapter_count = 2
-		eth := &net_fallback.adapters[0]
-		eth.id = 1
-		copy(eth.name[:], "eth0")
-		eth.kind = i64(network_mgmt.Adapter_Kind.Ethernet)
-		eth.state = i64(network_mgmt.Adapter_State.Up)
-		eth.enabled = 1
-		eth.dhcp = 1
-		eth.ipv4 = {10, 0, 2, 15}
-		eth.prefix_len = 24
-		eth.gateway = {10, 0, 2, 2}
-		eth.dns = {10, 0, 2, 3}
-		eth.mac = {0x52, 0x54, 0x00, 0x12, 0x34, 0x56}
-		eth.link_speed_mbps = 1000
-		eth.signal_percent = network_mgmt.SIGNAL_WIRED
-
-		lo := &net_fallback.adapters[1]
-		lo.id = 2
-		copy(lo.name[:], "lo")
-		lo.kind = i64(network_mgmt.Adapter_Kind.Loopback)
-		lo.state = i64(network_mgmt.Adapter_State.Up)
-		lo.enabled = 1
-		lo.dhcp = 0
-		lo.ipv4 = {127, 0, 0, 1}
-		lo.prefix_len = 8
-		lo.signal_percent = network_mgmt.SIGNAL_WIRED
-	}
-	return &net_fallback
-}
 
 net_adapter_name :: proc "contextless" (adapter: ^network_mgmt.Adapter_Snapshot) -> string {
 	n := 0
@@ -403,15 +362,20 @@ net_traffic_graph_draw :: proc "contextless" (frame: ^interface.Frame, area: int
 
 // network_tab_draw renders the multi-adapter Network Manager cards.
 network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, focus_area: ^interface.Area) -> (draw_again: bool) {
+	if boxes.net_offline_note != layout.NO_BOX {
+		net_edit_adapter_id = 0
+		note := area_of(&layout_tree, boxes.net_offline_note)
+		interface.draw_caption(frame, note.x, note.y, note.width, NET_EMPTY_NOTE if live_network().connected else NET_OFFLINE_NOTE)
+		return false
+	}
 	if boxes.net_adapter_list == layout.NO_BOX {
 		return false
 	}
 	tree := &layout_tree
 	table := frame.table
 	theme := interface.theme_current(frame)
-	view := network_view()
+	view := live_network()
 	sel_idx := net_selected_adapter_index(view)
-	live_network_want(sel_idx >= 0 ? view.adapters[sel_idx].id : 0)
 
 	// Card 1: Adapter List_View + selected adapter header + Enable/Disable toggle.
 	list_area := area_of(tree, boxes.net_adapter_list)
@@ -432,7 +396,6 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 		net_selected_id = view.adapters[picked].id
 		sel_idx = picked
 		net_sync_edit_fields(&view.adapters[sel_idx])
-		live_network_want(net_selected_id)
 		draw_again = true
 	}
 
@@ -496,11 +459,6 @@ network_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Setting
 		}
 		fitted := interface.text_fit(table, interface.FONT_INTERFACE_BOLD, interface.text_of(&title_b), max(right - cx, 0))
 		interface.draw_text(table, cx, hdr.y + (hdr.height - interface.LINE) / 2, fitted, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
-	}
-
-	if boxes.net_offline_note != layout.NO_BOX {
-		note := area_of(tree, boxes.net_offline_note)
-		interface.draw_caption(frame, note.x, note.y, note.width, NET_OFFLINE_NOTE)
 	}
 
 	// Card 2: Live Traffic graph + throughput & packet/error counters.

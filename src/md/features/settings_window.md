@@ -40,6 +40,17 @@ and compositor services can answer at different times. The interface reads
 the last complete snapshot and queues actions. A slow reply must not stall
 input or window resizing.
 
+Only a successful inventory can supply rows. A failed poll clears the
+snapshot, including its controls. An empty inventory and an unavailable
+service have different captions. The master volume remains a session
+setting even without an audio graph. No device name, address or speed
+is inferred from the virtual machine used for development.
+
+A quiet tab stays open. It cannot depend on a redraw to renew a polling
+deadline: the network interval equalled the old expiry, so the first
+unchanged sample could stop updates. The window publishes which panels
+it drew. Only the worker owns the poll deadlines.
+
 ## Refused forms
 
 - **A sample card of the text of the system.** The live desktop and the window itself are the preview.

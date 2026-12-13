@@ -6,7 +6,7 @@
 // Every call runs on the worker thread of discovered.fm, so the interface
 // thread never waits for another process. The interface thread does three
 // things only: it copies the last snapshot under a lock, it queues an action,
-// and it says that the Sound tab is on screen (live_want). Nothing connects
+// and it requests updates for the visible panels. Nothing connects
 // to `sound` until the Sound tab has been drawn once, because a connection
 // can start the service.
 
@@ -22,8 +22,6 @@
 LIVE_POLL_MILLISECONDS :: 200
 // Plan value: the worker reads network adapters and 1 Hz traffic history this often while the Network tab is on screen.
 LIVE_NET_POLL_MILLISECONDS :: 1000
-// The Sound tab is on screen when it was drawn within this time.
-LIVE_WANT_MILLISECONDS :: 1000
 // A failed connection to `sound` is tried again after this time.
 LIVE_RETRY_MILLISECONDS :: 5000
 // Plan value: actions that wait for the worker.
@@ -90,8 +88,6 @@ live_net_status_view: [LIVE_STATUS_BYTES]u8
 live_net_status_view_length: int
 live_net_status_seen: u64 = max(u64)
 live_net_status_generation: u64
-live_net_wanted_until: u64
-live_net_selected_id: i64
 live_net_next_poll: u64
 live_net_retry_at: u64
 
@@ -110,7 +106,6 @@ live_actions: [LIVE_ACTION_CAPACITY]Live_Action
 live_action_head: int
 live_action_count: int
 
-live_wanted_until: u64 // system.time() until which the Sound tab counts as on screen.
 live_next_poll: u64
 live_retry_at: u64
 
@@ -138,45 +133,37 @@ live_notif_post: u32
 live_node_rows: [sound_graph.MAX_NODES * size_of(sound_graph.Node_Snapshot)]u8
 live_link_rows: [sound_graph.MAX_LINKS * size_of(sound_graph.Link_Snapshot)]u8
 
-// live_want says that the Sound tab is on screen. It wakes the worker when
-// the tab was not on screen before.
-live_want :: proc "contextless" () {
-	now := system.time()
-	was_idle := now >= live_wanted_until
-	live_wanted_until = now + LIVE_WANT_MILLISECONDS
-	if was_idle {
-		live_next_poll = 0
+// The window publishes demand once per change. Only the worker changes
+// deadlines, including when a selection changes during a service call.
+Live_Demand :: struct {
+	sound, network: bool,
+	adapter: i64,
+}
+
+live_requested: Live_Demand
+live_active: Live_Demand
+
+live_request :: proc "contextless" (wanted: Live_Demand) {
+	system.lock(&live_lock)
+	changed := wanted != live_requested
+	live_requested = wanted
+	system.unlock(&live_lock)
+	if changed {
 		intrinsics.atomic_add(&discovered_worker_wake, 1)
 		system.word_wake(&discovered_worker_wake)
 	}
 }
 
-// live_network_want says that the Network tab is on screen for `selected_id`.
-// It wakes the worker when the tab was idle or when the selected adapter changed.
-live_network_want :: proc "contextless" (selected_id: i64) {
-	now := system.time()
-	was_idle := now >= live_net_wanted_until
-	id_changed := selected_id != live_net_selected_id
-	live_net_selected_id = selected_id
-	live_net_wanted_until = now + LIVE_WANT_MILLISECONDS
-	if was_idle || id_changed {
-		live_net_next_poll = 0
-		intrinsics.atomic_add(&discovered_worker_wake, 1)
-		system.word_wake(&discovered_worker_wake)
-	}
+live_activate :: proc "contextless" (wanted: Live_Demand) {
+	if wanted.sound && !live_active.sound do live_next_poll = 0
+	if wanted.network && (!live_active.network || wanted.adapter != live_active.adapter) do live_net_next_poll = 0
+	live_active = wanted
 }
 
-// live_deadline gives the time at which the worker must wake with no other
-// event: the next poll while the Sound or Network tab is on screen, else never.
 live_deadline :: proc "contextless" () -> u64 {
-	now := system.time()
 	deadline := system.WAIT_FOREVER
-	if now < live_wanted_until {
-		deadline = min(deadline, max(live_next_poll, now + 1))
-	}
-	if now < live_net_wanted_until {
-		deadline = min(deadline, max(live_net_next_poll, now + 1))
-	}
+	if live_active.sound do deadline = min(deadline, live_next_poll)
+	if live_active.network do deadline = min(deadline, live_net_next_poll)
 	return deadline
 }
 
@@ -335,32 +322,29 @@ LIVE_CALL_BOUND_MILLISECONDS :: 2000
 live_poll :: proc "contextless" () {
 	node_total, nodes_ok := live_sound_call(live_sound_list_nodes, nil, live_node_rows[:])
 	link_total, links_ok := live_sound_call(live_sound_list_links, nil, live_link_rows[:])
+	fresh: Mixer_Snapshot
 	if !nodes_ok || !links_ok {
+		live_publish(&live_shared, &fresh)
 		return
 	}
-	fresh: Mixer_Snapshot
 	fresh.connected = true
 	fresh.node_count = clamp(int(node_total), 0, sound_graph.MAX_NODES)
 	fresh.link_count = clamp(int(link_total), 0, sound_graph.MAX_LINKS)
 	intrinsics.mem_copy_non_overlapping(&fresh.nodes, raw_data(live_node_rows[:]), fresh.node_count * size_of(sound_graph.Node_Snapshot))
 	intrinsics.mem_copy_non_overlapping(&fresh.links, raw_data(live_link_rows[:]), fresh.link_count * size_of(sound_graph.Link_Snapshot))
+	live_publish(&live_shared, &fresh)
+}
+
+@(private = "file")
+live_publish :: proc "contextless" (shared, fresh: ^$T) {
 	system.lock(&live_lock)
-	fresh.generation = live_shared.generation
-	same := true
-	fresh_bytes := ([^]u8)(&fresh)[:size_of(Mixer_Snapshot)]
-	shared_bytes := ([^]u8)(&live_shared)[:size_of(Mixer_Snapshot)]
-	for index in 0 ..< len(fresh_bytes) {
-		if fresh_bytes[index] != shared_bytes[index] {
-			same = false
-			break
-		}
-	}
-	if same {
+	fresh.generation = shared.generation
+	if fresh^ == shared^ {
 		system.unlock(&live_lock)
 		return
 	}
 	fresh.generation += 1
-	live_shared = fresh
+	shared^ = fresh^
 	system.unlock(&live_lock)
 	intrinsics.atomic_add(&discovered_dirty, 1)
 	system.word_wake(&discovered_dirty)
@@ -473,16 +457,17 @@ live_net_call :: proc "contextless" (export: u32, arguments: []isolated.Argument
 
 @(private = "file")
 live_net_poll :: proc "contextless" () {
+	fresh: Network_Snapshot
 	adapter_total := live_net_call(live_net_list_adapters, nil, live_net_adapter_rows[:]) or {
+		live_publish(&live_net_shared, &fresh)
 		return
 	}
-	fresh: Network_Snapshot
 	fresh.connected = true
 	fresh.adapter_count = clamp(int(adapter_total), 0, network_mgmt.MAX_ADAPTERS)
 	if fresh.adapter_count > 0 {
 		intrinsics.mem_copy_non_overlapping(&fresh.adapters, raw_data(live_net_adapter_rows[:]), fresh.adapter_count * size_of(network_mgmt.Adapter_Snapshot))
 	}
-	target_id := live_net_selected_id
+	target_id := live_active.adapter
 	found := false
 	for i in 0 ..< fresh.adapter_count {
 		if fresh.adapters[i].id == target_id {
@@ -504,26 +489,7 @@ live_net_poll :: proc "contextless" () {
 			}
 		}
 	}
-	system.lock(&live_lock)
-	fresh.generation = live_net_shared.generation
-	same := true
-	fresh_bytes := ([^]u8)(&fresh)[:size_of(Network_Snapshot)]
-	shared_bytes := ([^]u8)(&live_net_shared)[:size_of(Network_Snapshot)]
-	for index in 0 ..< len(fresh_bytes) {
-		if fresh_bytes[index] != shared_bytes[index] {
-			same = false
-			break
-		}
-	}
-	if same {
-		system.unlock(&live_lock)
-		return
-	}
-	fresh.generation += 1
-	live_net_shared = fresh
-	system.unlock(&live_lock)
-	intrinsics.atomic_add(&discovered_dirty, 1)
-	system.word_wake(&discovered_dirty)
+	live_publish(&live_net_shared, &fresh)
 }
 
 @(private = "file")
@@ -590,13 +556,17 @@ live_worker_step :: proc "contextless" () {
 		live_action_run(action)
 	}
 	now := system.time()
-	if now < live_wanted_until && now >= live_next_poll {
+	system.lock(&live_lock)
+	wanted := live_requested
+	system.unlock(&live_lock)
+	live_activate(wanted)
+	if live_active.sound && now >= live_next_poll {
 		live_next_poll = now + LIVE_POLL_MILLISECONDS
 		if live_sound_connect() {
 			live_poll()
 		}
 	}
-	if now < live_net_wanted_until && now >= live_net_next_poll {
+	if live_active.network && now >= live_net_next_poll {
 		live_net_next_poll = now + LIVE_NET_POLL_MILLISECONDS
 		if live_net_connect() {
 			live_net_poll()

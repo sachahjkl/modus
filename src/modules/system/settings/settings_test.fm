@@ -14,6 +14,7 @@ module_file_writer :: #import "std:binary/modus"
 #import "modus:display"
 #import "modus:interface"
 #import "modus:layout"
+#import "modus:system"
 
 @(private = "file")
 area_inside :: proc(inner, outer: interface.Area) -> bool {
@@ -144,10 +145,8 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 						testing.expect(t, areas_apart(card, area_of(tree, boxes.kb_tester_card)), "keyboard cards overlap")
 					}
 					if category == .Sound {
-						for extra in ([?]layout.Box_Index{boxes.sound_sinks, boxes.sound_sources, boxes.sound_streams}) {
-							area := area_of(tree, extra)
-							testing.expect(t, area.x >= view.x && area.x + area.width <= view.x + view.width, "mixer section overflows the view")
-						}
+						testing.expect(t, boxes.sound_note != layout.NO_BOX && boxes.sound_sinks == layout.NO_BOX)
+						testing.expect(t, boxes.sound_sources_card == layout.NO_BOX && boxes.sound_streams_card == layout.NO_BOX)
 					}
 					if category == .System {
 						actions := area_of(tree, boxes.sys_actions_card)
@@ -762,7 +761,7 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	_, ok_bad := window_gap_parse("12px")
 	testing.expect(t, !ok_bad)
 
-	// 3. Network IPv4 / prefix parsers and fallback adapter view.
+	// 3. Network IPv4 and prefix parsers.
 	ip, ip_ok := net_parse_ipv4("192.168.1.42")
 	testing.expect(t, ip_ok && ip == [4]u8{192, 168, 1, 42})
 	_, ip_bad1 := net_parse_ipv4("256.0.0.1")
@@ -774,10 +773,8 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	_, pfx_bad := net_parse_prefix("33")
 	testing.expect(t, !pfx_bad)
 
-	net := network_view()
-	testing.expect(t, net.adapter_count >= 2, "fallback network view missing eth0/lo")
-	testing.expect_value(t, net_adapter_name(&net.adapters[0]), "eth0")
-	testing.expect_value(t, net_adapter_name(&net.adapters[1]), "lo")
+	live_net_view = {}
+	defer live_net_view = {}
 
 	// 4. Zero-overflow layout verification at 640x480, 900x640, and 1280x800
 	// for Display (Font Picker), Window Manager (Continuous Gap), and Network (3 cards).
@@ -804,6 +801,13 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 		testing.expect(t, area_inside(s_area, wm_card) && area_inside(i_area, wm_card) && area_inside(u_area, wm_card), "window gap controls overflow card")
 		testing.expect(t, areas_apart(s_area, i_area) && areas_apart(i_area, u_area), "window gap controls overlap")
 
+		for connected in ([2]bool{false, true}) {
+			live_net_view = {connected = connected}
+			empty, ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Network)
+			testing.expect(t, ok && empty.net_offline_note != layout.NO_BOX && empty.net_adapter_list == layout.NO_BOX)
+			testing.expect(t, empty.net_config_card == layout.NO_BOX && empty.net_traffic_card == layout.NO_BOX)
+		}
+		live_net_view = {connected = true, adapter_count = 2}
 		// Network: all 3 cards (Adapters, Traffic, IPv4 Config) are disjoint and fit inside view.
 		n_boxes, n_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Network)
 		testing.expect(t, n_ok)
@@ -931,6 +935,22 @@ settings_reload_checks_both_objects :: proc(t: ^testing.T) {
 	testing.expect(t, healthy && text == "No saved choices" && kept_record_length == 0 && !kept_languages_found)
 }
 
+@(private = "file")
+settings_poll_while_visible :: proc(t: ^testing.T) {
+	live_activate({network = true, adapter = 1})
+	testing.expect_value(t, live_deadline(), u64(0))
+	live_net_next_poll = LIVE_NET_POLL_MILLISECONDS
+	live_activate({network = true, adapter = 1})
+	testing.expect_value(t, live_deadline(), u64(LIVE_NET_POLL_MILLISECONDS))
+	live_activate({network = true, adapter = 2})
+	testing.expect_value(t, live_deadline(), u64(0))
+	live_activate({sound = true})
+	live_next_poll = LIVE_POLL_MILLISECONDS
+	testing.expect_value(t, live_deadline(), u64(LIVE_POLL_MILLISECONDS))
+	live_activate({})
+	testing.expect_value(t, live_deadline(), system.WAIT_FOREVER)
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -941,6 +961,7 @@ run_settings_tests :: proc() -> int {
 	settings_stop_labels_are_the_percents(&t)
 	settings_change_goes_to_the_page_only_when_kept(&t)
 	settings_reload_checks_both_objects(&t)
+	settings_poll_while_visible(&t)
 	settings_keep_without_store_updates_session_state(&t)
 	settings_declined_notice(&t)
 	discovered_module_settings_and_layout(&t)

@@ -2,8 +2,7 @@
 
 // The Sound tab below the master volume: the devices and the streams of the
 // audio graph (src/md/features/audio_graph.md). The data comes from live.fm.
-// With no connection to the sound service, the tab shows the devices that
-// the machine has, and its buttons that need the service do nothing.
+// Only the sound service knows which devices exist.
 
 #import "modus:contract/sound_graph"
 #import "modus:graphics"
@@ -21,7 +20,8 @@ MIXER_OVERRIDE_MILLISECONDS :: 800
 MIXER_VOLUME_MAX :: 150
 
 SOUND_SINKS_TITLE :: "Output devices (sinks)"
-SOUND_SINKS_NOTE :: "The sound service is not connected: the devices of the machine are shown."
+SOUND_SINKS_NOTE :: "The sound service is unavailable."
+SOUND_SINKS_EMPTY :: "No output devices."
 SOUND_SOURCES_TITLE :: "Input devices"
 SOUND_SOURCES_SUBTITLE :: "Capture sources and monitors of output devices"
 SOUND_SOURCES_EMPTY :: "No input devices."
@@ -49,37 +49,6 @@ Mixer_Override :: struct {
 }
 
 mixer_overrides: [sound_graph.MAX_NODES]Mixer_Override
-mixer_fallback: Mixer_Snapshot
-mixer_fallback_ready: bool
-
-// mixer_view gives the snapshot to show: the graph of the service, or the
-// devices of the machine when the service is not connected.
-mixer_view :: proc "contextless" () -> ^Mixer_Snapshot {
-	view := live_mixer()
-	if view.connected {
-		return view
-	}
-	if !mixer_fallback_ready {
-		mixer_fallback_ready = true
-		mixer_fallback.node_count = 3
-		mixer_fallback_node(0, "VirtIO Sound Output", .Sink, true)
-		mixer_fallback_node(1, "VirtIO Sound Input", .Source, true)
-		mixer_fallback_node(2, "Monitor of VirtIO Sound Output", .Source, false)
-	}
-	return &mixer_fallback
-}
-
-@(private = "file")
-mixer_fallback_node :: proc "contextless" (index: int, name: string, class: sound_graph.Media_Class, is_default: bool) {
-	node := &mixer_fallback.nodes[index]
-	node.media_class = i64(class)
-	node.channels = 2
-	node.sample_rate = 48000
-	node.volume_percent = 100
-	node.is_default = is_default ? 1 : 0
-	copy(node.name[:], name)
-}
-
 mixer_lists_of :: proc "contextless" (view: ^Mixer_Snapshot, lists: ^Mixer_Lists) {
 	lists^ = {}
 	for index in 0 ..< view.node_count {

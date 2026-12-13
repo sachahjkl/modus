@@ -290,6 +290,8 @@ store_write_refused: bool
 window_memory: interface.Window_Memory(4096, 262144)
 table_full_logged: bool
 system_shown: bool
+network_empty_shown, sound_empty_shown: bool
+shown_adapter, shown_adapter_state: i64
 drawn_change: u32 = 1 // The change count of the last frame; odd: none yet.
 drawn_scroll: int // The view scroll of the last drawn frame.
 
@@ -2153,14 +2155,16 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 		for setting in settings_of_category(category) {
 			setting_row_add(builder, boxes, &boxes.setting_boxes[setting], table, texts, setting, room, tokens)
 		}
-		mixer := mixer_view()
+		mixer := live_mixer()
+		if !mixer.connected {
+			boxes.sound_note = builder_add(builder, line_box(interface.caption_height(table, SOUND_SINKS_NOTE, room)))
+			card_close(builder)
+			return
+		}
 		lists: Mixer_Lists
 		mixer_lists_of(mixer, &lists)
 		boxes.sound_sinks_title = builder_add(builder, line_box(interface.line_height(interface.FONT_INTERFACE_BOLD)))
-		boxes.sound_sinks = builder_add(builder, line_box(mixer_section_height(table, lists.sink_count, MIXER_SINK_ROW_HEIGHT, "", room)))
-		if !mixer.connected {
-			boxes.sound_note = builder_add(builder, line_box(interface.caption_height(table, SOUND_SINKS_NOTE, room)))
-		}
+		boxes.sound_sinks = builder_add(builder, line_box(mixer_section_height(table, lists.sink_count, MIXER_SINK_ROW_HEIGHT, SOUND_SINKS_EMPTY, room)))
 		card_close(builder)
 
 		boxes.sound_sources_card = card_open(builder, tokens, true)
@@ -2172,14 +2176,17 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 		card_close(builder)
 
 	case .Network:
-		net := network_view()
+		net := live_network()
 		boxes.cards[category] = card_open(builder, tokens, true)
+		if !net.connected || net.adapter_count == 0 {
+			note := NET_EMPTY_NOTE if net.connected else NET_OFFLINE_NOTE
+			boxes.net_offline_note = builder_add(builder, line_box(interface.caption_height(table, note, room)))
+			card_close(builder)
+			return
+		}
 		list_h := min(NET_LIST_HEIGHT, max(net.adapter_count, 1) * NET_ITEM_HEIGHT + 2)
 		boxes.net_adapter_list = builder_add(builder, line_box(list_h))
 		boxes.net_selected_header = builder_add(builder, line_box(NET_HEADER_HEIGHT))
-		if !net.connected {
-			boxes.net_offline_note = builder_add(builder, line_box(interface.caption_height(table, NET_OFFLINE_NOTE, room)))
-		}
 		card_close(builder)
 
 		boxes.net_traffic_card = card_open(builder, tokens, true)
@@ -3214,22 +3221,27 @@ system_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings
 
 // sound_tab_draw draws the devices and the streams below the master volume.
 sound_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, focus_area: ^interface.Area) {
+	if boxes.sound_note != layout.NO_BOX {
+		note := area_of(&layout_tree, boxes.sound_note)
+		interface.draw_caption(frame, note.x, note.y, note.width, SOUND_SINKS_NOTE)
+		return
+	}
 	if boxes.sound_sinks == layout.NO_BOX {
 		return
 	}
 	tree := &layout_tree
 	table := frame.table
-	live_want()
-	view := mixer_view()
+	view := live_mixer()
 	lists: Mixer_Lists
 	mixer_lists_of(view, &lists)
 
 	title := area_of(tree, boxes.sound_sinks_title)
 	interface.draw_text(table, title.x, title.y, SOUND_SINKS_TITLE, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
-	mixer_sinks_draw(frame, area_of(tree, boxes.sound_sinks), view, &lists, focus_area)
-	if boxes.sound_note != layout.NO_BOX {
-		note := area_of(tree, boxes.sound_note)
-		interface.draw_caption(frame, note.x, note.y, note.width, SOUND_SINKS_NOTE)
+	sinks := area_of(tree, boxes.sound_sinks)
+	if lists.sink_count == 0 {
+		interface.draw_caption(frame, sinks.x, sinks.y, sinks.width, SOUND_SINKS_EMPTY)
+	} else {
+		mixer_sinks_draw(frame, sinks, view, &lists, focus_area)
 	}
 
 	sources_card := area_of(tree, boxes.sound_sources_card)
@@ -3716,6 +3728,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	query := string(search_buffer[:search_length])
 	kb_query := string(kb_filter_buffer[:kb_filter_length])
 	system_drawn := false
+	wanted: Live_Demand
 	boxes, laid_out := settings_layout(frame.table, &texts, width, height, view_scroll, tokens, discovered_snapshot, navigation_category, query, kb_query)
 	tree := &layout_tree
 	if laid_out {
@@ -3852,8 +3865,10 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 					setting_header_draw(&frame, area_of(tree, boxes.volume_title), area_of(tree, boxes.volume_explanation), VOLUME_TITLE, VOLUME_EXPLANATION, tokens, vol_locked)
 					volume_slider_draw(&frame, area_of(tree, boxes.volume_slider), area_of(tree, boxes.volume_readout), choice, vol_locked, &focus_area)
 				}
+				wanted.sound = true
 				sound_tab_draw(&frame, &boxes, &focus_area)
 			case .Network:
+				wanted.network = true
 				if network_tab_draw(&frame, &boxes, &focus_area) {
 					outcome.draw_again = true
 				}
@@ -3912,6 +3927,28 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	if frame.table.full && !table_full_logged {
 		table_full_logged = true
 		system.log_fact(.Warning, Frame_Table_Full{records = u64(len(window_memory.records_now)), text_bytes = u64(len(window_memory.text_now))})
+	}
+	if wanted.network && live_network().adapter_count > 0 do wanted.adapter = net_selected_id
+	live_request(wanted)
+	if !frame.table.full && wanted.network {
+		net := live_network()
+		if index := net_selected_adapter_index(net); index >= 0 {
+			row := &net.adapters[index]
+			if shown_adapter != row.id || shown_adapter_state != row.state {
+				shown_adapter, shown_adapter_state = row.id, row.state
+				system.log_fact(.Info, Adapter_Shown{adapter = u64(row.id), state = value_kinds.text_field(net_adapter_state_label(row.state), 16)})
+			}
+		} else {
+			shown_adapter = 0
+		}
+	}
+	if !frame.table.full && wanted.sound && boxes.sound_note != layout.NO_BOX && !sound_empty_shown {
+		system.log_fact(.Info, Sound_Empty{})
+		sound_empty_shown = true
+	}
+	if !frame.table.full && wanted.network && boxes.net_offline_note != layout.NO_BOX && !network_empty_shown {
+		system.log_fact(.Info, Network_Empty{})
+		network_empty_shown = true
 	}
 	if system_drawn && !frame.table.full && !system_shown {
 		persistence, _ := persistence_of()

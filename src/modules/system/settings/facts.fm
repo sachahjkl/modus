@@ -354,6 +354,18 @@ System_Shown :: struct {
 	persistence: [32]u8,
 }
 
+@(log_fact = "settings: the Network tab has no adapter rows")
+Network_Empty :: struct {}
+
+@(log_fact = "settings: the Sound tab has no device rows")
+Sound_Empty :: struct {}
+
+@(log_fact = "settings: adapter {adapter} shows {state}")
+Adapter_Shown :: struct {
+	adapter: u64,
+	state: [16]u8,
+}
+
 // value_field gives the Text field of the name of the value of one setting
 // of a choice.
 value_field :: proc "contextless" (choice: settings.Choice, setting: settings.Setting) -> [VALUE_NAME_FIELD_BYTES]u8 {
