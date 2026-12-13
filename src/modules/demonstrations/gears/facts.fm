@@ -5,3 +5,9 @@
 // The window shows its first 3D WebGPU frame.
 @(log_fact = "gears: ok")
 Running :: struct {}
+
+@(log_fact = "gears: rotation paused")
+Rotation_Paused :: struct {}
+
+@(log_fact = "gears: rotation resumed")
+Rotation_Resumed :: struct {}

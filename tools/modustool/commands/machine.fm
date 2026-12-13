@@ -2329,6 +2329,56 @@ power_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, 
 	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
 
+window_actions :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, name: string, start: int, timeout_ms: i64) -> (int, bool) {
+	cursor := start
+	switch name {
+	case "clock":
+		if !qmp_tap_keys(arena, sess, []string{"2", "spc"}) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, "[clock] #00000000:9abd6d\r", cursor, timeout_ms) or { return start, false }
+		if !qmp_tap_keys(arena, sess, []string{"l", "spc"}) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, "[clock] #00000000:58efd7", cursor, timeout_ms) or { return start, false }
+	case "files":
+		if !qmp_send_key_combo(arena, sess, "ctrl", "n") || !qmp_type_ascii_line(arena, sess, "sample") do return start, false
+		cursor = qemu_session_wait_for(arena, sess, "[files] #00000000:3cee78 01\r", cursor, timeout_ms) or { return start, false }
+		if !qmp_send_key_combo(arena, sess, "ctrl", "d") || !qmp_tap_keys(arena, sess, []string{"ret"}) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, "[files] #00000000:3cee78\r", cursor, timeout_ms) or { return start, false }
+	case "code":
+		if !qmp_tap_keys(arena, sess, []string{"f2", "x", "ret"}) do return start, false
+		cursor = machine_fact(arena, sess, "[code] #", "636f6d707574655f73756d78", cursor, timeout_ms) or { return start, false }
+		if !qmp_tap_keys(arena, sess, []string{"f2", "backspace", "ret"}) do return start, false
+		cursor = machine_fact(arena, sess, "[code] #", "636f6d707574655f73756d", cursor, timeout_ms) or { return start, false }
+	case "edit":
+		if !qmp_type_ascii_line(arena, sess, "first") || !qmp_send_key_combo(arena, sess, "ctrl", "g") do return start, false
+		if !qmp_type_ascii_line(arena, sess, "2") do return start, false
+		cursor = machine_fact(arena, sess, "[edit] #", "02", cursor, timeout_ms) or { return start, false }
+	case "grants":
+		if !qmp_tap_keys(arena, sess, []string{"slash"}) do return start, false
+		filter :: "[grants] #00000000:8bd899 "
+		first := qemu_session_wait_for(arena, sess, filter, cursor, timeout_ms) or { return start, false }
+		cursor = qemu_session_wait_for(arena, sess, "\r", first, timeout_ms, max(int)) or { return start, false }
+		// The number of grants depends on the plan. Escape must restore the same view.
+		restored := fmt_arena(arena, "{}{}", filter, strings.to_string(&sess.com1_log)[first:cursor]) or { return start, false }
+		if !qmp_tap_keys(arena, sess, []string{"z", "z", "z"}) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, filter + "n", cursor, timeout_ms) or { return start, false }
+		if !qmp_tap_keys(arena, sess, []string{"esc"}) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, restored, cursor, timeout_ms) or { return start, false }
+	case "gears":
+		if !qmp_tap_keys(arena, sess, []string{"spc"}) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, "[gears] #00000000:632fd6\r", cursor, timeout_ms) or { return start, false }
+		if !qmp_tap_keys(arena, sess, []string{"right", "spc"}) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, "[gears] #00000000:f95d76\r", cursor, timeout_ms) or { return start, false }
+	case "trame_demo":
+		// Trame moves focus at the end of a frame, after the controls read Enter.
+		for _ in 0 ..< 2 {
+			if !qmp_tap_keys(arena, sess, []string{"tab"}) do return start, false
+			cursor = machine_fact(arena, sess, "[trame_demo] #", "01", cursor, timeout_ms) or { return start, false }
+		}
+		if !qmp_tap_keys(arena, sess, []string{"ret"}) do return start, false
+		cursor = machine_fact(arena, sess, "[trame_demo] #", "02", cursor, timeout_ms) or { return start, false }
+	}
+	return cursor, true
+}
+
 window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, folder: string, sample: ^string) -> bool {
 	Window_Case :: struct {name, title: string}
 	cases := [?]Window_Case{
@@ -2396,6 +2446,9 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 			for _ in 0 ..< 2 {
 				cursor = qemu_session_wait_for(arena, sess, "[manual] #00000000:0e49d5 ", cursor, timeout_ms) or { return false }
 			}
+		}
+		if sample == nil {
+			cursor = window_actions(arena, sess, item.name, cursor, timeout_ms) or { return false }
 		}
 		if folder != "" && !capture_application(arena, sess, folder, item.name) do return false
 		if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false

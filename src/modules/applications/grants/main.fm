@@ -894,6 +894,7 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 			}
 		case key.character == '/':
 			frame.state.focus = search_id
+			system.log_fact(.Info, Filter_Applied{shown = u64(shown_grant_count), total = u64(active_grant_count)})
 			frame.state.focus_origin = .Keyboard
 			redraw = true
 			key.taken = true
@@ -935,6 +936,7 @@ draw :: proc "contextless" (window: ^display.Window) -> (redraw: bool) {
 	}
 	if view_dirty {
 		rebuild_view()
+		system.log_fact(.Info, Filter_Applied{shown = u64(shown_grant_count), total = u64(active_grant_count)})
 		redraw = true
 	}
 	clamp_scroll(viewport.height)

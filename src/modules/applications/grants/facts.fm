@@ -37,3 +37,9 @@ Device_Grant_Revoked :: struct {
 Revocation_Refused :: struct {
 	cause: [96]u8,
 }
+
+@(log_fact = "grants: the filter shows {shown} of {total} grants")
+Filter_Applied :: struct {
+	shown: u64,
+	total: u64,
+}

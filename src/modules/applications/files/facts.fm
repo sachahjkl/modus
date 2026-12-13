@@ -43,3 +43,8 @@ Edit_Open_Refused :: struct {}
 
 @(log_fact = "files: store call refused: kind {kind}, unit {unit}, operation {operation}, argument {argument}, value {value}, limit {limit}, found {found}")
 Store_Call_Refused :: distinct errors.Error_Record_Fact_Fields
+
+@(log_fact = "files: the folder now shows {entries} entries")
+Folder_Changed :: struct {
+	entries: u64,
+}

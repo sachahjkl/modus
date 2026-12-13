@@ -275,7 +275,11 @@ apply_worker_result :: proc "contextless" (res: ^core.Worker_Result) {
 	}
 
 	switch res.kind {
-	case .None, .Opened, .Tree_Loaded, .Object_Inspected, .Filtered, .Entry_Changed, .Failed, .Editor_Opened:
+	case .None, .Opened, .Tree_Loaded, .Object_Inspected, .Filtered, .Failed, .Editor_Opened:
+	case .Entry_Changed:
+		if res.problem == .None && res.has_snapshot {
+			system.log_fact(.Info, Folder_Changed{entries = u64(snap.entry_count)})
+		}
 	case .Versions_Listed:
 		if res.problem == .None && snap.version_count > 0 {
 			session.mode = .Versions

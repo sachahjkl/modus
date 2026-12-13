@@ -733,6 +733,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					roty -= ARROW_STEP_TURNS
 				} else if event.code == display.KEY_SPACE || event.character == ' ' {
 					paused = !paused
+					if paused {
+						system.log_fact(.Info, Rotation_Paused{})
+					} else {
+						system.log_fact(.Info, Rotation_Resumed{})
+					}
 				} else if event.character == 'r' || event.character == 'R' {
 					rotx = DEFAULT_ROTX_TURNS
 					roty = DEFAULT_ROTY_TURNS

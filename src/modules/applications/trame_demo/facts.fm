@@ -1,0 +1,11 @@
+#module trame_demo
+
+@(log_fact = "trame_demo: selected tab {number}")
+Tab_Selected :: struct {
+	number: u64,
+}
+
+@(log_fact = "trame_demo: keyboard focus moved in direction {direction}")
+Focus_Moved :: struct {
+	direction: i64,
+}

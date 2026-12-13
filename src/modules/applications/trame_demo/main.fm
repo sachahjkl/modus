@@ -50,6 +50,7 @@ build_ui :: proc(h: ^host.Host, size: host.Vec2) {
 			}
 
 			// Navigation tabs
+			previous_tab := app.active_tab
 			ui.next({width = ui.fill()})
 			if ui.row() {
 				if ui.button("tab_0", "Controls", o = {intent = app.active_tab == 0 ? .Primary : .Neutral}).clicked { app.active_tab = 0 }
@@ -61,6 +62,9 @@ build_ui :: proc(h: ^host.Host, size: host.Vec2) {
 
 			ui.spacer(ui.px(em * 0.8))
 
+			if app.active_tab != previous_tab {
+				system.log_fact(.Info, Tab_Selected{number = u64(app.active_tab + 1)})
+			}
 			switch app.active_tab {
 			case 0:
 				ui.label("Text input & live state###sec0")
@@ -145,6 +149,9 @@ run_trame_demo :: proc(ctx: ^system.Context) {
 	for !platform.is_closed(app.main.win) {
 		host.hosts_wait({&app.main})
 		host.host_frame(&app.main)
+		if direction := ui.tab_direction(&app.main.state); direction != 0 {
+			system.log_fact(.Info, Focus_Moved{direction = i64(direction)})
+		}
 	}
 	host.host_close(&app.main)
 	system.stop(.Done)
