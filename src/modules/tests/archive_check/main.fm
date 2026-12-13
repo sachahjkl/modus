@@ -53,7 +53,7 @@ call :: proc "contextless" (name: string, arguments: []isolated.Argument, rows: 
 		return false
 	}
 	if outcome != .Succeeded do wrong(name, i64(outcome))
-	wanted := i64(0) if name == "load" else i64(1)
+	wanted := i64(0) if name == "load" && !tag_fixture else i64(1)
 	if count != wanted do wrong("unexpected pin count", count)
 	return true
 }
@@ -80,11 +80,24 @@ check_pins :: proc "contextless" () -> bool {
 	return true
 }
 
-load_fixture :: proc "contextless" () {
+load_fixture :: proc "contextless" (unused := false) {
 	tree := blake3.hash(transmute([]u8)string("archive fixture declaration"))
-	// The empty pins record contains just the header, tag and field count.
-	output: [declaration_eval.OUTPUT_HEADER_BYTES + 1 + 4]u8
-	length, problem := lexicon_pins.pins_write_output(nil, output[:])
+	// Branches start without a pin. Tags refresh a pin with a nested source.
+	output, children: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	pins: []lexicon_pins.Pin
+	root: [1]lexicon_pins.Pin
+	if tag_fixture {
+		child, refusal, _ := lexicon_pins.archive_pin_make("extra" if unused else "dep", "https://source.test/source", tree, tree)
+		if refusal != .None do wrong("cannot create child pin")
+		size, issue := lexicon_pins.pins_write_output([]lexicon_pins.Pin{child}, children[:])
+		if issue.refusal != .None do wrong("cannot encode child pin")
+		root[0], refusal, _ = lexicon_pins.pin_make("source", "https://source.test/old", "1111111111111111111111111111111111111111", tree)
+		if refusal != .None do wrong("cannot create tag pin")
+		root[0].tag_length = u8(copy(root[0].tag[:], "main"))
+		root[0].inputs = children[declaration_eval.OUTPUT_HEADER_BYTES:size]
+		pins = root[:]
+	}
+	length, problem := lexicon_pins.pins_write_output(pins, output[:])
 	if problem.refusal != .None do wrong("cannot encode pins", i64(problem.refusal))
 
 	evaluation: [pr.LEXICON_NEW_EVALUATION_BYTES]u8
@@ -99,7 +112,7 @@ load_fixture :: proc "contextless" () {
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "source")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	declaration_eval.output_write_u32(&writer, 6 if release_fixture else (4 if git_fixture else 3))
+	declaration_eval.output_write_u32(&writer, 6 if release_fixture else (5 if tag_fixture else (4 if git_fixture else 3)))
 	declaration_eval.output_write_string(&writer, "address")
 	if git_fixture {
 		declaration_eval.output_write_text(&writer, "https://source.test/old")
@@ -116,6 +129,20 @@ load_fixture :: proc "contextless" () {
 	}
 	declaration_eval.output_write_string(&writer, "kind")
 	declaration_eval.output_write_text(&writer, "github_release" if release_fixture else ("git" if git_fixture else "archive"))
+	if tag_fixture {
+		declaration_eval.output_write_string(&writer, "overrides")
+		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+		declaration_eval.output_write_u32(&writer, 1)
+		declaration_eval.output_write_string(&writer, "dep")
+		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+		declaration_eval.output_write_u32(&writer, 3)
+		declaration_eval.output_write_string(&writer, "address")
+		declaration_eval.output_write_text(&writer, "https://source.test/source")
+		declaration_eval.output_write_string(&writer, "kind")
+		declaration_eval.output_write_text(&writer, "archive")
+		declaration_eval.output_write_string(&writer, "provenance")
+		declaration_eval.output_write_member(&writer, "Source")
+	}
 	declaration_eval.output_write_string(&writer, "provenance")
 	declaration_eval.output_write_member(&writer, "Source")
 	if release_fixture {
@@ -163,9 +190,20 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_fact(.Info, Restored{})
 		system.stop(.Done)
 	}
-	load_fixture()
 	arguments := [?]isolated.Argument{text_argument("archive_fixture"), text_argument("source")}
 	rows: [2]pr.Pin_Row
+	if tag_fixture {
+		// The peer counts every exchange. The rejected update must not reach it.
+		load_fixture(unused = true)
+		error: errors.Error_Record
+		count, outcome := system.call_isolated(&connection, file, module.export_find(file, "update"), arguments[:], &error,
+			rows = ([^]u8)(&rows)[:size_of(rows)], deadline = system.answer_deadline(system.time()))
+		if outcome != .Argument_Refused || count != 0 || error.kind != i64(errors.Kind.Malformed) ||
+		   error.argument != 2 || error.found != i64(pr.Lexicon_Refusal.Pins_Refused) || rows[0] != {} {
+			wrong("unexpected nested pin refusal", i64(outcome))
+		}
+	}
+	load_fixture()
 	call("update", arguments[:], ([^]u8)(&rows)[:size_of(rows)])
 	if rows[0] != fixture_pin() do wrong("unexpected update result")
 	if !check_pins() do wrong("missing lexicon after update")

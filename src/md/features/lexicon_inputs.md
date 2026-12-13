@@ -338,6 +338,20 @@ A source override reads only its named child in the parent pin's
 An absent nested tree is an object request, never a request to fetch a
 root source of the same name.
 
+A stored declaration needs the paths of its source overrides even
+when none of the outputs use them. The evaluated source carries an
+`overrides` record. Its keys are paths relative to that source, such as
+`gt.inputs.modus`. A declaration replacement has no pin. Keep only the
+effective source replacements, so a hidden source cannot authorize a pin.
+
+Before resolving an update and again before publication, compare the
+pins against those paths. The host checks the same records. Each path
+must reach a pin under its own parent. Each nested pin must be a step of
+a path. A common prefix can serve several paths. Match the source at the
+leaf, including its address and Git reference. A missing root without
+overrides is allowed during the first update. Reading and inspecting
+a mismatched pair remains possible; updating it must not write the store.
+
 The two canonical writers walk nested records in field order. The reader
 borrows each nested record from the checked binary output. A loaded
 lexicon owns the bytes beyond the read and reconstructs the views after
@@ -474,4 +488,4 @@ Built: the dotted path on the right of `with` in the parser and in the evaluator
 
 Built, layer 3, the part of the module recipes ([module_descriptions.md](module_descriptions.md), "State") and machine builds over the catalog of modus: `lexicon.lex` at the root gives the output `catalog`, one module recipe for each `module.lex` and `c.module`, and the output `lexicons`, which gives collatz, db_browser and store_explorer the lexicon of this tree as `modus` (decision 11); the tree source of objects (decision 12), with `subtree`, `entries` and `field`; the output entries of a recipe; the resource `modus_source` (`modus:contract/modus_source`, `MODUSSRC` v1) packed into each boot image with the tree hash of modus, the reached source objects of `catalog`, and the unsigned `Boot_Image` realisations of each boot-image module recipe; `recipes` serving `Boot_Image` realisations (skipped by top-level `Build_Only`) and `recipes.fetch_object` for local and remote tree/blob objects; `declaration_eval` taking its input bundle in a lent read-only memory object; `recipes.build_lexicon` and `lexicons.install` resolving `Tree_Absent` from `modus_source` and `recipes.fetch_object` so `collatz`, `db_browser`, and `store_explorer` evaluate and yield a module on a machine again; source and declaration overrides, nested input paths, and parent pins that survive store reloads; `modustool lex eval <file> [<field path>]` over the tree of the repository. The catalog declarations of each build, `build/catalog.lex` and `build/catalog_release.lex`, and their generator are removed: no file of the hashes of results remains, in the repository or in `build/`.
 
-Left: the toolchain seed, `linux_build` and the boot images as recipes (layer 3 of [module_descriptions.md](module_descriptions.md)); the resource `release_source` and the transient catalog of the console through `modus_source`; checking nested input paths before updating pins; `signed_by` and the resolve of the source functions on modus (layer 4); the release volume adds three resources, and no `release_source` ([../infrastructure/release_image.md](../infrastructure/release_image.md), "What the release command refuses"); the catalog of a release is not published.
+Left: the toolchain seed, `linux_build` and the boot images as recipes (layer 3 of [module_descriptions.md](module_descriptions.md)); the resource `release_source` and the transient catalog of the console through `modus_source`; `signed_by` and the resolve of the source functions on modus (layer 4); the release volume adds three resources, and no `release_source` ([../infrastructure/release_image.md](../infrastructure/release_image.md), "What the release command refuses"); the catalog of a release is not published.

@@ -1800,7 +1800,6 @@ cmd_sbom :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 LEXICON_FILE :: "lexicon.lex"
 
-@(private = "file")
 Declared_Input_Spec :: struct {
 	name:       string,
 	kind:       string,
@@ -1812,12 +1811,13 @@ Declared_Input_Spec :: struct {
 	newest_tag: string,
 }
 
-@(private = "file")
 read_declared_inputs_output :: proc(
 	arena: ^memory.Arena,
 	output: []u8,
 	probs: ^collections.Array(string),
+	inputs: ^[]u8,
 ) -> []Declared_Input_Spec {
+	inputs^ = nil
 	out := collections.array_make(Declared_Input_Spec, 0, memory.arena_allocator(arena))
 	header, reader, href := declaration_eval.output_read_header(output)
 	if href != .None {
@@ -1831,6 +1831,7 @@ read_declared_inputs_output :: proc(
 		}
 		return nil
 	}
+	record_start := reader.offset
 	root_tag, tr := declaration_eval.output_read_tag(&reader)
 	if tr != .None || root_tag != .Record {
 		_ = collections.append(probs, "lexicon.lex: `inputs` must evaluate to a record")
@@ -1862,9 +1863,19 @@ read_declared_inputs_output :: proc(
 				_ = collections.append(probs, "lexicon.lex: cannot read input source field name")
 				return nil
 			}
+			value_start := reader.offset
 			ftag := declaration_eval.output_read_tag(&reader) or {
 				_ = collections.append(probs, "lexicon.lex: cannot read input source field tag")
 				return nil
+			}
+			if fname == "overrides" {
+				reader.offset = value_start
+				// The inputs record and its source occupy the first two levels.
+				if ftag != .Record || declaration_eval.output_skip_value(&reader, 2) != .None {
+					_ = collections.append(probs, "lexicon.lex: `overrides` must be a complete record")
+					return nil
+				}
+				continue
 			}
 			if ftag == .Text {
 				fval := declaration_eval.output_read_string(&reader) or {
@@ -1881,7 +1892,10 @@ read_declared_inputs_output :: proc(
 				case "newest_tag": spec.newest_tag = fval
 				}
 			} else if ftag == .Member {
-				_, _ = declaration_eval.output_read_string(&reader)
+				if _, refusal := declaration_eval.output_read_string(&reader); refusal != .None {
+					_ = collections.append(probs, "lexicon.lex: cannot read input source member")
+					return nil
+				}
 			} else {
 				if msg, mok := fmt_arena(arena, "lexicon.lex: input `{}` field `{}` has unsupported value kind", name, fname); mok {
 					_ = collections.append(probs, msg)
@@ -1891,6 +1905,11 @@ read_declared_inputs_output :: proc(
 		}
 		_ = collections.append(&out, spec)
 	}
+	if reader.offset != len(output) {
+		_ = collections.append(probs, "lexicon.lex: unexpected bytes after `inputs`")
+		return nil
+	}
+	inputs^ = output[record_start:]
 	return collections.to_slice(&out)
 }
 
@@ -1951,14 +1970,28 @@ run_check_pins :: proc(arena: ^memory.Arena) -> bool {
 
 	// 2. Evaluate `lexicon.lex` `inputs` and cross-check every input against `pins.lex`.
 	inputs_out, io_ok := memory.arena_allocate_bytes(arena, 256 * 1024, 8)
-	declared: []Declared_Input_Spec
-	if io_ok {
-		in_written, _ := lex_evaluator.declaration_evaluate_to_buffer(ws, lexicon_src, "inputs", eval_cfg, inputs_out)
-		declared = read_declared_inputs_output(arena, inputs_out[:in_written], &probs)
+	if !io_ok {
+		err_str("modustool: [FAIL] pins: cannot allocate the inputs buffer\n")
+		return false
 	}
+	in_written, _ := lex_evaluator.declaration_evaluate_to_buffer(ws, lexicon_src, "inputs", eval_cfg, inputs_out)
+	inputs: []u8
+	declared := read_declared_inputs_output(arena, inputs_out[:in_written], &probs, &inputs)
 
-	if pin_prob.refusal == .None {
+	if pin_prob.refusal == .None && len(inputs) > 0 {
 		pins := pins_arr[:pin_count]
+		// Each level can contribute one name and the separator before it.
+		path: [declaration_eval.OUTPUT_DEPTH_LIMIT * (lexicon_pins.NAME_BYTES_MOST + len(".inputs."))]u8
+		problem := lexicon_pins.check_input_paths(inputs, pins, path[:])
+		if problem.refusal != .None && problem.field == "" {
+			_ = collections.append(&probs, "pins.lex: cannot match the pin records to the declared inputs")
+		} else if problem.refusal != .None {
+			reason := "does not match the declared source"
+			if problem.refusal == .Field_Unknown do reason = "has no source override"
+			if problem.refusal == .Field_Missing do reason = "needs a pin"
+			msg := fmt_arena(arena, "pins.lex: `{}.inputs.{}` {}", problem.pin, problem.field, reason) or { return false }
+			_ = collections.append(&probs, msg)
+		}
 		// Every declared input must have a matching pin with matching address, path, and fixed commit.
 		for spec in declared {
 			if spec.kind != "github" {

@@ -484,8 +484,9 @@ Three separated services hold least authority (`src/library/modus/contract/plans
       Rows with the same `rank` describe one output. In `part` order, join the path and description pieces without separators. Collect the nonempty subjects and keywords.
       To resume, set `offset` to the number of rows already read. For example, `lexicons.search("hello", "bitmap", offset = 1)` skips the first row.
     - `lexicons.update(name, input)` creates or refreshes an archive, branch or tag pin. It returns the saved `Pin_Row`. A refusal leaves the stored pins unchanged.
+      Before downloading, the service checks every nested pin against the source overrides in the loaded declaration. It checks again before saving. If a path is missing or unused, correct the declaration or its pins and reload them.
     - `recipes.build_lexicon(name)` fetches a missing archive or Git repository only when the root lexicon uses that input. It verifies the pin without changing it.
-    - `lexicons.set_tree(name, input, target)` updates the tree hash of a Git pin without a declared or pinned branch or tag. It returns the changed line, update summary and new canonical `pins.lex` bytes. For an archive, branch or tag pin, it returns `Pins_Refused` and leaves the stored pin intact.
+    - `lexicons.set_tree(name, input, target)` updates the tree hash of a Git pin without a declared or pinned branch or tag. It returns the changed line, update summary and new canonical `pins.lex` bytes. If nested paths do not match, or the pin tracks an archive, branch or tag, it returns `Pins_Refused` and leaves the stored pin intact.
     - `lexicons.build_recipe(name)` returns the `Recipe_Head` and `Recipe_Input_Row` table for a loaded lexicon's pinned inputs.
     - `lexicons.status()` and `lexicons.active_console_count()` inspect service counters.
 

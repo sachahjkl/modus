@@ -53,20 +53,6 @@ store_hash :: proc(tag: u8) -> blake3.Hash {
 	return blake3.hash(data[:])
 }
 
-@(private = "file")
-store_evaluation :: proc(buffer: []u8) -> int {
-	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})
-	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
-	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	declaration_eval.output_write_u32(&writer, 3)
-	declaration_eval.output_write_string(&writer, "about")
-	declaration_eval.output_write_text(&writer, "Provides a test lexicon.")
-	declaration_eval.output_write_string(&writer, "license")
-	declaration_eval.output_write_text(&writer, "MIT")
-	declaration_eval.output_write_string(&writer, "source")
-	declaration_eval.output_write_tree(&writer, store_hash(7))
-	return writer.written
-}
 
 // Store_Fixture holds a loaded lexicon "kernel" of principal 1 with two pins.
 @(private = "file")
@@ -90,7 +76,10 @@ fixture_make :: proc(t: ^testing.T) -> ^Store_Fixture {
 	fixture.table^ = {}
 	state_init(fixture.state)
 	fixture.store = store_test_tables_init(fixture.table)
-	fixture.evaluation_length = store_evaluation(fixture.evaluation[:])
+	fixture.evaluation_length = len(eval_lexicon_source(t, `lexicon {
+		about = "Provides a test lexicon.", license = "MIT", source = here(),
+		inputs = { kernel = github("sachahjkl/modus"), odin = github("sachahjkl/odin") },
+	}`, fixture.evaluation[:]))
 	text_buf: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	pins := store_test_pins_evaluation(store_test_pins_text(text_buf[:], store_hash(2), store_hash(4)), fixture.pins_buf[:])
 	fixture.pins_length = len(pins)

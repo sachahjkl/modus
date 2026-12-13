@@ -673,7 +673,7 @@ nested_pin :: proc "contextless" (parent: ^Pin, name: string) -> (pin: Pin, ok: 
 	return pin, pin.name_length != 0
 }
 
-@(private = "file")
+@(private)
 inputs_read :: proc "contextless" (inputs: []u8, wanted: string, match_pin: ^Pin) -> (problem: Pins_Problem) {
 	reader := declaration_eval.Output_Reader{bytes = inputs}
 	// The root record and its pin occupy the first two levels. This check
@@ -702,7 +702,7 @@ inputs_children_read :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 	return {}
 }
 
-@(private = "file")
+@(private)
 pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^Pin, name: string) -> (problem: Pins_Problem) {
 	tag := declaration_eval.output_read_tag(reader) or {
 		return {refusal = .Output_Not_Read, pin = name}

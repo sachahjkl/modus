@@ -1,0 +1,197 @@
+#module lexicon_pins
+
+#import "modus:contract/declaration_eval"
+
+// Values here are slices of checked evaluation records, including the tag.
+@(private = "file")
+record_start :: proc "contextless" (reader: ^declaration_eval.Output_Reader) -> (count: u32, ok: bool) {
+	tag := declaration_eval.output_read_tag(reader) or { return 0, false }
+	if tag != .Record do return 0, false
+	count = declaration_eval.output_read_u32(reader) or { return 0, false }
+	return count, true
+}
+
+@(private = "file")
+record_field :: proc "contextless" (reader: ^declaration_eval.Output_Reader) -> (name: string, value: []u8, ok: bool) {
+	name = declaration_eval.output_read_string(reader) or { return "", nil, false }
+	start := reader.offset
+	if declaration_eval.output_skip_value(reader, 0) != .None do return "", nil, false
+	return name, reader.bytes[start:reader.offset], true
+}
+
+@(private = "file")
+field_bytes :: proc "contextless" (record: []u8, key: string) -> []u8 {
+	reader := declaration_eval.Output_Reader{bytes = record}
+	count := record_start(&reader) or { return nil }
+	for _ in 0 ..< count {
+		name, value := record_field(&reader) or { return nil }
+		if name == key do return value
+		if name > key do break
+	}
+	return nil
+}
+
+@(private = "file")
+matches_source :: proc "contextless" (name: string, source, record: []u8) -> bool {
+	reader := declaration_eval.Output_Reader{bytes = source}
+	fields := record_start(&reader) or { return false }
+	kind, address, repository, branch, tag, commit, file: string
+	for _ in 0 ..< fields {
+		key, value := record_field(&reader) or { return false }
+		if key == "overrides" do continue
+		item := declaration_eval.Output_Reader{bytes = value}
+		form := declaration_eval.output_read_tag(&item) or { return false }
+		if key == "provenance" && form == .Member do continue
+		if form != .Text do return false
+		text := declaration_eval.output_read_string(&item) or { return false }
+		if text == "" do return false
+		switch key {
+		case "kind": kind = text
+		case "address": address = text
+		case "repository": repository = text
+		case "branch": branch = text
+		case "tag": tag = text
+		case "commit": commit = text
+		case "file": file = text
+		case: return false
+		}
+	}
+	pin: Pin
+	pin.name_length = u8(copy(pin.name[:], name))
+	pinned := declaration_eval.Output_Reader{bytes = record}
+	if issue := pin_read(&pinned, &pin, name); issue.refusal != .None do return false
+	buffer: [ADDRESS_BYTES_MOST]u8
+	_, archive := pin.bytes.?
+	switch kind {
+	case "github":
+		if address != "" do return false
+		n := github_address(buffer[:], repository) or { return false }
+		address = string(buffer[:n])
+	case "git":
+		if repository != "" do return false
+	case "github_release":
+		n, issue := github_release_address(buffer[:], repository, tag, file)
+		return issue == "" && archive && branch == "" && commit == "" && string(buffer[:n]) == address && address == pin_address(&pin)
+	case "archive":
+		return archive && branch == "" && commit == "" && tag == "" && repository == "" && file == "" && address == pin_address(&pin)
+	case: return false
+	}
+	_, signed := pin.signature.?
+	return !archive && !signed && file == "" && pin.path_length == 0 && pin.version_length == 0 &&
+	       pin.nix_archive_hash_length == 0 && address == pin_address(&pin) && git_address_valid(address) &&
+	       branch == pin_branch(&pin) && tag == pin_tag(&pin) &&
+	       (branch == "" || git_branch_valid(branch)) && (tag == "" || git_tag_valid(tag)) &&
+	       (commit == "" || branch == "" && tag == "" && commit == pin_commit(&pin))
+}
+
+// One bit per possible record offset in the binary pins budget. Several
+// paths can pass through the same intermediate pin. A name alone cannot
+// distinguish children with the same name under two different parents.
+@(private = "file")
+Path_Use :: struct {
+	base: uintptr,
+	path: []u8,
+	seen: [(PINS_OUTPUT_BYTES_MOST + 7) / 8]u8,
+}
+
+// On a refusal, prepend each parent as the traversal unwinds. The host
+// supplies the diagnostic buffer. The service only needs the refusal.
+@(private = "file")
+parent_problem :: proc "contextless" (used: ^Path_Use, parent: string, issue: Pins_Problem) -> Pins_Problem {
+	separator :: ".inputs."
+	start := len(used.path) - len(issue.field) - len(separator) - len(parent)
+	if start < 0 do return issue
+	result := issue
+	path := used.path[start:]
+	copy(path[:len(parent)], parent)
+	copy(path[len(parent):][:len(separator)], separator)
+	tail := path[len(parent) + len(separator):]
+	if raw_data(tail) != raw_data(issue.field) do copy(tail, issue.field)
+	result.field = string(path)
+	return result
+}
+
+@(private = "file")
+match_overrides :: proc "contextless" (used: ^Path_Use, overrides, inputs: []u8) -> Pins_Problem {
+	if len(overrides) == 0 do return {}
+	reader := declaration_eval.Output_Reader{bytes = overrides}
+	count := record_start(&reader) or { return {refusal = .Field_Wrong_Kind, field = "overrides"} }
+	if count == 0 do return {refusal = .Field_Not_Allowed, field = "overrides"}
+	for _ in 0 ..< count {
+		path, source := record_field(&reader) or { return {refusal = .Output_Not_Read} }
+		rest := path
+		children := inputs
+		record: []u8
+		for {
+			end := 0
+			for end < len(rest) && rest[end] != '.' do end += 1
+			if !name_valid(rest[:end]) do return {refusal = .Name_Not_Valid, field = path}
+			record = field_bytes(children, rest[:end])
+			if len(record) == 0 do return {refusal = .Field_Missing, field = path}
+			offset := int(uintptr(raw_data(record)) - used.base)
+			used.seen[offset / 8] |= u8(1) << u32(offset % 8)
+			children = field_bytes(record, "inputs")
+			if end == len(rest) do break
+			next := end + len(".inputs.")
+			if next >= len(rest) || rest[end:next] != ".inputs." do return {refusal = .Name_Not_Valid, field = path}
+			rest = rest[next:]
+		}
+		if !matches_source(rest, source, record) do return {refusal = .Field_Not_Allowed, field = path}
+		issue := match_overrides(used, field_bytes(source, "overrides"), children)
+		if issue.refusal != .None do return parent_problem(used, path, issue)
+	}
+	return {}
+}
+
+@(private = "file")
+unused_pin :: proc "contextless" (used: ^Path_Use, inputs: []u8) -> Pins_Problem {
+	if len(inputs) == 0 do return {}
+	reader := declaration_eval.Output_Reader{bytes = inputs}
+	count := record_start(&reader) or { return {refusal = .Field_Wrong_Kind, field = "inputs"} }
+	for _ in 0 ..< count {
+		name, record := record_field(&reader) or { return {refusal = .Output_Not_Read} }
+		offset := int(uintptr(raw_data(record)) - used.base)
+		if used.seen[offset / 8] & (u8(1) << u32(offset % 8)) == 0 do return {refusal = .Field_Unknown, field = name}
+		issue := unused_pin(used, field_bytes(record, "inputs"))
+		if issue.refusal != .None do return parent_problem(used, name, issue)
+	}
+	return {}
+}
+
+// The inputs record starts at its tag, without the evaluation header.
+// The caller checks root source metadata and can allow a first root pin.
+check_input_paths :: proc "contextless" (inputs: []u8, pins: []Pin, path: []u8 = nil) -> Pins_Problem {
+	reader := declaration_eval.Output_Reader{bytes = inputs}
+	if declaration_eval.output_skip_value(&reader, 0) != .None || reader.offset != len(inputs) do return {refusal = .Output_Not_Read}
+	reader.offset = 0
+	count := record_start(&reader) or { return {refusal = .Not_A_Record} }
+	for &pin in pins {
+		name := pin_name(&pin)
+		source := field_bytes(inputs, name)
+		if len(source) == 0 || source[0] != u8(declaration_eval.Value_Tag.Record) do return {refusal = .Field_Not_Allowed, pin = name}
+	}
+	for _ in 0 ..< count {
+		name, source := record_field(&reader) or { return {refusal = .Output_Not_Read} }
+		children: []u8
+		for &pin in pins {
+			if pin_name(&pin) == name {
+				children = pin.inputs
+				break
+			}
+		}
+		overrides := field_bytes(source, "overrides")
+		if len(children) == 0 && len(overrides) == 0 do continue
+		if len(children) > PINS_OUTPUT_BYTES_MOST do return {refusal = .Buffer_Too_Small, pin = name}
+		if len(children) > 0 {
+			if problem := inputs_read(children, "", nil); problem.refusal != .None do return problem
+		}
+		used := Path_Use{path = path, base = uintptr(raw_data(children))}
+		issue := match_overrides(&used, overrides, children)
+		if issue.refusal == .None do issue = unused_pin(&used, children)
+		if issue.refusal != .None {
+			issue.pin = name
+			return issue
+		}
+	}
+	return {}
+}

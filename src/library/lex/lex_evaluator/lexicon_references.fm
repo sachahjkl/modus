@@ -559,6 +559,11 @@ override_path_valid :: proc "contextless" (path: string) -> bool {
 	return false
 }
 
+@(private)
+override_descendant :: proc "contextless" (path, prefix: string) -> bool {
+	return len(path) > len(prefix) && path[len(prefix)] == '.' && path[:len(prefix)] == prefix
+}
+
 // Forward only descendants of this input, after the child's own overrides.
 // The full pin path stays relative to the original parent.
 @(private)
@@ -576,8 +581,9 @@ decl_forward_overrides :: proc "contextless" (ws: ^Declaration_Workspace, name: 
 		if is_lazy_record(parent.kind) do ws.overrides[first + i].parent_pin = parent
 	}
 	for item in outer {
-		head, tail := override_step(lex_parser.sym_text(&eval.interner, item.name))
-		if head != name || tail == "" do continue
+		path := lex_parser.sym_text(&eval.interner, item.name)
+		if !override_descendant(path, name) do continue
+		tail := path[len(name) + len(".inputs."):]
 		sym, available := lex_parser.intern(&eval.interner, tail)
 		if !available || first + total >= len(ws.overrides) {
 			ws.exhausted = .Nodes
@@ -1179,21 +1185,132 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 	}
 	ws.override_count = first + added
 	if source_entry != nil {
-		if ws.input_source_count >= len(ws.input_sources) {
-			ws.exhausted = .Nodes
-			decl_host_fail(ws, .Pool_Exhausted, "inputs", place)
-			return {}, true, false
-		}
-		value = decl_distinct_record(ws, left) or { return {}, true, false }
-		ws.input_sources[ws.input_source_count] = {record = u32(value.data), override_first = first, override_count = added}
-		ws.input_source_count += 1
-		return value, true, true
+		value, ok = source_with_overrides(ws, left, first, added, place)
+		return value, true, ok
 	}
 	value, ok = decl_reference(ws, ws.declarations[base].tree, place, first = first, added = added)
 	return value, true, ok
 }
+@(private)
+source_with_overrides :: proc "contextless" (ws: ^Declaration_Workspace, source: Value, first, count: int, place: lex_parser.Place) -> (value: Value, ok: bool) {
+	if ws.input_source_count >= len(ws.input_sources) {
+		ws.exhausted = .Nodes
+		decl_host_fail(ws, .Pool_Exhausted, "inputs", place)
+		return {}, false
+	}
+	value = decl_distinct_record(ws, source) or_return
+	ws.input_sources[ws.input_source_count] = {record = u32(value.data), override_first = first, override_count = count}
+	ws.input_source_count += 1
+	return value, true
+}
 
+// A direct declaration and a named input already have an identity. Reading
+// their outputs here would require the very trees that pinning has to fetch.
+@(private)
+override_is_reference :: proc "contextless" (ws: ^Declaration_Workspace, ref: Thunk_Ref) -> (reference, ok: bool) {
+	eval := &ws.evaluation
+	current := ref
+	// Follow captured aliases without forcing them. A cycle falls back to
+	// the VM, which reports the cycle at the original expression.
+	for _ in 0 ..< eval.thunk_count {
+		if !charge_steps(eval, 1, 0, lex_parser.NO_NODE) do return false, false
+		thunk := &eval.thunks[current]
+		if thunk.state != .Unforced do break
+		code := thunk.payload.code
+		chunk := &eval.chunks[code.chunk_id]
+		proto := &eval.protos[int(chunk.proto_start) + int(code.proto_id)]
+		if chunk.tree == nil do break
+		// The compiler emits the left operand first. A chain of input
+		// overrides keeps that operand's binding, including a local alias.
+		base_node := proto.node_idx
+		node := lex_parser.node_at(chunk.tree, base_node)
+		for node != nil && node.kind == .Binary && lex_parser.node_operator(chunk.tree, base_node) == .With {
+			if !charge_steps(eval, 1, 0, lex_parser.NO_NODE) do return false, false
+			base_node, _ = lex_parser.node_binary_children(chunk.tree, base_node)
+			node = lex_parser.node_at(chunk.tree, base_node)
+		}
+		if node == nil do break
+		name := lex_parser.node_text(chunk.tree, base_node)
+		if node.kind == .Call && name == "declaration" do return true, true
+		inst := eval.code[proto.code_start]
+		op, _ := inst_op(inst)
+		if node.kind == .Name && op == .Get_Upval {
+			current = eval.env_slots[int(code.env_off) + int(inst_bx(inst))]
+			continue
+		}
+		// A local binding can hide an input of the same name.
+		declaration := decl_chunk_declaration(ws, code.chunk_id)
+		if op != .Load_Global || declaration < 0 do break
+		if node.kind == .Field_Select {
+			base := lex_parser.node_child(chunk.tree, base_node)
+			if lex_parser.node_text(chunk.tree, base) != "inputs" do break
+		} else if node.kind == .Name {
+			if len(name) > len("inputs.") && name[:len("inputs.")] == "inputs." do name = name[len("inputs."):]
+		} else {
+			break
+		}
+		return decl_has_input(ws, declaration, name)
+	}
+	return false, true
+}
 
+// Filter before forcing: a replacement hides the whole earlier subtree,
+// even when the replacement itself does not need a pin.
+@(private)
+source_override_record :: proc "contextless" (ws: ^Declaration_Workspace, source: ^Input_Source_Entry) -> (record: Value, ok: bool) {
+	eval := &ws.evaluation
+	mark := eval.list_scratch_top
+	defer eval.list_scratch_top = mark
+	items := ws.overrides[source.override_first:source.override_first + source.override_count]
+	for item, index in items {
+		path := lex_parser.sym_text(&eval.interner, item.name)
+		if !charge_steps(eval, u32(len(items)), 0, lex_parser.NO_NODE) do return {}, false
+		// An emitted source owns every later descendant. A reference has
+		// no source record here, so its descendants keep their dotted keys.
+		masked := false
+		for offset := mark; offset < eval.list_scratch_top; offset += 2 {
+			if override_descendant(path, value_text(eval, eval.list_scratch[offset])) {
+				masked = true
+				break
+			}
+		}
+		if masked do continue
+		has_descendants := false
+		for later in items[index + 1:] {
+			prefix := lex_parser.sym_text(&eval.interner, later.name)
+			if path == prefix || override_descendant(path, prefix) {
+				masked = true
+				break
+			}
+			if override_descendant(prefix, path) do has_descendants = true
+		}
+		if masked do continue
+		reference := override_is_reference(ws, item.value) or_return
+		if reference do continue
+		value := vm_force_thunk(eval, item.value, 0, lex_parser.NO_NODE) or_return
+		if decl_reference_of_value(ws, value) >= 0 do continue
+		child := decl_input_source(ws, value)
+		if child == nil {
+			decl_host_fail(ws, .Type_Error, path, item.place)
+			return {}, false
+		}
+		ref := item.value
+		if has_descendants {
+			first, count := decl_forward_overrides(ws, path, child.override_first, child.override_count, {}, items[index + 1:]) or_return
+			merged := source_with_overrides(ws, value, first, count, item.place) or_return
+			ref = alloc_forced_thunk(eval, merged, 0, lex_parser.NO_NODE) or_return
+		}
+		if len(eval.list_scratch) - int(eval.list_scratch_top) < 2 {
+			return refuse(eval, {refusal = .Lists_Full, node = lex_parser.NO_NODE})
+		}
+		key := text_arena_alloc(eval, path) or_return
+		eval.list_scratch[eval.list_scratch_top] = key
+		eval.list_scratch[eval.list_scratch_top + 1] = {kind = .None, data = u64(ref)}
+		eval.list_scratch_top += 2
+	}
+	if mark == eval.list_scratch_top do return {}, true
+	return build_dynamic_record_from_pairs(eval, eval.list_scratch[mark:eval.list_scratch_top], 0, lex_parser.NO_NODE)
+}
 
 // decl_reference_serialize writes a reference as its tree and its
 // overrides in order, each as its path and the reference that it gives.

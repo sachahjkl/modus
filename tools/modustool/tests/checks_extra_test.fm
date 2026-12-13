@@ -1,0 +1,52 @@
+#module checks_extra_test
+
+#collection modus "../../../src/library/modus"
+#collection lex "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
+#collection sysmod "../../../src/modules/system"
+
+#import "../commands"
+
+#import "std:collections"
+#import "std:memory"
+#import "modus:contract/declaration_eval"
+
+run_declared_input_overrides :: proc() -> int {
+	storage: [8192]u8
+	arena := memory.arena_make(storage[:])
+	problems := collections.array_make(string, 0, memory.arena_allocator(&arena))
+	buffer: [512]u8
+	writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 1)
+	declaration_eval.output_write_string(&writer, "root")
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 2)
+	declaration_eval.output_write_string(&writer, "overrides")
+	override_start := writer.written
+	declaration_eval.output_write_text(&writer, "child")
+	inputs: []u8
+	specs := commands.read_declared_inputs_output(&arena, buffer[:writer.written], &problems, &inputs)
+	if len(specs) != 0 || len(inputs) != 0 || problems.count != 1 do return 1
+	if collections.to_slice(&problems)[0] != "lexicon.lex: `overrides` must be a complete record" do return 2
+
+	writer.written = override_start
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 1)
+	declaration_eval.output_write_string(&writer, "child")
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 1)
+	declaration_eval.output_write_string(&writer, "repository")
+	declaration_eval.output_write_text(&writer, "org/child")
+	specs = commands.read_declared_inputs_output(&arena, buffer[:writer.written-1], &problems, &inputs)
+	if len(specs) != 0 || len(inputs) != 0 || problems.count != 2 do return 3
+	if collections.to_slice(&problems)[1] != "lexicon.lex: `overrides` must be a complete record" do return 4
+
+	declaration_eval.output_write_string(&writer, "repository")
+	declaration_eval.output_write_text(&writer, "org/root")
+	specs = commands.read_declared_inputs_output(&arena, buffer[:writer.written], &problems, &inputs)
+	if problems.count != 2 || len(specs) != 1 do return 5
+	if specs[0].repository != "org/root" do return 6
+	if string(inputs) != string(buffer[declaration_eval.OUTPUT_HEADER_BYTES:writer.written]) do return 7
+	return 0
+}

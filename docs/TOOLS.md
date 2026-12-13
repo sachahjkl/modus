@@ -1382,6 +1382,7 @@ lexicon {
 - **Declare an input.** Write one field of `inputs` with `catalog.github.source`, its `repository`, and exactly one of `branch`, `tag`, `commit` (40 hexadecimal digits) or `newest_tag` (a version pattern, such as `"v{version}"`). A `let` function gives a short name to a host or an owner.
 - **Pin or move an input.** Run `nix develop -c modustool pins update <input>`. With no input, the command resolves each input. It writes `pins.lex` and prints each field that moved. Review the difference of `pins.lex` before a commit.
 - **Check the two files.** `modustool pins check` needs no network; `modustool check static` runs it. The check `pins-reader` of the flake runs the reader of Nix on `pins.lex` and on each form that it must refuse, with a stub fetch and no network.
+  For each source override, check the exact path under its parent in `pins.lex`. For example, `inputs.gt.inputs.modus` on `lib` needs `lib.inputs.gt.inputs.modus`. A pin named `modus` under another input does not match. Remove pins for overrides that now use declaration values.
 - **Use an input in the flake.** `flake.nix` reads `pins.lex` with `tools/modustool/pins/pins_reader.nix`; `lexpkgsSource` is the tree of the input `lexpkgs` (`nix eval .#lexpkgsSource.outPath`).
 
 Each pin holds the HTTPS address of the repository, the commit, the BLAKE3 tree hash of the tree of the commit (the identity of the input for modus) and its Nix archive hash (the hash that Nix checks at the fetch). Do not edit `pins.lex` by hand: `pins check` refuses a file that is not in its canonical pins form, and the fetch refuses a tree whose hash is not the hash of the pin.
@@ -1457,7 +1458,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine github_release` | Create the first release pin on an isolated network. Reopen it offline. Build twice on fresh disks and refuse changes to either hash. |
 | `machine git` | Resolve `main` and verify the pinned lexpkgs commit and tree over Git Smart HTTP v2 in the guest. Requires Internet access. |
 | `machine git_wire` | Refuse a Git redirect to an archive host before DNS. Follow a same-host redirect and verify the branch query and pinned fetch. |
-| `machine git_pin` | Pin a branch and an annotated tag on separate disks, collect unused objects, restart without a network adapter and verify the saved commit and tree. |
+| `machine git_pin` | Pin a branch on one disk. On another, refuse a mismatched child before any network request, then refresh an annotated tag with a nested pin. Collect unused objects and verify each saved commit and tree after an offline restart. |
 | `machine git_build` | Build twice from clean disks. Reject a wrong commit and a wrong tree separately. Repeat offline. |
 | `machine mozilla` | Download the pinned NSS file in modus. Build the trust store and compare its tree with the reference. Requires Internet access. |
 | `machine power` | Record a storage commit. Restart after each data block, root sector and flush. Check both objects and compare the final disk with the recording. |

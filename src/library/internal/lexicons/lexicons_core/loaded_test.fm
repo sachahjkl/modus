@@ -99,8 +99,11 @@ an_update_moves_one_input_as_one_line :: proc(t: ^testing.T) {
 	state_init(state)
 	store := loaded_tables_init(table)
 	defer _rt.heap_free(store)
-	evaluation: [512]u8
-	evaluation_length := lexicon_evaluation_bytes(evaluation[:])
+	evaluation: [MAX_LEXICON_EVALUATION_BYTES]u8
+	evaluation_length := len(eval_lexicon_source(t, `lexicon {
+		about = "Tests manual updates.", license = "MIT", source = here(),
+		inputs = { kernel = archive("https://example.org/kernel.tar", provenance = .Source), odin = github("sachahjkl/odin") },
+	}`, evaluation[:]))
 	pins_text_buf: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	pins_eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 	pins := loaded_pins_evaluation(loaded_pins_text(pins_text_buf[:], loaded_hash(2), loaded_hash(4)), pins_eval_buf[:])
@@ -528,7 +531,10 @@ loaded_inputs_survive_buffer_reuse :: proc(t: ^testing.T) {
 	buffer: [MAX_LEXICON_EVALUATION_BYTES]u8
 	evaluation := eval_lexicon_source(t, `lexicon {
 		about = "Tests nested pins.", license = "MIT", source = here(),
-		inputs = { middle = github("owner/name", branch = "main", provenance = .Native_Code), },
+		inputs = { middle = github("owner/name", branch = "main", provenance = .Native_Code) with {
+			inputs.kernel = archive("https://example.org/kernel.tar", provenance = .Source),
+			inputs.odin = github("sachahjkl/odin"),
+		} },
 	}`, buffer[:])
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	children, output: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
@@ -565,6 +571,96 @@ loaded_inputs_survive_buffer_reuse :: proc(t: ^testing.T) {
 	testing.expect(t, bytes_equal(restored.pins[0].inputs, expected))
 }
 
+@(test)
+updates_require_declared_paths :: proc(t: ^testing.T) {
+	state := (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
+	defer _rt.heap_free(state)
+	state_init(state)
+	table := (^Loaded_Lexicons)(_rt.heap_alloc(size_of(Loaded_Lexicons)))
+	defer _rt.heap_free(table)
+	store := loaded_tables_init(table)
+	defer _rt.heap_free(store)
+	name := transmute([]u8)string("project")
+	key := transmute([]u8)string("middle")
+	url :: "https://example.org/root.tar"
+	remote :: "https://github.com/owner/name"
+	child, _, _ := lexicon_pins.pin_make("dep", "https://github.com/a/lib", LOADED_TEST_COMMIT, loaded_hash(1))
+	child.branch_length = u8(copy(child.branch[:], "main"))
+	children, output: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	size, issue := lexicon_pins.pins_write_output([]lexicon_pins.Pin{child}, children[:])
+	testing.expect(t, issue.refusal == .None)
+	root, _, _ := lexicon_pins.archive_pin_make("middle", url, loaded_hash(2), loaded_hash(3))
+	root.inputs = children[declaration_eval.OUTPUT_HEADER_BYTES:size]
+	buffer: [MAX_LEXICON_EVALUATION_BYTES]u8
+	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+	// A root replacement must not carry a stale or unrelated child to disk.
+	prefix :: `lexicon { about = "Checks paths.", license = "MIT", source = here(), inputs = { middle = `
+	for source in ([?]string{
+		prefix + `archive("https://example.org/root.tar", provenance = .Source)` + " } }",
+		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.other = github("a/lib", branch = "main") }` + " } }",
+		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.dep = github("b/lib", branch = "main") }` + " } }",
+		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.dep = github("a/lib", branch = "other") }` + " } }",
+		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.dep = github("a/lib", tag = "main") }` + " } }",
+		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.gt.inputs.dep = github("a/lib", branch = "main") }` + " } }",
+	}) {
+		evaluation := eval_lexicon_source(t, source, buffer[:])
+		n, problem := lexicon_pins.pins_write_output([]lexicon_pins.Pin{root}, output[:])
+		testing.expect(t, problem.refusal == .None)
+		_, loaded := load_lexicon(table, state, 1, name, evaluation, output[:n])
+		testing.expect(t, loaded == .None)
+		writes := store.writes
+		resolved, refused := archive_pin_address(table, state, 1, name, key)
+		testing.expect(t, refused == .Pins_Refused && resolved == "", source)
+		_, refused = update_archive_pin(table, state, 1, name, key, url, loaded_hash(5), loaded_hash(6), old_text[:], new_text[:])
+		testing.expect(t, refused == .Pins_Refused && store.writes == writes && table.updates == 0, source)
+		loaded_lexicons_init(table, pr.memory_private_store_port(store))
+		state_init(state)
+		restored, read_problem := lexicon_of(table, state, 1, name)
+		testing.expect(t, read_problem == .None && same_loaded_pins(restored.pins[:1], []lexicon_pins.Pin{root}))
+	}
+	valid := eval_lexicon_source(t, `lexicon { about = "Checks paths.", license = "MIT", source = here(),
+		inputs = { middle = archive("https://example.org/root.tar", provenance = .Source) with {
+			inputs.dep = github("a/lib", branch = "main"),
+		} } }`, buffer[:])
+	_, loaded := load_lexicon(table, state, 1, name, valid, nil)
+	testing.expect(t, loaded == .None)
+	_, missing := archive_pin_address(table, state, 1, name, key)
+	testing.expect(t, missing == .Pins_Refused)
+	n, _ := lexicon_pins.pins_write_output([]lexicon_pins.Pin{root}, output[:])
+	_, loaded = load_lexicon(table, state, 1, name, valid, output[:n])
+	testing.expect(t, loaded == .None)
+	resolved, found := archive_pin_address(table, state, 1, name, key)
+	testing.expect(t, found == .None && resolved == url)
+	_, updated := update_archive_pin(table, state, 1, name, key, url, loaded_hash(5), loaded_hash(6), old_text[:], new_text[:])
+	testing.expect(t, updated == .None && table.updates == 1)
+
+	// A valid Git target does not authorize an extra root pin.
+	git, _, _ := lexicon_pins.pin_make("middle", remote, LOADED_TEST_COMMIT, loaded_hash(7))
+	git.branch_length = u8(copy(git.branch[:], "main"))
+	n, _ = lexicon_pins.pins_write_output([]lexicon_pins.Pin{git, child}, output[:])
+	declared := eval_lexicon_source(t, `lexicon { about = "Checks paths.", license = "MIT", source = here(),
+		inputs = { middle = github("owner/name", branch = "main", provenance = .Source) } }`, buffer[:])
+	_, loaded = load_lexicon(table, state, 1, name, declared, output[:n])
+	testing.expect(t, loaded == .None)
+	writes := store.writes
+	_, denied := git_pin_source(table, state, 1, name, key)
+	testing.expect(t, denied == .Pins_Refused)
+	_, denied = update_git_pin(table, state, 1, name, key, remote, .Branch, "main", LOADED_TEST_COMMIT, loaded_hash(8), old_text[:], new_text[:])
+	testing.expect(t, denied == .Pins_Refused && store.writes == writes && table.updates == 1)
+
+	// A manual tree change must also reject the unused nested input.
+	git.branch_length = 0
+	git.inputs = root.inputs
+	n, _ = lexicon_pins.pins_write_output([]lexicon_pins.Pin{git}, output[:])
+	manual := eval_lexicon_source(t, `lexicon { about = "Checks paths.", license = "MIT", source = here(),
+		inputs = { middle = github("owner/name") } }`, buffer[:])
+	_, loaded = load_lexicon(table, state, 1, name, manual, output[:n])
+	testing.expect(t, loaded == .None)
+	writes = store.writes
+	_, denied = update_pin(table, state, 1, name, key, loaded_hash(8), old_text[:], new_text[:])
+	testing.expect(t, denied == .Pins_Refused && store.writes == writes && table.updates == 1)
+}
+
 run_loaded_test :: proc() -> int {
 	state: testing.T
 	an_update_moves_one_input_as_one_line(&state)
@@ -572,6 +668,7 @@ run_loaded_test :: proc() -> int {
 	first_archive_pin_requires_the_declared_source(&state)
 	git_pins_follow_only_the_declared_branch(&state)
 	loaded_inputs_survive_buffer_reuse(&state)
+	updates_require_declared_paths(&state)
 	a_refused_load_changes_no_lexicon(&state)
 	return state.failed
 }

@@ -15,6 +15,7 @@
 #module lexicons_core
 
 #import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
 #import "modus:contract/format_header"
 #import "modus:contract/lexicon_pins"
 pr :: #import "modus:contract/plans_recipes"
@@ -244,10 +245,23 @@ pin_index :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> 
 	return lexicon.pin_count, .Pin_Not_Found
 }
 
+// Both the resolver and the publisher call the target reader. The
+// loaded declaration can change while Recipes downloads the source.
+@(private = "file")
+update_paths_match :: proc "contextless" (lexicon: ^Loaded_Lexicon) -> bool {
+	start := lexicon.declaration.inputs_offset
+	if start == 0 do return false
+	reader := declaration_eval.Output_Reader{bytes = lexicon.evaluation[:lexicon.evaluation_length], offset = start}
+	if declaration_eval.output_skip_value(&reader, 2) != .None do return false
+	issue := lexicon_pins.check_input_paths(reader.bytes[start:reader.offset], lexicon.pins[:lexicon.pin_count])
+	return issue.refusal == .None
+}
+
 @(private = "file")
 archive_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> (address: string, index: int, insert: bool, refusal: pr.Lexicon_Refusal) {
 	source, _, problem := pr.lexicon_archive_source(&lexicon.declaration, lexicon.evaluation[:lexicon.evaluation_length], string(input_name))
 	if problem != .None do return "", 0, false, problem
+	if !update_paths_match(lexicon) do return "", 0, false, .Pins_Refused
 	index, refusal = pin_index(lexicon, input_name)
 	if refusal == .Pin_Not_Found {
 		if lexicon.pin_count == len(lexicon.pins) do return "", 0, false, .Pins_Refused
@@ -271,6 +285,7 @@ archive_pin_address :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexi
 @(private = "file")
 git_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> (source: pr.Git_Source, index: int, insert: bool, refusal: pr.Lexicon_Refusal) {
 	source = pr.lexicon_git_source(&lexicon.declaration, lexicon.evaluation[:lexicon.evaluation_length], string(input_name)) or_return
+	if !update_paths_match(lexicon) do return {}, 0, false, .Pins_Refused
 	index, refusal = pin_index(lexicon, input_name)
 	if refusal == .Pin_Not_Found {
 		if lexicon.pin_count == len(lexicon.pins) do return {}, 0, false, .Pins_Refused
@@ -391,6 +406,7 @@ apply_pin_update :: proc "contextless" (
 		if refusal == .None {
 			if _, archive := lexicon.pins[found].bytes.?; archive do refusal = .Pins_Refused
 			if lexicon.pins[found].branch_length != 0 || lexicon.pins[found].tag_length != 0 do refusal = .Pins_Refused
+			if refusal == .None && !update_paths_match(lexicon) do refusal = .Pins_Refused
 			if refusal == .None {
 				refusal = pr.tree_change_check(&lexicon.declaration, lexicon.evaluation[:lexicon.evaluation_length], string(input_name))
 			}

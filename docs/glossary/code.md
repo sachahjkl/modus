@@ -870,7 +870,7 @@ Do not use: input (for this), dependency, flake input.
 
 A pin is the tree hash that a declaration input resolved to, with the identity of its state in its format, kept in `pins.lex` of the source tree of a lexicon or in a plan.
 
-`pins.lex` is a record literal of Lex in the canonical pins form, one block for each input, so a review sees each input that moved. An evaluation reads the pins and never the network, so one declaration gives one plan. The tree hash of a lexicon covers `pins.lex`. An override whose value is an input source has a nested pin under its path. Only `lexicons.update` writes it, and on the host `modustool pins update`; `lexicons.inputs(kernel)` shows each pin. It is not a pinned key of TLS.
+`pins.lex` is a record literal of Lex in the canonical pins form, one block for each input, so a review sees each input that moved. An evaluation reads the pins and never the network, so one declaration gives one plan. The tree hash of a lexicon covers `pins.lex`. An override whose value is an input source has a nested pin under its path. `lexicons.update` checks the paths before saving. `modustool pins check` checks them on the host. It is not a pinned key of TLS.
 
 The design: `src/md/features/declarations.md`.
 

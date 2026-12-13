@@ -929,6 +929,15 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		fcount := int(shape.field_count)
 		fields := ws.evaluation.shape_fields[int(shape.fields_off):int(shape.fields_off) + fcount]
 		project := position == .Lexicon && ws.descriptions_only
+		overrides: Value
+		if !ws.descriptions_only {
+			if source := decl_input_source(ws, value); source != nil && source.override_count > 0 {
+				overrides = source_override_record(ws, source) or {
+					return decl_result_from_refusal(ws).failure_kind
+				}
+				if overrides.kind == .Record_Literal do fcount += 1
+			}
+		}
 		if project {
 			// Search never forces inputs, development or unrelated metadata.
 			for sym in fields {
@@ -940,6 +949,14 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		for sym in fields {
 			fname := lex_parser.sym_text(&ws.evaluation.interner, sym)
 			if project && !search_field(fname) do continue
+			// Every source has provenance. Insert after kind and any newest_tag.
+			if overrides.kind == .Record_Literal && fname > "overrides" {
+				declaration_eval.output_write_string(writer, "overrides")
+				serialize_value_into(ws, writer, overrides, depth + 1, strip_descriptions) or err {
+					return err
+				}
+				overrides = {}
+			}
 			declaration_eval.output_write_string(writer, fname)
 			tref := lazy_record_lookup_thunk(&ws.evaluation, value, sym) or {
 				return .Field_Unknown

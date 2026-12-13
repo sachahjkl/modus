@@ -952,6 +952,16 @@ source_key :: proc "contextless" (reader: ^declaration_eval.Output_Reader, expec
 	return key == expected
 }
 
+// Overrides do not change the root request. The pin checker matches
+// their paths before the service passes this source to Recipes.
+@(private = "file")
+skip_source_overrides :: proc "contextless" (reader: ^declaration_eval.Output_Reader) -> bool {
+	if !source_key(reader, "overrides") do return false
+	start := reader.offset
+	return declaration_eval.output_skip_value(reader, 4) == .None &&
+	       reader.bytes[start] == u8(declaration_eval.Value_Tag.Record)
+}
+
 // A path can prevent a download without making a branch pin editable.
 tree_change_check :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> Lexicon_Refusal {
 	reader, refusal := input_source_reader(declaration, evaluation, input_name)
@@ -969,7 +979,7 @@ tree_change_check :: proc "contextless" (declaration: ^Lexicon_Declaration, eval
 lexicon_git_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (source: Git_Source, refusal: Lexicon_Refusal) {
 	reader := input_source_reader(declaration, evaluation, input_name) or_return
 	fields := declaration_eval.output_read_u32(&reader) or { return {}, .Bad_Evaluation }
-	if fields != 4 do return {}, .Pins_Refused
+	if fields != 4 && fields != 5 do return {}, .Pins_Refused
 	// Canonical order puts branch before kind and tag after repository.
 	first := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
 	direct := first == "address"
@@ -993,6 +1003,7 @@ lexicon_git_source :: proc "contextless" (declaration: ^Lexicon_Declaration, eva
 	}
 	kind := read_text_field(&reader) or { return {}, .Pins_Refused }
 	if kind != ("git" if direct else "github") do return {}, .Pins_Refused
+	if fields == 5 && !skip_source_overrides(&reader) do return {}, .Pins_Refused
 	if !source_key(&reader, "provenance") do return {}, .Pins_Refused
 	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return {}, .Pins_Refused
 	member := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
@@ -1037,8 +1048,8 @@ input_source_reader :: proc "contextless" (declaration: ^Lexicon_Declaration, ev
 lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (address: string, provenance: lexicon_metadata.Source_Provenance, refusal: Lexicon_Refusal) {
 	reader := input_source_reader(declaration, evaluation, input_name) or_return
 	fields := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
-	release := fields == 6
-	if !release && fields != 3 do return "", {}, .Pins_Refused
+	release := fields == 6 || fields == 7
+	if !release && fields != 3 && fields != 4 do return "", {}, .Pins_Refused
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "address" do return "", {}, .Pins_Refused
 	source, ok := read_text_field(&reader)
 	if !ok || !lexicon_pins.archive_address_valid(source) do return "", {}, .Pins_Refused
@@ -1049,6 +1060,7 @@ lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration,
 	}
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "kind" do return "", {}, .Pins_Refused
 	if kind, valid := read_text_field(&reader); !valid || kind != ("github_release" if release else "archive") do return "", {}, .Pins_Refused
+	if (fields == 4 || fields == 7) && !skip_source_overrides(&reader) do return "", {}, .Pins_Refused
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "provenance" do return "", {}, .Pins_Refused
 	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return "", {}, .Pins_Refused
 	member := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }

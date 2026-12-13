@@ -1050,6 +1050,122 @@ override_paths_cross_only_declared_inputs :: proc(t: ^testing.T) {
 	testing.expect(t, text_of(direct, direct_result) == "new", "apply descendants before forcing a declaration input")
 }
 
+@(private = "file")
+wire_field :: proc(reader: declaration_eval.Output_Reader, name: string, count: u32) -> (field: declaration_eval.Output_Reader) {
+	cursor := reader
+	tag, _ := declaration_eval.output_read_tag(&cursor)
+	if tag == .Lexicon do tag, _ = declaration_eval.output_read_tag(&cursor)
+	n, _ := declaration_eval.output_read_u32(&cursor)
+	if tag != .Record || n != count do return {}
+	for _ in 0 ..< n {
+		key, _ := declaration_eval.output_read_string(&cursor)
+		if key == name do return cursor
+		if declaration_eval.output_skip_value(&cursor, 0) != .None do return {}
+	}
+	return {}
+}
+
+@(test)
+source_overrides_on_the_wire :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	folder := evaluation_make(nil)
+	output: [4096]u8
+	bad := `lexicon { inputs = { lib = github("a/lib") with { inputs.dep = false } }, outputs = { name = "ok" } }`
+	size, fits := declaration_evaluate_to_buffer(folder.workspace, bad, "inputs", folder.config, output[:])
+	header, issue := declaration_eval.output_validate(output[:size])
+	testing.expect(t, fits && issue == .None && header.failure_kind == .Type_Error && folder.workspace.host_failure_detail == "dep")
+	search := folder.config
+	search.descriptions_only = true
+	size, fits = declaration_evaluate_to_buffer(folder.workspace, bad, "", search, output[:])
+	header, issue = declaration_eval.output_validate(output[:size])
+	testing.expect(t, fits && issue == .None && header.status == .Ok, "search does not read overrides")
+	size, fits = declaration_evaluate_to_buffer(folder.workspace, bad, "outputs.name", folder.config, output[:])
+	header, issue = declaration_eval.output_validate(output[:size])
+	testing.expect(t, fits && issue == .None && header.status == .Ok, "an unrelated output does not read overrides")
+
+	root := lr_concat({`let alias = declaration(`, literal_of("alias"), `) in lexicon {
+		inputs = {
+			base = github("a/base"),
+			lib = github("a/lib", path = "folder") with {
+				inputs.dep = false,
+				inputs.old.inputs.child = false,
+				inputs.gt.inputs.modus = github("a/leaf"),
+			} with {
+				inputs.dep = github("a/new") with { inputs.inner = github("a/inner") },
+				inputs.old = declaration(`, literal_of("missing"), `),
+				inputs.shared = base,
+				inputs.other = inputs.base,
+				inputs.alias = alias,
+			},
+		},
+		outputs = {},
+	}`})
+	for selection in ([?]string{"", "inputs"}) {
+		size, fits = declaration_evaluate_to_buffer(folder.workspace, root, selection, folder.config, output[:])
+		header, issue = declaration_eval.output_validate(output[:size])
+		testing.expect(t, fits && issue == .None && header.status == .Ok, "the source needs no pins or trees")
+		reader := declaration_eval.Output_Reader{bytes = output[:size], offset = declaration_eval.OUTPUT_HEADER_BYTES}
+		if selection == "" do reader = wire_field(reader, "inputs", 2)
+		lib := wire_field(reader, "lib", 2)
+		overrides := wire_field(lib, "overrides", 5)
+		dep := wire_field(overrides, "dep", 2)
+		inner := wire_field(wire_field(dep, "overrides", 4), "inner", 1)
+		leaf := wire_field(overrides, "gt.inputs.modus", 2)
+		for source, index in ([?]declaration_eval.Output_Reader{inner, leaf}) {
+			repository := wire_field(source, "repository", 3)
+			tag, _ := declaration_eval.output_read_tag(&repository)
+			name, _ := declaration_eval.output_read_string(&repository)
+			testing.expect(t, tag == .Text && name == (index == 0 ? "a/inner" : "a/leaf"), "recursive source path")
+		}
+	}
+}
+
+@(test)
+source_override_ancestors_on_the_wire :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	folder := evaluation_make(nil)
+	output: [4096]u8
+	root := lr_concat({`let shared = github("a/shared") with { inputs.b = github("old/b") } in
+		let alias = base in lexicon {
+			inputs = {
+				base = github("a/base"),
+				other = github("a/other"),
+				lib = github("a/lib") with {
+					inputs.a = shared,
+					inputs.keep = shared,
+					inputs.remove = shared,
+					inputs.deep.inputs.a = github("a/deep") with { inputs.b = false },
+					inputs.dep = base with { inputs.child = other },
+					inputs.alias = alias with { inputs.child = other } with { inputs.more = base },
+					inputs.named = inputs.base with { inputs.child = other },
+					inputs.shadow = let base = github("a/local") in base with { inputs.child = other },
+				} with {
+					inputs.a.inputs.b = github("new/b"),
+					inputs.remove.inputs.b = declaration(`, literal_of("missing"), `),
+					inputs.deep.inputs.a.inputs.b = github("new/deep"),
+					inputs.dep.inputs.child = github("new/dotted"),
+				},
+			},
+			outputs = {},
+		}`})
+	size, fits := declaration_evaluate_to_buffer(folder.workspace, root, "inputs", folder.config, output[:])
+	header, issue := declaration_eval.output_validate(output[:size])
+	testing.expect(t, fits && issue == .None && header.status == .Ok, "metadata needs neither a pin nor the old input")
+	reader := declaration_eval.Output_Reader{bytes = output[:size], offset = declaration_eval.OUTPUT_HEADER_BYTES}
+	overrides := wire_field(wire_field(reader, "lib", 3), "overrides", 4)
+	for key, index in ([?]string{"a", "keep", "remove", "deep.inputs.a", "shadow", "dep.inputs.child"}) {
+		source := wire_field(overrides, key, 6)
+		if index == 0 || index == 1 || index == 3 {
+			source = wire_field(wire_field(source, "overrides", 4), "b", 1)
+		}
+		repository := wire_field(source, "repository", 3)
+		tag, _ := declaration_eval.output_read_tag(&repository)
+		name, _ := declaration_eval.output_read_string(&repository)
+		expected := [?]string{"new/b", "old/b", "a/shared", "new/deep", "a/local", "new/dotted"}
+		testing.expect(t, tag == .Text && name == expected[index], key)
+	}
+}
+
 run_lexicon_references_test :: proc() -> int {
 	state: testing.T
 	release_input_checks_the_initial_address(&state)
@@ -1070,6 +1186,8 @@ run_lexicon_references_test :: proc() -> int {
 	an_input_override_replaces_the_pin(&state)
 	source_overrides_apply_after_the_parent_pin(&state)
 	source_overrides_use_their_own_parent_pin(&state)
+	source_overrides_on_the_wire(&state)
+	source_override_ancestors_on_the_wire(&state)
 	override_paths_cross_only_declared_inputs(&state)
 	a_lexicon_that_reads_itself_stops(&state)
 	missing_pins_blob_reports_tree_absent(&state)

@@ -94,6 +94,7 @@ The fields in alphabetical byte order ([../features/lexicon_inputs.md](../featur
 - **`address`**: the place that the fetch reads, the HTTPS address of the git repository. On the host tier, a repository of GitHub only. The pin holds it so that a reader of `pins.lex` alone (the Nix reader) can fetch; `pins check` refuses an address that is not the one that `lexicon.lex` gives.
 - **`branch`**: optional branch name when the input tracks a branch.
 - **`commit`**: the commit that the reference named at the resolve, 40 lower case hexadecimal digits. Provenance, as in [../features/declarations.md](../features/declarations.md).
+- **`inputs`**: nested pins for source overrides. The host checks their paths against the evaluated sources before it checks vendored trees. Each intermediate pin can serve several descendants.
 - **`nix_archive_hash`**: optional SHA-256 of the Nix archive of the same tree, as Nix writes it (`sha256-` and 44 characters of base64). Present for inputs that Nix fetches at evaluation (`lexpkgs`); omitted for vendored inputs committed in `vendor/<name>` (`std`), which Nix reads directly from the repository tree.
 - **`path`**: optional relative subfolder path inside the repository tree when the input pins a subtree (`path = "library"` for `std`).
 - **`signature`**: optional BLAKE3 signature hash of a signed input.
