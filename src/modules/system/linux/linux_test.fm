@@ -563,7 +563,8 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 	gpu_id, claimed := workstation_bus_mmio_read(bus, WORKSTATION_GPU_BASE + u64(guest_os.Virtio_Register.Device_Identifier), 4)
 	testing.expect(t, claimed && gpu_id == VIRTIO_ID_GPU)
 
-	keyboard_init(&bus.keyboard)
+	input_device_init(&bus.keyboard, .Keyboard)
+	input_device_init(&bus.pointer, .Pointer)
 	virtio_blk_init(&bus.blk, test_blk_disk[:], true, "ro")
 	virtio_net_init(&bus.net)
 	base_places := guest_os.linux_machine_places()
@@ -574,6 +575,8 @@ virtio_gpu_2d_lifecycle_and_gui_surface_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, all_places[4].base, WORKSTATION_NET_BASE)
 	testing.expect_value(t, all_places[5].base, WORKSTATION_GPU_BASE)
 	testing.expect_value(t, all_places[6].base, WORKSTATION_KEYBOARD_BASE)
+	testing.expect_value(t, all_places[7].base, WORKSTATION_POINTER_BASE)
+	testing.expect_value(t, all_places[7].interrupt_line, WORKSTATION_POINTER_IRQ)
 
 	DESC :: u64(0x1000)
 	AVAIL :: u64(0x2000)
@@ -878,41 +881,20 @@ gui_window_dirty_rect_blit_and_input_queue_from_virtio_gpu :: proc(t: ^testing.T
 		}
 	}
 
-	// Keyboard + pointer + wheel + relative delta event translation into Linux_Gui_Input_Queue.
-	prev_buttons: u32 = 0
-	testing.expect_value(t, gui_input_translate_display_event(&test_gui_window.input, {
-		kind      = .Key,
-		code      = display.KEY_ENTER,
-		character = '\n',
-		pressed   = true,
-		modifiers = display.MODIFIER_SHIFT,
-	}, &prev_buttons), 1)
-	testing.expect_value(t, gui_input_translate_display_event(&test_gui_window.input, {
-		kind    = .Pointer,
-		x       = 120,
-		y       = 84,
-		buttons = display.BUTTON_LEFT,
-		wheel   = -2,
-	}, &prev_buttons), 3) // Move + Button + Wheel
-	testing.expect_value(t, gui_input_translate_display_event(&test_gui_window.input, {
-		kind    = .Pointer_Delta,
-		dx      = 5,
-		dy      = -3,
-		buttons = display.BUTTON_LEFT,
-	}, &prev_buttons), 1)
-
-	ev1, ok1 := gui_input_pop(&test_gui_window.input)
-	testing.expect(t, ok1 && ev1.kind == .Key && ev1.code == display.KEY_ENTER && ev1.pressed)
-	ev2, ok2 := gui_input_pop(&test_gui_window.input)
-	testing.expect(t, ok2 && ev2.kind == .Pointer_Move && ev2.x == 120 && ev2.y == 84)
-	ev3, ok3 := gui_input_pop(&test_gui_window.input)
-	testing.expect(t, ok3 && ev3.kind == .Pointer_Button && ev3.code == display.BUTTON_LEFT && ev3.pressed)
-	ev4, ok4 := gui_input_pop(&test_gui_window.input)
-	testing.expect(t, ok4 && ev4.kind == .Pointer_Wheel && ev4.wheel == -2)
-	ev5, ok5 := gui_input_pop(&test_gui_window.input)
-	testing.expect(t, ok5 && ev5.kind == .Pointer_Delta && ev5.dx == 5 && ev5.dy == -3)
-	_, ok6 := gui_input_pop(&test_gui_window.input)
-	testing.expect(t, !ok6)
+	// Both devices keep their events when the surface changes size.
+	win := &test_gui_window
+	win.window.width, win.window.height = 121, 85
+	testing.expect_value(t, gui_input_translate_display_event(win, {kind = .Key, code = display.KEY_ENTER, pressed = true}), 1)
+	testing.expect_value(t, gui_input_translate_display_event(win, {kind = .Pointer, x = 120, y = 84, buttons = display.BUTTON_LEFT, wheel = -2}), 1)
+	win.window.width, win.window.height = 241, 169
+	testing.expect_value(t, gui_input_translate_display_event(win, {kind = .Pointer, x = 120, y = -1}), 1)
+	key, key_ok := gui_input_pop(&win.input)
+	testing.expect(t, key_ok && key.kind == .Key && key.code == display.KEY_ENTER && key.pressed)
+	first, first_ok := gui_input_pop(&win.pointer_input)
+	testing.expect(t, first_ok && first.x == POINTER_AXIS_MAX && first.y == POINTER_AXIS_MAX && first.buttons == display.BUTTON_LEFT && first.wheel == -2)
+	second, second_ok := gui_input_pop(&win.pointer_input)
+	testing.expect(t, second_ok && second.x == POINTER_AXIS_MAX / 2 && second.y == 0 && second.buttons == 0)
+	testing.expect(t, pointer_axis(2, 1) == 0 && pointer_axis(10, 4) == POINTER_AXIS_MAX)
 
 	// Full queue refuses without corrupting existing events and counts dropped.
 	for _ in 0 ..< LINUX_GUI_INPUT_CAPACITY {
@@ -2220,7 +2202,7 @@ keyboard_split_report :: proc(t: ^testing.T) {
 	ram := test_guest_ram[:]
 	mem := guest_os.Guest_Memory{ram}
 	keyboard := &bus.keyboard
-	keyboard_init(keyboard)
+	input_device_init(keyboard, .Keyboard)
 	config :: WORKSTATION_KEYBOARD_BASE + guest_os.VIRTIO_CONFIG_OFFSET
 	_ = workstation_bus_mmio_write(bus, mem, config, 0x11)
 	_ = workstation_bus_mmio_write(bus, mem, config+1, 0xff)
@@ -2250,27 +2232,79 @@ keyboard_split_report :: proc(t: ^testing.T) {
 	test_mmio_setup_queue(bus, mem, WORKSTATION_KEYBOARD_BASE, 0, 8, desc, avail, used)
 	test_vq_set_desc(ram, desc, 0, buf, 7, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
 	test_vq_push_avail(ram, avail, 8, 0)
-	keyboard_deliver(keyboard, mem, &input)
+	input_deliver(keyboard, mem, &input)
 	testing.expect(t, keyboard.transport.malformed_chains == 1 && input.count == 1 && ram[buf] == 0)
-	keyboard_init(keyboard)
+	input_device_init(keyboard, .Keyboard)
 	memory.bytes_zero(ram)
 	test_mmio_setup_queue(bus, mem, WORKSTATION_KEYBOARD_BASE, 0, 8, desc, avail, used)
-	keyboard_deliver(keyboard, mem, &input)
-	testing.expect(t, input.count == 1 && !keyboard.sync_pending)
+	input_deliver(keyboard, mem, &input)
+	testing.expect(t, input.count == 1 && (keyboard.next == 0 || keyboard.next == keyboard.count))
 	test_vq_set_desc(ram, desc, 0, buf, 8, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
 	test_vq_push_avail(ram, avail, 8, 0)
-	keyboard_deliver(keyboard, mem, &input)
-	testing.expect(t, input.count == 0 && keyboard.sync_pending)
+	input_deliver(keyboard, mem, &input)
+	testing.expect(t, input.count == 0 && keyboard.next == 1)
 	testing.expect(t, ram[buf] == 1 && ram[buf+2] == 105 && ram[buf+4] == 1)
 	test_vq_push_avail(ram, avail, 8, 0)
-	keyboard_deliver(keyboard, mem, &input)
-	testing.expect(t, !keyboard.sync_pending && ram[used+2] == 2 && ram[buf] == 0 && ram[buf+4] == 0)
+	input_deliver(keyboard, mem, &input)
+	testing.expect(t, (keyboard.next == 0 || keyboard.next == keyboard.count) && ram[used+2] == 2 && ram[buf] == 0 && ram[buf+4] == 0)
 	_ = gui_input_push(&input, {kind = .Key, code = display.KEY_LEFT})
 	test_vq_push_avail(ram, avail, 8, 0)
-	keyboard_deliver(keyboard, mem, &input)
-	testing.expect(t, keyboard.sync_pending && ram[buf+2] == 105 && ram[buf+4] == 0)
-	keyboard_write(keyboard, u64(guest_os.Virtio_Register.Status), 0)
-	testing.expect(t, !keyboard.sync_pending && !mmio_transport_irq_pending(&keyboard.transport))
+	input_deliver(keyboard, mem, &input)
+	testing.expect(t, keyboard.next == 1 && ram[buf+2] == 105 && ram[buf+4] == 0)
+	input_device_write(keyboard, u64(guest_os.Virtio_Register.Status), 0)
+	testing.expect(t, (keyboard.next == 0 || keyboard.next == keyboard.count) && !mmio_transport_irq_pending(&keyboard.transport))
+}
+
+pointer_split_report :: proc(t: ^testing.T) {
+	memory.bytes_zero(test_guest_ram[:])
+	test_workstation_bus = {}
+	bus := &test_workstation_bus
+	ram := test_guest_ram[:]
+	mem := guest_os.Guest_Memory{ram}
+	pointer := &bus.pointer
+	config :: WORKSTATION_POINTER_BASE + guest_os.VIRTIO_CONFIG_OFFSET
+	_, claimed := workstation_bus_mmio_read(bus, config, 1)
+	testing.expect(t, !claimed)
+	input_device_init(pointer, .Pointer)
+	_ = workstation_bus_mmio_write(bus, mem, config, 0x12)
+	_ = workstation_bus_mmio_write(bus, mem, config+1, 2)
+	size, _ := workstation_bus_mmio_read(bus, config+2, 1)
+	testing.expect(t, size == 0)
+	for axis in u32(0) ..< 2 {
+		_ = workstation_bus_mmio_write(bus, mem, config+1, axis)
+		limit, ok := workstation_bus_mmio_read(bus, config+12, 4)
+		testing.expect(t, ok && limit == POINTER_AXIS_MAX)
+	}
+	desc :: u64(0x1000)
+	avail :: u64(0x2000)
+	used :: u64(0x3000)
+	buf :: u64(0x4000)
+	input: Linux_Gui_Input_Queue
+	_ = gui_input_push(&input, {kind = .Pointer, x = 7, y = 31, buttons = display.BUTTON_LEFT | display.BUTTON_RIGHT, wheel = 2})
+	_ = gui_input_push(&input, {kind = .Pointer, x = 20, y = 40})
+	test_mmio_setup_queue(bus, mem, WORKSTATION_POINTER_BASE, 0, 8, desc, avail, used)
+	test_vq_set_desc(ram, desc, 0, buf, 7, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	test_vq_push_avail(ram, avail, 8, 0)
+	input_deliver(pointer, mem, &input)
+	testing.expect(t, pointer.transport.malformed_chains == 1 && input.count == 2 && ram[buf] == 0)
+	input_device_init(pointer, .Pointer)
+	memory.bytes_zero(ram)
+	test_mmio_setup_queue(bus, mem, WORKSTATION_POINTER_BASE, 0, 8, desc, avail, used)
+	test_vq_set_desc(ram, desc, 0, buf, 8, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
+	// One descriptor per call forces a stop at every report boundary.
+	for expected in ([?][3]i32{
+		{3, 0, 7}, {3, 1, 31}, {1, 0x110, 1}, {1, 0x111, 1}, {2, 8, -2}, {},
+		{3, 0, 20}, {3, 1, 40}, {1, 0x110, 0}, {1, 0x111, 0}, {},
+	}) {
+		test_vq_push_avail(ram, avail, 8, 0)
+		input_deliver(pointer, mem, &input)
+		testing.expect_value(t, i32(byte_order.read_u16_little_endian(ram, int(buf))), expected[0])
+		testing.expect_value(t, i32(byte_order.read_u16_little_endian(ram, int(buf)+2)), expected[1])
+		testing.expect_value(t, i32(byte_order.read_u32_little_endian(ram, int(buf)+4)), expected[2])
+	}
+	testing.expect(t, input.count == 0 && pointer.next == pointer.count && pointer.buttons == 0)
+	input_device_write(pointer, u64(guest_os.Virtio_Register.Status), 0)
+	testing.expect(t, pointer.kind == .Pointer && !mmio_transport_irq_pending(&pointer.transport))
 }
 
 run_linux_tests :: proc() -> int {
@@ -2286,6 +2320,7 @@ run_linux_tests :: proc() -> int {
 	gui_surface_validates_framebuffer_and_damage_present(&t)
 	virtio_blk_mmio_read_write_flush_and_bounds(&t)
 	keyboard_split_report(&t)
+	pointer_split_report(&t)
 	virtio_net_mmio_tx_rx_frames_and_headers(&t)
 	virtio_gpu_2d_lifecycle_and_gui_surface_pixels(&t)
 	virtio_gpu_dynamic_scanout_resize_and_config_irq(&t)

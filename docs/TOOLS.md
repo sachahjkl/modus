@@ -1354,8 +1354,8 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine doom <desktop.img>` | Use the image from `machine desktop`. The test opens a playable Freedoom level at 1280 × 800. It checks wall perspective and the return to center. Click to capture the mouse. Look up or down by up to one eighth of a turn. Press `Super` to release the mouse. |
 | `machine kino <desktop.img>` | Use the debug desktop image from the default shell. Check free flight, visit the 36 maps and return to E1M1. |
 | `machine linux_pack <guest-folder> <new.img>` | Pack the kernel, initrd, command line and root filesystem from `nix build .#modus-linux-guest`. Use `result` as the guest folder. |
-| `machine linux_graphics <desktop.img> <guest.img>` | Run `modus-foot` on the packed guest. Check the title, tiled terminal and keyboard input. Requires nested AMD SVM. |
-| `machine linux_chromium <desktop.img> <guest.img>` | Run `modus-browser` under Cage. Check a local page before and after typing `1234`. Requires nested AMD SVM. |
+| `machine linux_graphics <desktop.img> <guest.img>` | Run `modus-foot` on the packed guest. Check the title, focus, resize, typed text and four mouse reports. Requires nested AMD SVM. |
+| `machine linux_chromium <desktop.img> <guest.img>` | Run `modus-browser` under Cage. Check focus, resize, typing, press, drag, release and scroll on a local page. Requires nested AMD SVM. |
 | `machine recipes --debug` | Build `calendar`, `agenda`, `math` and `drawing` on modus. Check imports, children, compiler definitions, both outputs and cache hits. |
 | `machine stages --debug` | Build and run `bootstrap` from `hex0` on modus. Verify the Formula driver and eighteen cache hits. |
 | `cache-formula publish --endpoint=IP:PORT --signer-key PATH` | Run the compiler fixed point. Publish the manifest, recipe, module and signed realisation over TCP. The key must match `resources/keys/cache_signing_key.public`. |

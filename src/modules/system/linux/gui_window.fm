@@ -30,31 +30,16 @@ LINUX_GUI_OPEN_LOGICAL_HEIGHT :: 480
 // Plan value: bounded ring buffer capacity for translated guest GUI input events.
 LINUX_GUI_INPUT_CAPACITY :: 128
 
-Linux_Gui_Input_Kind :: enum u8 {
-	None           = 0,
-	Key            = 1,
-	Pointer_Move   = 2,
-	Pointer_Button = 3,
-	Pointer_Wheel  = 4,
-	Pointer_Delta  = 5,
-}
+Linux_Gui_Input_Kind :: enum {None, Key, Pointer}
 
 Linux_Gui_Input_Event :: struct {
-	kind:      Linux_Gui_Input_Kind,
-	code:      u32,
-	character: rune,
-	pressed:   bool,
-	modifiers: u32,
-	x:         i32,
-	y:         i32,
-	dx:        i32,
-	dy:        i32,
-	buttons:   u32,
-	wheel:     i32,
+	kind: Linux_Gui_Input_Kind,
+	code: u32,
+	pressed: bool,
+	x, y: i32,
+	buttons: u32,
+	wheel: i32,
 }
-
-// Linux_Gui_Input_Queue buffers translated compositor keyboard and pointer
-// events for injection into a Linux guest's virtio-input or PS/2 device.
 Linux_Gui_Input_Queue :: struct {
 	events:  [LINUX_GUI_INPUT_CAPACITY]Linux_Gui_Input_Event,
 	head:    int,
@@ -86,80 +71,28 @@ gui_input_pop :: proc "contextless" (q: ^Linux_Gui_Input_Queue) -> (ev: Linux_Gu
 	return ev, true
 }
 
-// gui_input_translate_display_event converts one Modus compositor event into
-// zero or more guest input events on q.
-gui_input_translate_display_event :: proc "contextless" (
-	q: ^Linux_Gui_Input_Queue,
-	ev: display.Event,
-	prev_buttons: ^u32,
-) -> (queued: int) {
-	if q == nil {
-		return 0
-	}
+// Scale at receipt: a queued drag must keep its position across a resize.
+pointer_axis :: proc "contextless" (position, extent: int) -> i32 {
+	if extent <= 1 do return 0
+	return i32(clamp(position, 0, extent - 1) * POINTER_AXIS_MAX / (extent - 1))
+}
+
+gui_input_translate_display_event :: proc "contextless" (win: ^Linux_Gui_Window, ev: display.Event) -> int {
 	switch ev.kind {
 	case .Key:
-		if gui_input_push(q, {
-			kind      = .Key,
-			code      = ev.code,
-			character = ev.character,
-			pressed   = ev.pressed,
-			modifiers = ev.modifiers,
-		}) {
-			queued += 1
-		}
+		if gui_input_push(&win.input, {kind = .Key, code = ev.code, pressed = ev.pressed}) do return 1
 	case .Pointer:
-		if gui_input_push(q, {
-			kind    = .Pointer_Move,
-			x       = i32(ev.x),
-			y       = i32(ev.y),
+		if gui_input_push(&win.pointer_input, {
+			kind = .Pointer,
+			x = pointer_axis(ev.x, win.window.width),
+			y = pointer_axis(ev.y, win.window.height),
 			buttons = ev.buttons,
-		}) {
-			queued += 1
-		}
-		last_buttons := prev_buttons != nil ? prev_buttons^ : 0
-		changed := ev.buttons ~ last_buttons
-		if changed != 0 {
-			for bit in ([2]u32{display.BUTTON_LEFT, display.BUTTON_RIGHT}) {
-				if changed & bit != 0 {
-					if gui_input_push(q, {
-						kind    = .Pointer_Button,
-						code    = bit,
-						pressed = (ev.buttons & bit) != 0,
-						x       = i32(ev.x),
-						y       = i32(ev.y),
-						buttons = ev.buttons,
-					}) {
-						queued += 1
-					}
-				}
-			}
-		}
-		if prev_buttons != nil {
-			prev_buttons^ = ev.buttons
-		}
-		if ev.wheel != 0 {
-			if gui_input_push(q, {
-				kind    = .Pointer_Wheel,
-				x       = i32(ev.x),
-				y       = i32(ev.y),
-				buttons = ev.buttons,
-				wheel   = i32(ev.wheel),
-			}) {
-				queued += 1
-			}
-		}
-	case .Pointer_Delta:
-		if gui_input_push(q, {
-			kind    = .Pointer_Delta,
-			dx      = ev.dx,
-			dy      = ev.dy,
-			buttons = ev.buttons,
-		}) {
-			queued += 1
-		}
-	case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Pointer_Lock_Changed, .Close_Asked:
+			wheel = i32(ev.wheel),
+		}) do return 1
+	// Cage uses an absolute seat. The window does not request pointer lock.
+	case .Pointer_Delta, .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Pointer_Lock_Changed, .Close_Asked:
 	}
-	return queued
+	return 0
 }
 
 // Linux_Gui_Window binds a Linux guest's VirtIO-GPU scanout surface to a
@@ -172,7 +105,7 @@ Linux_Gui_Window :: struct {
 	presented_generation: u64,
 	frames_presented:     u64,
 	last_damage:          Gui_Damage_Rect,
-	prev_buttons:         u32,
+	pointer_input:        Linux_Gui_Input_Queue,
 	input:                Linux_Gui_Input_Queue,
 }
 
@@ -318,12 +251,14 @@ gui_window_present_from_gpu :: proc "contextless" (
 
 // gui_window_poll_events drains compositor events from the Linux GUI window,
 // handling live resize (propagated to VirtIO-GPU scanout 0) and close requests
-// and translating input into win.input for guest virtio-input / PS/2 delivery.
+// and routing events to the two VirtIO input devices.
 gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linux_Virtio_Gpu = nil) -> (queued: int) {
 	if win == nil || !win.opened {
 		return 0
 	}
-	for ev in display.next_event(&win.window) {
+	// Leave the next event with the compositor until a complete report fits.
+	for win.input.count < len(win.input.events) && win.pointer_input.count < len(win.pointer_input.events) {
+		ev := display.next_event(&win.window) or_break
 		switch ev.kind {
 		case .Key:
 			if ev.pressed && ev.key_serial != 0 {
@@ -368,7 +303,7 @@ gui_window_poll_events :: proc "contextless" (win: ^Linux_Gui_Window, gpu: ^Linu
 			display.unkept_changes_set(&win.window, false)
 		case .None, .Pointer, .Pointer_Delta, .Presentation, .Go_To, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Pointer_Lock_Changed:
 		}
-		queued += gui_input_translate_display_event(&win.input, ev, &win.prev_buttons)
+		queued += gui_input_translate_display_event(win, ev)
 	}
 	return queued
 }

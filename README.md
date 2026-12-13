@@ -204,6 +204,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - Each process has its own address space and its own handle table. A process reaches only the objects of its handles.
 - The root service loads all other processes in user space and grants their handles.
 - The input service reads the keyboard and the mouse through granted ports and interrupts.
+- You can type, click, drag and scroll in tiled Linux windows running Foot or Chromium.
 - A block service drives a virtio disk with device memory and a message interrupt; its client gives the memory that the device reads and writes.
 - The storage service keeps a private store for each process on the data disk: each change is one commit, and a stop of the machine never shows a part of one. The test process `persistence_check` finds its state after a restart of the machine, after QEMU was ended during its commits, and after its last root block was cut. `notes` keeps the notes of a principal with no save action: a change is a commit when the keys pause. An object is a tree of blocks of up to 4 TiB, and a block of zero bytes costs nothing; a process writes ranges and commits them in one step, and a commit hashes the blocks that it changed, never the whole object.
 - The network: a frame service drives a virtio network device, and the network service gives a process an endpoint of UDP datagrams that reaches only the remote of its grant. The kernel has no network code.

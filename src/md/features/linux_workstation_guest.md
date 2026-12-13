@@ -23,9 +23,9 @@ Pack the guest output into a fresh MODUSLNX disk. Copy each payload on a block b
 
 Cage keeps the mode it selected at startup even after a display change. Shift+Enter in the Linux terminal prepares the window before it submits the command. Ordinary Enter keeps shell commands in the terminal. The first scanout still opens a window for a client that starts independently.
 
-The test sends digits to the focused graphical window. A process in Foot copies one line to hvc0. Only an exact match proves the keys reached the Wayland client. The VirtIO keyboard has its own interrupt.
+The test switches to the terminal and back, then expands and restores the tile. Foot returns the typed digits and mouse reports over hvc0. The test removes the escape prefix before the console consumes it. It keeps the final letter to distinguish a press from a release.
 
-Run Chromium with normal browser controls on a local page. The field changes the page background when it gains focus and again only when it contains exactly the expected text. This distinguishes a rendered page from a working input path.
+Run Chromium with normal browser controls on a local page. The field changes the page background when it gains focus and again only when it contains exactly the expected text. This distinguishes a rendered page from a working input path. The page also changes color on press, drag across the tile, release and downward scroll. Each action waits for the preceding color.
 
 ## Current capabilities (audit)
 
@@ -51,10 +51,22 @@ Run Chromium with normal browser controls on a local page. The field changes the
 ## Identified gaps for a full Linux workstation
 
 1. **Root start-grant wiring for `guest_net`:** `guest_net.fm` attaches to Modus's `frame` ring on slot 12 (`GRANT_NETWORK_CONTROL`, service on slot 13) alongside `.Terminal` and `guest_disk` (or standard slot 6 in background mode); enabling `guest_net = true` in `root/start_grant_sets.fm` and `root/start.fm` wires the physical NIC frame ring into `linux` at launch.
-2. **Pointer input:** `virtio_keyboard.fm` delivers focused keys and synchronization reports on IRQ 15. Pointer events still need a separate device.
-3. **Live PCIe GPU passthrough to Linux guest:** Physical GPU assignment requires VFIO-style BAR/MSI-X validation and AMD-Vi IOMMU DMA domain binding (validated by `gpu_device/passthrough.fm`) wired to kernel nested page table MMIO mappings and interrupt injection.
+
+2. **Live PCIe GPU passthrough to Linux guest:** Physical GPU assignment requires VFIO-style BAR/MSI-X validation and AMD-Vi IOMMU DMA domain binding (validated by `gpu_device/passthrough.fm`) wired to kernel nested page table MMIO mappings and interrupt injection.
 
 ## Chosen form
+
+The keyboard uses IRQ 15. The absolute pointer uses the next MMIO slot
+and IRQ 7, free on the primary PIC. Separate event rings let the keyboard
+make progress when the pointer has no descriptors. A keyboard cannot
+advertise the tablet axes without changing how Linux classifies it.
+
+The window converts logical positions to the full 0 through 32767 range
+of a VirtIO tablet when it receives each event. This preserves the scale
+of queued positions across a resize. A report contains both axes, button
+changes, any wheel movement and one synchronization event. The device
+keeps its place in a partial report when Linux runs out of descriptors.
+The wheel has the opposite sign in evdev: positive moves toward the start.
 
 - **Composited VT bridge in `linux`.** `Linux_Vt_Bridge` owns a fixed-arena `ghostty_vt.Vt_Emulator` alongside `linux`'s `Pending_Input` queue and renders styled 24-bit RGB / reverse / bold / dim runs directly into Modus's `terminal` ring so full-screen TUIs (`vim`, `htop`, `tmux`) work cleanly inside a tiled `i3` terminal window without changing the minimal `terminal` service.
 - **On-demand Linux window.** The compositor gives the graphical window the same placement and decoration as a native application.
@@ -75,4 +87,4 @@ Run Chromium with normal browser controls on a local page. The field changes the
 
 ## State
 
-Built: 64-bit Linux boot, multi-vCPU SMP with ACPI MADT, `virtio-console` (`hvc0`), `virtio-blk` (`virtio_blk.fm`) + `guest_disk.fm` (`Scratch_Disk` / `MODUSLNX` boot pack), `virtio-net` 1.0 (`virtio_net.fm`) + `guest_net.fm` runtime Modus `frame`-ring TX/RX pump with IRQ 12 delivery, `virtio-gpu` 2D (`virtio_gpu.fm`), `Linux_Workstation_Bus` MMIO dispatch + IRQ routing + cmdline registration (`workstation_bus.fm`), atomic batch-committed composited `ghostty_vt` PTY rendering (`vt_bridge.fm`) with zero blank-frame keystroke flashes, composited `Linux_Gui_Window` dirty-rect presentation and input queueing (`gui_window.fm`), WSL-style `Linux_Guest_Mode` background/on-demand launching and FreeDesktop `.desktop` parser/catalog (`desktop_entries.fm`), with host unit tests. Left: `guest_net = true` grant wiring in `root`, pointer input, and live kernel-wired PCIe GPU passthrough.
+Built: 64-bit Linux boot, multi-vCPU SMP with ACPI MADT, `virtio-console` (`hvc0`), `virtio-blk` (`virtio_blk.fm`) + `guest_disk.fm` (`Scratch_Disk` / `MODUSLNX` boot pack), `virtio-net` 1.0 (`virtio_net.fm`) + `guest_net.fm` runtime Modus `frame`-ring TX/RX pump with IRQ 12 delivery, `virtio-gpu` 2D (`virtio_gpu.fm`), `Linux_Workstation_Bus` MMIO dispatch + IRQ routing + cmdline registration (`workstation_bus.fm`), atomic batch-committed composited `ghostty_vt` PTY rendering (`vt_bridge.fm`) with zero blank-frame keystroke flashes, composited `Linux_Gui_Window` dirty-rect presentation and keyboard and absolute pointer input (`gui_window.fm`), WSL-style `Linux_Guest_Mode` background/on-demand launching and FreeDesktop `.desktop` parser/catalog (`desktop_entries.fm`), with host unit tests. Left: `guest_net = true` grant wiring in `root`, and live kernel-wired PCIe GPU passthrough.

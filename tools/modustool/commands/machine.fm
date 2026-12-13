@@ -254,6 +254,10 @@ qemu_session_start :: proc(
 		}
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11")
+		if len(guest_disk) > 0 {
+			_ = collections.append(&qargs, "-device")
+			_ = collections.append(&qargs, "virtio-tablet-pci,disable-legacy=on,addr=0x15")
+		}
 	}
 
 	// COM1 -> com1.log file; COM2 -> stdio (interactive pipes to `serial_terminal`).
@@ -616,6 +620,10 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 			case '-': qkey = "minus"
 			case '_': qkey = "minus"; shifted = true
 			case '*': qkey = "8"; shifted = true
+			case '\\': qkey = "backslash"
+			case '[': qkey = "bracket_left"
+			case '{': qkey = "bracket_left"; shifted = true
+			case '}': qkey = "bracket_right"; shifted = true
 			case '/': qkey = "slash"
 			case ';': qkey = "semicolon"
 			case ':': qkey = "semicolon"; shifted = true
@@ -1432,6 +1440,24 @@ qmp_input :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, event: string) -> b
 	return qmp_action_reply(arena, sess, "desktop input")
 }
 
+Linux_Pointer_Action :: enum {Press, Drag, Release, Wheel}
+
+linux_pointer_action :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, action: Linux_Pointer_Action) -> bool {
+	// The third tile covers the right quarter. Drag across its midpoint.
+	switch action {
+	case .Press:
+		if !qmp_input(arena, sess, `{"type":"abs","data":{"axis":"x","value":26400}},{"type":"abs","data":{"axis":"y","value":16384}}`) do return false
+		return qmp_input(arena, sess, `{"type":"btn","data":{"button":"left","down":true}}`)
+	case .Drag:
+		return qmp_input(arena, sess, `{"type":"abs","data":{"axis":"x","value":31000}}`)
+	case .Release:
+		return qmp_input(arena, sess, `{"type":"btn","data":{"button":"left","down":false}}`)
+	case .Wheel:
+		return qmp_input(arena, sess, `{"type":"btn","data":{"button":"wheel-down","down":true}},{"type":"btn","data":{"button":"wheel-down","down":false}}`)
+	}
+	return false
+}
+
 Linux_Check :: enum {
 	Shell,
 	Foot,
@@ -1463,7 +1489,11 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 		if chromium {
 			for command, index in ([?]string{
 				"cd /tmp",
-				"echo '<body bgcolor=222222 text=white>' > keys.html",
+				"echo '<body bgcolor=222222 text=white' > keys.html",
+				"echo 'onmousedown=document.bgColor=234567' >> keys.html",
+				"echo 'onmousemove=\"if(event.buttons===1&&event.clientX>200)document.bgColor=345678\"' >> keys.html",
+				"echo 'onmouseup=document.bgColor=456789' >> keys.html",
+				"echo 'onwheel=\"if(event.deltaY>0)document.bgColor=567890\">' >> keys.html",
 				"echo '<h2>Keyboard test</h2>' >> keys.html",
 				"echo '<input autofocus onfocus=document.bgColor=153647' >> keys.html",
 				"echo 'oninput=if(this.value===\"1234\")document.bgColor=123456>' >> keys.html",
@@ -1478,7 +1508,24 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 			}
 			if !qmp_type_ascii_line(arena, sess, "modus-browser file:///tmp/keys.html; echo cage-exit=$?") do return false
 		} else {
-			if !qmp_type_ascii_line(arena, sess, "modus-foot -o colors-dark.background=153647 sh -c 'echo Wayland on modus; head -n1 > /dev/hvc0; read x'") do return false
+			for command, index in ([?]string{
+				`echo 'stty -echo; printf "\033[?1002h\033[?1006h"' > /tmp/seat`,
+				`echo 'echo Wayland on modus' >> /tmp/seat`,
+				`echo 'read -r line; echo "$line" > /dev/hvc0' >> /tmp/seat`,
+				`echo 'while read -r -N 1 c; do' >> /tmp/seat`,
+				`echo 'if test "$c" = M -o "$c" = m; then' >> /tmp/seat`,
+				`echo 'echo "$c${report:2}" > /dev/hvc0; report=' >> /tmp/seat`,
+				`echo 'else report="$report$c"; fi; done' >> /tmp/seat`,
+			}) {
+				text := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
+				marker := fmt_arena(arena, "[linux] #00000000:8bd899 646f6e653{}\r", index) or { return false }
+				if !qmp_type_ascii_line(arena, sess, text) do return false
+				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or {
+					print_session_failure(arena, "linux_graphics", sess)
+					return false
+				}
+			}
+			if !qmp_type_ascii_line(arena, sess, "modus-foot -o colors-dark.background=153647 bash /tmp/seat") do return false
 		}
 		title := "4368726f6d69756d20284c696e757829" if chromium else "466f6f7420284c696e757829"
 		opened := fmt_arena(arena, "[compositor] #00000000:087d70 {}", title) or { return false }
@@ -1487,32 +1534,72 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 			return false
 		}
 		folder := screenshot_folder(arena) or { return false }
-		for background, stage in ([2][3]u8{{0x15, 0x36, 0x47}, {0x12, 0x34, 0x56}}) {
+		names := [?]string{"linux", "input", "press", "drag", "release", "wheel"}
+		for background, stage in ([?][3]u8{
+			{0x15, 0x36, 0x47}, {0x12, 0x34, 0x56}, {0x23, 0x45, 0x67},
+			{0x34, 0x56, 0x78}, {0x45, 0x67, 0x89}, {0x56, 0x78, 0x90},
+		}) {
 			if stage == 1 {
 				if !chromium do break
 				for key in ([?]string{"1", "2", "3", "4"}) {
 					if !qmp_send_key_name(arena, sess, key, false) do return false
 				}
 			}
+			actions := [?]Linux_Pointer_Action{.Press, .Drag, .Release, .Wheel}
+			if stage >= 2 && !linux_pointer_action(arena, sess, actions[stage - 2]) do return false
 			deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
 			for {
 				visible := false
-				if !capture_application(arena, sess, folder, "input" if stage == 1 else "linux", background, &visible) do return false
+				if !capture_application(arena, sess, folder, names[stage], background, &visible) do return false
 				if visible do break
 				if os.monotonic_nanoseconds() >= deadline {
-					err_fmt(arena, "modustool: the guest window did not show background {}\n", stage)
+					err_fmt(arena, "modustool: the guest window did not show background {}\n", names[stage])
 					return false
 				}
 			}
+			if stage == 0 {
+				// Visit the Linux terminal and return to the client before typing.
+				cursor = len(strings.to_string(&sess.com1_log))
+				for target in ([2]string{"6c696e7578", title}) {
+					if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+					focused := fmt_arena(arena, "[compositor] #00000000:ef08a6 {}", target) or { return false }
+					cursor = qemu_session_wait_for(arena, sess, focused, cursor, timeout_ms) or {
+						print_session_failure(arena, "linux focus", sess)
+						return false
+					}
+				}
+				// Each size change must produce a new client frame.
+				for _ in 0 ..< 2 {
+					cursor = len(strings.to_string(&sess.com1_log))
+					if !qmp_send_key_combo(arena, sess, "alt", "f") do return false
+					_ = qemu_session_wait_for(arena, sess, "[linux] display:", cursor, timeout_ms) or {
+						print_session_failure(arena, "linux resize", sess)
+						return false
+					}
+				}
+			}
 		}
-		if chromium do out_str("modustool: [PASS] Chromium displayed the local page and accepted 1234\n")
+		if chromium do out_str("modustool: [PASS] Chromium accepted typing, press, drag, release and wheel input\n")
 		else {
 			if !qmp_type_ascii_line(arena, sess, "1234") do return false
 			cursor = qemu_session_wait_for(arena, sess, "[linux] #00000000:8bd899 31323334\r", cursor, timeout_ms, max(int)) or {
 				print_session_failure(arena, "linux_graphics", sess)
 				return false
 			}
-			out_str("modustool: [PASS] Foot filled the Linux tile and returned 1234 over hvc0\n")
+			// Foot reports SGR mouse events as ESC [ < code ; column ; row M.
+			// Put the final M or m first and omit ESC [ so the console does not consume the report.
+			for action in Linux_Pointer_Action {
+				prefix := ([Linux_Pointer_Action]string{
+					.Press = "4d3c303b", .Drag = "4d3c33323b", .Release = "6d3c303b", .Wheel = "4d3c36353b",
+				})[action]
+				if !linux_pointer_action(arena, sess, action) do return false
+				marker := fmt_arena(arena, "[linux] #00000000:8bd899 {}", prefix) or { return false }
+				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or {
+					print_session_failure(arena, "linux_graphics", sess)
+					return false
+				}
+			}
+			out_str("modustool: [PASS] Foot returned 1234 and four mouse reports over hvc0\n")
 		}
 	}
 	// The graphical window puts the terminal between it and the console.
