@@ -42,11 +42,11 @@ management_exchange :: proc "contextless" (s: ^Radio_Session, step: Management_S
 	}
 }
 
-associate_open :: proc "contextless" (s: ^Radio_Session, peer: Management_Context, bssid: [6]u8) -> Init_Refusal {
-	if s == nil || s.state != .Ready || peer.station != 1 || peer.channel != s.selected.channel || s.selected.bssid != bssid ||
-	   !management_peer(s.radio.address, s.selected) do return .Configuration
+associate_open :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8) -> Init_Refusal {
+	if s == nil || s.state != .Ready || s.selected.bssid != bssid do return .Configuration
+	cmd := station_commands(s.radio.address, s.selected, s.radio.sku, s.config.phy) or { return .Configuration }
 	s.state = .Authenticating
-	issue := management_enable(s, peer)
+	issue := configure_station(s, &cmd)
 	if issue == .None {
 		_, issue = management_exchange(s, .Authenticate)
 	}

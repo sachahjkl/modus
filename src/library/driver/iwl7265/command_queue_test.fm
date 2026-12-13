@@ -125,6 +125,10 @@ command_publishes_high_addresses_and_wraps_queue_zero :: proc(t: ^testing.T) {
 	payload[4087] = 0x5a
 	_, oversized := command_send(&q, .Calibration_Data, payload[:])
 	_, notification := command_send(&q, .Init_Complete, nil)
+	for size in ([?]int{0,1,3,5,4088}) {
+		_, accepted := command_send(&q, .Enable_Queues, payload[:size])
+		testing.expect(t, !accepted && q.state == .Ready && m.doorbells == 1)
+	}
 	testing.expect(t, !oversized && !notification && !command_complete(&q, 0) && m.doorbells == 1)
 	body := ([^]u8)(address + 0x8000)
 	for index in 0 ..< 257 {

@@ -5,7 +5,9 @@
 
 // The legacy queue has 256 descriptors and one dedicated command page.
 // Check each address against its place before borrowing the contiguous frame.
-decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: []u8, index: u8) -> (frame: []u8, ok: bool) {
+decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: []u8, index: u8, station_id, tx_mask: u8) -> (frame: []u8, ok: bool) {
+	// A scheduler entry has only four bits for the station.
+	if station_id > 15 || tx_mask == 0 || tx_mask > 7 do return nil, false
 	if !driver_harness.dma_memory_valid(dma) || dma.size != 9 * 4096 ||
 	   dma.phys + dma.size > 1 << 36 || len(table) != 640 do return nil, false
 	start := uintptr(&table[0])
@@ -36,7 +38,7 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 
 	// The scheduler counts words including the CRC and delimiter. It mirrors
 	// the first 64 entries past the end of the ring for read-ahead.
-	entry := u16(1 << 12 | ((length + 8 + 3) / 4))
+	entry := (u16(station_id) << 12) | u16((length + 8 + 3) / 4)
 	offset := 2 * int(index)
 	if byte_order.read_u16_little_endian(table, offset) != entry ||
 	   index < 64 && byte_order.read_u16_little_endian(table, offset + 512) != entry do return nil, false
@@ -47,8 +49,10 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 	expected[0], expected[2], expected[3] = 0x1c, index, 5
 	byte_order.write_u16_little_endian(expected[:], 4, u16(length))
 	expected[8] = 8
-	byte_order.write_u32_little_endian(expected[:], 16, 0x400d)
-	expected[20] = 1
+	rate := u32(0x400d)
+	if tx_mask & 1 == 0 do rate = 0x800d if tx_mask & 2 != 0 else 0x1000d
+	byte_order.write_u32_little_endian(expected[:], 16, rate)
+	expected[20] = station_id
 	byte_order.write_u32_little_endian(expected[:], 44, 0xffffffff)
 	byte_order.write_u32_little_endian(expected[:], 48, u32(body + 12))
 	expected[52] = u8((body + 12) >> 32)

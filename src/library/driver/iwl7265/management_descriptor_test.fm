@@ -21,39 +21,45 @@ management_descriptor_checks_before_writing :: proc(t: ^testing.T) {
 	network.ssid[31] = 1
 	frame, ok := management_request(buffer[:], .Authenticate, station, network)
 	testing.expect(t, ok)
+	for id in ([?]u8{16, 255}) {
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, frame, id, 3))
+	}
 	cases := [?]driver_harness.Dma_Memory{
 		{}, {address + 1, 0x1000, size}, {address, 1, size},
 		{address, 0x1000, size - 4096}, {address, 0x1000, size + 4096},
 		{address, (1 << 36) - size + 4096, size}, {address, max(u64) - 4095, size},
 	}
 	for bad in cases {
-		testing.expect(t, !management_descriptor(bad, table[:640], 0, frame))
+		testing.expect(t, !management_descriptor(bad, table[:640], 0, frame, 0, 3))
 	}
 	table_lengths := [?]int{0, 1, 639, 641}
+	for mask in ([?]u8{0,8,255}) {
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, frame, 0, mask))
+	}
 	for offset in ([?]uintptr{0, 0x8000, size - 640}) {
 		alias := ([^]u8)(address + offset)[:640]
-		testing.expect(t, !management_descriptor(dma, alias, 0, frame))
+		testing.expect(t, !management_descriptor(dma, alias, 0, frame, 0, 3))
 	}
 	for length in table_lengths {
-		testing.expect(t, !management_descriptor(dma, table[:length], 0, frame))
+		testing.expect(t, !management_descriptor(dma, table[:length], 0, frame, 0, 3))
 	}
 	offsets := [?]int{0, 1, 22, 24, 26, 28}
 	for offset in offsets {
 		frame[offset] += 1
-		testing.expect(t, !management_descriptor(dma, table[:640], 0, frame))
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, frame, 0, 3))
 		frame[offset] -= 1
 	}
-	testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:31]))
+	testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:31], 0, 3))
 	request, associated := management_request(buffer[:], .Associate, station, network)
 	testing.expect(t, associated && len(request) == MANAGEMENT_BYTES)
 	for end in 0 ..< MANAGEMENT_BYTES {
-		testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:end]))
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:end], 0, 3))
 	}
-	testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:]))
+	testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:], 0, 3))
 	name_lengths := [?]u8{0, 33, 255}
 	for length in name_lengths {
 		request[29] = length
-		testing.expect(t, !management_descriptor(dma, table[:640], 0, request))
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, request, 0, 3))
 	}
 	for value in storage do testing.expect(t, value == 0xaa)
 	for value in table do testing.expect(t, value == 0)
@@ -70,7 +76,11 @@ management_descriptor_encodes_legacy_buffers :: proc(t: ^testing.T) {
 	network.ssid[0] = 1
 	buffer: [MANAGEMENT_BYTES]u8
 	indices := [?]u8{0, 63, 64, 255}
-	for index in indices {
+	station_ids := [?]u8{0, 15, 1, 7}
+	masks := [?]u8{3, 2, 4, 6}
+	rates := [?]u8{0x40, 0x80, 0, 0x80}
+	for index, i in indices {
+		station_id := station_ids[i]
 		for &value in storage do value = 0xaa
 		table: [640]u8
 		step := Management_Step.Authenticate
@@ -86,13 +96,13 @@ management_descriptor_encodes_legacy_buffers :: proc(t: ^testing.T) {
 			}
 		}
 		frame, ok := management_request(buffer[:], step, station, network)
-		testing.expect(t, ok && management_descriptor(dma, table[:], index, frame))
+		testing.expect(t, ok && management_descriptor(dma, table[:], index, frame, station_id, masks[i]))
 		expected: [640]u8
 		expected[int(index)*2] = count
-		expected[int(index)*2 + 1] = 0x10
+		expected[int(index)*2 + 1] = station_id << 4
 		if index < 64 {
 			expected[512 + int(index)*2] = count
-			expected[513 + int(index)*2] = 0x10
+			expected[513 + int(index)*2] = station_id << 4
 		}
 		testing.expect(t, table == expected)
 		// The last legal command page starts at 0xf_ffff_f000.
@@ -107,7 +117,7 @@ management_descriptor_encodes_legacy_buffers :: proc(t: ^testing.T) {
 		for value in slot[len(descriptor):] do testing.expect(t, value == 0)
 		header := [?]u8{
 			0x1c, 0, index, 5, u8(len(frame)), 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,
-			0x0d, 0x40, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0x0d, rates[i], u8(1 if i == 2 else 0), 0, station_id, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255,
 			12, 0xf0, 255, 255, 15, 60, 15, 8, timeout, 0, 0, 0,
 		}
@@ -121,7 +131,7 @@ management_descriptor_encodes_legacy_buffers :: proc(t: ^testing.T) {
 @(test)
 completion_keeps_unmatched_buffer :: proc(t: ^testing.T) {
 	// Final TFD and final scheduler sequence wrap together.
-	q := Management_Queue{next = 4095, outstanding = true}
+	q := Management_Queue{station = 1, next = 4095, outstanding = true}
 	reply: [48]u8
 	reply[0], reply[2], reply[3], reply[4] = 0x1c, 255, 5, 1
 	reply[37], reply[40], reply[42], reply[43] = 0x18, 1, 255, 5

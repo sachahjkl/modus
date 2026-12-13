@@ -4,10 +4,10 @@
 #import "modus:contract/byte_order"
 
 // Only a frame reconstructed from a validated DMA descriptor reaches
-// the simulated medium. The model has a station on channel 36.
+// the simulated medium. Use the programmed PHY channel.
 @(private)
 access_point_receive :: proc "contextless" (m: ^Adapter, frame: []u8) -> bool {
-	reply, ok := access_point_reply(&m.access_point, 36, frame, m.management_reply[:])
+	reply, ok := access_point_reply(&m.access_point, u16(m.channel), frame, m.management_reply[:])
 	if !ok {
 		m.report.bad_transfer = true
 		return false
@@ -32,7 +32,7 @@ management_packet :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 	if m.phy_pending {
 		m.phy_pending = false
 		p[0] = 0xc0
-		p[26] = 6 if m.fault == .Wrong_Channel else 36
+		p[26] = 6 if m.fault == .Wrong_Channel else m.channel
 		return p[:72]
 	}
 	p[0] = 0xc1
@@ -47,15 +47,15 @@ exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Sessi
 	// Refresh the selection after the empty scan. Only the second access
 	// point with this name offers an open infrastructure network.
 	target := [6]u8{2,0,0,0,0,2}
-	link := iwl7265.Management_Context{station = 1, channel = 36}
-	if iwl7265.associate_open(s, link, target) != .Configuration do return .Association
+
+	if iwl7265.associate_open(s, target) != .Configuration do return .Association
 	results: [2]iwl7265.Network
 	found, problem := iwl7265.discover(s, []u16{6,36}, results[:], &target)
 	if problem != .None do return problem
 	if len(found) != 2 || s.selected.bssid != target do return .Association
 	m.report.scans += 1
 	results = {}
-	if issue := iwl7265.associate_open(s, link, target); issue != .None {
+	if issue := iwl7265.associate_open(s, target); issue != .None {
 		if m.running || s.association_id != 0 || s.state != .Idle do m.report.bad_transfer = true
 		return issue
 	}
@@ -63,6 +63,6 @@ exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Sessi
 	m.report.active_association = m.running && m.report.stops == 1 && s.state == .Associated &&
 	                              m.access_point.associated && s.selected.bssid == target
 	if !m.report.active_association || s.association_id != 42 || m.report.management_frames != 2 do return .Association
-	if iwl7265.associate_open(s, link, target) != .Configuration do return .Association
+	if iwl7265.associate_open(s, target) != .Configuration do return .Association
 	return .None
 }

@@ -115,6 +115,9 @@ command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, p
 	if q == nil || q.state != .Ready || len(payload) > 4092 - 4 do return 0, false
 	switch command {
 	case .Init_Complete, .Calibration_Result: return 0, false
+	case .Enable_Queues:
+		if len(payload) != 4 do return 0, false
+	case .Add_Channel, .Add_Mac, .Bind_Mac, .Add_Station:
 	case .Configure_Queue, .Passive_Scan, .Phy, .Calibration_Data, .Nvm, .Antennas:
 	}
 	body := ([^]u8)(q.dma.virt + COMMAND_BODY)[:4096]
@@ -122,7 +125,14 @@ command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, p
 	body[1] = 0
 	body[2] = q.index
 	body[3] = 0
-	copy(body[4:], payload)
+	header := 4
+	if command == .Enable_Queues {
+		// iwl_cmd_header_wide: group, sequence, payload size and version.
+		body[1] = 5
+		body[4], body[5], body[6], body[7] = 4, 0, 0, 0
+		header = 8
+	}
+	copy(body[header:], payload)
 
 	// The first four bytes contain three reserved bytes and the count.
 	// The next six hold address bits 31:0, then length and bits 35:32.
@@ -130,7 +140,7 @@ command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, p
 	address := q.dma.phys + COMMAND_BODY
 	(^u32)(descriptor)^ = 1 << 24
 	(^u32)(descriptor + 4)^ = u32(address)
-	(^u16)(descriptor + 8)^ = (u16(len(payload) + 4) << 4) | u16(address >> 32)
+	(^u16)(descriptor + 8)^ = (u16(len(payload) + header) << 4) | u16(address >> 32)
 	q.state = .Outstanding
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	q.io.write_32(q.io.user, 0x460, (u32(q.index) + 1) & 0xff)

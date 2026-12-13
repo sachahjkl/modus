@@ -416,10 +416,23 @@ sending a request. Do not infer a key exchange or IP connectivity from
 an association identifier.
 
 The driver sends management frames through legacy PCI queue five, separate
-from host commands on queue zero. The simulated radio supplies a station
-context on channel 36. It checks the scheduler configuration, reads the
-three transfer buffers from DMA and passes the reconstructed frame to
-the access point. The physical diagnostic has no station context yet.
+from host commands on queue zero. Enable dynamic queue allocation in
+runtime. A fresh firmware instance has no channel, MAC, binding or peer.
+After a scan, create a 20 MHz PHY from the selected channel and the
+firmware antenna masks. The 6 Mbps OFDM management rate excludes
+CCK-only channel 14. Select the first available transmit chain from
+the firmware antenna mask. Create a managed MAC from the NVM address
+and selected BSSID. Bind that MAC to the PHY and add the access point as
+a station before enabling queue five. Use the first station slot for
+the AP of the only managed interface. Carry its ID through the scheduler,
+descriptor, byte counts and TX completion. No caller supplies a context.
+
+The adapter must acknowledge each command in order. A binding result of
+zero and a station result of one indicate success. Reset on a failed
+exchange to discard any partially installed state. The model checks the
+wire data independently and refuses transmission until setup completes.
+It reads the three transfer buffers from DMA and passes the reconstructed
+frame to the access point. The physical diagnostic stops after startup.
 
 Only one frame can be outstanding. Publish the byte count and descriptor
 before advancing the write pointer. Keep the buffers until the matching

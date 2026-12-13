@@ -1,0 +1,88 @@
+#+build !freestanding
+#module iwl7265
+
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
+
+#import "std:testing"
+
+@(test)
+station_commands_check_selection :: proc(t: ^testing.T) {
+	local := [6]u8{2, 1, 2, 3, 4, 5}
+	network := Network{bssid = {4, 6, 7, 8, 9, 10}, length = 1, infrastructure = true, channel = 36, beacon_interval = 0x1234}
+	network.ssid[0] = 65
+	empty := Station_Commands{}
+	for address in ([?][6]u8{{}, {1, 0, 0, 0, 0, 0}, network.bssid}) {
+		result, ok := station_commands(address, network, 3, 0x330018)
+		testing.expect(t, !ok && result == empty)
+	}
+	for address in ([?][6]u8{{}, {1, 0, 0, 0, 0, 0}, local}) {
+		bad := network
+		bad.bssid = address
+		result, ok := station_commands(local, bad, 3, 0x330018)
+		testing.expect(t, !ok && result == empty)
+	}
+	for channel in ([?]u16{0, 14, 15, 35, 37, 68, 96, 101, 145, 148, 150, 166, 255, 256, max(u16)}) {
+		bad := network
+		bad.channel = channel
+		result, ok := station_commands(local, bad, 3, 0x330018)
+		testing.expect(t, !ok && result == empty)
+	}
+	for phy in ([?]u32{0, 0x030018, 0x300018, 0x380018, 0x830018, max(u32)}) {
+		result, ok := station_commands(local, network, 3, phy)
+		testing.expect(t, !ok && result == empty)
+	}
+	protected := network
+	protected.privacy = true
+	adhoc := network
+	adhoc.infrastructure = false
+	hidden := network
+	hidden.ssid[0] = 0
+	for bad in ([?]Network{protected, adhoc, hidden}) {
+		result, ok := station_commands(local, bad, 3, 0x330018)
+		testing.expect(t, !ok && result == empty)
+	}
+	missing := network
+	missing.beacon_interval = 0
+	refused, accepted := station_commands(local, missing, 3, 0x330018)
+	testing.expect(t, !accepted && refused == empty)
+	refused, accepted = station_commands(local, network, 1, 0x330018)
+	testing.expect(t, !accepted && refused == empty)
+
+	for channel in ([?]u16{1, 13, 36, 64, 100, 144, 149, 165}) {
+		network.channel = channel
+		result, ok := station_commands(local, network, 3, 0x210018)
+		testing.expect(t, ok && result.station_id == 0)
+		band := u8(1 if channel <= 14 else 0)
+		testing.expect(t, result.phy == ([36]u8{
+			0,0,0,0, 1,0,0,0, 0,0,0,0, 0,0,0,0,
+			band,u8(channel),0,0, 1,0,0,0, 4,0x14,0,0, 0,0,0,0, 0,0,0,0,
+		}))
+		testing.expect(t, result.mac == ([148]u8{
+			0,0,0,0, 1,0,0,0, 5,0,0,0, 0,0,0,0,
+			2,1,2,3,4,5,0,0, 4,6,7,8,9,10,0,0,
+			15*band,0,0,0, 0x15,0,0,0, 0,0,0,0, 0,0,0,0,
+			0,0,0,0, 0x44,0,0,0, 0,0,0,0,
+			15,0,255,3,2,1,0,0, 15,0,255,3,2,2,0,0,
+			15,0,255,3,2,4,0,0, 15,0,255,3,2,8,0,0,
+			0,0,0,0,0,0,0,0,
+			0,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0,
+			0x34,0x12,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0,
+			10,0,0,0, 0,0,0,0, 0,0,0,0, 0,0,0,0,
+		}))
+		testing.expect(t, result.binding == ([24]u8{
+			0,0,0,0, 1,0,0,0, 0,0,0,0, 255,255,255,255, 255,255,255,255, 0,0,0,0,
+		}))
+		testing.expect(t, result.station == ([44]u8{
+			0,0,255,255, 0,0,0,0, 4,6,7,8,9,10,0,0,
+			0,0,0,0, 0,0,0,0, 0,0,2,0x3c, 0,0,0,0,
+			0,0,0,0, 0,0,0,0, 32,0,0,0,
+		}))
+	}
+}
+
+run_station_commands_test :: proc() -> int {
+	state: _ft.T
+	station_commands_check_selection(&state)
+	return state.failed
+}

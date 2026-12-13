@@ -13,8 +13,8 @@ SCAN_CHANNEL_SLOTS :: 40
 PASSIVE_REQUEST_BYTES :: SCAN_CHANNEL_OFFSET + SCAN_CHANNEL_SLOTS * SCAN_CHANNEL_BYTES + 528
 
 // The legacy NVM channel table has gaps in the 5 GHz band.
-@(private = "file")
-passive_channel_allowed :: proc "contextless" (channel, sku: u16) -> bool {
+@(private)
+radio_channel_allowed :: proc "contextless" (channel, sku: u16) -> bool {
 	if channel >= 1 && channel <= 14 do return sku & 1 != 0
 	if sku & 2 == 0 do return false
 	if channel >= 149 && channel <= 165 do return channel % 4 == 1
@@ -30,7 +30,7 @@ passive_request :: proc "contextless" (buffer: []u8, channels: []u16, sku: u16, 
 	// Snapshot before clearing the output. The caller can reuse its storage.
 	selected: [SCAN_CHANNEL_SLOTS]u16
 	for channel, index in channels {
-		if !passive_channel_allowed(channel, sku) do return nil, false
+		if !radio_channel_allowed(channel, sku) do return nil, false
 		for previous in selected[:index] {
 			if previous == channel do return nil, false
 		}

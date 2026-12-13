@@ -57,7 +57,7 @@ Each claim names the module that shows it, and its picture below.
 - **In your browser:** open **[modus.systems](https://modus.systems/)** to boot the full desktop in WebAssembly with no install.
 - **In a local VM:** the Nix flake supplies every tool. Run `nix develop -c modustool run` (or `modustool run --console` for a headless serial console). In the machine, type `help()` in the console, or open the start menu from the bar.
 - **On real hardware:** verify the compressed image with `modustool verify` before writing the release disk image to a USB key ([`docs/INSTALL.md`](docs/INSTALL.md)). For a development image, use `modustool usb-kit create <directory>` after the USB rehearsal. For a first boot, run `modustool hardware` under Linux to identify the input devices and display connectors. See the [USB rehearsal](docs/INSTALL.md#usb-rehearsal).
-- **Intel 7265:** [Test startup, discovery and open Wi-Fi association](docs/INSTALL.md#prepare-the-intel-7265-firmware) through the simulated PCI queues. The Acer diagnostic checks startup only.
+- **Intel 7265:** [Test startup, discovery, station setup and open Wi-Fi association](docs/INSTALL.md#prepare-the-intel-7265-firmware) through the simulated PCI queues. The Acer diagnostic checks startup only.
 
 [`CHANGELOG.md`](CHANGELOG.md) lists each release (`modustool release_number` prints the newest). [`ROADMAP.md`](ROADMAP.md) lists planned work, and [`docs/COURSE.md`](docs/COURSE.md) walks through the system step by step.
 

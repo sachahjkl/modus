@@ -1,0 +1,61 @@
+#module iwl7265
+
+#import "modus:contract/byte_order"
+
+// Firmware API: PHY_CONTEXT with v1 channel data, MAC_CONTEXT,
+// BINDING_CONTEXT v1 and ADD_STA v7. All IDs and colors start at zero.
+Station_Commands :: struct {
+	phy: [36]u8,
+	mac: [148]u8,
+	binding: [24]u8,
+	station: [44]u8,
+	station_id: u8,
+}
+
+station_commands :: proc "contextless" (local: [6]u8, network: Network, sku: u16, phy: u32) -> (commands: Station_Commands, ok: bool) {
+	channel := network.channel
+	if !management_peer(local, network) || network.beacon_interval == 0 ||
+	   channel == 14 || !radio_channel_allowed(channel, sku) do return {}, false
+	// Each firmware antenna field names at most three chains.
+	tx := (phy >> 16) & 15
+	rx := (phy >> 20) & 15
+	if tx == 0 || tx > 7 || rx == 0 || rx > 7 do return {}, false
+
+	// Zero width selects 20 MHz. Keep one chain idle and one active.
+	commands.phy[4] = 1 // Add.
+	if channel <= 14 do commands.phy[16] = 1
+	commands.phy[17] = u8(channel)
+	byte_order.write_u32_little_endian(commands.phy[:], 20, tx)
+	byte_order.write_u32_little_endian(commands.phy[:], 24, rx << 1 | 1 << 10 | 1 << 12)
+
+	commands.mac[4] = 1 // Add.
+	commands.mac[8] = 5 // Managed station, not yet associated.
+	for value, index in network.bssid {
+		commands.mac[16 + index] = local[index]
+		commands.mac[24 + index] = value
+		commands.station[8 + index] = value
+	}
+	if channel <= 14 do commands.mac[32] = 0x0f
+	commands.mac[36] = 0x15
+	commands.mac[52] = 0x44 // Accept group frames and beacons.
+	// Non-QoS OFDM contention defaults apply to all four legacy FIFOs.
+	for fifo in 0 ..< 4 {
+		offset := 60 + fifo * 8
+		commands.mac[offset] = 15
+		byte_order.write_u16_little_endian(commands.mac[:], offset + 2, 1023)
+		commands.mac[offset + 4] = 2
+		commands.mac[offset + 5] = 1 << u32(fifo)
+	}
+	byte_order.write_u32_little_endian(commands.mac[:], 116, u32(network.beacon_interval))
+	commands.mac[132] = 10 // Match the association request.
+
+	commands.binding[4] = 1 // Add MAC zero to PHY zero.
+	for index in 12 ..< 20 do commands.binding[index] = 0xff // Two unused MAC slots.
+
+	// ADD_STA uses zero for add. Disable aggregation on every TID.
+	byte_order.write_u16_little_endian(commands.station[:], 2, max(u16))
+	commands.station[16] = commands.station_id
+	byte_order.write_u32_little_endian(commands.station[:], 24, 0x3c02_0000)
+	byte_order.write_u32_little_endian(commands.station[:], 40, 1 << 5) // First management queue.
+	return commands, true
+}

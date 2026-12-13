@@ -76,6 +76,11 @@ configure_stage :: proc "contextless" (s: ^Radio_Session, stage: Firmware_Stage)
 	byte_order.write_u32_little_endian(phy[:], 4, triggers.flow)
 	byte_order.write_u32_little_endian(phy[:], 8, triggers.event)
 	_, result := exchange(s, .Phy, phy[:], stage == .Init)
+	if result == .None && stage == .Runtime {
+		// Both pinned images support dynamic queue allocation. The
+		// little-endian word selects the existing host command queue.
+		_, result = exchange(s, .Enable_Queues, []u8{0,0,0,0})
+	}
 	return result
 }
 

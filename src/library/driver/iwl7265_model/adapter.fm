@@ -12,6 +12,7 @@ Fault :: enum {
 	No_Complete, No_Response, Replay, Silent_Runtime, Stale_Init, Runtime_Phy,
 	Bad_Scheduler, Short_Frame, Wrong_Command, Bad_Completion, Lost_Tx,
 	Short_Uart,
+	Queue_Group, Channel_Refused, Mac_Refused, Binding_Refused, Station_Refused, Short_Station,
 	Scan_Aborted, Scan_Timeout, Scan_Bad_Tag, Scan_Orphan, Scan_Length,
 	Scan_Channel, Scan_No_Reply, Scan_Full,
 	Authentication_Refused, Association_Refused, Association_Silent, Wrong_Peer,
@@ -29,6 +30,8 @@ Report :: struct {
 	scans: int,
 	networks: int,
 	active_after_scan: bool,
+	configured_channel: u8,
+	configured_station: u8,
 	management_frames: int,
 	management_descriptors: int,
 	tx_completions: int,
@@ -52,6 +55,9 @@ Adapter :: struct {
 	report: Report,
 	access_point: Access_Point,
 	management_reset: bool,
+	setup: Setup,
+	channel: u8,
+	station: u8,
 	management_enabled: bool,
 	management_index: u8,
 	completions_pending: int,
@@ -216,6 +222,7 @@ radio_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 			r[0x20 / 4] = 1
 			m.scheduler = {}
 			m.management_reset, m.management_enabled = false, false
+			m.setup, m.channel, m.station = .Empty, 0, 0
 			m.management_index, m.completions_pending = 0, 0
 			m.tx_index, m.rx_index = 0, 0
 			m.context_ready, m.responding = false, false
@@ -240,7 +247,7 @@ radio_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 // Two common records, four PAPD groups and one power range.
 STORAGE_BYTES :: 5 + 5 + 4 * 6 + 10
 RECORDS :: 2 + 4 + 1
-COMMANDS :: 2 + 2 * 2 + RECORDS // Two reads, antennas and PHY per stage, and replay.
+COMMANDS :: 2 + 2 * 2 + RECORDS + 1 // NVM, antennas and PHY per stage, replay and queue allocation.
 
 simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault = .None) -> Report {
 	m := Adapter{dma = dma, image = image, fault = fault}

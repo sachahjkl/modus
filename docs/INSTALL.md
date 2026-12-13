@@ -252,6 +252,11 @@ The driver refuses the protected access point on channel 6. The second
 scan finds nothing on channel 11 and clears the previous selection.
 
 The third scan selects the open access point on channel 36 by BSSID.
+The adapter starts with no channel or station. The driver uses the beacon
+interval, channel and BSSID from the scan and the local address from NVM.
+It binds the managed interface to the channel and adds the access point
+as station 0. Check that the output includes `channel 36, station 0`.
+
 The driver sends authentication and association requests through PCI
 queue 5. The simulated adapter reads each descriptor and passes the
 frame to the access point. The driver must receive both a successful
@@ -260,8 +265,7 @@ reverses their order for the second frame.
 
 Look for `2 management TX descriptors`, `2 TX completions`,
 `open association AID 42` and `runtime active until explicit stop`.
-The simulator supplies the station and channel. The physical diagnostic
-does not configure them or transmit frames.
+On the Acer, the startup diagnostic stops before discovery or transmission.
 
 
 To include the Intel startup diagnostic in the development image, run:

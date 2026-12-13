@@ -7,6 +7,11 @@
 // Legacy 7000 command IDs (fw/api/commands.h).
 Radio_Command :: enum u8 {
 	Init_Complete = 0x04,
+	Enable_Queues = 0x00, // DATA_PATH_GROUP, wide header.
+	Add_Channel = 0x08,
+	Add_Station = 0x18,
+	Add_Mac = 0x28,
+	Bind_Mac = 0x2b,
 	Passive_Scan = 0x51,
 	Configure_Queue = 0x1d,
 	Phy = 0x6a,
@@ -60,13 +65,17 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 			s.clock.yield_cpu(s.clock.user)
 			continue
 		}
-		if len(packet) < 4 || packet[1] != 0 do return nil, .Command
+		if len(packet) < 4 do return nil, .Command
 		tag := byte_order.read_u16_little_endian(packet, 2)
+		group := u8(0)
+		if command == .Enable_Queues && tag & 0x8000 == 0 do group = 5
+		if packet[1] != group do return nil, .Command
 		body := packet[4:]
 		if tag & 0x8000 == 0 {
 			if answered || tag != sequence || packet[0] != u8(command) do return nil, .Command
+
 			if !command_complete(&s.tx, sequence) do return nil, .Command
-			if command == .Nvm || command == .Configure_Queue do return body, .None
+			if command == .Nvm || command == .Bind_Mac || command == .Add_Station || command == .Configure_Queue do return body, .None
 			if len(body) != 0 do return nil, .Command
 			answered = true
 		} else {
