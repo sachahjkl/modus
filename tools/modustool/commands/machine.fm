@@ -173,7 +173,7 @@ qemu_session_start :: proc(
 	disks: Machine_Disks = .Desktop,
 	tablet: bool = false,
 	keyboard_timeout_ms: i64 = 0,
-	network_test: bool = false,
+	download_port: u16 = 0,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -216,8 +216,9 @@ qemu_session_start :: proc(
 	_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
 	_ = collections.append(&qargs, "-no-reboot")
 	_ = collections.append(&qargs, "-rtc"); _ = collections.append(&qargs, "base=utc")
-	if network_test {
-		_ = collections.append(&qargs, "-netdev"); _ = collections.append(&qargs, "user,id=wire,restrict=on")
+	if download_port != 0 {
+		wire := fmt_arena(arena, "user,id=wire,restrict=on,guestfwd=tcp:10.0.2.100:80-tcp:127.0.0.1:{}", download_port) or { return sess, false }
+		_ = collections.append(&qargs, "-netdev"); _ = collections.append(&qargs, wire)
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-net-pci,id=adapter,netdev=wire,disable-legacy=on,addr=0x12")
 	} else {
 		_ = collections.append(&qargs, "-net"); _ = collections.append(&qargs, "none")
@@ -1015,6 +1016,7 @@ build_desktop_scenario_volume :: proc(
 	rebuild: ^Desktop_Rebuild = nil,
 	no_block_devices: bool = false,
 	persistence_test: bool = false,
+	download_test: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1023,7 +1025,7 @@ build_desktop_scenario_volume :: proc(
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
 	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
-	desktop_filter := desktop_modules + ",persistence_check" if persistence_test else desktop_modules
+	desktop_filter := desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1381,7 +1383,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean)
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link")
 	if !vok do return false
 	return boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0)
 }
@@ -1989,7 +1991,18 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if len(guest_disk) > 0 do memory_mib = "8192"
 	wait_for_keyboard := opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
 	                     opts.subcommand == "windows" || opts.subcommand == "session" || opts.subcommand == "link" || power != nil || image_pass != .Normal
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms if wait_for_keyboard else 0, opts.subcommand == "link")
+	listener: socket.Tcp_Listener
+	download_port: u16
+	if opts.subcommand == "link" {
+		listener = socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or { return false }
+	}
+	defer if opts.subcommand == "link" do socket.listener_close(&listener)
+	if opts.subcommand == "link" {
+		address := socket.tcp_local_address(listener) or { return false }
+		download_port = address.port
+		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
+	}
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms if wait_for_keyboard else 0, download_port)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2045,6 +2058,27 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if opts.subcommand == "link" {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
 		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:2cfa56 ", 0, timeout_ms) or { return false }
+		if !qmp_type_ascii_line(arena, &sess, "connect(\"module_files\")") do return false
+		cursor = qemu_session_wait_for(arena, &sess, "[module_files] #00000000:99e7fe ", cursor, timeout_ms) or { return false }
+		if !qmp_type_ascii_line(arena, &sess, "module_files.receive(\"sample\", \"/sample\")") do return false
+		client, _ := socket.tcp_accept(listener) or { err_str("No download connection\n"); return false }
+		defer socket.tcp_close(&client)
+		if socket.tcp_set_timeout(client, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
+		request :: "GET /sample HTTP/1.1\r\nHost: 10.0.2.100\r\nConnection: close\r\n\r\n"
+		buffer: [len(request)]u8
+		for used := 0; used < len(buffer); {
+			n := socket.tcp_read(client, buffer[used:]) or { err_str("No download request\n"); return false }
+			if n == 0 do return false
+			used += n
+		}
+		if string(buffer[:]) != request do return false
+		// The first half covers a full staging piece even when TCP joins the header and body.
+		body: [128 << 10]u8
+		for &byte, i in body do byte = u8((i + i / 1024) % 251)
+		header := fmt_arena(arena, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", len(body)) or { return false }
+		if socket.tcp_write_all(client, transmute([]u8)header) != .None ||
+		   socket.tcp_write_all(client, body[:len(body)/2]) != .None do return false
+		cursor = qemu_session_wait_for(arena, &sess, "[module_files] #00000000:9abd6d 73616d706c65\r", cursor, timeout_ms) or { return false }
 		// The sound and network buttons on the 1920 by 1080 test desktop.
 		for x, index in ([2]int{1485, 1556}) {
 			move := fmt_arena(arena, "{}{}{}", `{"type":"abs","data":{"axis":"x","value":`, x * 32767 / 1919, `}},{"type":"abs","data":{"axis":"y","value":32250}}`) or { return false }
@@ -2061,6 +2095,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		adapter_up :: "[settings] #00000000:febd6a 01m5570\r"
 		adapter_down :: "[settings] #00000000:febd6a 01m446f776e\r"
 		cursor = qemu_session_wait_for(arena, &sess, adapter_up, cursor, timeout_ms) or { return false }
+		resume_from := cursor
 		for up in ([2]bool{false, true}) {
 			prefix :: `{"execute":"set_link","arguments":{"name":"adapter","up":`
 			message := fmt_arena(arena, "{}{}{}", prefix, "true" if up else "false", "}}\r\n") or { return false }
@@ -2070,13 +2105,29 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				print_session_failure(arena, "link", &sess)
 				return false
 			}
+			if !up {
+				resume_from = cursor
+				if socket.tcp_write_all(client, body[len(body)/2:]) != .None do return false
+			}
 			label := adapter_up if up else adapter_down
 			cursor = qemu_session_wait_for(arena, &sess, label, cursor, timeout_ms) or { return false }
 		}
 		if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
 		_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+		hash := blake3_hex(arena, blake3.hash(body[:])) or { return false }
+		stored := fmt_arena(arena, "[console] {}\r", hash) or { return false }
+		cursor = qemu_session_wait_for(arena, &sess, stored, resume_from, timeout_ms) or {
+			print_session_failure(arena, "link", &sess)
+			return false
+		}
+		if !qmp_type_ascii_line(arena, &sess, "module_files.list()") do return false
+		listed := fmt_arena(arena, "[console] sample  {}  {}\r", len(body), hash) or { return false }
+		_ = qemu_session_wait_for(arena, &sess, listed, cursor, timeout_ms) or {
+			print_session_failure(arena, "link", &sess)
+			return false
+		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()") || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
-		out_str("modustool: [PASS] DHCP lease, link down and link up in settings\n")
+		out_fmt(arena, "modustool: [PASS] DHCP, link down and up in settings, {} bytes stored and read back, BLAKE3 {}\n", len(body), hash)
 		return true
 	}
 	if opts.subcommand == "windows" || opts.subcommand == "session" {
@@ -2537,7 +2588,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
-		out_str("  link             Disconnect and restore the desktop network after DHCP\n")
+		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")

@@ -354,6 +354,9 @@ fetch :: proc "contextless" (path: string, name: string, error: ^errors.Error_Re
 			if status := module_files_core.file_stream_piece(&stream, piece[:filled]); status != .Ok {
 				return 0, {}, store_refused(error, &stream.store_error, status, .File, name)
 			}
+			if stream.written - filled == len(rest) && stream.written < size {
+				system.log_fact(.Info, First_Piece_Staged{nickname = value_kinds.module_name_field(name)})
+			}
 			filled = 0
 			deadline = system.time() + disk_process.LOAD_DEADLINE_MILLISECONDS
 			continue

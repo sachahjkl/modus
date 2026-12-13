@@ -275,6 +275,14 @@ The read and the write are states of the loop of the root service: one call of t
 
 **When the table is read.** At the first unlock of the run, with the start of the session. No process of the session runs before it, so no change comes before the key. A read that failed starts again at the next unlock, when its key equals the first one: no write ran since the failure, so the origin of the first key still holds. While the read runs, a change is refused, as for principal 0. While the session is locked, a change is refused: a record of a process that the lock stopped can still be in its ring.
 
+## A link change during a transfer
+
+A carrier change does not end a TCP connection. The sender can still
+retransmit within the two receive deadlines. A fact after the first full
+piece lets the machine test cut the link after staging starts, before the
+sender supplies the rest. The test checks the final hash against the
+original bytes. A new request after reconnection cannot satisfy this test.
+
 ## Refused forms
 
 - **The command gives a name only, and the entry gives the hash.** The storage service then chooses what runs. The check of the root service would compare the bytes with a hash that the same party gave: it finds damage, not a changed file.

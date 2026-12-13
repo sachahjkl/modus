@@ -49,6 +49,11 @@ File_Hashed :: struct {
 	file_name: [72]u8,
 }
 
+@(log_fact = "module_files: staged the first piece of {nickname}")
+First_Piece_Staged :: struct {
+	nickname: value_kinds.Module_Name_Field,
+}
+
 // A file of the store whose bytes did not come, or are too many for a
 // module file.
 @(log_fact = "module_files: the file {file_name}, {size}, has no hash: its bytes did not come, or pass the 67108864 bytes of a module file")

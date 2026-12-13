@@ -258,6 +258,14 @@ RFC 6528 needs a secret that an attacker cannot guess: with it, a remote cannot 
 
 ## The tests
 
+Run `modustool machine link` to interrupt a download after DHCP.
+QEMU forwards only the test server at 10.0.2.100:80 to a local listener.
+The listener sends half of a 128 KiB response. After `module_files` stages
+the first piece, the tool disconnects the adapter. It sends the rest while
+the link is down. The tool checks both transitions in Network.
+After reconnection, it compares the BLAKE3 hash of the response with
+the result of `module_files.receive` and a fresh read by `module_files.list`.
+
 TCP is tested at three levels: the library alone on the host, the system against a TCP stack that this project did not write, and the system against a peer that damages the traffic on purpose. `modustool test tcp` runs the two machines (`docs/TOOLS.md`, "The parts of the machine test").
 
 ### The library on the host
