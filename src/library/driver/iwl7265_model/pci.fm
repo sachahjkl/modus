@@ -63,6 +63,21 @@ publish_response :: proc "contextless" (m: ^Adapter) -> bool {
 	packet, ok := response(m)
 	if !ok do return false
 	if len(packet) == 0 do return true
+	if !publish_packet(m, packet) do return false
+	if m.pending == .Configure_Queue {
+		if packet[0] == 0xc1 do m.reply_length = 0
+		m.responding = m.completions_pending > 0 || m.reply_length != 0
+	} else {
+		m.responding = m.report.commands == 4 && m.notification < 9
+		if m.pending == .Passive_Scan do m.responding = packet[0] != 0x6d
+	}
+	return true
+}
+
+@(private)
+publish_packet :: proc "contextless" (m: ^Adapter, packet: []u8) -> bool {
+	// Leave room for the aligned end marker in one 4 KiB receive page.
+	if m.rx_index == u16(m.registers[0x1bc8 / 4]) || len(packet) < 4 || len(packet) > 4096 - 64 - 4 do return false
 	status := driver_harness.dma_phys_to_virt(m.dma, u64(m.registers[0x1bc0 / 4]) << 4, 16) or { return false }
 	base := u64(m.registers[0x1bc4 / 4]) << 8
 	entry := driver_harness.dma_phys_to_virt(m.dma, base + u64(m.rx_index) * 4, 4) or { return false }
@@ -80,12 +95,5 @@ publish_response :: proc "contextless" (m: ^Adapter) -> bool {
 	m.rx_index = (m.rx_index + 1) & 31
 	(^u16)(status)^ = 32 if m.fault == .Bad_Completion else m.rx_index
 	m.report.responses += 1
-	if m.pending == .Configure_Queue {
-		if packet[0] == 0xc1 do m.reply_length = 0
-		m.responding = m.completions_pending > 0 || m.reply_length != 0
-	} else {
-		m.responding = m.report.commands == 4 && m.notification < 9
-		if m.pending == .Passive_Scan do m.responding = packet[0] != 0x6d
-	}
 	return true
 }

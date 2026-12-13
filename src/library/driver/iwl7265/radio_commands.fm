@@ -24,7 +24,7 @@ Radio_Command :: enum u8 {
 	Antennas = 0x98,
 }
 
-Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Keying, Associated, Transmitting, Blocked }
+Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Keying, Associated, Transmitting, Receiving, Blocked }
 
 Radio_Session :: struct {
 	state: Radio_State,
@@ -32,6 +32,8 @@ Radio_Session :: struct {
 	association_id: u16,
 	keys: wpa2.Session_Keys,
 	next_packet: u64,
+	received_packets: Receive_Counters,
+	receive_channel: u16,
 	io: driver_harness.Register_IO,
 	clock: Power_Clock,
 	tx: Command_Queue,

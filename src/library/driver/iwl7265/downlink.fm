@@ -1,0 +1,61 @@
+#module iwl7265
+
+#import "modus:contract/byte_order"
+
+Receive_Counters :: struct {
+	pairwise: u64,
+	group: u64,
+}
+
+Downlink_Result :: enum {
+	Pending,
+	Transport,
+	Accepted,
+	Rejected,
+	Integrity,
+	Replay,
+	Short_Buffer,
+}
+
+// The legacy RX MPDU retains the CCMP header and MIC after decryption.
+accept_downlink :: proc "contextless" (counters: ^Receive_Counters, local, bssid: [6]u8, status: u32, frame, output: []u8) -> (length: int, result: Downlink_Result) {
+	// CRC and overrun checks, CCM security type, decryption done and MIC good.
+	if status & 0xf43 != 0xa43 do return 0, .Integrity
+	// IEEE 802.11 limits the MSDU to 2304 bytes.
+	header :: 24 + 8
+	trailer :: 8
+	if counters == nil || len(frame) <= header + trailer || len(frame) > header + 2304 + trailer ||
+	   local == ([6]u8{}) || bssid == ([6]u8{}) || local == bssid ||
+	   local[0] & 1 != 0 || bssid[0] & 1 != 0 do return 0, .Rejected
+
+	// Retry, power management and more data can vary on an unfragmented downlink.
+	if frame[0] != 8 || frame[1] & 0xc7 != 0x42 || frame[22] & 15 != 0 ||
+	   frame[16] & 1 != 0 || frame[26] != 0 do return 0, .Rejected
+	group := frame[4] & 1 != 0
+	source: [6]u8
+	for value, i in bssid {
+		if frame[10+i] != value || !group && frame[4+i] != local[i] do return 0, .Rejected
+		source[i] = frame[16+i]
+	}
+	if source == ([6]u8{}) do return 0, .Rejected
+
+	last := &counters.pairwise
+	if group {
+		if frame[27] != 0x60 do return 0, .Rejected
+		last = &counters.group
+	} else if frame[27] != 0x20 do return 0, .Rejected
+	number := u64(byte_order.read_u16_little_endian(frame, 24)) |
+	          u64(byte_order.read_u32_little_endian(frame, 28)) << 16
+	if number <= last^ do return 0, .Replay
+
+	payload := frame[header:len(frame)-trailer]
+	if len(output) < len(payload) do return 0, .Short_Buffer
+	input_start := uintptr(&frame[0])
+	output_start := uintptr(&output[0])
+	if input_start < output_start + uintptr(len(output)) &&
+	   output_start < input_start + uintptr(len(frame)) do return 0, .Rejected
+
+	copy(output, payload)
+	last^ = number
+	return len(payload), .Accepted
+}

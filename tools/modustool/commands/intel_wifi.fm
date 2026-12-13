@@ -66,11 +66,13 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 		   !protected.active_association || protected.association_id != 42 || !protected.keys_verified ||
 		   protected.key_messages != 4 || protected.tx_completions != 6 || protected.management_descriptors != 6 ||
 		   protected.installed_keys != 2 || protected.encrypted_frames != 2 || protected.plaintext_bytes != 82 ||
-		   protected.responses != 65 || protected.commands != 24 || protected.descriptors != protected.commands {
+		   protected.downlink_frames != 4 || protected.downlink_bytes != 164 ||
+		   protected.replays_refused != 4 || protected.integrity_refused != 4 ||
+		   protected.responses != 89 || protected.commands != 24 || protected.descriptors != protected.commands {
 			err_fmt(arena, "modustool: Intel 7265 WPA2 refused API {} at stage {} after {} EAPOL-Key messages, {} RX replies\n", api, int(protected.refusal), protected.key_messages, protected.responses)
 			return EXIT_FAILURE
 		}
-		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: WPA2-PSK CCMP, {} EAPOL-Key messages, {} keys installed, {} encrypted frames, {} plaintext bytes verified, {} TX completions, {} RX replies, AID {}, runtime active until explicit stop\n", api, protected.key_messages, protected.installed_keys, protected.encrypted_frames, protected.plaintext_bytes, protected.tx_completions, protected.responses, protected.association_id)
+		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: WPA2-PSK CCMP, {} EAPOL-Key messages, {} keys installed, {} uplink frames ({} bytes), {} downlink frames ({} bytes), {} MIC refusals, {} replay refusals, {} TX completions, {} RX replies, AID {}, runtime active until explicit stop\n", api, protected.key_messages, protected.installed_keys, protected.encrypted_frames, protected.plaintext_bytes, protected.downlink_frames, protected.downlink_bytes, protected.integrity_refused, protected.replays_refused, protected.tx_completions, protected.responses, protected.association_id)
 	}
 	return EXIT_OK
 }

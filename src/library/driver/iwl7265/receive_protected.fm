@@ -1,0 +1,68 @@
+#module iwl7265
+
+// The receiver consumes a borrowed MSDU before the next notification.
+Downlink_Receiver :: struct {
+	user: rawptr,
+	deliver: proc "contextless" (user: rawptr, msdu: []u8),
+}
+
+@(private = "file")
+downlink_packet :: proc "contextless" (s: ^Radio_Session, packet, output: []u8) -> (length: int, result: Downlink_Result) {
+	channel := s.receive_channel
+	s.receive_channel = 0
+	if len(packet) < 4 || packet[1] != 0 || packet[3] & 0x80 == 0 do return 0, .Rejected
+	if packet[0] == 0xc0 && channel == 0 {
+		_, valid := receive_frame(&channel, packet[0], packet[4:])
+		if !valid do return 0, .Rejected
+		s.receive_channel = channel
+		return 0, .Pending
+	}
+	if packet[0] != 0xc1 || channel == 0 || channel != s.selected.channel do return 0, .Rejected
+	frame, status, valid := receive_mpdu(packet[4:])
+	if !valid do return 0, .Rejected
+	return accept_downlink(&s.received_packets, s.radio.address, s.selected.bssid, status, frame, output)
+}
+
+// Data and TX completions share the RX ring. Never consume a pending PHY
+// when the controller posts a completion between the PHY and the MPDU.
+@(private)
+wait_protected :: proc "contextless" (s: ^Radio_Session, start: u64, receiver: Downlink_Receiver) -> Init_Refusal {
+	// IEEE 802.11 maximum MSDU, reused for the duration of this TX.
+	output: [2304]u8
+	defer { #secure output = {} }
+	for {
+		// Same two-second command budget as association.
+		if s.clock.now(s.clock.user) - start >= 2_000_000_000 do return .Command_Timeout
+		if !radio_enabled(s) do return .Radio_Disabled
+		packet, ok := receive_poll(&s.rx)
+		if !ok do return .Receive
+		if len(packet) == 0 {
+			s.clock.yield_cpu(s.clock.user)
+			continue
+		}
+		if packet[0] == 0x1c {
+			if !management_complete(&s.management, packet) do return .Transmit
+			return .None
+		}
+		n, outcome := downlink_packet(s, packet, output[:])
+		if outcome == .Accepted do receiver.deliver(receiver.user, output[:n])
+	}
+}
+
+// Consume at most one PHY/MPDU pair. The two notifications can arrive
+// on separate polls. A rejection always consumes the pending PHY.
+receive_protected :: proc "contextless" (s: ^Radio_Session, output: []u8) -> (length: int, result: Downlink_Result) {
+	if s == nil || s.state != .Associated || !s.selected.wpa2 || s.next_packet == 0 do return 0, .Rejected
+	s.state = .Receiving
+	defer s.state = .Associated
+	for {
+		packet, ok := receive_poll(&s.rx)
+		if !ok {
+			s.receive_channel = 0
+			return 0, .Transport
+		}
+		if len(packet) == 0 do return 0, .Pending
+		n, outcome := downlink_packet(s, packet, output)
+		if outcome != .Pending do return n, outcome
+	}
+}

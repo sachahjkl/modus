@@ -10,6 +10,15 @@ Discovery :: struct {
 	count: int,
 }
 
+@(private)
+receive_mpdu :: proc "contextless" (body: []u8) -> (frame: []u8, status: u32, ok: bool) {
+	// Legacy RX places a four-byte status immediately after the MPDU.
+	if len(body) < 8 do return nil, 0, false
+	size := int(byte_order.read_u16_little_endian(body, 0))
+	if size != len(body) - 8 do return nil, 0, false
+	return body[4:4 + size], byte_order.read_u32_little_endian(body, 4 + size), true
+}
+
 // A PHY notification describes the following MPDU. Never carry the channel
 // into the next frame, even when the current frame has a bad checksum.
 @(private)
@@ -22,11 +31,10 @@ receive_frame :: proc "contextless" (channel: ^u16, id: u8, body: []u8) -> (fram
 	case 0xc1: // iwl_rx_mpdu_res_start, frame and trailing status word
 		if channel^ == 0 || len(body) < 8 do return nil, false
 		channel^ = 0
-		size := int(byte_order.read_u16_little_endian(body, 0))
-		if size != len(body) - 8 do return nil, false
-		status := byte_order.read_u32_little_endian(body, 4 + size)
+		frame, status, valid := receive_mpdu(body)
+		if !valid do return nil, false
 		if status & 3 != 3 do return nil, true
-		return body[4:4 + size], true
+		return frame, true
 	}
 	return nil, false
 }

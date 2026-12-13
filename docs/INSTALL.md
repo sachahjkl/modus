@@ -269,7 +269,8 @@ For each firmware variant, check both results:
 
 - Open: look for `2 management TX descriptors` and `open association AID 42`.
 - WPA2: look for `4 EAPOL-Key messages`, `2 keys installed`,
-  `2 encrypted frames` and `82 plaintext bytes verified`.
+  `2 uplink frames (82 bytes)`, `4 downlink frames (164 bytes)`,
+  `4 MIC refusals` and `4 replay refusals`.
 
 The WPA2 test uses a public test key and fixed test nonces. The simulated
 access point compares both station messages with independent reference
@@ -283,7 +284,11 @@ checks both ciphertexts and authentication tags against independent
 reference values. The access point verifies and decrypts both frames.
 Both runs keep the runtime active until explicit stop.
 
-The data test covers transmission from the station. It uses no IP address.
+The station receives two unicast frames and two broadcast frames.
+Each key has its own packet counter. The test repeats old frames and
+alters the encrypted data or its message integrity code (MIC).
+The station rejects all eight frames without changing the output or
+either counter. The test uses no IP address.
 On the Acer, the startup diagnostic stops before discovery or transmission.
 
 

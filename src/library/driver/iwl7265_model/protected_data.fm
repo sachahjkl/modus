@@ -74,24 +74,47 @@ data_pages_clear :: proc "contextless" (m: ^Adapter) -> bool {
 
 @(private)
 exercise_data :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
+	receiver := iwl7265.Downlink_Receiver{user = m, deliver = receive_during_send}
 	destination := [6]u8{2,0,0,0,0,3}
 	// Experimental EtherType, no IP configuration needed.
 	payload: [8 + 33]u8
 	copy(payload[:], []u8{0xaa,0xaa,3,0,0,0,0x88,0xb5})
 	for &value, i in payload[8:] do value = u8(i)
 	if !m.access_point.wpa2 {
-		if iwl7265.send_protected(s, destination, payload[:]) != .Configuration do return .Transmit
+		if iwl7265.send_protected(s, destination, payload[:], receiver) != .Configuration do return .Transmit
 		return .None
 	}
 	if m.report.installed_keys != 2 || m.key_slots != s.keys || !data_pages_clear(m) do return .Key_Installation
 	for i in 0 ..< 2 {
-		issue := iwl7265.send_protected(s, destination, payload[:])
+		if m.fault == .Interleaved_Data {
+			phy := [72]u8{0xc0,0,0,0x80}
+			phy[26] = m.channel
+			if !publish_packet(m, phy[:]) do return .Receive
+			if i == 0 {
+				first := downlink_mpdu(m, downlink_wire(false, 1))
+				if !publish_packet(m, first[:]) do return .Receive
+			}
+		}
+		issue := iwl7265.send_protected(s, destination, payload[:], receiver)
 		if issue != .None {
 			if m.running || s.state != .Idle || s.association_id != 0 do m.report.bad_transfer = true
 			return issue
 		}
 		if s.state != .Associated || !m.running || s.next_packet != u64(i + 2) ||
 		   !data_pages_clear(m) || m.report.encrypted_frames != i + 1 do return .Transmit
+		if m.fault == .Interleaved_Data {
+			if m.report.downlink_frames != 1 || s.received_packets.pairwise != 1 do return .Receive
+			if i == 1 {
+				// The second completion separates the PHY from its MPDU.
+				second := downlink_mpdu(m, downlink_wire(false, 2))
+				if !publish_packet(m, second[:]) do return .Receive
+				output: [41]u8
+				n, outcome := iwl7265.receive_protected(s, output[:])
+				if outcome != .Accepted || n != 41 || output != payload || s.received_packets.pairwise != 2 do return .Receive
+				m.report.downlink_frames += 1
+				m.report.downlink_bytes += n
+			}
+		}
 	}
 	return .None
 }

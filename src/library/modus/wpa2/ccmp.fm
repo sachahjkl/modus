@@ -10,17 +10,28 @@ CCMP_HEADER :: 24 + 8
 CCMP_MAX_PAYLOAD :: 2304
 
 @(private)
-ccmp_packet_number :: proc "contextless" (frame, output: []u8, size: int) -> u64 {
+CCMP_Direction :: enum {
+	Uplink,
+	Downlink,
+}
+
+@(private)
+ccmp_packet_number :: proc "contextless" (frame, output: []u8, size: int, direction: CCMP_Direction) -> u64 {
 	if size < 1 || size > CCMP_MAX_PAYLOAD do return 0
 	start, target := uintptr(&frame[0]), uintptr(&output[0])
 	if start < target + uintptr(len(output)) && target < start + uintptr(len(frame)) do return 0
 
 	// Retry, power management and more data can change after sealing.
-	if frame[0] != 8 || frame[1] & 0xc7 != 0x41 || frame[22] & 15 != 0 do return 0
-	if frame[26] != 0 || frame[27] != 0x20 do return 0
-	// Receiver and transmitter must be unicast. Address three can be
-	// multicast even though the station encrypts the uplink with its PTK.
-	if frame[4] & 1 != 0 || frame[10] & 1 != 0 do return 0
+	if frame[0] != 8 || frame[22] & 15 != 0 || frame[26] != 0 || frame[10] & 1 != 0 do return 0
+	switch direction {
+	case .Uplink:
+		// The station uses the pairwise key even for a multicast destination in address three.
+		if frame[1] & 0xc7 != 0x41 || frame[4] & 1 != 0 || frame[27] != 0x20 do return 0
+	case .Downlink:
+		if frame[1] & 0xc7 != 0x42 || frame[16] & 1 != 0 do return 0
+		// The MIC does not cover the key ID. Bind it to the destination group bit.
+		if frame[27] != 0x20 | ((frame[4] & 1) << 6) do return 0
+	}
 	for offset in ([?]int{4,10,16}) {
 		combined: u8
 		for value in frame[offset:offset+6] do combined |= value
@@ -88,8 +99,17 @@ ccmp_mic :: proc "contextless" (schedule: ^aes.Key_Schedule_128, counter: aes.Bl
 }
 
 ccmp_seal :: proc "contextless" (key: [16]u8, frame, output: []u8) -> bool {
+	return ccmp_seal_frame(key, frame, output, .Uplink)
+}
+
+ccmp_seal_downlink :: proc "contextless" (key: [16]u8, frame, output: []u8) -> bool {
+	return ccmp_seal_frame(key, frame, output, .Downlink)
+}
+
+@(private)
+ccmp_seal_frame :: proc "contextless" (key: [16]u8, frame, output: []u8, direction: CCMP_Direction) -> bool {
 	if len(output) != len(frame) + 8 do return false
-	number := ccmp_packet_number(frame, output, len(frame) - CCMP_HEADER)
+	number := ccmp_packet_number(frame, output, len(frame) - CCMP_HEADER, direction)
 	if number == 0 do return false
 	schedule := aes.expand_key_128(key)
 	defer { #secure schedule = {} }
@@ -102,9 +122,21 @@ ccmp_seal :: proc "contextless" (key: [16]u8, frame, output: []u8) -> bool {
 }
 
 ccmp_open :: proc "contextless" (key: [16]u8, frame, output: []u8, last: ^u64) -> bool {
-	if last == nil || len(frame) != len(output) + 8 do return false
+	if last == nil do return false
+	return ccmp_open_frame(key, frame, output, last, .Uplink)
+}
+
+ccmp_open_downlink :: proc "contextless" (key: [16]u8, frame, output: []u8) -> bool {
+	// The driver commits the packet number only after delivery.
+	number: u64
+	return ccmp_open_frame(key, frame, output, &number, .Downlink)
+}
+
+@(private)
+ccmp_open_frame :: proc "contextless" (key: [16]u8, frame, output: []u8, last: ^u64, direction: CCMP_Direction) -> bool {
+	if len(frame) != len(output) + 8 do return false
 	size := len(output) - CCMP_HEADER
-	number := ccmp_packet_number(frame, output, size)
+	number := ccmp_packet_number(frame, output, size, direction)
 	if number <= last^ do return false
 	schedule := aes.expand_key_128(key)
 	defer { #secure schedule = {} }

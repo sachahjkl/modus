@@ -435,7 +435,20 @@ in scheduler byte counts but not in the host buffer length. The model
 checks the installed key, encrypts the frame and compares two consecutive
 transmissions with independent AES-CCM vectors. The peer authenticates
 each frame before advancing its replay counter or releasing plaintext.
-This tests simulated TX offload, not physical reception or IP.
+For the reverse path the simulated controller authenticates independent
+CCMP downlink vectors with its installed keys. It supplies the legacy
+PHY and MPDU notifications through the RX ring. The driver requires
+a valid CRC, no overrun, CCM, completed decryption and a valid MIC.
+Only protected non-QoS data from the associated AP on its channel can
+reach the station. Bind unicast key ID zero to the station address and
+group key ID one to multicast destinations. Track the last accepted
+48-bit packet number separately for each key. Advance only after all
+checks and delivery. A rejected frame leaves the output and both
+counters intact. Shutdown clears the counters with the keys.
+TX completions and data share a ring. While waiting for TX, deliver
+authenticated downlinks to the caller before resuming the wait. Keep a
+partial PHY across a completion. Reception cannot extend the TX deadline.
+This tests simulated CCMP in both directions, not physical reception or IP.
 The device-independent package `modus:wpa2` validates RSN and EAPOL-Key
 bytes. The driver owns the 802.11 envelope, deadlines and DMA lifetime.
 

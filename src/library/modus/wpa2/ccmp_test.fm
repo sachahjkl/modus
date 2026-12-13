@@ -59,6 +59,9 @@ ccmp_exchange :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, !ccmp_open(key, expected[:], plain[:72], &last) && plain == original)
 		testing.expect(t, !ccmp_open(key, expected[:], plain[:], nil) && plain == original)
+		previous := sealed
+		testing.expect(t, !ccmp_seal_downlink(key, frame[:], sealed[:]) && sealed == previous)
+		testing.expect(t, !ccmp_open_downlink(key, expected[:], plain[:]) && plain == original)
 		testing.expect(t, ccmp_seal(key, frame[:], sealed[:]) && sealed == expected)
 		testing.expect(t, ccmp_open(key, expected[:], plain[:], &last) && plain == frame)
 		plain = original
@@ -93,8 +96,84 @@ ccmp_exchange :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+ccmp_downlink :: proc(t: ^testing.T) {
+	keys := [2][16]u8{
+		{0x39, 0xb2, 0x02, 0xae, 0x83, 0x97, 0x89, 0x2b, 0x4b, 0xac, 0x0f, 0xa3, 0xde, 0x98, 0x65, 0x7b},
+		{96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111},
+	}
+	// Python AESCCM with packet numbers 1 and 0x060504030201.
+	vectors := [2][49]u8{
+		{
+			0xc1, 0x44, 0x45, 0xb0, 0xc3, 0xad, 0x05, 0x9d, 0x2f, 0x59, 0x80, 0x6c,
+			0xf5, 0x24, 0xf7, 0x66, 0xd9, 0xcd, 0xf5, 0x37, 0x55, 0xdf, 0x99, 0xa6,
+			0x9b, 0xb6, 0x1c, 0xb3, 0x97, 0xf5, 0x8e, 0xa1, 0x23, 0xdf, 0x4f, 0x25,
+			0xca, 0x1f, 0x8b, 0x18, 0xad, 0xcc, 0x05, 0x44, 0x7f, 0x3a, 0x3a, 0xe1,
+			0x71,
+		},
+		{
+			0x5d, 0xcb, 0xd3, 0xa6, 0x0f, 0x65, 0xec, 0x3d, 0x0f, 0xb9, 0x2e, 0xfb,
+			0xfe, 0xdb, 0x29, 0x8d, 0x8e, 0xbe, 0x1d, 0x6f, 0xf6, 0x2b, 0x31, 0x50,
+			0xe9, 0x70, 0x6a, 0xc4, 0xff, 0xfe, 0xbc, 0x93, 0x3b, 0xe6, 0xba, 0xb5,
+			0xde, 0x1c, 0x9c, 0xce, 0x7e, 0xd0, 0x65, 0xae, 0x97, 0x08, 0xfd, 0x90,
+			0x47,
+		},
+	}
+	for vector, index in vectors {
+		key := keys[index]
+		frame := [73]u8{
+			8, 0x42, 0, 0, 2, 17, 34, 51, 68, 85, 2, 0, 0, 0, 0, 2,
+			2, 0, 0, 0, 0, 3, 0, 0, 1, 0, 0, 0x20, 0, 0, 0, 0,
+			0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0xb5,
+		}
+		if index == 1 {
+			for i in 4 ..< 10 do frame[i] = 0xff
+			frame[25], frame[27] = 2, 0x60
+			for i in 28 ..< 32 do frame[i] = u8(i - 25)
+		}
+		for i in 0 ..< 33 do frame[40 + i] = u8(i)
+		expected: [81]u8
+		for i in 0 ..< 32 do expected[i] = frame[i]
+		for value, i in vector do expected[32 + i] = value
+		sealed: [81]u8
+		plain: [73]u8
+		for &value in sealed do value = 0xa5
+		for &value in plain do value = 0x55
+		before, original := sealed, plain
+		last: u64
+		testing.expect(t, !ccmp_seal(key, frame[:], sealed[:]) && sealed == before)
+		testing.expect(t, !ccmp_open(key, expected[:], plain[:], &last) && last == 0 && plain == original)
+		testing.expect(t, !ccmp_open_downlink(keys[1-index], expected[:], plain[:]) && plain == original)
+		testing.expect(t, !ccmp_open_downlink(key, expected[:], plain[:72]) && plain == original)
+		testing.expect(t, !ccmp_seal_downlink(key, frame[:], sealed[:80]) && sealed == before)
+		overlap := expected
+		testing.expect(t, !ccmp_open_downlink(key, overlap[:], overlap[1:74]) && overlap == expected)
+		testing.expect(t, !ccmp_seal_downlink(key, overlap[:73], overlap[:]) && overlap == expected)
+		for position in ([?]int{0, 1, 4, 10, 16, 22, 26, 27}) {
+			bad := frame
+			bad[position] ~= 1
+			testing.expect(t, !ccmp_seal_downlink(key, bad[:], sealed[:]) && sealed == before)
+		}
+		bad := frame
+		bad[27] ~= 0x40
+		testing.expect(t, !ccmp_seal_downlink(key, bad[:], sealed[:]) && sealed == before)
+		bad_wire := expected
+		bad_wire[27] ~= 0x40
+		testing.expect(t, !ccmp_open_downlink(key, bad_wire[:], plain[:]) && plain == original)
+		for position in 4 ..< 81 {
+			if position == 23 do continue
+			damaged := expected
+			damaged[position] ~= 1
+			testing.expect(t, !ccmp_open_downlink(key, damaged[:], plain[:]) && plain == original)
+		}
+		testing.expect(t, ccmp_seal_downlink(key, frame[:], sealed[:]) && sealed == expected)
+		testing.expect(t, ccmp_open_downlink(key, expected[:], plain[:]) && plain == frame)
+	}
+}
+
 run_ccmp_test :: proc() -> int {
 	state: testing.T
 	ccmp_exchange(&state)
+	ccmp_downlink(&state)
 	return state.failed
 }

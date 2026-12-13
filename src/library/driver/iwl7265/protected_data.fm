@@ -31,10 +31,10 @@ install_keys :: proc "contextless" (s: ^Radio_Session, keys: ^wpa2.Session_Keys)
 
 // IEEE 802.11 non-QoS uplink: 24-byte MAC header, 8-byte CCMP header
 // and one MSDU. The controller adds the MIC after reading the descriptor.
-send_protected :: proc "contextless" (s: ^Radio_Session, destination: [6]u8, msdu: []u8) -> Init_Refusal {
+send_protected :: proc "contextless" (s: ^Radio_Session, destination: [6]u8, msdu: []u8, receiver: Downlink_Receiver) -> Init_Refusal {
 	if s == nil || s.state != .Associated || !s.selected.wpa2 || s.next_packet == 0 ||
 	   s.next_packet >= 1 << 48 || destination == ([6]u8{}) ||
-	   len(msdu) == 0 || len(msdu) > 2304 do return .Configuration
+	   len(msdu) == 0 || len(msdu) > 2304 || receiver.deliver == nil do return .Configuration
 	frame: [32 + 2304]u8
 	defer { #secure frame = {} }
 	frame[0], frame[1] = 8, 0x41
@@ -55,7 +55,7 @@ send_protected :: proc "contextless" (s: ^Radio_Session, destination: [6]u8, msd
 	if radio_enabled(s) {
 		issue = .Transmit
 		if management_submit(s, frame[:32 + len(msdu)], &s.keys.pairwise) {
-			issue = key_receive(s, start, nil)
+			issue = wait_protected(s, start, receiver)
 		}
 	}
 	if issue != .None {
