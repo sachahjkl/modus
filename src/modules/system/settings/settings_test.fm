@@ -10,6 +10,7 @@
 #import "modus:contract/module"
 module_file_writer :: #import "std:binary/modus"
 #import "modus:contract/network_mgmt"
+#import "modus:contract/ring"
 #import "modus:contract/scale_factor"
 #import "modus:contract/settings"
 #import "modus:graphics"
@@ -1102,6 +1103,90 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 	startup_resources = {}
 }
 
+@(private = "file")
+settings_keyboard_click :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&layout_tree_lock)
+	defer sync.spin_lock_release(&layout_tree_lock)
+	has_store = false
+	page = nil
+	kept_plan = {}
+	kept_record_length = 0
+	kept_languages_found = false
+	testing.expect_value(t, kept_load(), Kept_Load.No_Store)
+	choice := kept_choice
+	owner_queue = {}
+	store_shared = {choice = choice, session_only = true, layout_refused = true}
+	window_store_sync()
+	testing.expect_value(t, keyboard_subtitle(&store_view, true), "The plan locks the keyboard layout.")
+	testing.expect_value(t, keyboard_subtitle(&store_view, false), "The keyboard layout did not change.")
+	records: [2048]interface.Draw_Record
+	text: [16384]u8
+	table := interface.Draw_Table{records = records[:], text = text[:]}
+	state: interface.Interface_State
+	drawing: interface.Window_Drawing
+	tokens, _ := layout.tokens_for(.Dark, .Standard)
+	texts: Frame_Texts
+	frame_texts_of(&texts, choice)
+	boxes, ok := settings_layout(&table, &texts, WIDTH, HEIGHT, 0, tokens, category = .Keyboard)
+	testing.expect(t, ok && boxes.kb_list != layout.NO_BOX)
+	area := area_of(&layout_tree, boxes.kb_list)
+	x, y := area.x + area.width / 2, area.y + 1 + KB_ITEM_HEIGHT + KB_ITEM_HEIGHT / 2
+	// Both clicks can arrive before the window draws the Keyboard category.
+	navigation_category = .Display
+	defer navigation_category = .Display
+	window: display.Window
+	counters: ring.Counters
+	window.ring.completions.counters = &counters
+	window.early_count = 4
+	pointer := u32(display.Event_Kind.Pointer)
+	window.early_records[0] = {kind = pointer, values = {100, 125, display.BUTTON_LEFT}}
+	window.early_records[1] = {kind = pointer, values = {u64(x), u64(y)}}
+	window.early_records[2] = {kind = pointer, values = {u64(x), u64(y), display.BUTTON_LEFT}}
+	window.early_records[3] = {kind = pointer, values = {u64(x), u64(y)}}
+	testing.expect(t, settings_window_events(&drawing, &window))
+	frame := interface.frame_begin(&table, &state, &drawing.input)
+	_ = sidebar_draw(&frame, area_of(&layout_tree, boxes.sidebar), !boxes.has_sidebar)
+	interface.frame_end(&frame)
+	testing.expect_value(t, navigation_category, Navigation_Category.Keyboard)
+	interface.input_clear(&drawing.input)
+	testing.expect(t, settings_window_events(&drawing, &window))
+	frame = interface.frame_begin(&table, &state, &drawing.input)
+	_ = sidebar_draw(&frame, area_of(&layout_tree, boxes.sidebar), !boxes.has_sidebar)
+	focus: interface.Area
+	target, redraw := keyboard_picker_draw(&frame, &boxes, choice, &focus)
+	interface.frame_end(&frame)
+	testing.expect(t, redraw && !table.refused)
+	testing.expect_value(t, target, settings.Keyboard_Layout.French)
+	changed := choice
+	changed.keyboard_layout = target
+	given: settings.Given
+	given.values[.Keyboard_Layout] = true
+	testing.expect(t, owner_put(&owner_queue, changed, 0, given))
+	action, found := owner_take(&owner_queue)
+	window_store_sync()
+	testing.expect_value(t, store_view.active_layout, settings.Keyboard_Layout.United_States)
+	testing.expect_value(t, store_view.choice.keyboard_layout, settings.Keyboard_Layout.French)
+	merged, accepted := owner_merge(choice, action)
+	testing.expect(t, found && accepted)
+	testing.expect_value(t, keep(merged, 0, action.given), Keep_Result.Kept_In_Session)
+	testing.expect_value(t, kept_choice.keyboard_layout, settings.Keyboard_Layout.French)
+	live_page: settings.Page
+	settings.write(&live_page, merged, 0, .Dark)
+	committed, valid := settings.read(&live_page)
+	testing.expect(t, valid)
+	// A service call can commit a layout before the next picker action.
+	testing.expect(t, owner_layout_refused(&store_shared, choice.keyboard_layout, .Unchanged))
+	testing.expect(t, !owner_layout_refused(&store_shared, choice.keyboard_layout, .Cleared))
+	testing.expect(t, owner_layout_refused(&store_shared, committed.keyboard_layout, .Refused))
+	refused := owner_layout_refused(&store_shared, committed.keyboard_layout, .Unchanged)
+	testing.expect(t, !refused)
+	owner_queue = {}
+	store_shared = {choice = committed, session_only = true, layout_refused = refused}
+	window_store_sync()
+	testing.expect_value(t, store_view.active_layout, settings.Keyboard_Layout.French)
+	testing.expect_value(t, keyboard_subtitle(&store_view, false), "Layout changes last only for this session.")
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -1123,6 +1208,7 @@ run_settings_tests :: proc() -> int {
 	settings_nine_categories_keyboard_and_volume(&t)
 	settings_phase2b_overhaul_tests(&t)
 	settings_picker_focus(&t)
+	settings_keyboard_click(&t)
 	settings_pending_volume(&t)
 	settings_startup_handoff(&t)
 	return t.failed

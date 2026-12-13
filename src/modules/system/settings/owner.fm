@@ -43,6 +43,9 @@ Owner_Action :: struct {
 
 Store_View :: struct {
 	choice: settings.Choice,
+	active_layout: settings.Keyboard_Layout,
+	session_only: bool,
+	layout_refused: bool,
 	reading: bool,
 	text: string,
 	healthy: bool,
@@ -170,7 +173,22 @@ window_reload :: proc "contextless" () {
 	system.word_wake(&owner_wake)
 }
 
-owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool = false) {
+Layout_Result :: enum {
+	Unchanged,
+	Cleared,
+	Refused,
+}
+
+owner_layout_refused :: proc "contextless" (previous: ^Store_View, committed: settings.Keyboard_Layout, result: Layout_Result) -> bool {
+	// A picker action follows service calls in the same pass, so its result wins.
+	switch result {
+	case .Unchanged: return previous.layout_refused && previous.choice.keyboard_layout == committed
+	case .Cleared: return false
+	case .Refused: return true
+	}
+}
+
+owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool = false, layout_result: Layout_Result = .Unchanged) {
 	text, healthy := persistence_of()
 	choice, _ := page_choice()
 	note := store_write_refused ? STORE_NOTE : ""
@@ -178,7 +196,8 @@ owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool =
 	system.lock(&owner_lock)
 	owner_queue.writing = {}
 	if languages_done do owner_queue.languages_pending = false
-	store_shared = {choice = choice, text = text, healthy = healthy, note = note}
+	layout_refused := owner_layout_refused(&store_shared, choice.keyboard_layout, layout_result)
+	store_shared = {choice = choice, text = text, healthy = healthy, note = note, session_only = !has_store, layout_refused = layout_refused}
 	system.unlock(&owner_lock)
 	intrinsics.atomic_add(&discovered_dirty, 1)
 	system.word_wake(&discovered_dirty)
@@ -245,6 +264,8 @@ window_choices :: proc "contextless" (queue: ^Owner_Queue, committed: settings.C
 window_store_sync :: proc "contextless" () {
 	system.lock(&owner_lock)
 	store_view = store_shared
+	// The tester receives characters from the committed page, not the queue.
+	store_view.active_layout = store_shared.choice.keyboard_layout
 	store_view.choice = window_choices(&owner_queue, store_shared.choice)
 	store_view.languages_pending = owner_queue.languages_pending
 	install := startup_pending
@@ -276,23 +297,27 @@ owner_entry :: proc "c" (argument: rawptr) -> ! {
 		system.unlock(&owner_lock)
 		languages_done := found && !action.reload && action.given == {}
 		stale := false
+		layout_result := Layout_Result.Unchanged
 		if found {
 			if action.reload {
 				settings_reload()
+				layout_result = .Cleared
 			} else {
 				current, _ := page_choice()
+				accepted := false
 				if choice, valid := owner_merge(current, action); valid {
-					_ = change(choice, choice.zone_offset_minutes, action.given)
+					accepted = change(choice, choice.zone_offset_minutes, action.given)
 				} else {
 					stale = languages_done
 				}
+				if action.given.values[.Keyboard_Layout] do layout_result = accepted ? .Cleared : .Refused
 			}
 		}
 		wait := system.wait_begin()
 		system.service_wait(&wait, &service)
 		system.wait_word(&wait, &owner_wake, seen)
 		deadline := appearance_edge_step(&wait)
-		if found || calls > 0 || before != intrinsics.atomic_load_explicit(&page.change_count, .Acquire) do owner_publish(languages_done, stale)
+		if found || calls > 0 || before != intrinsics.atomic_load_explicit(&page.change_count, .Acquire) do owner_publish(languages_done, stale, layout_result)
 		if !found do system.wait_end(&wait, deadline)
 	}
 }

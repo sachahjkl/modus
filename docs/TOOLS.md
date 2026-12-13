@@ -75,6 +75,10 @@ While the tab stays open, the worker refreshes it without keyboard or pointer in
 
 ## Saved settings
 
+In `settings`, select **Keyboard**. Select **French (AZERTY)** and type in the tester.
+The list marks the layout in use. If the plan locks the layout or the change is refused, the heading explains the result.
+Without a store, the layout lasts only for this session.
+
 In `settings`, press Ctrl+9 to open System.
 Select **Reload Saved Settings** to read the saved choices again.
 You can use the window while the store reads or saves a choice.

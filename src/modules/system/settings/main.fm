@@ -2988,9 +2988,18 @@ window_gap_control_draw :: proc "contextless" (
 	return draw_again
 }
 
+keyboard_subtitle :: proc "contextless" (view: ^Store_View, locked: bool) -> string {
+	if locked do return "The plan locks the keyboard layout."
+	if view.choice.keyboard_layout != view.active_layout do return "Applying the keyboard layout…"
+	if view.layout_refused do return "The keyboard layout did not change."
+	if view.session_only do return "Layout changes last only for this session."
+	return navigation_category_subtitles[.Keyboard]
+}
+
 // keyboard_picker_draw draws the searchable 16-layout picker with code badges
 // from `driver:keyboard_layout.layout_info` and the Live Key Tester card.
-keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, choice: settings.Choice, focus_area: ^interface.Area) -> (draw_again: bool) {
+keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Boxes, choice: settings.Choice, focus_area: ^interface.Area) -> (target: settings.Keyboard_Layout, draw_again: bool) {
+	target = choice.keyboard_layout
 	tree := &layout_tree
 	table := frame.table
 	locked := settings.setting_locked(kept_plan, .Keyboard_Layout)
@@ -3017,7 +3026,7 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 		kb_query := string(kb_filter_buffer[:kb_filter_length])
 		rows: Keyboard_Rows
 		rows.count = keyboard_layouts_matching(kb_query, rows.matched[:])
-		rows.active = choice.keyboard_layout
+		rows.active = store_view.active_layout
 		list_element := interface.identity("keyboard layout list")
 		// The list holds the keyboard only when it has the focus: Enter in the
 		// key tester must not pick a layout.
@@ -3035,12 +3044,8 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 			draw_again = true
 		}
 		if !locked && picked >= 0 && picked < rows.count && rows.matched[picked] != choice.keyboard_layout {
-			if changed, changed_ok, _ := with_value(choice, .Keyboard_Layout, int(rows.matched[picked])); changed_ok {
-				given: settings.Given
-				given.values[.Keyboard_Layout] = true
-				window_change(changed, choice.zone_offset_minutes, given)
-				draw_again = true
-			}
+			target = rows.matched[picked]
+			draw_again = true
 		}
 	}
 
@@ -3048,7 +3053,7 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 	if boxes.kb_tester_card != layout.NO_BOX {
 		card := area_of(tree, boxes.kb_tester_card)
 		interface.draw_section_card(table, card.x, card.y, card.width, card.height, lucide.KEY, KB_TESTER_TITLE, KB_TESTER_SUBTITLE)
-		active_info := keyboard_layout.info_of(choice.keyboard_layout)
+		active_info := keyboard_layout.info_of(store_view.active_layout)
 		if boxes.kb_test_label != layout.NO_BOX {
 			la := area_of(tree, boxes.kb_test_label)
 			tb: interface.Text_Builder
@@ -3077,7 +3082,7 @@ keyboard_picker_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Set
 			}
 		}
 	}
-	return draw_again
+	return target, draw_again
 }
 
 // info_row_draw draws a crisp bordered key/value info line inside a section card.
@@ -3632,7 +3637,7 @@ sidebar_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Are
 		row_area := interface.Area{navigation_area.x, y + index * row_stride, navigation_area.width, row_h}
 		interface.element_name(frame, row_area, navigation_sidebar_labels[category])
 		hovered := frame.input.pointer_known && interface.area_contains(row_area, frame.input.pointer_x, frame.input.pointer_y)
-		if hovered && frame.input.pressed {
+		if frame.input.pressed && interface.area_contains(row_area, frame.input.press_x, frame.input.press_y) {
 			navigation_category = category
 			search_length = 0
 			view_scroll = 0
@@ -3785,6 +3790,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 			card_area := area_of(tree, boxes.cards[category])
 			card_title := category == .Region_And_Language ? ZONE_TITLE : navigation_sidebar_labels[category]
 			card_sub := category == .Region_And_Language ? ZONE_EXPLANATION : navigation_category_subtitles[category]
+			if category == .Keyboard do card_sub = keyboard_subtitle(&store_view, settings.setting_locked(kept_plan, .Keyboard_Layout))
 			interface.draw_section_card(frame.table, card_area.x, card_area.y, card_area.width, card_area.height, navigation_category_icons[category], card_title, card_sub)
 
 			for setting in settings_of_category(category) {
@@ -3880,7 +3886,15 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 
 			switch category {
 			case .Keyboard:
-				if keyboard_picker_draw(&frame, &boxes, choice, &focus_area) {
+				target, redraw := keyboard_picker_draw(&frame, &boxes, choice, &focus_area)
+				if target != choice.keyboard_layout {
+					changed := choice
+					changed.keyboard_layout = target
+					given: settings.Given
+					given.values[.Keyboard_Layout] = true
+					window_change(changed, choice.zone_offset_minutes, given)
+				}
+				if redraw {
 					outcome.draw_again = true
 				}
 			case .Window_Manager:
@@ -4033,6 +4047,11 @@ settings_window_events :: proc "contextless" (drawing: ^interface.Window_Drawing
 		}
 		interface.input_add(&drawing.input, event)
 		came = true
+		// Input holds one press. Draw its result before a later click
+		// replaces its coordinates or targets the previous category.
+		if event.kind == .Pointer && (drawing.input.released || drawing.input.right_released) && display.rescale_draws(&window.rescale) {
+			break
+		}
 		if event.kind == .Presentation || event.kind == .Surface_Answer {
 			interface.draw_whole_window_next(drawing)
 		}

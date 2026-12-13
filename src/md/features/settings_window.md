@@ -17,7 +17,8 @@ A principal who opens the window must see each choice, what it does, the value i
 ## The chosen form
 
 - **Sidebar navigation and live search.** From 580 logical pixels wide, a left sidebar (`SIDEBAR_WIDTH :: 176`) shows a live search filter (`interface.text_input`) and category rows (`All`, `Display`, `Pointer`, `Keyboard`, `Region and language`, plus `Modules` when dynamic module settings are discovered). Below 580 logical pixels, the sidebar collapses into a compact horizontal `tab_bar` above the content pane so narrow windows down to 400 px keep full width for controls. `All` is selected on open so every core section and all 7 act names (`settings.set:*`) are active immediately.
-- **Rich native controls.** Enum settings (`Appearance`, `Color stripes`, `Grid fit`, `Layout`) use `interface.segmented_control`, keeping distinct clickable labels for each option while registering each setting's act name for palette navigation. `Scale` uses the 9-stop interactive track (`100 %` to `200 %`) with machined gradient fills and hover states.
+- **Rich native controls.** Enum settings (`Appearance`, `Color stripes`, `Grid fit`) use `interface.segmented_control`, keeping distinct clickable labels for each option while registering each setting's act name for palette navigation. `Scale` uses the 9-stop interactive track (`100 %` to `200 %`) with machined gradient fills and hover states.
+- **Keyboard layout.** A press selects the layout of the visible row, even before the list has focus. The list owns Enter only while focused. The active mark follows the settings page. The picker reports a lock, a refused change or a session-only choice beside the list, where the principal made the choice. A refusal lasts until a new picker result, a reload or a change of the committed layout through `settings.set`. Unrelated calls keep the refusal.
 - **Searchable lists.** Font and pointer previews start on the active choice. Hover previews a row without applying it. Only the list whose search field has focus handles navigation and Enter. This keeps one list from changing a setting while the user types in another field. The pointer preview uses the same logical sizes as the compositor.
 - **Pointer resources.** Settings reads the same two immutable theme files as the compositor. It uses their arrow, text and hand pictures for the current appearance. A missing file gets no substitute drawing. The desktop test checks the preview against the signed assets and checks text outside the picker after each selection.
 - **Dynamic module settings cards.** Alongside the four core sections, the window reads the boot image and discovers every other module that declares a `set` export with optional parameters, rendering one card per discovered module via `modus:layout` with off-thread service calls.
@@ -96,6 +97,10 @@ it drew. Only the worker owns the poll deadlines.
 - **One process settings at a time.** The root service raises the running window on a second start.
 - **The act names.** Each of the seven core settings registers `settings.set:<setting>` on its active control when visible, so the Super palette jumps directly to it.
 - **The element names are the labels.** Each option segment, scale stop, and language button keeps its distinct label as its element name.
+
+The frame input holds only one press. A release ends the input batch so
+that a click on Keyboard and a click on French reach different frames.
+Otherwise the second press replaces the first before the sidebar sees it.
 
 ## State
 

@@ -205,6 +205,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - Use a USB boot mouse alongside a USB boot keyboard on separate ports.
 - Run `modustool machine windows` in the development shell to resize all 16 windows, reopen the assistant twice, check the manual, Sound, Network and System in `settings`, Resources and Grants in `monitor`, and `inspect`, and capture each window.
 - Open [System in `settings`](docs/TOOLS.md#saved-settings) with Ctrl+9. You can use the window while it reloads saved choices.
+- In **Keyboard**, select a layout and type in the tester. The list marks the active layout and reports session-only changes.
 - Run `modustool machine session` to compare resource counts across 160 window launches without rebooting.
 - Run `modustool machine link` to open Sound and Network from the bar and verify a download across a disconnect and reconnect.
 - Run `modustool machine power` to check recovery after an interrupted storage commit.
