@@ -1,0 +1,46 @@
+#module iwl7265_model
+
+Access_Point :: struct {
+	authenticated: bool,
+	associated: bool,
+}
+
+// Pin the complete wire exchange independently of the station encoder.
+// Both peers start at sequence number zero and omit the FCS.
+access_point_reply :: proc "contextless" (ap: ^Access_Point, channel: u16, request: []u8, buffer: []u8) -> (frame: []u8, ok: bool) {
+	if ap == nil || channel != 36 || ap.associated do return nil, false
+
+	header := []u8{
+		0xb0,0,0,0, 2,0,0,0,0,2, 2,0x11,0x22,0x33,0x44,0x55, 2,0,0,0,0,2, 0,0,
+	}
+	body := []u8{0,0, 1,0, 0,0}
+	reply := []u8{0,0, 2,0, 0,0}
+	if ap.authenticated {
+		header[0], header[22] = 0, 16
+		body = []u8{
+			1,0, 10,0, 0,3,'l','a','b',
+			1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,
+		}
+		// The two high bits of the association identifier are set on the wire.
+		reply = []u8{
+			1,0, 0,0, 42,0xc0,
+			1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,
+		}
+	}
+	if len(request) != len(header) + len(body) || len(buffer) < len(header) + len(reply) do return nil, false
+	for value, i in header {
+		if request[i] != value do return nil, false
+	}
+	for value, i in body {
+		if request[len(header) + i] != value do return nil, false
+	}
+
+	copy(header[4:10], header[10:16])
+	copy(header[10:16], header[16:22])
+	if ap.authenticated do header[0] = 0x10
+	copy(buffer, header)
+	copy(buffer[len(header):], reply)
+	ap.associated = ap.authenticated
+	ap.authenticated = true
+	return buffer[:len(header) + len(reply)], true
+}

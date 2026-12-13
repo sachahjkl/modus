@@ -8,6 +8,15 @@ Network :: struct {
 	length:  int,
 	channel: u16,
 	privacy: bool,
+	infrastructure: bool,
+}
+
+// RSN and the WPA vendor element rule out an open link even if the
+// capability field omits the privacy bit.
+@(private)
+protected_element :: proc "contextless" (id: u8, value: []u8) -> bool {
+	return id == 48 || id == 221 && len(value) >= 4 &&
+	       value[0] == 0 && value[1] == 0x50 && value[2] == 0xf2 && value[3] == 1
 }
 
 parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Network, ok: bool) {
@@ -28,6 +37,7 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 	}
 	network.channel = channel
 	network.privacy = frame[34] & 0x10 != 0
+	network.infrastructure = frame[34] & 3 == 1
 
 	found_name := false
 	found_ds := false
@@ -39,6 +49,7 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 		}
 		size := int(elements[1])
 		value := elements[2:2 + size]
+		if protected_element(elements[0], value) do network.privacy = true
 		switch elements[0] {
 		case 0: // SSID
 			if found_name || size > len(network.ssid) {

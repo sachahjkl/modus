@@ -14,6 +14,8 @@ Fault :: enum {
 	Short_Uart,
 	Scan_Aborted, Scan_Timeout, Scan_Bad_Tag, Scan_Orphan, Scan_Length,
 	Scan_Channel, Scan_No_Reply, Scan_Full,
+	Authentication_Refused, Association_Refused, Association_Silent, Wrong_Peer,
+	Wrong_Channel, Invalid_Aid, Bad_Checksum, Send_Refused,
 }
 
 Report :: struct {
@@ -26,6 +28,9 @@ Report :: struct {
 	scans: int,
 	networks: int,
 	active_after_scan: bool,
+	management_frames: int,
+	association_id: u16,
+	active_association: bool,
 	descriptors: int,
 	responses: int,
 	reposts: int,
@@ -42,6 +47,11 @@ Adapter :: struct {
 	image: ^iwl_firmware.Image,
 	fault: Fault,
 	report: Report,
+	access_point: Access_Point,
+	// The longer fixture reply is a 24-byte header, six fixed bytes and ten rate bytes.
+	management_reply: [40]u8,
+	reply_length: int,
+	phy_pending: bool,
 	stop_during_scan: ^iwl7265.Radio_Session,
 	bank: int,
 	offset: int,
@@ -230,6 +240,7 @@ simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.
 	m.report.refusal = iwl7265.start_radio(&session, io, clock, dma, image, storage)
 	if m.report.refusal == .None {
 		m.report.refusal = exercise_discovery(&m, &session)
+		if m.report.refusal == .None do m.report.refusal = exercise_association(&m, &session)
 		if iwl7265.stop_radio(&session) != .None do m.report.refusal = .Stop
 		if m.report.refusal == .None do m.report.radio = session.radio
 	}

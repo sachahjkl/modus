@@ -76,7 +76,12 @@ publish_response :: proc "contextless" (m: ^Adapter) -> bool {
 	m.rx_index = (m.rx_index + 1) & 31
 	(^u16)(status)^ = 32 if m.fault == .Bad_Completion else m.rx_index
 	m.report.responses += 1
-	m.responding = m.report.commands == 4 && m.notification < 9
-	if m.pending == .Passive_Scan do m.responding = packet[0] != 0x6d
+	if m.reply_length != 0 {
+		m.responding = packet[0] == 0xc0
+		if !m.responding do m.reply_length = 0
+	} else {
+		m.responding = m.report.commands == 4 && m.notification < 9
+		if m.pending == .Passive_Scan do m.responding = packet[0] != 0x6d
+	}
 	return true
 }

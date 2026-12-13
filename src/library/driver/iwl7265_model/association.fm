@@ -1,0 +1,75 @@
+#module iwl7265_model
+
+#import "driver:iwl7265"
+#import "modus:contract/byte_order"
+
+// Outbound frames cross the simulated medium. Replies have to traverse
+// the same DMA descriptors, completion counter and parser as beacons.
+@(private)
+management_send :: proc "contextless" (user: rawptr, channel: u16, frame: []u8) -> bool {
+	m := (^Adapter)(user)
+	if m.fault == .Send_Refused do return false
+	if !m.running || m.responding || m.report.starts != 2 || m.report.stops != 1 ||
+	   m.report.scans != 3 || m.reply_length != 0 {
+		m.report.bad_transfer = true
+		return false
+	}
+	reply, ok := access_point_reply(&m.access_point, channel, frame, m.management_reply[:])
+	if !ok {
+		m.report.bad_transfer = true
+		return false
+	}
+	m.report.management_frames += 1
+	if m.report.management_frames == 1 {
+		if m.fault == .Authentication_Refused do reply[28] = 1
+	} else {
+		if m.fault == .Association_Silent do return true
+		if m.fault == .Association_Refused do reply[26] = 17
+		if m.fault == .Wrong_Peer do reply[21] = 1
+		if m.fault == .Invalid_Aid do reply[28] = 0
+	}
+	m.reply_length = len(reply)
+	m.phy_pending, m.responding = true, true
+	return true
+}
+
+@(private)
+management_packet :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
+	p[3] = 0x80
+	if m.phy_pending {
+		m.phy_pending = false
+		p[0] = 0xc0
+		p[26] = 6 if m.fault == .Wrong_Channel else 36
+		return p[:72]
+	}
+	p[0] = 0xc1
+	byte_order.write_u16_little_endian(p, 4, u16(m.reply_length))
+	copy(p[8:], m.management_reply[:m.reply_length])
+	p[8 + m.reply_length] = 2 if m.fault == .Bad_Checksum else 3
+	return p[:12 + m.reply_length]
+}
+
+@(private)
+exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
+	// Refresh the selection after the empty scan. Only the second access
+	// point with this name offers an open infrastructure network.
+	target := [6]u8{2,0,0,0,0,2}
+	link := iwl7265.Management_Link{user = m, send = management_send}
+	if iwl7265.associate_open(s, link, target) != .Configuration do return .Association
+	results: [2]iwl7265.Network
+	found, problem := iwl7265.discover(s, []u16{6,36}, results[:], &target)
+	if problem != .None do return problem
+	if len(found) != 2 || s.selected.bssid != target do return .Association
+	m.report.scans += 1
+	results = {}
+	if issue := iwl7265.associate_open(s, link, target); issue != .None {
+		if m.running || s.association_id != 0 || s.state != .Idle do m.report.bad_transfer = true
+		return issue
+	}
+	m.report.association_id = s.association_id
+	m.report.active_association = m.running && m.report.stops == 1 && s.state == .Associated &&
+	                              m.access_point.associated && s.selected.bssid == target
+	if !m.report.active_association || s.association_id != 42 || m.report.management_frames != 2 do return .Association
+	if iwl7265.associate_open(s, link, target) != .Configuration do return .Association
+	return .None
+}

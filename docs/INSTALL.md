@@ -246,11 +246,16 @@ The driver must stop INIT, load the runtime firmware and restore all seven
 records. The simulator checks the antenna selection and the calibration
 triggers for each stage. It does not execute the Intel code or measure a radio.
 
-The runtime firmware stays active for two passive scans. The first finds
-two simulated access points with the same network name on channels 6
-and 36. A repeated beacon adds no result. The second scan listens on
-channel 11 and returns no results. The simulator checks that the radio
-is still active before it requests shutdown.
+The runtime firmware stays active for three passive scans. The first finds
+two simulated access points with the same name on channels 6 and 36.
+The driver refuses the protected access point on channel 6. The second
+scan finds nothing on channel 11 and clears the previous selection.
+
+The third scan selects the open access point on channel 36 by BSSID.
+The simulated access point checks the authentication and association
+requests. The driver reads both replies from the PCI receive ring.
+Look for `open association AID 42` and `runtime active until explicit stop`.
+This test uses a simulated transmitter. It establishes no IP connection.
 
 
 To include the Intel startup diagnostic in the development image, run:

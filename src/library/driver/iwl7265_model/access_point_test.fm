@@ -1,0 +1,67 @@
+#+build !freestanding
+#module iwl7265_model
+
+_rt :: #import "base:runtime"
+#import "std:testing"
+
+refuse_request :: proc(t: ^testing.T, ap: ^Access_Point, channel: u16, request: []u8, capacity: int) {
+	before := ap^
+	// The simulated medium lends up to 48 bytes for one reply.
+	storage: [48]u8
+	for &value in storage do value = 0xff
+	frame, ok := access_point_reply(ap, channel, request, storage[:capacity])
+	testing.expect(t, !ok && len(frame) == 0 && ap^ == before)
+	for value in storage do testing.expect(t, value == 0xff)
+}
+
+check_exchange :: proc(t: ^testing.T, ap: ^Access_Point, request, expected: []u8) {
+	refuse_request(t, ap, 6, request, 48)
+	refuse_request(t, ap, 36, request, len(expected) - 1)
+	for i in 0..<len(request) {
+		refuse_request(t, ap, 36, request[:i], 48)
+		request[i] ~= 1
+		refuse_request(t, ap, 36, request, 48)
+		request[i] ~= 1
+	}
+	storage: [48]u8
+	copy(storage[:], request)
+	refuse_request(t, ap, 36, storage[:len(request) + 1], 48)
+	frame, ok := access_point_reply(ap, 36, request, storage[:len(expected)])
+	testing.expect(t, ok && len(frame) == len(expected))
+	if len(frame) == len(expected) {
+		for value, i in expected do testing.expect(t, frame[i] == value)
+	}
+}
+
+@(test)
+open_access_point :: proc(t: ^testing.T) {
+	ap: Access_Point
+	auth := []u8{
+		0xb0,0,0,0, 2,0,0,0,0,2, 2,17,34,51,68,85, 2,0,0,0,0,2, 0,0,
+		0,0,1,0,0,0,
+	}
+	join := []u8{
+		0,0,0,0, 2,0,0,0,0,2, 2,17,34,51,68,85, 2,0,0,0,0,2, 16,0,
+		1,0,10,0,0,3,108,97,98,1,8,140,18,152,36,176,72,96,108,
+	}
+	refuse_request(t, &ap, 36, join, 48)
+	check_exchange(t, &ap, auth, []u8{
+		0xb0,0,0,0, 2,17,34,51,68,85, 2,0,0,0,0,2, 2,0,0,0,0,2, 0,0,
+		0,0,2,0,0,0,
+	})
+	testing.expect(t, ap.authenticated && !ap.associated)
+	refuse_request(t, &ap, 36, auth, 48)
+	check_exchange(t, &ap, join, []u8{
+		0x10,0,0,0, 2,17,34,51,68,85, 2,0,0,0,0,2, 2,0,0,0,0,2, 16,0,
+		1,0,0,0,42,192,1,8,140,18,152,36,176,72,96,108,
+	})
+	testing.expect(t, ap.authenticated && ap.associated)
+	refuse_request(t, &ap, 36, join, 48)
+	refuse_request(t, &ap, 36, auth, 48)
+}
+
+run_access_point_test :: proc() -> int {
+	t: testing.T
+	open_access_point(&t)
+	return t.failed
+}

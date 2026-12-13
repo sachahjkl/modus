@@ -13,30 +13,44 @@ Discovery :: struct {
 // A PHY notification describes the following MPDU. Never carry the channel
 // into the next frame, even when the current frame has a bad checksum.
 @(private)
-discovery_packet :: proc "contextless" (scan: ^Discovery, id: u8, body: []u8) -> (done: bool, refusal: Init_Refusal) {
+receive_frame :: proc "contextless" (channel: ^u16, id: u8, body: []u8) -> (frame: []u8, ok: bool) {
 	switch id {
 	case 0xc0: // fw/api/rx.h: iwl_rx_phy_info
-		if len(body) != 68 || scan.channel != 0 do return false, .Scan
-		channel := byte_order.read_u16_little_endian(body, 22)
-		for requested in scan.channels {
-			if channel == requested {
-				scan.channel = channel
-				return false, .None
-			}
-		}
-		return false, .Scan
+		if len(body) != 68 || channel^ != 0 do return nil, false
+		channel^ = byte_order.read_u16_little_endian(body, 22)
+		return nil, channel^ != 0
 	case 0xc1: // iwl_rx_mpdu_res_start, frame and trailing status word
-		if scan.channel == 0 || len(body) < 8 do return false, .Scan
-		channel := scan.channel
-		scan.channel = 0
+		if channel^ == 0 || len(body) < 8 do return nil, false
+		channel^ = 0
 		size := int(byte_order.read_u16_little_endian(body, 0))
-		if size != len(body) - 8 do return false, .Scan
+		if size != len(body) - 8 do return nil, false
 		status := byte_order.read_u32_little_endian(body, 4 + size)
-		if status & 3 != 3 do return false, .None
-		network, valid := parse_beacon(body[4:4 + size], channel)
+		if status & 3 != 3 do return nil, true
+		return body[4:4 + size], true
+	}
+	return nil, false
+}
+
+@(private)
+discovery_packet :: proc "contextless" (scan: ^Discovery, id: u8, body: []u8) -> (done: bool, refusal: Init_Refusal) {
+	switch id {
+	case 0xc0, 0xc1:
+		channel := scan.channel
+		frame, received := receive_frame(&scan.channel, id, body)
+		if !received do return false, .Scan
+		if id == 0xc0 {
+			for requested in scan.channels {
+				if scan.channel == requested do return false, .None
+			}
+			return false, .Scan
+		}
+		if len(frame) == 0 do return false, .None
+		network, valid := parse_beacon(frame, channel)
 		if !valid do return false, .None
 		for &previous in scan.results[:scan.count] {
 			if previous.bssid == network.bssid {
+				if previous.privacy != network.privacy || previous.infrastructure != network.infrastructure ||
+				   previous.channel != network.channel do return false, .Scan
 				if network.length != 0 || previous.length == 0 do previous = network
 				return false, .None
 			}
@@ -54,13 +68,14 @@ discovery_packet :: proc "contextless" (scan: ^Discovery, id: u8, body: []u8) ->
 
 // The caller lends scratch space for one scan. Only the returned slice
 // contains published networks. A command fault invalidates the session.
-discover :: proc "contextless" (s: ^Radio_Session, channels: []u16, scratch: []Network) -> (networks: []Network, refusal: Init_Refusal) {
+discover :: proc "contextless" (s: ^Radio_Session, channels: []u16, scratch: []Network, target: ^[6]u8 = nil) -> (networks: []Network, refusal: Init_Refusal) {
 	if s == nil || s.state != .Ready do return nil, .Scan
 	request: [PASSIVE_REQUEST_BYTES]u8
 	data, ok := passive_request(request[:], channels, s.radio.sku, s.config.phy)
 	if !ok do return nil, .Configuration
 	scan := Discovery{channels = channels, results = scratch}
 	s.state = .Scanning
+	s.selected = {}
 	_, issue := exchange(s, .Passive_Scan, data, false, &scan)
 	if issue != .None {
 		for &item in scratch[:scan.count] do item = {}
@@ -68,5 +83,11 @@ discover :: proc "contextless" (s: ^Radio_Session, channels: []u16, scratch: []N
 		return nil, issue
 	}
 	s.state = .Ready
+	// Keep a private copy. The caller can immediately reuse its result storage.
+	if target != nil {
+		for network in scratch[:scan.count] {
+			if network.bssid == target^ do s.selected = network
+		}
+	}
 	return scratch[:scan.count], .None
 }

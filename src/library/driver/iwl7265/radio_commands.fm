@@ -15,10 +15,12 @@ Radio_Command :: enum u8 {
 	Antennas = 0x98,
 }
 
-Radio_State :: enum { Idle, Starting, Ready, Scanning, Blocked }
+Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Associated, Blocked }
 
 Radio_Session :: struct {
 	state: Radio_State,
+	selected: Network,
+	association_id: u16,
 	io: driver_harness.Register_IO,
 	clock: Power_Clock,
 	tx: Command_Queue,
@@ -28,7 +30,7 @@ Radio_Session :: struct {
 	radio: Radio_Info,
 }
 
-@(private = "file")
+@(private)
 radio_enabled :: proc "contextless" (s: ^Radio_Session) -> bool {
 	control := s.io.read_32(s.io.user, 0x24)
 	return control != max(u32) && control & 0x0800_001d == 0x0800_000d

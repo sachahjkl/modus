@@ -308,6 +308,16 @@ See [passive wireless discovery](../../src/md/features/device_services.md#passiv
 
 Do not use: association, connection.
 
+### Wireless association
+
+Wireless association establishes membership of a station in a wireless network through one access point.
+
+After open system authentication, the access point assigns an association
+identifier (AID) to the station. This identifier does not establish IP
+connectivity. See [the simulated exchange](../../src/md/features/device_services.md#simulated-wireless-association).
+
+Do not use: authentication, IP connection.
+
 ### Network device
 
 A network device is a device that sends and receives frames on a link.

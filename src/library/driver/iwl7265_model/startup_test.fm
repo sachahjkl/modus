@@ -54,6 +54,10 @@ radio_lifetime :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 	testing.expect(t, duplicate == .Configuration && m.report.commands == COMMANDS)
 	testing.expect(t, s.state == .Ready && m.running && m.report.starts == 2 && m.report.stops == 1)
 	m.stop_during_scan = &s
+	s.selected = {bssid = {2,0,0,0,0,2}, infrastructure = true, channel = 36, length = 3}
+	link := iwl7265.Management_Link{user = &m, send = management_send}
+	testing.expect(t, iwl7265.associate_open(&s, link, s.selected.bssid) == .Configuration)
+	testing.expect(t, s.state == .Ready && m.running && m.report.management_frames == 0)
 	results: [2]iwl7265.Network
 	found, scan := iwl7265.discover(&s, []u16{6,36}, results[:])
 	testing.expect(t, scan == .None && len(found) == 2 && m.stop_during_scan == nil)
@@ -100,6 +104,10 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		{.Scan_Bad_Tag, .Command, 2}, {.Scan_Orphan, .Scan, 2},
 		{.Scan_Length, .Scan, 2}, {.Scan_Channel, .Scan, 2},
 		{.Scan_No_Reply, .Command_Timeout, 2}, {.Scan_Full, .Results_Full, 2},
+		{.Authentication_Refused, .Authentication, 2}, {.Association_Refused, .Association, 2},
+		{.Association_Silent, .Command_Timeout, 2}, {.Wrong_Peer, .Association, 2},
+		{.Wrong_Channel, .Receive, 2}, {.Invalid_Aid, .Association, 2},
+		{.Bad_Checksum, .Command_Timeout, 2}, {.Send_Refused, .Command, 2},
 		{.Bad_Address, .Configuration, 1}, {.Bad_Nvm, .Configuration, 1},
 		{.Short_Nvm, .Configuration, 1}, {.No_Band, .Configuration, 1},
 		{.Radio_Disabled, .Radio_Disabled, 1}, {.Duplicate, .Calibration, 1},
@@ -114,15 +122,18 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		testing.expect_value(t, result.starts, item.starts)
 		testing.expect_value(t, result.stops, 0 if item.fault == .Stop else item.starts)
 		testing.expect(t, !result.bad_transfer && result.radio.version == 0 && result.radio.records == 0)
+		testing.expect(t, !result.active_association && result.association_id == 0)
+		if item.fault == .Authentication_Refused do testing.expect(t, result.management_frames == 1)
 	}
 	short := simulate(&image, dma, storage[:STORAGE_BYTES-1])
 	testing.expect(t, short.refusal == .Calibration && short.starts == 1 && short.stops == 1)
 	result := simulate(&image, dma, storage[:])
 	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, result.starts == 2 && result.stops == 2 && !result.bad_transfer)
-	testing.expect(t, result.active_after_scan && result.scans == 2 && result.networks == 2)
-	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 15 && result.replayed == 7)
-	testing.expect(t, result.descriptors == 15 && result.responses == 33 && result.reposts >= 3)
+	testing.expect(t, result.active_after_scan && result.scans == 3 && result.networks == 2)
+	testing.expect(t, result.active_association && result.association_id == 42 && result.management_frames == 2)
+	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 16 && result.replayed == 7)
+	testing.expect(t, result.descriptors == 16 && result.responses == 47 && result.reposts >= 3)
 	testing.expect(t, result.radio.address == ([6]u8{2,0x11,0x22,0x33,0x44,0x55}) && result.radio.version == 0xc11 && result.radio.records == 7)
 
 	// API 29 uses different triggers and a third bank in both stages.
@@ -133,7 +144,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	revision := simulate(&image, dma, storage[:])
 	testing.expect_value(t, revision.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !revision.bad_transfer && revision.transfers == 8 && revision.bytes == 8216)
-	testing.expect(t, revision.commands == 15 && revision.replayed == 7 && revision.stops == 2)
+	testing.expect(t, revision.commands == 16 && revision.replayed == 7 && revision.stops == 2)
 }
 
 run_startup_test :: proc() -> int {

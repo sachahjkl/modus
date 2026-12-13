@@ -34,6 +34,8 @@ Init_Refusal :: enum {
 	Radio_Disabled,
 	Scan,
 	Results_Full,
+	Authentication,
+	Association,
 	Stop,
 }
 

@@ -81,6 +81,12 @@ beacon_accepts_hidden_and_full_names :: proc(t: ^testing.T) {
 	frame[39] = 2
 	hidden, accepted := parse_beacon(frame[:42], 36)
 	testing.expect(t, accepted && hidden.length == 0 && !hidden.privacy && hidden.channel == 36)
+	frame[34] = 1
+	for element in ([][6]u8{{48,0}, {221,4,0,0x50,0xf2,1}}) {
+		copy(frame[38:], element[:])
+		protected, valid := parse_beacon(frame[:40 + int(element[1])], 36)
+		testing.expect(t, valid && protected.infrastructure && protected.privacy)
+	}
 }
 
 run_beacon_test :: proc() -> int {

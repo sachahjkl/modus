@@ -53,7 +53,7 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 	case 5, 6, 7, 8, 9, 10, 11:
 		if command != .Calibration_Data || !record_matches(n - 5, payload) do return false
 		m.report.replayed += 1
-	case COMMANDS, COMMANDS + 1:
+	case COMMANDS, COMMANDS + 1, COMMANDS + 2:
 		if command != .Passive_Scan || !scan_request(m, payload) do return false
 	case:
 		return false
@@ -68,6 +68,7 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	m.packet = {}
 	p := m.packet[:]
+	if m.reply_length != 0 do return management_packet(m, p), true
 	p[0] = u8(m.pending)
 	byte_order.write_u16_little_endian(p, 2, m.sequence)
 	if m.fault == .Wrong_Sequence do p[2] += 1

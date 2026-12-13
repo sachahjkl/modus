@@ -404,3 +404,22 @@ Pair each beacon with its receive channel. Keep binary SSIDs and separate
 access points with the same name. Deduplicate by BSSID. Store results in
 caller memory and report insufficient space rather than silently truncating.
 Publish results only after completion. Never log nearby network names.
+
+## Simulated wireless association
+
+An explicit selection after a completed scan starts association. The scan
+itself never joins. Select by BSSID from the most recent results, not by
+name. A later scan replaces those results. Keep the same runtime and DMA
+grant through authentication and association. Only an open infrastructure
+network with a visible SSID qualifies. Refuse protected networks without
+sending a request. Do not infer a key exchange or IP connectivity from
+an association identifier.
+
+The simulated medium accepts outgoing 802.11 management frames. It does
+not stand in for a physical transmit queue. The simulated access point
+checks both requests independently and returns PHY and MPDU notifications
+through the PCI receive ring. Accept only the expected peer, station,
+channel, exchange order, success status and valid association identifier.
+A refusal or timeout publishes no association. Stop before reusing a
+session after a transport fault. A successful session stays associated
+until explicit shutdown. The physical diagnostic cannot transmit frames.
