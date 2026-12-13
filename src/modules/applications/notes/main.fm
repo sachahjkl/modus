@@ -405,8 +405,35 @@ columns_of_width :: proc "contextless" (window_width: int) -> int {
 // layout_refresh computes the rows of the text shown, after a change of
 // the text or of the width. Its cost is one pass over the text: at a key or
 // a resize, never in a frame.
+Response_Sample :: struct {
+	enabled: bool,
+	start, input, layout: u64,
+	bytes, first_row: int,
+	typed, wheel, resized: bool,
+}
+
+response: Response_Sample
+
+response_report :: proc "contextless" () {
+	if !response.enabled || response.start == 0 do return
+	drawing := &window_memory.drawing
+	if !drawing.submitted do return
+	action := ""
+	switch {
+	case response.resized: action = "resize"
+	case response.wheel && top_row != response.first_row: action = "scroll"
+	case response.typed && text_model.text_length(&text) > response.bytes: action = "type"
+	case: return
+	}
+	system.log(.Info, "Response ", action, " ns input ", response.input, " layout ", response.layout,
+		" build ", drawing.build_time, " compare ", drawing.difference_time, " paint ", drawing.draw_time - drawing.submit_time,
+		" submit ", drawing.submit_time, " row ", u64(top_row), " bytes ", u64(text_model.text_length(&text)))
+}
+
 layout_refresh :: proc "contextless" () {
+	start := system.nanoseconds() if response.enabled else u64(0)
 	text_model.layout_compute(&layout, shown_text(), columns, .Word)
+	if response.enabled do response.layout += system.nanoseconds() - start
 	scroll_to_caret()
 }
 
@@ -1354,6 +1381,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			commit()
 		}
 		draw(&window)
+		response_report()
 		if first_picture {
 			first_picture = false
 			system.log_fact(.Info, First_Picture_Presented{})
@@ -1370,9 +1398,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			wait_until = min(wait_until, repeat_at)
 		}
 		system.wait_end(&wait, wait_until)
+		if response.enabled {
+			response = {enabled = true, start = system.nanoseconds(), bytes = text_model.text_length(&text), first_row = top_row}
+		}
 		for event in display.next_event(&window) {
 			switch event.kind {
 			case .Pointer:
+				if event.wheel != 0 do response.wheel = true
 				// The places of the text are in the coordinates of the
 				// layout, which the window scrolls when it does not fit.
 				// An event over a bar with no drag of the text is the bar's.
@@ -1415,6 +1447,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				if !event.pressed {
 					continue
 				}
+				if event.code == display.KEY_F3 && event.modifiers == 0 {
+					response = {enabled = !response.enabled}
+					system.log(.Info, "Response measures ", "on" if response.enabled else "off")
+					continue
+				}
+				if event.character >= 32 || event.code == display.KEY_ENTER do response.typed = true
 				if interface.is_command_palette_shortcut(event.code, event.character, event.modifiers) {
 					if notes_palette.open {
 						interface.command_palette_close(&notes_palette)
@@ -1454,6 +1492,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					interface.draw_whole_window_next(&window_memory.drawing)
 				}
 			case .Presentation, .Surface_Answer:
+				if event.kind == .Surface_Answer do response.resized = true
 				interface.draw_whole_window_next(&window_memory.drawing)
 				if width_columns := columns_of_width(window.width); width_columns != columns {
 					columns = width_columns
@@ -1464,6 +1503,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
 			// next_event never gives None, and this window does nothing for the other events.
 			}
+		}
+		if response.enabled && response.start != 0 {
+			response.input = system.nanoseconds() - response.start - response.layout
 		}
 	}
 }

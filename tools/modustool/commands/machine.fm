@@ -169,6 +169,7 @@ qemu_session_start :: proc(
 	scratch_bytes: int = 16 << 20,
 	guest_disk: string = "",
 	disks: Machine_Disks = .Desktop,
+	tablet: bool = false,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -268,7 +269,7 @@ qemu_session_start :: proc(
 		}
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11")
-		if len(guest_disk) > 0 {
+		if tablet || len(guest_disk) > 0 {
 			_ = collections.append(&qargs, "-device")
 			_ = collections.append(&qargs, "virtio-tablet-pci,disable-legacy=on,addr=0x15")
 		}
@@ -575,39 +576,31 @@ qmp_connect :: proc(sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 
 @(private = "file")
 qmp_send_key_name :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, qkey: string, shifted: bool) -> bool {
-	if !sess.qmp_connected do return false
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[")
-	if shifted {
-		_ = sb_append_str(&b, "{\"type\":\"qcode\",\"data\":\"shift\"},")
-	}
-	_ = sb_append_str(&b, "{\"type\":\"qcode\",\"data\":")
-	_ = append_quoted_literal(&b, qkey)
-	_ = sb_append_str(&b, "}]}}\r\n")
-	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.to_string(&b)) != .None do return false
-	reply: [512]u8
-	_, _ = socket.tcp_read(sess.qmp_stream, reply[:])
-	return true
+	return qmp_send_key_combo(arena, sess, "", qkey, shifted)
 }
 
+// Send the press and release together. QEMU can discard scheduled
+// send-key events before they reach the virtual keyboard during a burst.
 @(private = "file")
 qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: string, qkey: string, shifted: bool = false) -> bool {
 	if !sess.qmp_connected do return false
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
+	keys := [3]string{mod_key, "shift" if shifted else "", qkey}
 	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":")
-	_ = append_quoted_literal(&b, mod_key)
-	if shifted do _ = sb_append_str(&b, "},{\"type\":\"qcode\",\"data\":\"shift\"")
-	_ = sb_append_str(&b, "},{\"type\":\"qcode\",\"data\":")
-	_ = append_quoted_literal(&b, qkey)
-	_ = sb_append_str(&b, "}]}}\r\n")
-	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.to_string(&b)) != .None do return false
-	reply: [512]u8
-	_, _ = socket.tcp_read(sess.qmp_stream, reply[:])
-	return true
+	for pressed in ([2]bool{true, false}) {
+		for index in 0 ..< len(keys) {
+			key := keys[index if pressed else len(keys) - index - 1]
+			if key == "" do continue
+			if len(strings.to_string(&b)) > 0 do _ = sb_append_str(&b, ",")
+			_ = sb_append_str(&b, `{"type":"key","data":{"down":`)
+			_ = sb_append_str(&b, "true" if pressed else "false")
+			_ = sb_append_str(&b, `,"key":{"type":"qcode","data":`)
+			_ = append_quoted_literal(&b, key)
+			_ = sb_append_str(&b, "}}}")
+		}
+	}
+	return qmp_input(arena, sess, strings.to_string(&b))
 }
 
 @(private = "file")
@@ -1454,17 +1447,15 @@ check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string
 
 qmp_tap_keys :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, keys: []string) -> bool {
 	for key in keys {
-		event := fmt_arena(arena, `{{"type":"key","data":{{"down":true,"key":{{"type":"qcode","data":"{}"}}}}}},{{"type":"key","data":{{"down":false,"key":{{"type":"qcode","data":"{}"}}}}}}`, key, key) or { return false }
-		if !qmp_input(arena, sess, event) do return false
+		if !qmp_send_key_name(arena, sess, key, false) do return false
 	}
 	return true
 }
 
 qmp_input :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, event: string) -> bool {
 	prefix :: `{"execute":"input-send-event","arguments":{"events":[`
-	for part in ([?]string{prefix, event, "]}}\r\n"}) {
-		if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)part) != .None do return false
-	}
+	message := fmt_arena(arena, "{}{}{}", prefix, event, "]}}\r\n") or { return false }
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)message) != .None do return false
 	return qmp_action_reply(arena, sess, "desktop input")
 }
 
@@ -1641,6 +1632,43 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	out_str("modustool: [PASS] machine linux: automatic login, uname on hvc0, clean shutdown\n")
 	return true
 }
+notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	if !qmp_type_ascii_line(arena, sess, "start(\"notes\")") do return false
+	cursor := qemu_session_wait_for(arena, sess, "[notes] #00000000:632fd6", 0, timeout_ms) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", 0, timeout_ms) or { return false }
+	if !qmp_send_key_name(arena, sess, "f3", false) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[notes] Response measures on", cursor, timeout_ms) or { return false }
+	// Distinct rows force visible damage when the viewport moves.
+	// Eighty three-digit lines with newlines also exercise an input burst.
+	for index in 100 ..< 180 {
+		line := fmt_arena(arena, "{}", index) or { return false }
+		if !qmp_type_ascii_line(arena, sess, line) do return false
+	}
+	for bytes in 320 ..< 328 {
+		if bytes > 320 && !qmp_send_key_name(arena, sess, "x", false) do return false
+		marker := fmt_arena(arena, " bytes {}\r", bytes) or { return false }
+		cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or { return false }
+	}
+	if !qmp_input(arena, sess, `{"type":"abs","data":{"axis":"x","value":26300}},{"type":"abs","data":{"axis":"y","value":16000}}`) do return false
+	for _ in 0 ..< 7 {
+		if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"wheel-up","down":true}},{"type":"btn","data":{"button":"wheel-up","down":false}}`) do return false
+		cursor = qemu_session_wait_for(arena, sess, "[notes] Response scroll ", cursor, timeout_ms) or { return false }
+	}
+	for _ in 0 ..< 7 {
+		for size in ([2]string{"1532x816", "764x816"}) {
+			if !qmp_send_key_combo(arena, sess, "alt", "f") do return false
+			frame := fmt_arena(arena, "[notes] display: notes: the first picture of {} after a resize", size) or { return false }
+			cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
+			cursor = qemu_session_wait_for(arena, sess, "[notes] Response resize ", cursor, timeout_ms) or { return false }
+		}
+	}
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "shutdown()") || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
+	out_str("modustool: [PASS] Notes input, scroll and resize samples in response/com1.log\n")
+	return true
+}
+
 window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	folder := screenshot_folder(arena) or { return false }
 	Window_Case :: struct {name, title: string, fixed: bool}
@@ -1699,7 +1727,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -1735,6 +1763,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		case: return false
 		}
 		return run_linux_shell(arena, &sess, timeout_ms, check)
+	}
+	if opts.subcommand == "response" {
+		if notes_response_check(arena, &sess, timeout_ms) do return true
+		print_session_failure(arena, "response", &sess)
+		return false
 	}
 	if opts.subcommand == "windows" {
 		if window_check(arena, &sess, timeout_ms) do return true
@@ -2202,6 +2235,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  kino <desktop.img>   Check free flight through Freedoom maps\n")
 		out_str("  settings <desktop.img>   Check desktop fonts and pointers\n")
 		out_str("  trame_resize <desktop.img>   Measure narrow and wide Trame frames\n")
+		out_str("  response <desktop.img>   Measure typing, scrolling and resizing in Notes\n")
 		out_str("  linux_pack <guest-folder> <new.img>   Pack the Linux guest for the desktop\n")
 		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")
 		out_str("  all              Run all machine scenarios in sequence\n")
@@ -2229,7 +2263,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_machine_boot(arena, tc, opts, true) else EXIT_FAILURE
 	case "console":
 		return EXIT_OK if run_machine_console(arena, tc, opts) else EXIT_FAILURE
-	case "doom", "kino", "settings", "trame_resize":
+	case "doom", "kino", "settings", "trame_resize", "response":
 		if len(opts.positional) != 2 || !is_regular_file(opts.positional[1]) do return EXIT_USAGE
 		folder := fmt_arena(arena, "{}/{}", WORK_MACHINE_DIR, scenario) or { return EXIT_FAILURE }
 		if os.make_directory_all(folder) != .None do return EXIT_FAILURE

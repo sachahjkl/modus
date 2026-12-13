@@ -43,6 +43,8 @@ Window_Drawing :: struct {
 	late:   bool,
 	// The measures of the last frame, in nanoseconds.
 	build_time, difference_time, draw_time: u64,
+	submit_time: u64, // Part of draw_time spent sending the damage to the compositor.
+	submitted: bool,
 	build_start: u64, // When the frame that is built now started.
 	damage: Damage, // The damage of the last frame.
 	// A process that draws through the drawing module: the calls of an
@@ -716,6 +718,7 @@ window_frame_end :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame,
 	act_names_offer(drawing, frame, window)
 	drawing.build_time = system.nanoseconds() - drawing.build_start
 	drawing.difference_time, drawing.draw_time = 0, 0
+	drawing.submit_time, drawing.submitted = 0, false
 	if !window_frame_gate(drawing, window) {
 		return 0
 	}
@@ -794,7 +797,10 @@ window_frame_show :: proc "contextless" (drawing: ^Window_Drawing, window: ^disp
 		if sent {
 			bounds := intersection(damage_bounds(&changes.present), surface)
 			screen := scale_factor.screen_rectangle_of_logical_rectangle(i32(bounds.left), i32(bounds.top), i32(max(bounds.right, bounds.left)), i32(max(bounds.bottom, bounds.top)), window.rescale.scale)
+			submit_start := system.nanoseconds()
 			sent = display.present_rectangle(window, int(screen.left), int(screen.top), int(screen.right - screen.left), int(screen.bottom - screen.top))
+			drawing.submit_time = system.nanoseconds() - submit_start
+			drawing.submitted = sent
 		} else {
 			display.picture_end(window)
 			display.picture_due_set(window, false)

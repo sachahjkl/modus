@@ -362,6 +362,7 @@ The desktop is the screen of the compositor: the background, the bar, the window
 - **The window.** The principal resizes it from 480 × 320 to 1280 × 960; the rows of the text follow its width.
 - **Keeping.** A change waits until the keys pause for one second, or until another note is shown, the versions open or the note is deleted; then it is one commit, and one version.
 - **The keys.** Those of the editor for the text: the characters, Enter, Tab, the arrows, Home, End, Page Up, Page Down, Control with Home or End, Shift to select, Ctrl+A, Backspace, Delete, Escape, and the clipboard. Ctrl+N makes a new note; Ctrl+D asks in the status band, in `colors.warning`, to delete the note shown, and Enter deletes it, Escape keeps it; Ctrl+Page Up and Ctrl+Page Down show the note before and after it; a press on a line of the pane shows that note.
+- **Response measures.** Press F3 in Notes to start or stop recording frame costs in the system log. Each sample contains times, the first visible row and the byte count. It contains no text from the note.
 - **The versions.** Ctrl+H puts the versions of the note in the place of the list, under the heading `VERSIONS`, the newest first, each by the date of its commit. Down chooses an older version and Up a newer one; the text pane shows it, and no key changes it. Enter makes it the current note in a new commit, and Escape goes back to the list. The action bar names the keys of the pane in force.
 - The design: `src/md/features/notes.md`.
 
