@@ -1,0 +1,91 @@
+#+build !freestanding
+#module iwl7265
+
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
+
+#import "std:testing"
+
+@(private = "file")
+expect_beacon_refusal :: proc(t: ^testing.T, frame: []u8, channel: u16) {
+	network, ok := parse_beacon(frame, channel)
+	testing.expect(t, !ok && network == Network{})
+}
+
+@(test)
+beacon_checks_header_and_elements :: proc(t: ^testing.T) {
+	frame: [71]u8
+	frame[0] = 0x80
+	frame[16] = 2
+	frame[34] = 0x10
+	frame[37] = 3
+	frame[38] = 0xff
+	frame[40] = 1
+	for end in 0 ..< 41 {
+		expect_beacon_refusal(t, frame[:end], 1)
+	}
+	channels := [?]u16{0, 256, max(u16)}
+	for channel in channels {
+		expect_beacon_refusal(t, frame[:41], channel)
+	}
+	cases := [?][2]u8{
+		{0, 0x50}, {0, 0x81}, {1, 1}, {1, 2}, {1, 4}, {1, 0x40},
+		{1, 0x80}, {16, 0}, {16, 3}, {22, 1}, {36, 1},
+	}
+	for pair in cases {
+		saved := frame[pair[0]]
+		frame[pair[0]] = pair[1]
+		expect_beacon_refusal(t, frame[:41], 1)
+		frame[pair[0]] = saved
+	}
+	expect_beacon_refusal(t, frame[:42], 1)
+	expect_beacon_refusal(t, frame[:43], 1)
+	frame[41] = 3
+	expect_beacon_refusal(t, frame[:43], 1)
+	frame[42] = 1
+	frame[43] = 6
+	expect_beacon_refusal(t, frame[:44], 1)
+	frame[44] = 61
+	frame[45] = 22
+	frame[46] = 1
+	expect_beacon_refusal(t, frame[:68], 6)
+	frame[46] = 6
+	expect_beacon_refusal(t, frame[:67], 6)
+	frame[45] = 21
+	expect_beacon_refusal(t, frame[:67], 6)
+	frame[45] = 22
+	frame[68] = 3
+	frame[69] = 1
+	frame[70] = 6
+	expect_beacon_refusal(t, frame[:], 6)
+
+	network, ok := parse_beacon(frame[:68], 6)
+	testing.expect(t, ok && network.channel == 6 && network.privacy)
+	testing.expect(t, network.bssid == [6]u8{2, 0, 0, 0, 0, 0})
+	testing.expect(t, network.length == 3 && network.ssid[0] == 0xff && network.ssid[1] == 0 && network.ssid[2] == 1)
+}
+
+@(test)
+beacon_accepts_hidden_and_full_names :: proc(t: ^testing.T) {
+	frame: [71]u8
+	frame[0] = 0x80
+	frame[21] = 1
+	frame[37] = 33
+	expect_beacon_refusal(t, frame[:], 36)
+	frame[37] = 32
+	frame[69] = 0x80
+	full, ok := parse_beacon(frame[:70], 36)
+	testing.expect(t, ok && full.length == 32 && full.ssid[31] == 0x80)
+	frame[37] = 0
+	frame[38] = 221
+	frame[39] = 2
+	hidden, accepted := parse_beacon(frame[:42], 36)
+	testing.expect(t, accepted && hidden.length == 0 && !hidden.privacy && hidden.channel == 36)
+}
+
+run_beacon_test :: proc() -> int {
+	state: _ft.T
+	beacon_checks_header_and_elements(&state)
+	beacon_accepts_hidden_and_full_names(&state)
+	return state.failed
+}

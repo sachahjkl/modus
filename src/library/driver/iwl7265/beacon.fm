@@ -1,0 +1,69 @@
+#module iwl7265
+
+// IEEE 802.11 uses six octets for a BSSID and at most 32 for an SSID.
+// An SSID is a byte string. Even a zero octet can be part of the name.
+Network :: struct {
+	bssid:   [6]u8,
+	ssid:    [32]u8,
+	length:  int,
+	channel: u16,
+	privacy: bool,
+}
+
+parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Network, ok: bool) {
+	// The receive channel must fit the one-octet primary channel field.
+	// A beacon has a 24-byte management header and 12 fixed bytes.
+	if channel == 0 || channel > u16(max(u8)) || len(frame) < 36 {
+		return {}, false
+	}
+	// Reject distribution, fragmentation, protection and extra header flags.
+	if frame[0] != 0x80 || frame[1] & 0xc7 != 0 || frame[22] & 0x0f != 0 {
+		return {}, false
+	}
+	for index in 0 ..< len(network.bssid) {
+		network.bssid[index] = frame[16 + index]
+	}
+	if network.bssid[0] & 1 != 0 || network.bssid == ([6]u8{}) {
+		return {}, false
+	}
+	network.channel = channel
+	network.privacy = frame[34] & 0x10 != 0
+
+	found_name := false
+	found_ds := false
+	found_ht := false
+	elements := frame[36:]
+	for len(elements) > 0 {
+		if len(elements) < 2 || int(elements[1]) > len(elements) - 2 {
+			return {}, false
+		}
+		size := int(elements[1])
+		value := elements[2:2 + size]
+		switch elements[0] {
+		case 0: // SSID
+			if found_name || size > len(network.ssid) {
+				return {}, false
+			}
+			found_name = true
+			network.length = size
+			for byte, index in value {
+				network.ssid[index] = byte
+			}
+		case 3: // DS Parameter Set
+			if found_ds || size != 1 || value[0] != u8(channel) {
+				return {}, false
+			}
+			found_ds = true
+		case 61: // HT Operation has 22 octets, starting with the primary channel.
+			if found_ht || size != 22 || value[0] != u8(channel) {
+				return {}, false
+			}
+			found_ht = true
+		}
+		elements = elements[2 + size:]
+	}
+	if !found_name {
+		return {}, false
+	}
+	return network, true
+}

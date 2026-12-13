@@ -39,6 +39,32 @@ queue_regions :: proc(t: ^testing.T, dma: driver_harness.Dma_Memory) {
 	testing.expect(t, !doorbell(&m, 0) && m.report.commands == 0)
 }
 
+// A caller cannot replace an active grant or reuse a session whose
+// controller did not acknowledge shutdown.
+radio_lifetime :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
+	m := Adapter{dma = dma, image = image}
+	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
+	clock := iwl7265.Power_Clock{user = &m, now = radio_time, yield_cpu = radio_step}
+	s: iwl7265.Radio_Session
+	_, idle := iwl7265.discover(&s, []u16{6}, nil)
+	testing.expect(t, idle == .Scan && m.report.commands == 0)
+	testing.expect(t, iwl7265.start_radio(&s, io, clock, dma, image, storage) == .None)
+	testing.expect(t, iwl7265.start_radio(&s, io, clock, dma, image, storage) == .Configuration)
+	_, duplicate := iwl7265.discover(&s, []u16{6,6}, nil)
+	testing.expect(t, duplicate == .Configuration && m.report.commands == COMMANDS)
+	testing.expect(t, s.state == .Ready && m.running && m.report.starts == 2 && m.report.stops == 1)
+	m.stop_during_scan = &s
+	results: [2]iwl7265.Network
+	found, scan := iwl7265.discover(&s, []u16{6,36}, results[:])
+	testing.expect(t, scan == .None && len(found) == 2 && m.stop_during_scan == nil)
+	testing.expect(t, m.running && s.state == .Ready && !m.report.bad_transfer && m.report.stops == 1)
+	m.fault = .Stop
+	testing.expect(t, iwl7265.stop_radio(&s) == .Stop && s.state == .Blocked)
+	testing.expect(t, iwl7265.start_radio(&s, io, clock, dma, image, storage) == .Configuration)
+	_, blocked := iwl7265.discover(&s, []u16{6}, nil)
+	testing.expect(t, blocked == .Scan && m.report.commands == COMMANDS + 1 && m.report.starts == 2)
+}
+
 @(test)
 startup_requires_both_replies :: proc(t: ^testing.T) {
 	size :: iwl7265.DMA_PAGES * system.PAGE_SIZE
@@ -60,6 +86,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	image.runtime.sections[1] = {address = 0, payload = runtime[:]}
 	image.radio = {phy = 0x330018, init = {0x8c15fb, 0}, runtime = {0x8c35fb, 0xb133}}
 	storage: [STORAGE_BYTES]u8
+	radio_lifetime(t, &image, dma, storage[:])
 	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts: int}
 
 	cases := [?]Case{
@@ -69,6 +96,10 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		{.Bad_Completion, .Command, 1}, {.Wrong_Command, .Command, 1},
 		{.Lost_Tx, .Command_Timeout, 1},
 		{.Short_Uart, .Command, 1},
+		{.Scan_Aborted, .Scan, 2}, {.Scan_Timeout, .Command_Timeout, 2},
+		{.Scan_Bad_Tag, .Command, 2}, {.Scan_Orphan, .Scan, 2},
+		{.Scan_Length, .Scan, 2}, {.Scan_Channel, .Scan, 2},
+		{.Scan_No_Reply, .Command_Timeout, 2}, {.Scan_Full, .Results_Full, 2},
 		{.Bad_Address, .Configuration, 1}, {.Bad_Nvm, .Configuration, 1},
 		{.Short_Nvm, .Configuration, 1}, {.No_Band, .Configuration, 1},
 		{.Radio_Disabled, .Radio_Disabled, 1}, {.Duplicate, .Calibration, 1},
@@ -89,8 +120,9 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	result := simulate(&image, dma, storage[:])
 	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, result.starts == 2 && result.stops == 2 && !result.bad_transfer)
-	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 13 && result.replayed == 7)
-	testing.expect(t, result.descriptors == 13 && result.responses == 21 && result.reposts >= 2)
+	testing.expect(t, result.active_after_scan && result.scans == 2 && result.networks == 2)
+	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 15 && result.replayed == 7)
+	testing.expect(t, result.descriptors == 15 && result.responses == 33 && result.reposts >= 3)
 	testing.expect(t, result.radio.address == ([6]u8{2,0x11,0x22,0x33,0x44,0x55}) && result.radio.version == 0xc11 && result.radio.records == 7)
 
 	// API 29 uses different triggers and a third bank in both stages.
@@ -101,7 +133,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	revision := simulate(&image, dma, storage[:])
 	testing.expect_value(t, revision.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !revision.bad_transfer && revision.transfers == 8 && revision.bytes == 8216)
-	testing.expect(t, revision.commands == 13 && revision.replayed == 7 && revision.stops == 2)
+	testing.expect(t, revision.commands == 15 && revision.replayed == 7 && revision.stops == 2)
 }
 
 run_startup_test :: proc() -> int {

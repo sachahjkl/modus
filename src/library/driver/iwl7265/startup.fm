@@ -32,6 +32,8 @@ Init_Refusal :: enum {
 	Command_Timeout,
 	Calibration,
 	Radio_Disabled,
+	Scan,
+	Results_Full,
 	Stop,
 }
 
@@ -59,6 +61,7 @@ run_stage :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Cl
 					refusal = .Command
 				} else {
 					refusal = configure_stage(session, stage)
+					if refusal == .None && stage == .Runtime do return .None
 				}
 			}
 			// A refused command must not leave the scheduler fetching

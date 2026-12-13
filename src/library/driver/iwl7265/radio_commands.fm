@@ -7,6 +7,7 @@
 // Legacy 7000 command IDs (fw/api/commands.h).
 Radio_Command :: enum u8 {
 	Init_Complete = 0x04,
+	Passive_Scan = 0x51,
 	Phy = 0x6a,
 	Calibration_Result = 0x6b,
 	Calibration_Data = 0x6c,
@@ -14,7 +15,10 @@ Radio_Command :: enum u8 {
 	Antennas = 0x98,
 }
 
+Radio_State :: enum { Idle, Starting, Ready, Scanning, Blocked }
+
 Radio_Session :: struct {
+	state: Radio_State,
 	io: driver_harness.Register_IO,
 	clock: Power_Clock,
 	tx: Command_Queue,
@@ -33,17 +37,18 @@ radio_enabled :: proc "contextless" (s: ^Radio_Session) -> bool {
 // One command is outstanding. INIT results can precede the command
 // response, but never follow INIT_COMPLETE. Both are required.
 @(private)
-exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data: []u8, calibrate: bool = false) -> (reply: []u8, refusal: Init_Refusal) {
+exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data: []u8, calibrate: bool = false, scan: ^Discovery = nil) -> (reply: []u8, refusal: Init_Refusal) {
 	if !radio_enabled(s) do return nil, .Radio_Disabled
 
 	start := s.clock.now(s.clock.user)
 	sequence, sent := command_send(&s.tx, command, data)
 	if !sent || sequence & 0x8000 != 0 do return nil, .Command
 	answered := false
-	complete := !calibrate
+	complete := !calibrate && scan == nil
+	// Linux MVM allows 30 seconds for a full scan, two for calibration.
+	timeout := u64(30_000_000_000 if scan != nil else 2_000_000_000)
 	for {
-		// The MVM driver allows two seconds for the entire calibration.
-		if s.clock.now(s.clock.user) - start >= 2_000_000_000 do return nil, .Command_Timeout
+		if s.clock.now(s.clock.user) - start >= timeout do return nil, .Command_Timeout
 		if !radio_enabled(s) do return nil, .Radio_Disabled
 		packet, ok := receive_poll(&s.rx)
 		if !ok do return nil, .Command
@@ -65,6 +70,14 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 			// fw/api/debug.h defines four words in v1 and five in v2.
 			if packet[0] == 0xb1 {
 				if len(body) != 16 && len(body) != 20 do return nil, .Command
+				continue
+			}
+			if scan != nil {
+				if complete do return nil, .Scan
+				done, issue := discovery_packet(scan, packet[0], body)
+				if issue != .None do return nil, issue
+				complete = done
+				if answered && complete do return nil, .None
 				continue
 			}
 			if complete do return nil, .Calibration

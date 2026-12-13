@@ -32,7 +32,7 @@ doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	tag := byte_order.read_u16_little_endian(bytes, 2)
 	if tag != u16(m.tx_index) || bytes[1] != 0 do return false
 	switch bytes[0] {
-	case 0x88, 0x98, 0x6a, 0x6c:
+	case 0x51, 0x88, 0x98, 0x6a, 0x6c:
 		if !accept_command(m, iwl7265.Radio_Command(bytes[0]), bytes[4:]) do return false
 	case:
 		return false
@@ -71,11 +71,12 @@ publish_response :: proc "contextless" (m: ^Adapter) -> bool {
 	copy(page[4:], packet)
 	if m.fault == .Replay && m.pending == .Calibration_Data ||
 	   m.fault == .Runtime_Phy && m.report.commands == COMMANDS do page[5] = 0x40
-	// All model replies fit within one 64-byte aligned RX frame.
-	byte_order.write_u32_little_endian(page, 64, 0x5555_0000)
+	// Intel aligns the next frame after the length word and packet.
+	byte_order.write_u32_little_endian(page, (4 + len(packet) + 63) &~ 63, 0x5555_0000)
 	m.rx_index = (m.rx_index + 1) & 31
 	(^u16)(status)^ = 32 if m.fault == .Bad_Completion else m.rx_index
 	m.report.responses += 1
 	m.responding = m.report.commands == 4 && m.notification < 9
+	if m.pending == .Passive_Scan do m.responding = packet[0] != 0x6d
 	return true
 }

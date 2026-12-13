@@ -1,0 +1,97 @@
+#module iwl7265_model
+
+#import "driver:iwl7265"
+#import "modus:contract/byte_order"
+
+// Independently check the packed LMAC v7 prefix, 40 channel slots and
+// empty probe template of the two pinned firmware images.
+@(private)
+scan_request :: proc "contextless" (m: ^Adapter, data: []u8) -> bool {
+	if len(data) != 764 + 40 * 12 + 528 || data[6] == 0 ||
+	   byte_order.read_u32_little_endian(data, 12) != 3 ||
+	   m.report.stops != 1 || m.report.starts != 2 do return false
+	for value in data[32:736] {
+		if value != 0 do return false
+	}
+	channels := []u16{6, 36}
+	if m.report.scans == 1 do channels = []u16{11}
+	if int(data[4]) != len(channels) do return false
+	for channel, i in channels {
+		entry := 764 + 12 * i
+		if byte_order.read_u32_little_endian(data, entry) & 0x1ffffe != 0 ||
+		   byte_order.read_u16_little_endian(data, entry + 4) != channel ||
+		   byte_order.read_u16_little_endian(data, entry + 6) != 1 do return false
+	}
+	for value in data[764 + 12 * len(channels):] {
+		if value != 0 do return false
+	}
+	return true
+}
+
+// Two access points share a name. Repeat the first beacon, then inject
+// a bad checksum on a third address. The second scan hears no beacons.
+@(private)
+scan_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
+	step := m.notification
+	m.notification += 1
+	if step == 0 {
+		if m.fault == .Scan_Bad_Tag do p[2] += 1
+		if m.fault != .Scan_No_Reply do return p[:4]
+		step = m.notification
+		m.notification += 1
+	}
+	p[2], p[3] = 0, 0x80
+	if step > 8 || m.report.scans == 1 {
+		if m.fault == .Scan_Timeout || step > 9 do return nil
+		p[0] = 0x6d
+		p[6] = 2 if m.fault == .Scan_Aborted else 1
+		return p[:16]
+	}
+	channel := u8(6 if step <= 4 else 36)
+	if step % 2 == 1 {
+		p[0] = 0xc0
+		p[26] = 11 if m.fault == .Scan_Channel else channel
+		if m.fault == .Scan_Orphan do p[0] = 0xc1
+		return p[:72]
+	}
+	p[0] = 0xc1
+	frame := p[8:]
+	frame[0] = 0x80
+	for &octet in frame[4:10] do octet = 0xff
+	frame[10], frame[15] = 2, 1
+	if step == 6 do frame[15] = 2
+	if step == 8 do frame[15] = 3
+	copy(frame[16:22], frame[10:16])
+	frame[32], frame[34] = 100, 0x11
+	copy(frame[36:], []u8{0,3,'l','a','b',3,1,channel})
+	p[4] = 45 if m.fault == .Scan_Length else 44
+	frame[44] = 2 if step == 8 else 3
+	return p[:56]
+}
+
+@(private)
+exercise_discovery :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
+	// Exactly two valid access points are present in this fixture.
+	storage: [2]iwl7265.Network
+	scratch := storage[:]
+	if m.fault == .Scan_Full do scratch = scratch[:1]
+	found, issue := iwl7265.discover(s, []u16{6,36}, scratch)
+	if issue != .None {
+		if len(found) != 0 || storage[0].length != 0 || m.running do m.report.bad_transfer = true
+		return issue
+	}
+	if len(found) != 2 || found[0].channel != 6 || found[1].channel != 36 ||
+	   found[0].bssid == found[1].bssid do return .Scan
+	for network in found {
+		if !network.privacy || network.length != 3 || !same(network.ssid[:3], []u8{'l','a','b'}) do return .Scan
+	}
+	m.report.networks = len(found)
+	m.report.scans += 1
+	empty, problem := iwl7265.discover(s, []u16{11}, scratch)
+	if problem != .None do return problem
+	if len(empty) != 0 do return .Scan
+	m.report.scans += 1
+	m.report.active_after_scan = m.running && m.report.stops == 1 && s.state == .Ready
+	if !m.report.active_after_scan do return .Scan
+	return .None
+}

@@ -387,3 +387,20 @@ Partially built. The device services of today are of the boot image, at fixed pl
 - **Least-privilege user-space USB HID boot-protocol class device service over `modus:contract/usb`:** `src/library/driver/usb_hid` provides a pure freestanding, zero-allocation USB HID 1.11 Boot Protocol parser and state machine covering interface classification (`0x03:0x01:0x01` keyboard, `0x03:0x01:0x02` mouse), configuration descriptor tree matching, 8-byte boot keyboard reports (modifier bitmask, 6 keycodes, phantom rollover preservation, press/release edge diffing), and 3-byte or 4-byte boot mouse reports (button edges, signed motion deltas, optional scroll wheel). `src/library/modus/contract/usb`, `src/library/driver/xhci`, and `src/modules/system/usb_xhci` parse USB Configuration/Interface/Endpoint trees during enumeration, pack inline control-transfer payloads, and expose grant-checked `Configure_Interrupt_In` and non-blocking `Interrupt_In_Poll` ring commands. `src/modules/system/usb_hid` starts under `root` with a USB service ring, a read-only host process handle and a dedicated input ring. It has no PCI, MMIO or IOMMU access.
 
 Left: USB mass storage class service over `modus:contract/usb`, multiple HID interfaces on one USB device, and Stage 3 display/GPU/Wi-Fi. The order of this work is in [desktop_to_browser.md](desktop_to_browser.md), phase G.
+
+## Passive wireless discovery
+
+Keep the runtime queues and the DMA grant active after calibration.
+The caller owns one radio session until explicit shutdown. Refuse a stop
+from a callback while an exchange still uses the DMA grant. A protocol
+fault stops the session before reuse. A completed scan leaves it ready
+for another scan. The physical diagnostic still requests shutdown after
+its startup check. Validate discovery on the simulated adapter first.
+
+Both pinned images use LMAC scan with 40 channel slots. Request passive
+listening only on the supplied channels. Do not send probes or join a
+network. A scan needs a matching command reply and a successful completion.
+Pair each beacon with its receive channel. Keep binary SSIDs and separate
+access points with the same name. Deduplicate by BSSID. Store results in
+caller memory and report insufficient space rather than silently truncating.
+Publish results only after completion. Never log nearby network names.

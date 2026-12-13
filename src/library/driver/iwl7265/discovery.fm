@@ -1,0 +1,72 @@
+#module iwl7265
+
+#import "modus:contract/byte_order"
+
+@(private)
+Discovery :: struct {
+	channels: []u16,
+	channel: u16,
+	results: []Network,
+	count: int,
+}
+
+// A PHY notification describes the following MPDU. Never carry the channel
+// into the next frame, even when the current frame has a bad checksum.
+@(private)
+discovery_packet :: proc "contextless" (scan: ^Discovery, id: u8, body: []u8) -> (done: bool, refusal: Init_Refusal) {
+	switch id {
+	case 0xc0: // fw/api/rx.h: iwl_rx_phy_info
+		if len(body) != 68 || scan.channel != 0 do return false, .Scan
+		channel := byte_order.read_u16_little_endian(body, 22)
+		for requested in scan.channels {
+			if channel == requested {
+				scan.channel = channel
+				return false, .None
+			}
+		}
+		return false, .Scan
+	case 0xc1: // iwl_rx_mpdu_res_start, frame and trailing status word
+		if scan.channel == 0 || len(body) < 8 do return false, .Scan
+		channel := scan.channel
+		scan.channel = 0
+		size := int(byte_order.read_u16_little_endian(body, 0))
+		if size != len(body) - 8 do return false, .Scan
+		status := byte_order.read_u32_little_endian(body, 4 + size)
+		if status & 3 != 3 do return false, .None
+		network, valid := parse_beacon(body[4:4 + size], channel)
+		if !valid do return false, .None
+		for &previous in scan.results[:scan.count] {
+			if previous.bssid == network.bssid {
+				if network.length != 0 || previous.length == 0 do previous = network
+				return false, .None
+			}
+		}
+		if scan.count == len(scan.results) do return false, .Results_Full
+		scan.results[scan.count] = network
+		scan.count += 1
+		return false, .None
+	case 0x6d: // fw/api/scan.h: iwl_periodic_scan_complete
+		if len(body) != 12 || body[2] != 1 || scan.channel != 0 do return false, .Scan
+		return true, .None
+	}
+	return false, .Scan
+}
+
+// The caller lends scratch space for one scan. Only the returned slice
+// contains published networks. A command fault invalidates the session.
+discover :: proc "contextless" (s: ^Radio_Session, channels: []u16, scratch: []Network) -> (networks: []Network, refusal: Init_Refusal) {
+	if s == nil || s.state != .Ready do return nil, .Scan
+	request: [PASSIVE_REQUEST_BYTES]u8
+	data, ok := passive_request(request[:], channels, s.radio.sku, s.config.phy)
+	if !ok do return nil, .Configuration
+	scan := Discovery{channels = channels, results = scratch}
+	s.state = .Scanning
+	_, issue := exchange(s, .Passive_Scan, data, false, &scan)
+	if issue != .None {
+		for &item in scratch[:scan.count] do item = {}
+		if shutdown_radio(s) != .None do return nil, .Stop
+		return nil, issue
+	}
+	s.state = .Ready
+	return scratch[:scan.count], .None
+}

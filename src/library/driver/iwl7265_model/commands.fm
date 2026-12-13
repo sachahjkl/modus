@@ -3,7 +3,7 @@
 #import "driver:iwl7265"
 #import "modus:contract/byte_order"
 
-@(private = "file")
+@(private)
 same :: proc "contextless" (a, b: []u8) -> bool {
 	if len(a) != len(b) do return false
 	for value, i in a {
@@ -53,6 +53,8 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 	case 5, 6, 7, 8, 9, 10, 11:
 		if command != .Calibration_Data || !record_matches(n - 5, payload) do return false
 		m.report.replayed += 1
+	case COMMANDS, COMMANDS + 1:
+		if command != .Passive_Scan || !scan_request(m, payload) do return false
 	case:
 		return false
 	}
@@ -70,6 +72,7 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	byte_order.write_u16_little_endian(p, 2, m.sequence)
 	if m.fault == .Wrong_Sequence do p[2] += 1
 	if m.fault == .Wrong_Command do p[0] = 0xff
+	if m.pending == .Passive_Scan do return scan_response(m, p), true
 	switch m.report.commands {
 	case 1:
 		copy(p[4:], []u8{42,0,6,0,0,0,0,0, 0x11,2,0x33,0x22,0x55,0x44})
@@ -80,7 +83,7 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	case 2:
 		copy(p[4:], []u8{0,0,8,0,1,0,0,0, 0x11,0x0c,0x18,0,15,0,1,0})
 		if m.fault == .No_Band do p[16] = 0
-		return p, true
+		return p[:20], true
 	case 4:
 		// A notification precedes the synchronous command response.
 		step := m.notification

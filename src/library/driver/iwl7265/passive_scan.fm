@@ -1,0 +1,68 @@
+#module iwl7265
+
+#import "modus:contract/byte_order"
+
+// LMAC SCAN_REQUEST_CMD_API_S_VER_1 (fw/api/scan.h). Both images
+// reserve 40 records before the v1 probe template, even for one channel.
+@(private = "file")
+SCAN_CHANNEL_OFFSET :: 764
+@(private = "file")
+SCAN_CHANNEL_BYTES :: 12
+@(private = "file")
+SCAN_CHANNEL_SLOTS :: 40
+PASSIVE_REQUEST_BYTES :: SCAN_CHANNEL_OFFSET + SCAN_CHANNEL_SLOTS * SCAN_CHANNEL_BYTES + 528
+
+// The legacy NVM channel table has gaps in the 5 GHz band.
+@(private = "file")
+passive_channel_allowed :: proc "contextless" (channel, sku: u16) -> bool {
+	if channel >= 1 && channel <= 14 do return sku & 1 != 0
+	if sku & 2 == 0 do return false
+	if channel >= 149 && channel <= 165 do return channel % 4 == 1
+	return channel % 4 == 0 && ((channel >= 36 && channel <= 64) || (channel >= 100 && channel <= 144))
+}
+
+passive_request :: proc "contextless" (buffer: []u8, channels: []u16, sku: u16, phy: u32) -> (payload: []u8, ok: bool) {
+	// Each RX chain field holds three antenna bits.
+	antennas := u16((phy >> 20) & 15)
+	if len(buffer) < PASSIVE_REQUEST_BYTES || len(channels) == 0 || len(channels) > SCAN_CHANNEL_SLOTS ||
+	   sku == 0xffff || antennas == 0 || antennas > 7 do return nil, false
+
+	// Snapshot before clearing the output. The caller can reuse its storage.
+	selected: [SCAN_CHANNEL_SLOTS]u16
+	for channel, index in channels {
+		if !passive_channel_allowed(channel, sku) do return nil, false
+		for previous in selected[:index] {
+			if previous == channel do return nil, false
+		}
+		selected[index] = channel
+	}
+
+	// Leave both transmit commands, all SSIDs and the probe template empty.
+	payload = buffer[:PASSIVE_REQUEST_BYTES]
+	for &value in payload do value = 0
+	payload[4] = u8(len(channels))
+	// Use the MVM dwell defaults. Passive dwell spans a 100 TU beacon interval.
+	payload[5] = 10
+	payload[6] = 110
+	payload[7] = 44
+	payload[8] = 90
+	chains := 1 | (antennas << 1) | (antennas << 4) | (antennas << 7)
+	byte_order.write_u16_little_endian(payload, 10, chains)
+	byte_order.write_u32_little_endian(payload, 12, 3) // Pass all results and force passive reception.
+	if selected[0] <= 14 do payload[24] = 1
+	byte_order.write_u32_little_endian(payload, 28, 0x44) // Group frames and foreign beacons.
+
+	// Regular MVM priority and one immediate iteration, with no repeat plan.
+	byte_order.write_u32_little_endian(payload, 736, 6)
+	byte_order.write_u32_little_endian(payload, 740, 1)
+	payload[750] = 1
+	payload[751] = 1
+	for channel, index in selected[:len(channels)] {
+		offset := SCAN_CHANNEL_OFFSET + index * SCAN_CHANNEL_BYTES
+		// Include this channel in the partial scan with an empty SSID bitmap.
+		byte_order.write_u32_little_endian(payload, offset, 1 << 28)
+		byte_order.write_u16_little_endian(payload, offset + 4, channel)
+		byte_order.write_u16_little_endian(payload, offset + 6, 1)
+	}
+	return payload, true
+}

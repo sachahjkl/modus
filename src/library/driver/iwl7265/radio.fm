@@ -79,14 +79,40 @@ configure_stage :: proc "contextless" (s: ^Radio_Session, stage: Firmware_Stage)
 	return result
 }
 
-// The caller supplies independent scratch memory for calibration. Nothing
-// from a failed attempt is published or reused on the next boot.
-run_radio :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, image: ^iwl_firmware.Image, storage: []u8) -> (info: Radio_Info, refusal: Init_Refusal) {
-	if image == nil || len(storage) == 0 ||
-	   image.radio.phy & 0xf0000 == 0 || image.radio.phy & 0xf00000 == 0 do return {}, .Configuration
-	session := Radio_Session{io = io, clock = clock, config = image.radio}
-	calibration_begin(&session.store, storage)
-	if issue := run_stage(io, clock, dma, &image.init, .Init, &session); issue != .None do return {}, issue
-	if issue := run_stage(io, clock, dma, &image.runtime, .Runtime, &session); issue != .None do return {}, issue
-	return session.radio, .None
+// The session owns the queues through explicit shutdown. A failed stop
+// requires bus master revocation before the caller can release the grant.
+start_radio :: proc "contextless" (s: ^Radio_Session, io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, image: ^iwl_firmware.Image, storage: []u8) -> Init_Refusal {
+	if s == nil || s.state != .Idle || image == nil || len(storage) == 0 ||
+	   image.radio.phy & 0xf0000 == 0 || image.radio.phy & 0xf00000 == 0 do return .Configuration
+	s^ = Radio_Session{io = io, clock = clock, config = image.radio, state = .Starting}
+	calibration_begin(&s.store, storage)
+	issue := run_stage(io, clock, dma, &image.init, .Init, s)
+	if issue == .None do issue = run_stage(io, clock, dma, &image.runtime, .Runtime, s)
+	s.store = {}
+	if issue != .None {
+		s.radio = {}
+		s.state = .Blocked if issue == .Stop else .Idle
+		return issue
+	}
+	s.state = .Ready
+	return .None
+}
+
+stop_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
+	if s == nil do return .Stop
+	switch s.state {
+	case .Starting, .Scanning, .Blocked: return .Stop
+	case .Idle: return .None
+	case .Ready: return shutdown_radio(s)
+	}
+}
+
+// Only the owner of the last exchange can release the queues.
+@(private)
+shutdown_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
+	s.state = .Blocked
+	drained := command_stop(&s.tx, s.clock)
+	if power_off(s.io, s.clock) != .None || !drained do return .Stop
+	s.state = .Idle
+	return .None
 }

@@ -12,6 +12,8 @@ Fault :: enum {
 	No_Complete, No_Response, Replay, Silent_Runtime, Stale_Init, Runtime_Phy,
 	Bad_Scheduler, Short_Frame, Wrong_Command, Bad_Completion, Lost_Tx,
 	Short_Uart,
+	Scan_Aborted, Scan_Timeout, Scan_Bad_Tag, Scan_Orphan, Scan_Length,
+	Scan_Channel, Scan_No_Reply, Scan_Full,
 }
 
 Report :: struct {
@@ -21,6 +23,9 @@ Report :: struct {
 	bytes: int,
 	commands: int,
 	replayed: int,
+	scans: int,
+	networks: int,
+	active_after_scan: bool,
 	descriptors: int,
 	responses: int,
 	reposts: int,
@@ -37,6 +42,7 @@ Adapter :: struct {
 	image: ^iwl_firmware.Image,
 	fault: Fault,
 	report: Report,
+	stop_during_scan: ^iwl7265.Radio_Session,
 	bank: int,
 	offset: int,
 	extended: bool,
@@ -51,20 +57,24 @@ Adapter :: struct {
 	responding: bool,
 	sequence: u16,
 	notification: int,
-	// The longest simulated response is the eight-byte software section
-	// plus the eight-byte NVM header and the four-byte command header.
-	packet: [20]u8,
+	// Four bytes of command header plus the legacy PHY notification.
+	packet: [4 + 68]u8,
 }
 
-@(private = "file")
+@(private)
 radio_time :: proc "contextless" (user: rawptr) -> u64 {
 	return (^Adapter)(user).now
 }
 
-@(private = "file")
+@(private)
 radio_step :: proc "contextless" (user: rawptr) {
 	model := (^Adapter)(user)
 	model.now += 100_000
+	if model.stop_during_scan != nil && model.pending == .Passive_Scan {
+		s := model.stop_during_scan
+		model.stop_during_scan = nil
+		if iwl7265.stop_radio(s) != .Stop || s.state != .Scanning || !model.running do model.report.bad_transfer = true
+	}
 	if model.responding do deliver(model)
 }
 
@@ -216,6 +226,12 @@ simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.
 	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
 	clock := iwl7265.Power_Clock{user = &m, now = radio_time, yield_cpu = radio_step}
 
-	m.report.radio, m.report.refusal = iwl7265.run_radio(io, clock, dma, image, storage)
+	session: iwl7265.Radio_Session
+	m.report.refusal = iwl7265.start_radio(&session, io, clock, dma, image, storage)
+	if m.report.refusal == .None {
+		m.report.refusal = exercise_discovery(&m, &session)
+		if iwl7265.stop_radio(&session) != .None do m.report.refusal = .Stop
+		if m.report.refusal == .None do m.report.radio = session.radio
+	}
 	return m.report
 }

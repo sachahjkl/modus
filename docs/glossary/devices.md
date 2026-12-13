@@ -298,6 +298,16 @@ See [the startup sequence](../../src/md/features/device_services.md#intel-7265-c
 
 Do not use: association, connection.
 
+### Passive scan
+
+A passive scan finds wireless access points by listening for their beacon frames.
+
+The adapter sends no probe requests. Two access points can advertise the same
+network name (SSID). The driver identifies each access point by its BSSID.
+See [passive wireless discovery](../../src/md/features/device_services.md#passive-wireless-discovery).
+
+Do not use: association, connection.
+
 ### Network device
 
 A network device is a device that sends and receives frames on a link.
