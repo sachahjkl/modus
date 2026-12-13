@@ -246,9 +246,16 @@ The first layer and protocol version 2 are built on the side of the system: the 
 
 The opt-in `modustool remote-session` check connects the receiver to a local producer of service records in memory. This isolates wire order and pixel decoding from transport and the window system.
 
-The opt-in `remote-session viewer` check starts the native viewer twice against a running desktop. Each process must finish its first whole frame and write a decodable picture to a new private directory. Separate files prevent a previous capture from passing the next check. The caller supplies the machine public key. The principal must already allow the viewer key for viewing. The check neither changes grants nor requests input. A second connection proves a fresh session, not release of control. The viewer screenshot interface has no commands to send input, resize the desktop or observe release.
+The opt-in `remote-session viewer` check starts the native viewer twice against a running desktop. Each process must finish its first whole frame and write a decodable picture to a new private directory. Separate files prevent a previous capture from passing the next check. The caller supplies the machine public key. The principal must already allow the viewer key for viewing. The check neither changes grants nor requests input. A second connection proves a fresh session, not release of control.
 
 The opt-in `machine viewer` check gives the supplied viewer key only the view of a fresh test desktop. The isolated Ethernet peer learns the guest hardware address from DHCP. Each capture gets a fresh loopback socket. Bind the new port before closing the old socket so a late datagram cannot pin the previous viewer. The first loopback source port selects the viewer. It carries only that exchange between 10.0.2.2 and 10.0.2.15:7101. The serial loop polls both sockets until the child exits or the hang bound expires. Both checks kill and reap a stalled viewer. A temporary overlay holds all data disk writes, including the grant. The check reads Public_Key_Made from this boot's serial log and waits for Listening before either connection. It keeps capture errors separate while waiting for revocation. Only the complete console success line confirms revocation. The persistence warning shares its prefix. Closing QEMU discards the overlay if the console stops responding.
+
+The separate `machine viewer_control` check has an explicit input grant
+on a disposable 1024 × 600 memory screen. The first client grows it to
+1280 × 720 and sends the digit 7 without Enter. After that client exits,
+the local keyboard appends 0 and submits the line. The console must read
+70. Growth needs an extra budget, so the next viewer must receive the
+original size. Revoke the grant before shutdown.
 
 The native viewer lives in [modus-viewer](https://github.com/sachahjkl/modus-viewer). Its session code is separate from this receiver. The session in front of layer 4 and the machine policy for screen budgets remain open. The layers, in their order:
 

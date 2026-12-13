@@ -179,6 +179,7 @@ qemu_session_start :: proc(
 	download_port: u16 = 0,
 	dns_peer: ^Dns_Peer = nil,
 	live_https: bool = false,
+	memory_screen: bool = false,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -239,7 +240,7 @@ qemu_session_start :: proc(
 	_ = collections.append(&qargs, "-display"); _ = collections.append(&qargs, "none")
 
 	if desktop_mode {
-		_ = collections.append(&qargs, "-vga"); _ = collections.append(&qargs, "std")
+		_ = collections.append(&qargs, "-vga"); _ = collections.append(&qargs, "none" if memory_screen else "std")
 		if !usb_boot {
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-rng-pci,disable-legacy=on,vectors=2,addr=0x13")
 		}
@@ -1059,6 +1060,7 @@ build_desktop_scenario_volume :: proc(
 	persistence_test: bool = false,
 	download_test: bool = false,
 	viewer_test: bool = false,
+	viewer_control: bool = false,
 	name_test: bool = false,
 	https_roots: []u8 = nil,
 	https_host: string = "source.test",
@@ -1136,6 +1138,10 @@ build_desktop_scenario_volume :: proc(
 		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
 		{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
 		{name = "console", needs_screen = true, usable_needed = true},
+	}
+	if viewer_control {
+		start_rows[1].screen_of_memory_width = 1024
+		start_rows[1].screen_of_memory_height = 600
 	}
 	s_bytes, ok1 := encode_start_list_v6(arena, start_rows[:])
 	r_bytes, ok2 := encode_start_list_v6(arena, rescue_rows[:])
@@ -1460,6 +1466,16 @@ viewer_machine_key :: proc(arena: ^memory.Arena, log: string) -> (string, bool) 
 	return "", false
 }
 
+viewer_local_input :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
+	// Wait for the compositor before a second connection can keep the face open.
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:a3e624 g04l5802l", 0, sess.keyboard_timeout_ms) or { return false }
+	// Only the remote keyboard contributes the first digit.
+	cursor := len(strings.to_string(&sess.com1_log))
+	if !qmp_type_ascii_line(arena, sess, "0") do return false
+	_ = qemu_session_wait_for(arena, sess, "[console] #00000000:4a1033 02i3730\r", cursor, sess.keyboard_timeout_ms) or { return false }
+	return true
+}
+
 machine_viewer_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Options, port: u16, timeout_ms: i64, cursor: int, grant: string) -> bool {
 	granted := qemu_session_wait_for(arena, sess, grant, cursor, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"remote_display\")") do return false
@@ -1514,16 +1530,23 @@ viewer_wait_revocation :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, cursor
 
 machine_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Options, port: u16, timeout_ms: i64) -> bool {
 	key := strings.to_lower(opts.positional[2], memory.arena_allocator(arena)) or { return false }
-	allow := fmt_arena(arena, "remote_display_allow(\"{}\",\"view\")", key) or { return false }
+	control := opts.subcommand == "viewer_control"
+	use := "view_and_input" if control else "view"
+	allow := fmt_arena(arena, "remote_display_allow(\"{}\",\"{}\")", key, use) or { return false }
 	revoke := fmt_arena(arena, "remote_disallow(\"{}\")", key) or { return false }
-	// Client_Key_Allowed_For_Display ends with the key head, eight zero
-	// bytes of padding and the text "view". Reject any broader grant.
+	// Match the exact use after the eight padding bytes of the key head.
 	head := encoding.hex_encode(transmute([]u8)key[:16], false, memory.arena_allocator(arena)) or { return false }
-	grant := fmt_arena(arena, "{}n76696577\r", head) or { return false }
+	uses := "view and input" if control else "view"
+	encoded := encoding.hex_encode(transmute([]u8)uses, false, memory.arena_allocator(arena)) or { return false }
+	grant := fmt_arena(arena, "{}n{}\r", head, encoded) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"network\")") do return false
 	cursor := qemu_session_wait_for(arena, sess, "[network] #00000000:087d70 ", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, allow) do return false
 	captured := machine_viewer_capture(arena, sess, opts, port, timeout_ms, cursor, grant)
+	if control && !captured {
+		// A viewer can stop with the first digit still on the console line.
+		_ = qmp_send_key_name(arena, sess, "backspace", false)
+	}
 	// A capture error must not stop the serial waits for cleanup.
 	capture_failure := sess.failure_reason
 	sess.failure_reason = ""
@@ -1541,6 +1564,7 @@ machine_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 		return false
 	}
 	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
+	if captured && control do out_str("modustool: [PASS] viewer grew the screen to 1280 x 720, returned it to 1024 x 600 and shared line 70 with the local keyboard\n")
 	if captured do out_str("modustool: [PASS] viewer reconnected to the test desktop and the console revoked its grant\n")
 	return captured
 }
@@ -2211,7 +2235,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
 
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github")
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github", opts.subcommand == "viewer_control")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2239,7 +2263,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return false
 	}
 
-	if opts.subcommand == "viewer" {
+	if opts.subcommand == "viewer" || opts.subcommand == "viewer_control" {
 		if machine_viewer(arena, &sess, opts, dns_peer.relay_port, timeout_ms) do return true
 		print_session_failure(arena, "viewer", &sess)
 		return false
@@ -2851,6 +2875,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  viewer /absolute/viewer viewer-public-key --out=new-directory   Check two view-only connections to a fresh desktop\n")
+		out_str("  viewer_control /absolute/viewer viewer-public-key --out=new-directory   Check remote input on a disposable memory screen\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
@@ -2937,11 +2962,11 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return round_trip_check(arena, tc, opts)
 	case "power":
 		return EXIT_OK if power_check(arena, tc, opts) else EXIT_FAILURE
-	case "viewer":
+	case "viewer", "viewer_control":
 		args := opts.positional
 		if len(args) != 3 || len(args[1]) == 0 || args[1][0] != '/' || !is_regular_file(args[1]) ||
 		   len(args[2]) != 64 || len(opts.out_dir) == 0 || os.exists(opts.out_dir) {
-			err_str("Usage: modustool machine viewer /absolute/viewer viewer-public-key --out=new-directory\n")
+			err_fmt(arena, "Usage: modustool machine {} /absolute/viewer viewer-public-key --out=new-directory\n", opts.subcommand)
 			return EXIT_USAGE
 		}
 		key, valid := cache_serve_decode_hex_32(args[2])
@@ -2950,9 +2975,9 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			err_str("The viewer public key must have 64 hexadecimal digits and cannot be zero.\n")
 			return EXIT_USAGE
 		}
-		folder :: WORK_MACHINE_DIR + "/viewer"
+		folder := WORK_MACHINE_DIR + "/viewer_control" if opts.subcommand == "viewer_control" else WORK_MACHINE_DIR + "/viewer"
 		start := os.monotonic_nanoseconds()
-		volume, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, viewer_test = true)
+		volume, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, viewer_test = true, viewer_control = opts.subcommand == "viewer_control")
 		if !ready do return EXIT_FAILURE
 		peer: Dns_Peer
 		if !dns_peer_open(&peer) do return EXIT_FAILURE

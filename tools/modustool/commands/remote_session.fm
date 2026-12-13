@@ -50,11 +50,14 @@ remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qe
 		address := fmt_arena(arena, "-address:{}", endpoint) or { return EXIT_FAILURE }
 		path := join_path(arena, opts.out_dir, name) or { return EXIT_FAILURE }
 		screenshot := fmt_arena(arena, "-screenshot:{}", path) or { return EXIT_FAILURE }
-		command := [?]string{args[1], "-headless", address, key, screenshot}
-		if !machine_wait_viewer(arena, sess, command[:]) {
+		control := sess != nil && opts.subcommand == "viewer_control" && index == 0
+		command := [?]string{args[1], "-headless", address, key, screenshot, "-input", "-check-control"}
+		count := len(command) if control else len(command) - 2
+		if !machine_wait_viewer(arena, sess, command[:count]) {
 			err_fmt(arena, "The viewer did not finish the session for {}.\n", path)
 			return EXIT_FAILURE
 		}
+		if control && !viewer_local_input(arena, sess) do return EXIT_FAILURE
 		// The serial builders can grow during the wait. Keep their allocations.
 		mark := memory.arena_mark(arena)
 		defer memory.arena_reset(arena, mark)
@@ -69,6 +72,14 @@ remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qe
 			return EXIT_FAILURE
 		}
 		out_fmt(arena, "Viewer picture: {} ({} x {})\n", path, picture.width, picture.height)
+		if sess != nil && opts.subcommand == "viewer_control" {
+			width := 1280 if control else 1024
+			height := 720 if control else 600
+			if picture.width != width || picture.height != height {
+				err_fmt(arena, "Expected a viewer picture of {} x {}.\n", width, height)
+				return EXIT_FAILURE
+			}
+		}
 	}
 	return EXIT_OK
 }

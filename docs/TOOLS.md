@@ -2544,6 +2544,20 @@ nix develop -c modustool machine viewer "$VIEWER" "$VIEWER_KEY" --out="$OUTPUT"
 
 QEMU starts a test desktop with a fresh data disk. The test peer relays viewer traffic from loopback to UDP port 7101 on the isolated desktop. The console grants view access to this key and starts `remote_display`. The check reads the machine public key from the serial log. After both pictures or a capture failure, it revokes access. QEMU discards disk changes on exit.
 
+### Remote desktop control
+
+Use a viewer with `-check-control`. Choose a new output directory.
+
+```sh
+nix develop -c modustool machine viewer_control "$VIEWER" "$VIEWER_KEY" --out="$OUTPUT"
+```
+
+The test grants input on a disposable desktop. The viewer grows its
+memory screen from 1024 × 600 to 1280 × 720 and types `7`. After the
+viewer exits, the local keyboard adds `0` and presses Enter. The test
+checks the console line `70`, the original size on reconnect and
+revocation of the grant.
+
 ### Running desktop
 
 1. Run `"$VIEWER" -print-key` under the account that will run the check.
