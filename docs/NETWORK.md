@@ -271,9 +271,9 @@ Save it as `certdata.txt`. Run the following command from the repository root:
 nix develop -c modustool trust-store certdata.txt 6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292 build/mozilla.roots
 ```
 
-This input selects 113 server roots. Four have distrust dates. One uses
-P-521. The object retains this certificate, but Formula cannot verify a
-path through it. The resulting object contains 121,338 bytes.
+This input selects 113 server roots. Four have distrust dates.
+Formula recognizes all 113 public keys, including the P-521 key of
+e-Szigno TLS Root CA 2023. The resulting object contains 121,338 bytes.
 Its SHA-256 is `cde628c58ca9cba66ac5a305d7f8d1574ffe2db86736e2a3b449d5ad42bad6df`.
 
 The command checks the source digest before reading the trust records.

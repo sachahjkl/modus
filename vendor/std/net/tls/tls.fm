@@ -32,6 +32,7 @@ byte_codec :: #import "std:bytes"
 #import "std:crypto/hmac"
 #import "std:crypto/p256"
 #import "std:crypto/p384"
+#import "std:crypto/p521"
 #import "std:crypto/rsa"
 #import "std:crypto/sha256"
 #import "std:crypto/sha512"
@@ -976,7 +977,7 @@ Client_State :: struct {
 	has_p256_key:              bool,
 	peer_key_kind:             X509_Public_Key_Kind,
 	peer_ed25519_public_key:   ed25519.Public_Key,
-	peer_ec_public_key:        [97]u8,
+	peer_ec_public_key:        [p521.PUBLIC_KEY_SIZE]u8,
 	peer_ec_public_key_len:    int,
 	peer_rsa_modulus:          [rsa.MAX_MODULUS_BYTES]u8,
 	peer_rsa_modulus_len:      int,
@@ -1232,9 +1233,10 @@ client_build_client_hello :: proc "contextless" (
 	cursor += 2
 
 	// 4. signature_algorithms (TLS 1.3 + TLS 1.2 schemes)
-	sig_algs := [12]Signature_Scheme{
+	sig_algs := [?]Signature_Scheme{
 		.Ecdsa_Secp256r1_Sha256,
 		.Ecdsa_Secp384r1_Sha384,
+		.Ecdsa_Secp521r1_Sha512,
 		.Rsa_Pss_Rsae_Sha256,
 		.Rsa_Pss_Rsae_Sha384,
 		.Rsa_Pss_Rsae_Sha512,
@@ -1258,20 +1260,7 @@ client_build_client_hello :: proc "contextless" (
 	}
 
 	// 5. signature_algorithms_cert (includes RSA-PKCS1-v1_5 for X.509 CA chains)
-	cert_sig_algs := [12]Signature_Scheme{
-		.Ecdsa_Secp256r1_Sha256,
-		.Ecdsa_Secp384r1_Sha384,
-		.Rsa_Pss_Rsae_Sha256,
-		.Rsa_Pss_Rsae_Sha384,
-		.Rsa_Pss_Rsae_Sha512,
-		.Rsa_Pkcs1_Sha256,
-		.Rsa_Pkcs1_Sha384,
-		.Rsa_Pkcs1_Sha512,
-		.Ed25519,
-		.Rsa_Pss_Pss_Sha256,
-		.Rsa_Pss_Pss_Sha384,
-		.Rsa_Pss_Pss_Sha512,
-	}
+	cert_sig_algs := sig_algs
 	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(Extension_Type.Signature_Algorithms_Cert))
 	cursor += 2
 	byte_codec.unchecked_put_u16_be(msg[cursor:], u16(2 + len(cert_sig_algs) * 2))
@@ -1659,7 +1648,7 @@ client_handle_certificate :: proc "contextless" (state: ^Client_State, msg: []u8
 	switch leaf.public_key_kind {
 	case .Ed25519:
 		state.peer_ed25519_public_key = leaf.ed25519_public_key
-	case .Ecdsa_P256, .Ecdsa_P384:
+	case .Ecdsa_P256, .Ecdsa_P384, .Ecdsa_P521:
 		if len(leaf.public_key_bytes) > len(state.peer_ec_public_key) do return .Bad_Certificate
 		for i in 0 ..< len(leaf.public_key_bytes) do state.peer_ec_public_key[i] = leaf.public_key_bytes[i]
 		state.peer_ec_public_key_len = len(leaf.public_key_bytes)
@@ -1707,6 +1696,9 @@ client_handle_certificate_verify :: proc "contextless" (state: ^Client_State, ms
 	case .Ecdsa_Secp384r1_Sha384:
 		if state.peer_key_kind != .Ecdsa_P384 do return .Unsupported_Signature
 		verified = p384.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed_content, sig_bytes)
+	case .Ecdsa_Secp521r1_Sha512:
+		if state.peer_key_kind != .Ecdsa_P521 do return .Unsupported_Signature
+		verified = p521.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed_content, sig_bytes)
 	case .Rsa_Pss_Rsae_Sha256, .Rsa_Pss_Pss_Sha256:
 		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
 		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}

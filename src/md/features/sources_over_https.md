@@ -112,7 +112,7 @@ ends. Refuse setup before touching the client if any input is missing.
 
 Formula owns certificate parsing and path validation in `std:net/tls`.
 The same package serves host tools and freestanding clients. Its X.509
-code uses the Formula implementations of P-256, P-384, RSA and Ed25519.
+code uses the Formula implementations of P-256, P-384, P-521, RSA and Ed25519.
 Keep the socket adapter and the operating system trust loaders out of
 the freestanding build. Git object identifiers use Formula's SHA-1
 implementation, never the signature policy for certificates.

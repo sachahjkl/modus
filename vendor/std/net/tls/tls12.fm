@@ -12,7 +12,6 @@ byte_codec :: #import "std:bytes"
 #import "std:crypto/ed25519"
 #import "std:crypto/hmac"
 #import "std:crypto/p256"
-#import "std:crypto/p384"
 #import "std:crypto/rsa"
 #import "std:crypto/x25519"
 
@@ -317,7 +316,7 @@ client_handle_tls12_certificate :: proc "contextless" (state: ^Client_State, msg
 	if tls12_suite_is_rsa(state.negotiated_cipher_suite) {
 		if leaf.public_key_kind != .Rsa do return .Bad_Certificate
 	} else {
-		if leaf.public_key_kind != .Ecdsa_P256 && leaf.public_key_kind != .Ecdsa_P384 && leaf.public_key_kind != .Ed25519 {
+		if leaf.public_key_kind != .Ecdsa_P256 && leaf.public_key_kind != .Ecdsa_P384 && leaf.public_key_kind != .Ecdsa_P521 && leaf.public_key_kind != .Ed25519 {
 			return .Bad_Certificate
 		}
 	}
@@ -334,7 +333,7 @@ client_handle_tls12_certificate :: proc "contextless" (state: ^Client_State, msg
 	switch leaf.public_key_kind {
 	case .Ed25519:
 		state.peer_ed25519_public_key = leaf.ed25519_public_key
-	case .Ecdsa_P256, .Ecdsa_P384:
+	case .Ecdsa_P256, .Ecdsa_P384, .Ecdsa_P521:
 		if len(leaf.public_key_bytes) > len(state.peer_ec_public_key) do return .Bad_Certificate
 		for i in 0 ..< len(leaf.public_key_bytes) do state.peer_ec_public_key[i] = leaf.public_key_bytes[i]
 		state.peer_ec_public_key_len = len(leaf.public_key_bytes)
@@ -396,11 +395,11 @@ client_handle_tls12_server_key_exchange :: proc "contextless" (state: ^Client_St
 		for i in 0 ..< 64 do sig[i] = sig_bytes[i]
 		verified = ed25519.verify(state.peer_ed25519_public_key, signed, sig)
 	case .Ecdsa_Secp256r1_Sha256:
-		if state.peer_key_kind != .Ecdsa_P256 do return .Unsupported_Signature
-		verified = p256.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed, sig_bytes)
+		verified = ecdsa_verify_message(state.peer_key_kind, state.peer_ec_public_key[:state.peer_ec_public_key_len], signed, sig_bytes, .Ecdsa_Sha256)
 	case .Ecdsa_Secp384r1_Sha384:
-		if state.peer_key_kind != .Ecdsa_P384 do return .Unsupported_Signature
-		verified = p384.verify_der(state.peer_ec_public_key[:state.peer_ec_public_key_len], signed, sig_bytes)
+		verified = ecdsa_verify_message(state.peer_key_kind, state.peer_ec_public_key[:state.peer_ec_public_key_len], signed, sig_bytes, .Ecdsa_Sha384)
+	case .Ecdsa_Secp521r1_Sha512:
+		verified = ecdsa_verify_message(state.peer_key_kind, state.peer_ec_public_key[:state.peer_ec_public_key_len], signed, sig_bytes, .Ecdsa_Sha512)
 	case .Rsa_Pkcs1_Sha256:
 		if state.peer_key_kind != .Rsa do return .Unsupported_Signature
 		key := rsa.Public_Key{modulus = state.peer_rsa_modulus[:state.peer_rsa_modulus_len], exponent = state.peer_rsa_exponent}

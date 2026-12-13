@@ -108,3 +108,9 @@ hex0.hex  ──► hex0     ──► hex2     ──► m0       ──► pro
 - **Putting `#` comments inside `windows/hex0.hex`**: `certutil -decodehex` rejects comments; keeping commented `hex0.hex0` alongside comment-stripped `hex0.hex` (verified equal by `hex0`) satisfies both `certutil` and human auditing.
 - **Emitting raw binary ELF/PE directly from `fm0`**: duplicates `hex2`'s label and relocation engine inside hand-written assembly and breaks text-level auditability.
 - **Using a C compiler in the Windows zero-tool seed**: defeats the zero-installed-tools requirement on stock Windows.
+
+## Seed expressions for the closed compiler
+
+The closed source table joins a folder and a slash with a slice literal. Seed gives its positional elements a separate frame slot. A zero descriptor loses the prefix and makes each path repeat the folder.
+
+The module writer tests overflow with the maximum unsigned integer. It checks the format against the largest enum member. One-argument min and max take a type. They do not compare a value with a missing second operand.

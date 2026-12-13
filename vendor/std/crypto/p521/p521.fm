@@ -1,0 +1,35 @@
+#module p521
+
+// SEC 2 secp521r1 ECDSA verification with SHA-512.
+#import "std:crypto/ecdsa"
+#import "std:crypto/sha512"
+
+// Width of a field coordinate in bytes.
+COORDINATE_SIZE :: 66
+
+// Width of an uncompressed SEC1 point in bytes.
+PUBLIC_KEY_SIZE :: 1 + 2 * COORDINATE_SIZE
+
+// Big-endian scalar.
+Scalar :: [COORDINATE_SIZE]u8
+
+// Uncompressed SEC1 public point.
+Public_Key :: [PUBLIC_KEY_SIZE]u8
+
+// Verifies two unsigned big-endian integers against a SHA-512 digest.
+@(require_results)
+verify_raw :: proc "contextless" (public_key_bytes: []u8, digest: sha512.Digest, r_bytes, s_bytes: []u8) -> bool {
+	return ecdsa.verify_raw(.P521, public_key_bytes, digest[:], r_bytes, s_bytes)
+}
+
+// Verifies a DER signature against a SHA-512 digest.
+@(require_results)
+verify_der_digest :: proc "contextless" (public_key_bytes: []u8, digest: sha512.Digest, der_signature: []u8) -> bool {
+	return ecdsa.verify_der_digest(.P521, public_key_bytes, digest[:], der_signature)
+}
+
+// Hashes the message with SHA-512 and verifies a DER signature.
+@(require_results)
+verify_der :: proc "contextless" (public_key_bytes, message, der_signature: []u8) -> bool {
+	return verify_der_digest(public_key_bytes, sha512.hash_bytes(message), der_signature)
+}
