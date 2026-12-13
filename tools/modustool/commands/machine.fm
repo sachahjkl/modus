@@ -916,6 +916,7 @@ build_console_scenario_volume :: proc(
 	desktop_probe: Boot_Image_File = {},
 	desktop_reference: []u8 = nil,
 	scenario: Console_Test = .None,
+	libraries: []string = nil,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	formula := native_reference != nil
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
@@ -929,6 +930,7 @@ build_console_scenario_volume :: proc(
 	switch scenario {
 	case .None:
 	case .Recipes: selection = CONSOLE_SCENARIO_MODULES + ",recipes,drawing,c_compiler,lexicons"
+		if len(libraries) > 0 do selection = CONSOLE_SCENARIO_MODULES + ",recipes,lexicons,library_builder"
 	case .Stages: selection = CONSOLE_SCENARIO_MODULES + ",recipes,bootstrap_chain"
 	}
 	mres := build_modules_formula(arena, tc, release, jobs, selection, clean, verbose = formula)
@@ -1012,9 +1014,22 @@ build_console_scenario_volume :: proc(
 		rows[1].name = "bootstrap_chain"
 	}
 	if scenario == .Recipes {
-		compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
-		probe := build_recipe_probe(arena, tc, work_dir, release) or { return "", 0, false }
-		if collections.append(&bmods, compiler) != .None || collections.append(&bmods, probe) != .None do return "", 0, false
+		targets := RECIPE_MODULES[:]
+		if len(libraries) == 0 {
+			compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
+			if collections.append(&bmods, compiler) != .None do return "", 0, false
+		} else {
+			targets = libraries[1:]
+			project := join_path(arena, libraries[0], "project.lex") or { return "", 0, false }
+			text := read_file_bytes(arena, project) or { return "", 0, false }
+			if collections.append(&extra, Boot_Image_File{name = "library_catalog", data = text}) != .None do return "", 0, false
+			for name in targets {
+				data := library_bytes(arena, libraries[0], name) or { return "", 0, false }
+				if collections.append(&extra, Boot_Image_File{name = name, data = data}) != .None do return "", 0, false
+			}
+		}
+		probe := build_recipe_probe(arena, tc, work_dir, release, targets) or { return "", 0, false }
+		if collections.append(&bmods, probe) != .None do return "", 0, false
 		mod_slice = collections.to_slice(&bmods)
 		rows[1].name = probe.name
 	}
@@ -1034,7 +1049,7 @@ build_console_scenario_volume :: proc(
 			{name = "image_tree", data = tree},
 		}
 		proof: boot_image.Proof
-		if scenario == .Recipes {
+		if scenario == .Recipes && len(libraries) == 0 {
 			catalog := catalog_source(arena, tc) or { return "", 0, false }
 			if collections.append(&extra, catalog) != .None do return "", 0, false
 		}
@@ -1413,7 +1428,9 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	since := os.monotonic_nanoseconds()
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
 	// The stages disk holds the page-aligned driver checked by bootstrap_chain.
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false, memory_mib = memory_mib, scratch_bytes = native_size if formula else (4022272 if scenario == .Stages else 16 << 20))
+	scratch := native_size if formula else (4022272 if scenario == .Stages else 16 << 20)
+	if opts.command == .Cache_Libraries do scratch = library_receipt_size(len(opts.positional) - 2)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false, memory_mib = memory_mib, scratch_bytes = scratch)
 	if !sok {
 		print_session_failure(arena, "boot", &sess)
 		return false
@@ -1453,7 +1470,9 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		// Each cache hit proves that another isolated build finished.
 		// Bound a stall, not the total time of the catalog.
 		cursor := 0
-		for name in RECIPE_MODULES {
+		targets := RECIPE_MODULES[:]
+		if opts.command == .Cache_Libraries do targets = opts.positional[2:]
+		for name in targets {
 			marker := fmt_arena(arena, "[recipe_probe] cache-only hit {}", name) or { return false }
 			cursor = qemu_session_wait_for(arena, &sess, marker, cursor, timeout_ms) or {
 				print_session_failure(arena, "recipes", &sess)
@@ -1464,7 +1483,11 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "recipes", &sess)
 			return false
 		}
-		out_str("modustool: [PASS] recipes: calendar, agenda, math, drawing and c_compiler cache miss, isolated build, module and debug verified, cache-only hit\n")
+		if opts.command == .Cache_Libraries {
+			out_str("modustool: [PASS] library recipes built, compared with inputs and read from the guest cache\n")
+		} else {
+			out_str("modustool: [PASS] recipes: calendar, agenda, math, drawing and c_compiler cache miss, isolated build, module and debug verified, cache-only hit\n")
+		}
 	}
 	if formula {
 		if !wait_for_build(arena, &sess, opts, mcnt, timeout_ms) do return false

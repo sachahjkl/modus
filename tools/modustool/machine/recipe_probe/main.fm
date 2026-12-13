@@ -141,6 +141,10 @@ catalog_recipe :: proc(path: string, variant: Catalog_Case = .Original) -> pr.Re
 		if changed == source do fail("missing compiler input")
 		source = changed
 	}
+	return register_source(source, path, config)
+}
+
+register_source :: proc(source, path: string, config: lex_evaluator.Declaration_Config) -> pr.Recipe_Reference {
 	length := lex_evaluator.declaration_evaluate_to_buffer(&workspace, source, path, config, evaluation[:]) or { fail("evaluate catalog") }
 	out, reader, issue := lex.output_read_header(evaluation[:length])
 	if issue != .None || out.status != .Ok {
@@ -230,6 +234,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	pools := lex_evaluator.declaration_pools_of_scale(2)
 	room := os.arena_reserve(lex_evaluator.declaration_workspace_bytes(pools)) or { fail("reserve Lex workspace") }
 	if !lex_evaluator.declaration_workspace_carve(&workspace, room.buffer, pools) do fail("Lex workspace")
+	if libraries := system.image_resource_find(image, "library_catalog"); libraries != nil {
+		system.call_connection_end(&connection)
+		connection = system.service_connection(&ring, 2, "recipes") or status { fail("connect recipes", u64(status)) }
+		service = system.image_find(image, "recipes")
+		build_libraries(ctx, image, string(image[libraries.offset:][:libraries.size]))
+	}
 	resource := system.image_resource_find(image, modus_source.RESOURCE_NAME)
 	if resource == nil do fail("source resource")
 	catalog = image[resource.offset:][:resource.size]

@@ -46,6 +46,7 @@ run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> in
 		{name = "cache-server", about = "run the BLAKE3 HTTP Lex object cache server"},
 		{name = "cache-formula", about = "publish or verify the compiler fixed point"},
 		{name = "cache-modules", about = "publish or verify isolated module builds"},
+		{name = "cache-libraries", about = "build and verify signed library trees"},
 		{name = "cache-serve", about = "serve the Modus TCP/QUIC object cache and HTTP status page"},
 		{name = "screenshots", about = "capture the four desktop applications in QEMU"},
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
@@ -100,6 +101,7 @@ print_help :: proc() {
 	commands.out_str("                                       Run pure-Formula BLAKE3 HTTP Lex object cache server\n")
 	commands.out_str("  cache-formula publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
 	commands.out_str("  cache-modules publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
+	commands.out_str("  cache-libraries build|publish|verify DIR NAME... --release [--endpoint=IP:PORT] [--signer-key PATH]\n")
 	commands.out_str("  cache-serve --dir DIR [--listen ADDR] [--status-listen ADDR] [--endpoint ADDR] [--site URL] [--authorized-key PATH]...\n")
 	commands.out_str("                                       Serve Modus TCP/QUIC object cache with Ed25519 verification & HTTP status\n")
 	commands.out_str("  screenshots [--debug|--release] [--jobs=N]\n")
@@ -207,6 +209,8 @@ main :: proc() -> int {
 	case .Cache_Server:
 		return commands.cmd_cache_server(&arena, opts)
 	case .Cache_Formula, .Cache_Modules:
+		return commands.cmd_cache_build(&arena, opts)
+	case .Cache_Libraries:
 		return commands.cmd_cache_build(&arena, opts)
 	case .Cache_Serve:
 		return commands.cmd_cache_serve(&arena, opts)

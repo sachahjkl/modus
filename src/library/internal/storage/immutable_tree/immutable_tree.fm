@@ -61,12 +61,25 @@ Tree_Store_Status :: enum u8 {
 	Device_Error      = 11,
 }
 
-// Abstract immutable object backend implemented by the storage service or host tests.
+// A full object has a data block for each range and one node for
+// each group of children at every level, including the last partial group.
+dense_blocks :: proc "contextless" (size: u64) -> u64 {
+	level := format.object_blocks(size)
+	total := level
+	for level > 1 {
+		level = (level + format.OBJECT_FANOUT - 1) / format.OBJECT_FANOUT
+		total += level
+	}
+	return total
+}
+
+// The storage service and the host tests provide the object operations.
 Store_Backend :: struct {
 	read_object:          proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8, buffer: []u8) -> (length: int, status: Backend_Status),
 	has_object:           proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8) -> (exists: bool, status: Backend_Status),
 	write_object:         proc "contextless" (backend: ^Store_Backend, name: [HASH_HEX_LENGTH]u8, data: []u8) -> Backend_Status,
 	persist_entry_object: proc "contextless" (backend: ^Store_Backend, entry: format.Entry, name: [HASH_HEX_LENGTH]u8) -> Backend_Status,
+	entry_digest: proc "contextless" (backend: ^Store_Backend, entry: format.Entry) -> (blake3.Hash, Backend_Status),
 	data:                 rawptr,
 }
 
@@ -331,6 +344,11 @@ freeze_tree :: proc "contextless" (
 			return {}, .Damaged
 		case .Object:
 			object_hash := entry.hash
+			if backend.entry_digest != nil {
+				digest, status := backend.entry_digest(backend, entry)
+				if status != .Ok do return {}, backend_status_to_tree_status(status)
+				object_hash = digest
+			}
 			if entry.size == 0 && entry.pointer.block == 0 {
 				// Empty objects always carry the BLAKE3 hash of empty bytes.
 				object_hash = blake3.hash(nil)

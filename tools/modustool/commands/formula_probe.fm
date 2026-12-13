@@ -118,12 +118,12 @@ compiler_receipt :: proc(arena: ^memory.Arena, paths: []string, driver: string, 
 
 RECIPE_MODULES :: [?]string{"calendar", "agenda", "math", "drawing", "c_compiler"}
 
-build_recipe_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool) -> (Boot_Image_File, bool) {
+build_recipe_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool, names: []string) -> (Boot_Image_File, bool) {
 	mode := "#module recipe_probe\nbuild_release :: true\n" if release else "#module recipe_probe\nbuild_release :: false\n"
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	_ = sb_append_str(&b, mode)
 	_ = sb_append_str(&b, "recipe_modules :: [?]string{")
-	for name in RECIPE_MODULES {
+	for name in names {
 		_ = append_quoted_literal(&b, name)
 		_ = sb_append_byte(&b, ',')
 	}

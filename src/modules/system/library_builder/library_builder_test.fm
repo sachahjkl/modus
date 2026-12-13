@@ -1,0 +1,107 @@
+#+build !freestanding
+#+build !modus
+#module library_builder
+
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+module :: #import "modus:contract/module"
+writer :: #import "std:binary/modus"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "std:testing"
+
+run_library_builder_test :: proc() -> int {
+	t: testing.T
+	library_files(&t)
+	builder_contract(&t)
+	return t.failed
+}
+
+@(test)
+builder_contract :: proc(t: ^testing.T) {
+	hash := blake3.hash(transmute([]u8)"module")
+	rows: [2]pr.Recipe_Input_Row
+	rows[0].kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Blob)
+	rows[0].hash = value_kinds.Hash_Field(hash)
+	copy(rows[0].name[:], transmute([]u8)"library")
+	inputs := system.Table_To_Read(pr.Recipe_Input_Row){records = &rows[0], count = 1, capacity = 2}
+	data := [6]u8{u8(declaration_eval.Value_Tag.Record)}
+	args := system.Bytes_To_Read{bytes = &data[0], count = 5, capacity = 6}
+	error: errors.Error_Record
+	for count in 0 ..= len(data) {
+		if count == 5 do continue
+		args.count = u64(count)
+		outcome, value := build(&inputs, &args, &error)
+		testing.expect(t, outcome == .Argument_Refused && value == 0 && error.argument == 2)
+	}
+	args.count = 5
+	for i in 0 ..< 5 {
+		data[i] += 1
+		outcome, value := build(&inputs, &args, &error)
+		testing.expect(t, outcome == .Argument_Refused && value == 0 && error.argument == 2)
+		data[i] -= 1
+	}
+	for count in ([3]u64{0, 2, max(u64)}) {
+		inputs.count = count
+		outcome, value := build(&inputs, &args, &error)
+		testing.expect(t, outcome == .Argument_Refused && value == 0 && error.argument == 1)
+	}
+	inputs.count = 1
+	inputs.capacity = 0
+	short, _ := build(&inputs, &args, &error)
+	testing.expect(t, short == .Argument_Refused && error.argument == 1)
+	inputs.capacity = 2
+	args.capacity = 4
+	truncated, _ := build(&inputs, &args, &error)
+	testing.expect(t, truncated == .Argument_Refused && error.argument == 2)
+	args.capacity = 6
+	rows[0].name[7] = 'x'
+	wrong, _ := build(&inputs, &args, &error)
+	testing.expect(t, wrong == .Argument_Refused && error.argument == 1)
+	rows[0].name[7] = 0
+	rows[0].kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)
+	tree, _ := build(&inputs, &args, &error)
+	testing.expect(t, tree == .Argument_Refused && error.argument == 1)
+	rows[0].kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Blob)
+	rows[0].hash = {}
+	zero, _ := build(&inputs, &args, &error)
+	testing.expect(t, zero == .Argument_Refused && error.argument == 1)
+	rows[0].hash = value_kinds.Hash_Field(hash)
+	// A host test has no builder grants. A valid call reaches the grant check.
+	outcome, value := build(&inputs, &args, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && value == 0 && error.kind == i64(errors.Kind.No_Grant))
+}
+
+@(test)
+library_files :: proc(t: ^testing.T) {
+	_, allocated := library_room(nil, -1)
+	testing.expect(t, !allocated)
+	testing.expect(t, !library_valid(nil, blake3.hash(nil)))
+	code := [1]u8{0xc3}
+	segments := [1]writer.Segment_Part{{memory_size = module.PAGE_SIZE, flags = {.Read, .Execute}, data = code[:]}}
+	exports := [2]writer.Export_Part{{name = writer.ENTRY_EXPORT_NAME, about = "Start the probe."}, {name = "probe", about = "Read the probe.", result = .Integer}}
+	imports: [1][module.HASH_SIZE]u8
+	imports[0][0] = 1
+	parts := writer.Module_Parts{segments = segments[:], about = "A library."}
+	buffer: [4 * module.PAGE_SIZE]u8
+	for index in 0 ..< 4 {
+		switch index {
+		case 0: parts.exports = nil
+		case 1: parts.exports = exports[:]
+		case 2:
+			parts.exports = exports[1:]
+			parts.imports = imports[:]
+		case 3: parts.imports = nil
+		}
+		size, result := module.write_checked(parts, buffer[:])
+		testing.expect_value(t, result.refusal, writer.Refusal.None)
+		file := buffer[:size]
+		digest := blake3.hash(file)
+		testing.expect(t, !library_valid(file, {}))
+		testing.expect(t, library_valid(file, digest) == (index == 3))
+		testing.expect(t, blake3.hash(file) == digest)
+	}
+}

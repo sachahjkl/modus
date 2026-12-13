@@ -65,6 +65,7 @@ SYSTEM_MODULES := [?]string {
 	"intel_wifi",
 	"iommu_device",
 	"lexicons",
+	"library_builder",
 	"linux",
 	"linuxulator",
 	"log",

@@ -7,9 +7,9 @@
   },
   lexpkgs = {
     address = "https://github.com/sachahjkl/lexpkgs",
-    commit = "02a29ae0bdd71d07cd2af48f987c4482ac81f1a6",
-    nix_archive_hash = "sha256-S/ihpPs/jtptuj/Lqdbm0NlflVcB96/mDWbQ+sNOYng=",
-    tree = blake3:a5e09de77567b585bb0f60d1efd77aa0be851a3b9119947fdc2c4afefed9b501,
+    commit = "9334c06e57f741dd070102040dd542070bada10b",
+    nix_archive_hash = "sha256-3Mh6d2M9b6me4SsSMOTc9OSlH0f437dqZImZcCD9fZ8=",
+    tree = blake3:fced718d890bb959b540907307efa45feec200606ce6ae81b1b3133f785459e6,
   },
   std = {
     address = "https://github.com/sachahjkl/formula",

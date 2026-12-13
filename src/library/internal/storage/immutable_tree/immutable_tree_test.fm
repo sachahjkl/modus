@@ -189,6 +189,18 @@ put_subtree :: proc(env: ^Pure_Env, tree_root: format.Pointer, name: string, chi
 }
 
 @(test)
+dense_block_count :: proc(t: ^testing.T) {
+	block :: format.BLOCK_SIZE
+	fanout :: format.OBJECT_FANOUT
+	testing.expect_value(t, dense_blocks(0), 0)
+	testing.expect_value(t, dense_blocks(block - 1), 1)
+	testing.expect_value(t, dense_blocks(block), 1)
+	testing.expect_value(t, dense_blocks(block + 1), 3)
+	testing.expect_value(t, dense_blocks(fanout * block), fanout + 1)
+	testing.expect_value(t, dense_blocks(fanout * block + 1), fanout + 4)
+}
+
+@(test)
 freeze_and_read_empty_tree :: proc(t: ^testing.T) {
 	env := pure_env_make()
 	defer _rt.heap_free(env)

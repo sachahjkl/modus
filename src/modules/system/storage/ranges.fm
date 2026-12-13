@@ -846,6 +846,16 @@ set_size :: proc "c" (place: i64, name: ^string, size: value_kinds.Size_In_Bytes
 	return .Succeeded, i64(size)
 }
 
+pending_commit :: proc "contextless" (ranged: ^Ranged, error: ^errors.Error_Record, measure: ^Commit_Measure = nil) -> (i64, call_outcome.Call_Outcome) {
+	// The plan must release the temporary tables before the pool reuses them.
+	pool := ranged.pending.pool
+	mark := pool_mark(pool)
+	defer pool_rewind(pool, mark)
+	defer plan_tables_fixed()
+	return object_change(ranged.named.caller.store, path_names(&ranged.named.path), ranged.named.name,
+		.Ranges, nil, {}, reaches_whole_store(&ranged.named.caller), error, 2, ranged.pending, measure)
+}
+
 // commit puts the pending changes of this connection on the object `name` under a place in one commit, on the disk when the call returns. The state before becomes a version. The commit hashes the blocks that changed and the object nodes above them, and the path of the last block: never the whole object. The result is one row: the generation, and the measure of the commit (the blocks of the object, the blocks changed, hashed and written); or a failure with its call outcome and an error record.
 //
 // The error kinds: those of write; Absent (unit Pending: the object has no pending change on this connection; found 1: another change of the object came first since the first pending change, and the pending changes are dropped); Damaged (Data_Damaged: the state before is damaged; the pending changes stay on the connection).
@@ -862,13 +872,7 @@ commit :: proc "c" (place: i64, name: ^string, result: ^[]Commit_Measure, error:
 	start := system.time()
 	written_before := blocks_written
 	measure: Commit_Measure
-	// The tables of the commit live in the pool until the commit ends: the
-	// plan takes its fixed tables again before the pool gives them back.
-	pool := pending.pool
-	mark := pool_mark(pool)
-	generation, changed := object_change(ranged.named.caller.store, path_names(&ranged.named.path), ranged.named.name, .Ranges, nil, {}, reaches_whole_store(&ranged.named.caller), error, 2, pending, &measure)
-	plan_tables_fixed()
-	pool_rewind(pool, mark)
+	generation, changed := pending_commit(&ranged, error, &measure)
 	if group_call_retry_solo {
 		return changed, 0
 	}

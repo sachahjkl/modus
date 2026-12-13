@@ -52,24 +52,28 @@ cache_upload_object :: proc(client: ^Cache_Connection, file: Cache_File, key: ^e
 }
 
 cache_check_object :: proc(client: ^Cache_Connection, file: Cache_File) -> bool {
-	expected, hash := file.bytes, file.hash
+	// Verification can start with only the pinned builder digest.
+	size := u64(len(file.bytes))
 	progress: u64
-	for offset := 0; offset < len(expected); {
-		reply := cache_exchange(client, {kind = .Get_Object, object_kind = file.kind, object_hash = hash, offset = u64(offset)}) or { return false }
+	for offset := u64(0); ; {
+		reply := cache_exchange(client, {kind = .Get_Object, object_kind = file.kind, object_hash = file.hash, offset = offset}) or { return false }
 		if reply.status == .Busy {
-			count := cache.object_frame_count(u64(len(expected))) or { return false }
-			if reply.frame_count != count || reply.frames_built <= progress || reply.frames_built > count do return false
+			if size != 0 {
+				count := cache.object_frame_count(size) or { return false }
+				if reply.frame_count != count do return false
+			}
+			if reply.frames_built <= progress || reply.frames_built > reply.frame_count do return false
 			progress = reply.frames_built
 			continue
 		}
-		if reply.object_kind != file.kind || reply.offset != u64(offset) || reply.object_size != u64(len(expected)) do return false
-		index := u64(offset / cache.FRAME_PAYLOAD_BYTES)
-		if cache.object_frame_verify(file.kind, hash, reply.object_size, index, reply.proof, reply.payload) != .Trust_By_Hash do return false
-		if len(reply.payload) == 0 || len(reply.payload) > len(expected) - offset do return false
-		if !memory.bytes_equal(reply.payload, expected[offset:offset+len(reply.payload)]) do return false
-		offset += len(reply.payload)
+		if reply.status != .Ok || reply.object_kind != file.kind || reply.offset != offset do return false
+		if size == 0 do size = reply.object_size
+		if reply.object_size != size || len(reply.payload) == 0 || u64(len(reply.payload)) > size - offset do return false
+		if cache.object_frame_verify(file.kind, file.hash, size, offset / cache.FRAME_PAYLOAD_BYTES, reply.proof, reply.payload) != .Trust_By_Hash do return false
+		if file.bytes != nil && !memory.bytes_equal(reply.payload, file.bytes[offset:][:len(reply.payload)]) do return false
+		offset += u64(len(reply.payload))
+		if offset == size do return true
 	}
-	return true
 }
 
 // Publish the signed record last. A reader must be able to retrieve every object it names.
@@ -115,12 +119,31 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 
 cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	publish := opts.subcommand == "publish"
-	if len(opts.positional) != 1 || (!publish && opts.subcommand != "verify") || len(opts.signer_keys) != (1 if publish else 0) {
-		err_str("modustool: cache-formula|cache-modules publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
+	libraries := opts.command == .Cache_Libraries
+	build := libraries && opts.subcommand == "build"
+	if (libraries && (len(opts.positional) < 3 || !opts.release)) || (!libraries && len(opts.positional) != 1) ||
+	   (!publish && !build && opts.subcommand != "verify") || len(opts.signer_keys) != (1 if publish else 0) {
+		if libraries {
+			err_str("modustool: cache-libraries build|publish|verify DIR NAME... --release [--endpoint=IP:PORT] [--signer-key PATH]\n")
+		} else {
+			err_str("modustool: cache-formula|cache-modules publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
+		}
 		return EXIT_USAGE
 	}
-	address := net.parse_socket_address(opts.cache_endpoint) or { err_str("modustool: give an IP address and port with --endpoint\n"); return EXIT_USAGE }
-	if publish {
+	address: net.Socket_Address
+	if !build do address = net.parse_socket_address(opts.cache_endpoint) or { err_str("modustool: give an IP address and port with --endpoint\n"); return EXIT_USAGE }
+	if libraries {
+		for name, index in opts.positional[2:] {
+			if !search_name_valid(name) do return EXIT_USAGE
+			for earlier in opts.positional[2:2+index] do if name == earlier do return EXIT_USAGE
+		}
+		if build || publish {
+			tc := discover_toolchain(arena)
+			folder :: WORK_MACHINE_DIR + "/libraries"
+			volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Recipes, libraries = opts.positional[1:])
+			if !ok || !boot_console_volume(arena, tc, opts, folder, volume, "10240", count, 0, scenario = .Recipes) do return EXIT_FAILURE
+		}
+	} else if publish {
 		tc := discover_toolchain(arena)
 		if opts.command == .Cache_Modules {
 			if !run_machine_recipes(arena, tc, opts) do return EXIT_FAILURE
@@ -132,6 +155,13 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if publish {
 		private = cache_serve_read_private_key_file(arena, opts.signer_keys[0]) or { err_str("modustool: cannot read the cache signing key\n"); return EXIT_FAILURE }
 		if ed25519.public_key(private) != public { err_str("modustool: the key does not match the cache signer\n"); return EXIT_FAILURE }
+	}
+	if libraries {
+		if reason := cache_library_outputs(arena, address, public, &private if publish else nil, opts); len(reason) > 0 {
+			err_fmt(arena, "modustool: {}\n", reason)
+			return EXIT_FAILURE
+		}
+		return EXIT_OK
 	}
 	if opts.command == .Cache_Modules {
 		if reason := cache_module_outputs(arena, address, public, &private if publish else nil); len(reason) > 0 {

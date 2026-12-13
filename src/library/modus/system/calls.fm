@@ -374,6 +374,7 @@ Call_Host_Context :: struct {
 	grants:    [op.CONTEXT_HANDLES]Grant,
 	mappings:  []Mapping,
 	pages:     u64, // The pages of the budget of the call host. 0: CALL_HOST_PAGES.
+	limit_pages: u64, // Elastic ceiling. Zero keeps the reservation as the ceiling.
 	processes: u64, // The processes of the budget of the call host. 0: 1.
 	no_clock:  bool, // Create the call host with Process_Flag.No_Clock (no time page, rdtsc/rdtscp trap).
 }
@@ -460,7 +461,8 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 	}
 	// Each process slot of the call host needs at least one thread so a
 	// builder with processes > 1 can start its child call hosts.
-	connection.process = process_start(image_find(image, "host"), name, grants, values, {pages = pages, processes = processes, threads = processes, processor = 500_000, log_records = log_records}, mappings[:mapping_count], process_flags = process_flags) or_return
+	limit_pages := added.limit_pages if added != nil else u64(0)
+	connection.process = process_start(image_find(image, "host"), name, grants, values, {pages = pages, limit_pages = limit_pages, processes = processes, threads = processes, processor = 500_000, log_records = log_records}, mappings[:mapping_count], process_flags = process_flags) or_return
 	// The first completion says if the call host loaded the module.
 	switch connection_ready_wait(&connection.calls, connection.process) {
 	case .Ready:
@@ -558,7 +560,8 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 		}
 		child_log_records = min(child_log_records, own.log_records / 2)
 	}
-	connection.process = process_start(host_file, name, grants, values, {pages = pages, processes = processes, threads = processes, processor = child_processor, log_records = child_log_records}, mappings[:mapping_count], process_flags = process_flags) or_return
+	limit_pages := added.limit_pages if added != nil else u64(0)
+	connection.process = process_start(host_file, name, grants, values, {pages = pages, limit_pages = limit_pages, processes = processes, threads = processes, processor = child_processor, log_records = child_log_records}, mappings[:mapping_count], process_flags = process_flags) or_return
 	switch connection_ready_wait(&connection.calls, connection.process, no_clock = child_no_clock) {
 	case .Ready:
 		return connection, .Succeeded

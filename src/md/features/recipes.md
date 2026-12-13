@@ -124,6 +124,34 @@ The native builder `nss_builder` takes one tree named `source` with one blob nam
 
 The host command checks its own SHA-256 pin. Both paths use the same conversion and read back the encoded roots before publishing them. This keeps server trust decisions, distrust dates and record order identical. The builder writes only `mozilla.roots` to the output store. The service freezes that store as usual.
 
+### Library packaging
+
+A builder shares the remaining memory of Recipes. Remaining pages
+include elastic capacity. Reserve only the normal call host budget
+at startup and use the available share as the growth limit.
+
+Compilation and packaging have different inputs. The pinned external
+compiler supplies a library module. A recipe names the exact module
+and the exact library_builder by hash. The builder validates the library
+in a fresh call host before writing the module to its output store.
+Only the packaging result is a guest realisation.
+
+An immutable tree identifies a file by the BLAKE3 of its logical bytes.
+A mutable store can omit zero blocks. Its internal hash then differs
+from the file digest. Freeze must hash the bytes before it checks for
+an existing object. A same-store clone can still share all blocks.
+The root block count proves when all data blocks exist. Reuse the
+stored hash in that case. Across stores, commit the copied ranges
+together so a read error cannot leave a partial object.
+
+Before signing, check the whole batch. Each recipe must bind the
+requested library to the selected builder. Each output must reproduce
+those same bytes under module. Include the builder in cache verification
+so a reader can fetch both inputs without a private key.
+A verifier uses the builder digest from the evaluated recipe. It checks
+the proof of each frame without requiring a local copy of the builder.
+The verifier applies the same library checks as the guest.
+
 ### The inputs tree builder
 
 One recipe runs no module: a recipe whose builder hash is `inputs_tree_builder_hash()` (the BLAKE3 key of the context `"modus builder inputs tree v1"`) gives one tree whose entries are its inputs, each under its name, a Blob as an object and a Tree as a tree. It takes no argument and gives a Tree only.

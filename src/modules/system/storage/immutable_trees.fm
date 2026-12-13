@@ -192,6 +192,40 @@ immutable_write_object :: proc "contextless" (backend: ^immutable_tree.Store_Bac
 }
 
 @(private = "file")
+immutable_entry_digest :: proc "contextless" (backend: ^immutable_tree.Store_Backend, entry: format.Entry) -> (blake3.Hash, immutable_tree.Backend_Status) {
+	if state_damaged(entry.pointer) do return {}, .Damaged
+	// Only blocks before the last can replace a chaining value with a hole.
+	if entry.size <= format.BLOCK_SIZE do return entry.hash, .Ok
+	ctx := (^Immutable_Context)(backend.data)
+	index := store_find(ctx.source_path.store.name)
+	item := entry
+	state := current_state(&item)
+	{
+		scope, entered := store_crypto_enter(index)
+		if entered == .Device do return {}, .Device_Error
+		if entered != .Good do return {}, .Damaged
+		defer store_crypto_leave(&scope)
+		count := state_blocks_of(state.root, entry.size)
+		if count == immutable_tree.dense_blocks(entry.size) do return entry.hash, .Ok
+	}
+	hasher := blake3.hasher_make()
+	for offset := u64(0); offset < entry.size; {
+		count := min(entry.size - offset, u64(len(immutable_tree_scratch)))
+		error: errors.Error_Record
+		read, outcome := state_read(index, state, offset, immutable_tree_scratch[:count], &error, 1)
+		if outcome != .Succeeded {
+			ctx.last_error = error
+			ctx.last_outcome = outcome
+			return {}, export_error_to_backend_status(outcome)
+		}
+		if read != i64(count) do return {}, .Damaged
+		blake3.hasher_update(&hasher, immutable_tree_scratch[:count])
+		offset += count
+	}
+	return blake3.hasher_finish(&hasher), .Ok
+}
+
+@(private = "file")
 immutable_persist_entry_object :: proc "contextless" (backend: ^immutable_tree.Store_Backend, entry: format.Entry, name: [immutable_tree.HASH_HEX_LENGTH]u8) -> immutable_tree.Backend_Status {
 	ctx := (^Immutable_Context)(backend.data)
 	if state_damaged(entry.pointer) {
@@ -221,29 +255,39 @@ immutable_persist_entry_object :: proc "contextless" (backend: ^immutable_tree.S
 		ctx.objects_written += 1
 		return .Ok
 	}
-	// Cross-store freeze: blocks cannot be shared across stores, so copy bytes.
-	if entry.size > u64(len(immutable_tree_scratch)) {
-		return .Full
-	}
-	entry_copy := entry
-	source_store_index := store_find(ctx.source_path.store.name)
-	read_bytes, read_outcome := state_read(source_store_index, current_state(&entry_copy), 0, immutable_tree_scratch[:entry.size], &write_err, 1)
-	if read_outcome != .Succeeded {
+	// A cross-store copy cannot share blocks. Commit all ranges together.
+	if pending_find(ctx.caller.connection.ring_memory, ctx.target_path, kept.key) != nil do return .Full
+	ranged: Ranged
+	ranged.named.caller = ctx.caller^
+	ranged.named.path = ctx.target_path^
+	ranged.named.name = kept
+	if _, started := ranged_pending(&ranged, &write_err); started != .Succeeded {
 		ctx.last_error = write_err
-		ctx.last_outcome = read_outcome
-		return read_outcome == .Callee_Unavailable ? .Device_Error : .Damaged
+		ctx.last_outcome = started
+		return export_error_to_backend_status(started)
 	}
-	_, result := object_change(
-		ctx.target_path.store,
-		path_names(ctx.target_path),
-		kept,
-		.Write,
-		immutable_tree_scratch[:read_bytes],
-		{},
-		reaches_whole_store(ctx.caller),
-		&write_err,
-		2,
-	)
+	defer pending_drop(ranged.pending)
+	entry_copy := entry
+	state := current_state(&entry_copy)
+	index := store_find(ctx.source_path.store.name)
+	for offset := u64(0); offset < entry.size; offset += BLOCK_SIZE {
+		part, taken := pending_block_take(&ranged, offset / BLOCK_SIZE, &write_err)
+		if taken != .Succeeded {
+			ctx.last_error = write_err
+			ctx.last_outcome = taken
+			return export_error_to_backend_status(taken)
+		}
+		length := min(entry.size - offset, u64(BLOCK_SIZE))
+		read, outcome := state_read(index, state, offset, part.bytes[:length], &write_err, 1)
+		if outcome != .Succeeded {
+			ctx.last_error = write_err
+			ctx.last_outcome = outcome
+			return export_error_to_backend_status(outcome)
+		}
+		if read != i64(length) do return .Damaged
+	}
+	ranged.pending.size = entry.size
+	_, result := pending_commit(&ranged, &write_err)
 	if result != .Succeeded {
 		ctx.last_error = write_err
 		ctx.last_outcome = result
@@ -387,6 +431,7 @@ freeze_tree :: proc "c" (place: i64, target_place: i64, result: ^[]u8, error: ^e
 		has_object           = immutable_has_object,
 		write_object         = immutable_write_object,
 		persist_entry_object = immutable_persist_entry_object,
+		entry_digest = immutable_entry_digest,
 		data                 = &ctx,
 	}
 	scope, crypto_read := store_crypto_enter(source_store_index)

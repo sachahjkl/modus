@@ -511,6 +511,7 @@
         ./src/library/internal/c_compiler/contract
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/internal/assemble/assembler)
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/internal/network/dhcp_client)
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/modules/system/library_builder)
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/modules/system/linuxulator)
         ./resources/fonts
         ./resources/keys/release_signing_key.public
