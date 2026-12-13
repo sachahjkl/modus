@@ -812,7 +812,7 @@ search_field :: proc "contextless" (name: string) -> bool {
 }
 
 @(private)
-Search_Position :: enum { Value, Lexicon, Outputs }
+Search_Position :: enum { Value, Lexicon, Inputs, Outputs }
 
 @(private)
 serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: ^declaration_eval.Output_Writer, value: Value, depth: int, strip_descriptions: bool = false, position: Search_Position = .Value) -> declaration_eval.Failure_Kind {
@@ -947,6 +947,12 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 				return decl_result_from_refusal(ws).failure_kind
 			}
 			child := Search_Position.Outputs if project && fname == "outputs" else Search_Position.Value
+			if position == .Lexicon && fname == "inputs" do child = .Inputs
+			// Serialization loses constructor identity. Reject lookalikes here.
+			if position == .Inputs && !decl_is_input_source(ws, fval) && decl_reference_of_value(ws, fval) < 0 {
+				decl_host_fail(ws, .Type_Error, fname, decl_record_field_place(ws, value, fname))
+				return .Type_Error
+			}
 			serialize_value_into(ws, writer, fval, depth + 1, strip_descriptions, child) or err {
 				return err
 			}

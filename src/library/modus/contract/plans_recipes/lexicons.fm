@@ -197,6 +197,7 @@ Lexicon_Declaration :: struct {
 	name_bytes:               [MAX_ENTRY_NAME_BYTES]u8,
 	name_length:              u8,
 	lexicon_tree_hash:        blake3.Hash,
+	inputs_offset:            int, // Zero when the evaluation has no inputs field.
 	metadata:                 lexicon_metadata.Lexicon_Metadata,
 	has_development_field:    bool,
 	development_module_count: u32,

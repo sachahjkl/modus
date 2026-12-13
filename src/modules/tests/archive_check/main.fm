@@ -50,7 +50,8 @@ call :: proc "contextless" (name: string, arguments: []isolated.Argument, rows: 
 		return false
 	}
 	if outcome != .Succeeded do wrong(name, i64(outcome))
-	if count != 1 do wrong("expected one pin", count)
+	wanted := i64(0) if name == "load" else i64(1)
+	if count != wanted do wrong("unexpected pin count", count)
 	return true
 }
 
@@ -70,23 +71,31 @@ check_pins :: proc "contextless" () -> bool {
 }
 
 load_fixture :: proc "contextless" () {
-	archive := blake3.hash(transmute([]u8)string("old archive"))
-	tree := blake3.hash(transmute([]u8)string("old tree"))
-	pin, refusal, _ := lexicon_pins.archive_pin_make("source", "https://source.test/source", archive, tree)
-	if refusal != .None do wrong("cannot make source pin", i64(refusal))
-	pins := [?]lexicon_pins.Pin{pin}
-	// The output header, record tag, field count and one field.
-	output: [declaration_eval.OUTPUT_HEADER_BYTES + 1 + 4 + lexicon_pins.PIN_OUTPUT_BYTES_MOST]u8
-	length, problem := lexicon_pins.pins_write_output(pins[:], output[:])
+	tree := blake3.hash(transmute([]u8)string("archive fixture declaration"))
+	// The empty pins record contains just the header, tag and field count.
+	output: [declaration_eval.OUTPUT_HEADER_BYTES + 1 + 4]u8
+	length, problem := lexicon_pins.pins_write_output(nil, output[:])
 	if problem.refusal != .None do wrong("cannot encode pins", i64(problem.refusal))
 
 	evaluation: [pr.LEXICON_NEW_EVALUATION_BYTES]u8
 	writer := declaration_eval.output_writer_start(evaluation[:], {status = .Ok})
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	declaration_eval.output_write_u32(&writer, 3)
+	declaration_eval.output_write_u32(&writer, 4)
 	declaration_eval.output_write_string(&writer, "about")
 	declaration_eval.output_write_text(&writer, "Provides a test lexicon.")
+	declaration_eval.output_write_string(&writer, "inputs")
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 1)
+	declaration_eval.output_write_string(&writer, "source")
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 3)
+	declaration_eval.output_write_string(&writer, "address")
+	declaration_eval.output_write_text(&writer, "https://source.test/source")
+	declaration_eval.output_write_string(&writer, "kind")
+	declaration_eval.output_write_text(&writer, "archive")
+	declaration_eval.output_write_string(&writer, "provenance")
+	declaration_eval.output_write_member(&writer, "Source")
 	declaration_eval.output_write_string(&writer, "license")
 	declaration_eval.output_write_text(&writer, "MIT")
 	declaration_eval.output_write_string(&writer, "source")

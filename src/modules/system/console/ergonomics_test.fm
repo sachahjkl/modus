@@ -4,6 +4,9 @@
 #import "std:sync"
 #import "std:testing"
 #import "modus:contract/agent_bridge"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_pins"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
 pr :: #import "modus:contract/plans_recipes"
@@ -821,6 +824,31 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(buffer[:writer.count]), "archive_hash = abababababababababababababababababababababababababababababababab, tree_hash = cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd")
 }
 
+@(private = "file")
+recipes_archive_selects_only_the_named_pin :: proc(t: ^testing.T) {
+	address :: "https://source.test/source.tar"
+	bytes := blake3.hash(transmute([]u8)"archive")
+	tree := blake3.hash(transmute([]u8)"tree")
+	buffer: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	for fault in ([?]string{"address", "bytes", "tree", "unrelated", ""}) {
+		writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
+		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+		declaration_eval.output_write_u32(&writer, 3)
+		declaration_eval.output_write_string(&writer, "address")
+		declaration_eval.output_write_text(&writer, fault == "address" ? "http://source.test/source.tar" : address)
+		declaration_eval.output_write_string(&writer, fault == "unrelated" ? "other" : "bytes")
+		declaration_eval.output_write_hash(&writer, fault == "bytes" ? blake3.Hash{} : bytes)
+		declaration_eval.output_write_string(&writer, "tree")
+		declaration_eval.output_write_hash(&writer, fault == "tree" ? blake3.Hash{} : tree)
+		pin, accepted := recipes_archive_pin(buffer[:writer.written], "source")
+		testing.expect(t, !writer.overflow && accepted == (fault == ""))
+		if accepted {
+			digest, archive := pin.bytes.?
+			testing.expect(t, archive && digest == bytes && pin.tree == tree && lexicon_pins.pin_address(&pin) == address)
+		}
+	}
+}
+
 run_ergonomics_tests :: proc() -> int {
 	t: testing.T
 	help_accepts_zero_or_one_text_argument_and_refuses_bad_calls(&t)
@@ -833,6 +861,7 @@ run_ergonomics_tests :: proc() -> int {
 	module_handle_binding_checks_refuse_builtin_and_full_variables(&t)
 	module_handle_isolation_compaction_help_unload_and_reassignment(&t)
 	recipes_fetch_checks_address_and_archive_reference(&t)
+	recipes_archive_selects_only_the_named_pin(&t)
 	recipes_publish_console_commands_validate_inputs_and_help_topics(&t)
 	lexicon_install_record_fits_record_size_limit(&t)
 	return t.failed

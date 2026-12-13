@@ -1421,7 +1421,8 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine dns` | Boot a desktop with a signed TCP name grant. Verify DHCP option 6 and two DNS lookups with a TCP handshake between them for `source.test` on an isolated network. |
 | `machine https` | Verify the hashes of a chunked gzip archive and its tree over HTTP/1.1 and TLS 1.3. Check the signed trust store, the date, DNS and TCP against an isolated peer. |
 | `machine fetch` | Run `recipes.fetch` from the console against the isolated HTTPS peer. Compare the returned archive and tree hashes with the host values. Collect objects and verify the same archive after an offline reboot. |
-| `machine archive` | Update a loaded archive pin through `lexicons.update`. Check the saved pin and the recipe cache after an offline reboot. |
+| `machine archive` | Create the first archive pin through `lexicons.update`. Check the saved pin and the recipe cache after an offline reboot. |
+| `machine archive_build` | Build on two empty disks. Refuse each wrong hash separately. Repeat from the cache without a network adapter. |
 | `machine https_refusals` | Check the guest refusal for a wrong certificate name, an expired certificate, an unrelated trust store and a missing TLS close notification. Each case boots separately. |
 | `machine github` | Fetch the GitHub icon with the guest network service and Mozilla trust store. Requires Internet access. |
 | `machine power` | Record a storage commit. Restart after each data block, root sector and flush. Check both objects and compare the final disk with the recording. |

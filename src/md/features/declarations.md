@@ -542,6 +542,10 @@ The bytes and the trust are two separate things. The bytes of a declaration come
 
 **When the resolution happens.** An evaluation never reads the network to resolve a name, because it has no effect. It uses the pins: for each declaration input, the identity of its state and its tree hash, as it was resolved.
 
+For both the first archive pin and a refresh, the evaluated input of that exact name supplies the address and explicit provenance. An existing pin must identify an archive at the same address. The service checks the declaration again before it commits the two hashes. It inserts a missing pin in name order and writes the whole object before it publishes the new count or pins.
+
+The evaluator tracks source constructors by record identity in its workspace. Its output keeps only the record fields. The reader requires the exact archive fields and types. Distinguishing an identical record literal requires a source tag in the evaluation output.
+
 **Where the pins live.** The pins of a lexicon are a Lex file, `pins.lex`, beside `lexicon.lex` at the root of its source tree. Its value is one record literal, with one field for each input that needs a resolve:
 
 ```
@@ -608,7 +612,9 @@ development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read | 
 
 ### Lexicons
 
-For an archive, `lexicons.update(name, input)` takes the address only from the loaded pin of the acting principal. The caller cannot supply a replacement address or either hash. `recipes.resolve_archive` derives both hashes from one download. The service keeps the result private until it checks the pin again and writes both hashes in one store operation. Only then does the caller receive one archive reference. A manual tree change belongs to `lexicons.set_tree` for git pins: a tree alone cannot identify the bytes of an archive.
+Before serializing a lexicon, the evaluator checks the identity of each input constructor or reference. A record with the same fields cannot supply an archive address.
+
+For an archive, `lexicons.update(name, input)` takes the address only from the loaded declaration of the acting principal. The caller cannot supply a replacement address or either hash. `recipes.resolve_archive` derives both hashes from one download. The service keeps the result private until it checks the pin again and writes both hashes in one store operation. Only then does the caller receive one archive reference. A manual tree change belongs to `lexicons.set_tree` for git pins: a tree alone cannot identify the bytes of an archive.
 
 A lexicon is a record with a source, its declaration inputs, its outputs and its development field: `lexicon { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. `lexicon` is a name of the evaluation: the record that it takes names the input that gives a catalog, so no catalog can give it. The value of a lexicon is its outputs ([lexicon_inputs.md](lexicon_inputs.md), "The value of a lexicon is its outputs").
 

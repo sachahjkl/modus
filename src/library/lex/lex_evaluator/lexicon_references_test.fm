@@ -686,12 +686,46 @@ archive_input_uses_only_its_matching_pin :: proc(t: ^testing.T) {
 		expect_refusal(t, evaluate(under_test, ROOT, "outputs.x"), .Type_Error, "pins.lex", 2)
 	}
 	_ = lr_arena_reset()
+	zero_tree := lr_concat({`{ lib = { address = "https://example.org/lib.tar", bytes = `, literal_of("download"), ", tree = ", hash_literal({}), " } }"})
+	expect_refusal(t, evaluate(evaluation_make({{path = "pins.lex", content = zero_tree}}), ROOT, "outputs.x"), .Type_Error, "pins.lex", 2)
+	_ = lr_arena_reset()
 	pin, refusal, _ := lexicon_pins.archive_pin_make("lib", "https://example.org/lib.tar", tree_of("download"), tree_of("lib"))
 	testing.expect(t, refusal == .None)
 	text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	size, problem := lexicon_pins.pins_write_text({pin}, text[:])
 	testing.expect(t, problem.refusal == .None)
-	under_test := evaluation_make({{path = "pins.lex", content = string(text[:size])}, {tree = "lib", path = "lexicon.lex", content = LEXPKGS_LEXICON}})
+	pins := string(text[:size])
+	under_test := evaluation_make({
+		{path = "pins.lex", content = pins},
+		{tree = "nested", path = "lexicon.lex", content = ROOT},
+		{tree = "nested", path = "pins.lex", content = pins},
+	})
+	lookalike := `lexicon {
+  inputs = { lib = { kind = "archive", address = "https://example.org/lib.tar", provenance = .Source } },
+  outputs = { x = lib.zstd },
+}`
+	expect_refusal(t, evaluate(under_test, lookalike, "outputs.x"), .Type_Error, "lib", 2)
+	serialized: [1024]u8
+	length, fits := declaration_evaluate_to_buffer(under_test.workspace, lookalike, "", under_test.config, serialized[:])
+	header, issue := declaration_eval.output_validate(serialized[:length])
+	testing.expect(t, fits && issue == .None && header.failure_kind == .Type_Error)
+	nested := lr_concat({"declaration(", literal_of("nested"), ").x"})
+	expect_refusal(t, evaluate(under_test, nested, ""), .Tree_Absent, literal_of("lib"), 2)
+	direct := lr_concat({`lexicon {
+  inputs = { lib = archive("https://example.org/lib.tar", provenance = .Source) },
+  outputs = { x = declaration(`, literal_of("lib"), `).zstd },
+}`})
+	expect_refusal(t, evaluate(under_test, direct, "outputs.x"), .Tree_Absent, literal_of("lib"))
+
+	absent := evaluate(under_test, ROOT, "outputs.x")
+	expect_refusal(t, absent, .Archive_Absent, "lib", 2)
+	testing.expect(t, absent.detail == "lib")
+	source := (^Test_Tree_Source)(under_test.config.loader.data)
+	_ = test_tree_put(source, tree_of("lib"), {{path = "lexicon.lex", content = LEXPKGS_LEXICON}})
+	blob := blake3.hash(transmute([]u8)string(LEXPKGS_LEXICON))
+	content := test_tree_object_remove(source, blob)
+	expect_refusal(t, evaluate(under_test, ROOT, "outputs.x"), .Tree_Absent, hash_literal(blob), 2)
+	test_tree_object_put(source, blob, content)
 	result := evaluate(under_test, ROOT, "outputs.x")
 	testing.expect(t, result.ok && text_of(under_test, result) == "the zstd of lexpkgs")
 }

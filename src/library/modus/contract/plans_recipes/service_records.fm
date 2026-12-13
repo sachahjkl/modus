@@ -703,8 +703,8 @@ line_split :: proc "contextless" (text: []u8) -> (line, rest: []u8) {
 // lexicon.lex: the canonical output of the evaluation process
 // (modus:contract/declaration_eval), whose value is a lexicon. It keeps the
 // field `source` as the tree of the lexicon and the field `development` with
-// its lists `modules` and `stores`, and skips `inputs` and `outputs`,
-// which a later command reads. Any other field is refused: a field with a
+// its lists `modules` and `stores`. An offset keeps inputs available after
+// the service copies the evaluation. Unknown fields are refused: a field with a
 // misspelt or former name would otherwise load a lexicon that silently
 // lacks what its author wrote. The name of the lexicon comes from its tree, as Lex
 // gives a lexicon no name. On a refusal, out is zero.
@@ -779,6 +779,7 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 				return refusal
 			}
 		case "inputs":
+			out.inputs_offset = reader.offset
 			if declaration_eval.output_skip_value(&reader, 2) != .None {
 				return .Bad_Evaluation
 			}

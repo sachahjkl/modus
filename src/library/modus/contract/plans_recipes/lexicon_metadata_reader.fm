@@ -9,6 +9,7 @@
 
 #import "modus:contract/declaration_eval"
 #import "modus:contract/lexicon_metadata"
+#import "modus:contract/lexicon_pins"
 module :: #import "modus:contract/module"
 
 // Kind of tree-relative path referenced by lexicon or output metadata.
@@ -926,6 +927,40 @@ lexicon_output_description_read :: proc "contextless" (
 		return 0, false, .None
 	}
 	return 0, false, .None
+}
+
+// The declaration and evaluation belong to the same loaded object. The
+// address borrows the evaluation, not the caller's load buffer.
+lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (address: string, provenance: lexicon_metadata.Source_Provenance, refusal: Lexicon_Refusal) {
+	if !lexicon_pins.name_valid(input_name) do return "", {}, .Invalid_Pin_Name
+	if declaration.inputs_offset == 0 do return "", {}, .Pin_Not_Found
+	reader := declaration_eval.Output_Reader{bytes = evaluation, offset = declaration.inputs_offset}
+	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return "", {}, .Pins_Refused
+	count := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
+	for _ in 0 ..< count {
+		name := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
+		if name != input_name {
+			if declaration_eval.output_skip_value(&reader, 3) != .None do return "", {}, .Bad_Evaluation
+			continue
+		}
+		// A source is an ordinary record on the wire. Require the exact
+		// canonical shape, including a member rather than a default.
+		if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return "", {}, .Pins_Refused
+		fields := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
+		if fields != 3 do return "", {}, .Pins_Refused
+		if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "address" do return "", {}, .Pins_Refused
+		source, ok := read_text_field(&reader)
+		if !ok || !lexicon_pins.archive_address_valid(source) do return "", {}, .Pins_Refused
+		if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "kind" do return "", {}, .Pins_Refused
+		if kind, valid := read_text_field(&reader); !valid || kind != "archive" do return "", {}, .Pins_Refused
+		if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "provenance" do return "", {}, .Pins_Refused
+		if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return "", {}, .Pins_Refused
+		member := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
+		value, known := lexicon_metadata.source_provenance_of_member(member)
+		if !known do return "", {}, .Pins_Refused
+		return source, value, .None
+	}
+	return "", {}, .Pin_Not_Found
 }
 
 // lexicon_inputs_sources_read reads each input's source kind and declared

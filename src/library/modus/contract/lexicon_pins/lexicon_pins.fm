@@ -490,6 +490,18 @@ pins_read :: proc "contextless" (output: []u8, pins: []Pin) -> (count: int, prob
 	return int(pin_count), {}
 }
 
+// The evaluator forces just this field. Unused pins can depend on absent inputs.
+selected_pin :: proc "contextless" (output: []u8, name: string) -> (pin: Pin, ok: bool) {
+	if !name_valid(name) do return
+header := declaration_eval.output_validate(output) or { return {}, false }
+	if header.status != .Ok do return
+	reader := declaration_eval.Output_Reader{bytes = output, offset = declaration_eval.OUTPUT_HEADER_BYTES}
+	copy(pin.name[:], name)
+	pin.name_length = u8(len(name))
+	if issue := pin_read(&reader, &pin, name); issue.refusal != .None do return {}, false
+	return pin, true
+}
+
 @(private = "file")
 pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^Pin, name: string) -> (problem: Pins_Problem) {
 	tag := declaration_eval.output_read_tag(reader) or {

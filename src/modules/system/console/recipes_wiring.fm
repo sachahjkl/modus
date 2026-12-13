@@ -10,6 +10,7 @@
 #import "base:intrinsics"
 #import "modus:contract/blake3"
 #import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_pins"
 module :: #import "modus:contract/module"
 #import "modus:contract/modus_source"
 #import "modus:contract/object_cache"
@@ -719,6 +720,82 @@ recipes_ensure_connected :: proc "contextless" () -> bool {
 	return true
 }
 
+@(private = "file")
+recipes_evaluate_bundle :: proc "contextless" (source, path: string, bundle_mem: system.Handle, bundle_len: int) -> (memory: system.Handle, address: rawptr, output: []u8, ok: bool) {
+	args := [5]Value{
+		{kind = .Text, text = source},
+		{kind = .Text, text = path},
+		{kind = .Handle, integer = i64(bundle_mem)},
+		{kind = .Integer, integer = i64(bundle_len)},
+		{},
+	}
+	size, mem, evaluated := program_call_with_room("__declaration_eval.evaluate", args[:], 4, RECIPES_EVAL_OUTPUT_FIRST_PAGES, RECIPES_EVAL_OUTPUT_BYTES_MOST)
+	if !evaluated do return
+	if size.integer <= 0 || u64(size.integer) > RECIPES_EVAL_OUTPUT_BYTES_MOST {
+		system.close(mem)
+		_ = fail("recipes.build_lexicon: declaration_eval returned an out-of-range byte count")
+		return
+	}
+	addr, status := system.memory_map(mem, {})
+	if status != .Succeeded {
+		system.close(mem)
+		_ = fail("recipes.build_lexicon: cannot map declaration_eval output")
+		return
+	}
+	return mem, addr, ([^]u8)(addr)[:size.integer], true
+}
+
+recipes_archive_pin :: proc "contextless" (output: []u8, name: string) -> (pin: lexicon_pins.Pin, ok: bool) {
+	pin = lexicon_pins.selected_pin(output, name) or_return
+	_, archive := pin.bytes.?
+	return pin, archive
+}
+
+@(private = "file")
+recipes_load_archive :: proc "contextless" (
+	name: string, bundle_mem: system.Handle, bundle_len: int,
+	arena: ^system.Arena, entries: []declaration_eval.Bundle_Input_Entry, count: ^int,
+) -> bool {
+	for entry in entries[:count^] {
+		if entry.kind != .File_Path || entry.path != "pins.lex" do continue
+if !lexicon_pins.name_valid(name) {
+			_ = fail("recipes.build_lexicon: declaration_eval returned an unknown input name")
+			return false
+		}
+		mem, addr, output, evaluated := recipes_evaluate_bundle(entry.content, name, bundle_mem, bundle_len)
+		if !evaluated do return false
+		defer system.close(mem)
+		defer system.memory_unmap(addr)
+		pin := recipes_archive_pin(output, name) or {
+			_ = fail("recipes.build_lexicon: cannot read the archive pin for ", name, " in pins.lex")
+			return false
+		}
+		if recipes_bundle_has_hash(entries[:count^], pin.tree) {
+			_ = fail("recipes.build_lexicon: declaration_eval requested the same archive again for ", name)
+			return false
+		}
+		bytes, _ := pin.bytes.?
+		archive_hex, tree_hex: [64]u8
+		disk_process.hash_write(&archive_hex, bytes)
+		disk_process.hash_write(&tree_hex, pin.tree)
+		args := [3]Value{
+			{kind = .Text, text = lexicon_pins.pin_address(&pin)},
+			{kind = .Text, text = string(archive_hex[:])},
+			{kind = .Text, text = string(tree_hex[:])},
+		}
+		result := recipes_fetch_pinned_command(args[:])
+		if failed do return false
+		reference := (^pr.Archive_Reference)(raw_data(result.record))^
+		if blake3.Hash(reference.archive_hash) != bytes || blake3.Hash(reference.tree_hash) != pin.tree {
+			_ = fail("recipes.build_lexicon: the archive reference does not match the pin for ", name)
+			return false
+		}
+		return recipes_fetch_bundle_object(pin.tree, arena, entries, count)
+	}
+	_ = fail("recipes.build_lexicon: the root lexicon has no pins.lex")
+	return false
+}
+
 // recipes_build_lexicon_inner evaluates lexicon.lex (with pre-ingested
 // here_hash) through the zero-grant declaration_eval call host, registers the
 // evaluation with recipes, and runs recipes.build_stored in the requested mode.
@@ -798,30 +875,9 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		if !bundle_ok {
 			return
 		}
-		eval_args := [5]Value{
-			{kind = .Text, text = lexicon_lex},
-			{kind = .Text, text = "outputs.default"},
-			{kind = .Handle, integer = i64(bundle_mem)},
-			{kind = .Integer, integer = i64(bundle_len)},
-			{},
-		}
-		eval_len_val, round_mem, eval_ok := program_call_with_room("__declaration_eval.evaluate", eval_args[:], 4, RECIPES_EVAL_OUTPUT_FIRST_PAGES, RECIPES_EVAL_OUTPUT_BYTES_MOST)
-		system.close(bundle_mem)
-		if !eval_ok {
-			return
-		}
-		if eval_len_val.integer <= 0 || u64(eval_len_val.integer) > RECIPES_EVAL_OUTPUT_BYTES_MOST {
-			system.close(round_mem)
-			_ = fail("recipes.build_lexicon: declaration_eval returned an out-of-range byte count")
-			return
-		}
-		round_addr, map_status := system.memory_map(round_mem, {})
-		if map_status != .Succeeded {
-			system.close(round_mem)
-			_ = fail("recipes.build_lexicon: cannot map declaration_eval output")
-			return
-		}
-		round_bytes := ([^]u8)(round_addr)[:eval_len_val.integer]
+		defer system.close(bundle_mem)
+		round_mem, round_addr, round_bytes, eval_ok := recipes_evaluate_bundle(lexicon_lex, "outputs.default", bundle_mem, bundle_len)
+		if !eval_ok do return
 		header, reader, hdr_ref := declaration_eval.output_read_header(round_bytes)
 		if hdr_ref != .None {
 			system.memory_unmap(round_addr)
@@ -835,6 +891,17 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 			eval_bytes = round_bytes
 			evaluated = true
 			break
+		}
+		if header.failure_kind == .Archive_Absent {
+			defer system.close(round_mem)
+			defer system.memory_unmap(round_addr)
+			name, detail_ref := declaration_eval.output_read_string(&reader)
+			if detail_ref != .None || reader.offset != len(round_bytes) || !lexicon_pins.name_valid(name) {
+				_ = fail("recipes.build_lexicon: the archive request has no usable input name")
+				return
+			}
+			if !recipes_load_archive(name, bundle_mem, bundle_len, &bundle_arena, entries, &bundle_count) do return
+			continue
 		}
 		if header.failure_kind == .Tree_Absent {
 			detail, detail_ref := declaration_eval.output_read_string(&reader)

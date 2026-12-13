@@ -409,6 +409,7 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 		}
 		kind, _ := decl_lazy_field(ws, source, "kind") or_return
 		bytes_value, has_bytes := decl_lazy_field(ws, pin, "bytes") or_return
+		root_archive_input := ""
 		if value_text(eval, kind) == "archive" {
 			address, _ := decl_lazy_field(ws, source, "address") or_return
 			pinned_address, found := decl_lazy_field(ws, pin, "address") or_return
@@ -418,11 +419,14 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 				decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
 				return {}, false
 			}
+			if !entry.in_tree {
+				root_archive_input = name
+			}
 		} else if has_bytes {
 			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
 			return {}, false
 		}
-		value = decl_reference(ws, tree, place) or_return
+		value = decl_reference(ws, tree, place, root_archive_input) or_return
 	} else {
 		decl_host_fail(ws, .Type_Error, name, place)
 		return {}, false
@@ -491,11 +495,9 @@ decl_input_value_allowed :: proc "contextless" (ws: ^Declaration_Workspace, chun
 	return declaration, entry.inputs_record_state != .Not_Started && entry.inputs_record_chunk == chunk
 }
 
-// decl_reference gives the value of the lexicon of the tree tree, as an
-// input or declaration(…) names it: its outputs. A tree that the tree
-// source does not hold stops with Tree_Absent at place.
+// Only the caller knows which input was forced. Other inputs can pin the same tree.
 @(private)
-decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.Hash, place: lex_parser.Place) -> (value: Value, ok: bool) {
+decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.Hash, place: lex_parser.Place, root_archive_input := "") -> (value: Value, ok: bool) {
 	for index in 0 ..< ws.declaration_count {
 		entry := &ws.declarations[index]
 		if !entry.in_tree || entry.tree != tree || entry.override_count != 0 {
@@ -512,6 +514,10 @@ decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.H
 	switch lookup {
 	case .Found:
 	case .Tree_Absent:
+		if root_archive_input != "" && ws.tree_absent == tree {
+			decl_host_fail(ws, .Archive_Absent, root_archive_input, place)
+			return {}, false
+		}
 		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, ws.tree_absent), place)
 		return {}, false
 	case .File_Absent:

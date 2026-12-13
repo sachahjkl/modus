@@ -189,6 +189,12 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, builder_entry: st
 		return .Arguments_Too_Large
 	}
 	spec.arguments_length = u32(writer.written)
+	// The inputs tree has no module to read an empty record. Use the same
+	// identity as a tree built directly by the service.
+	if other_count == 0 && spec.builder_source == .Object && builder == inputs_tree_builder_hash() {
+		spec.arguments_length = 0
+		spec.arguments = {}
+	}
 	if non_entry_refusal, _ := recipe_validate_non_entries(spec); non_entry_refusal != .None {
 		return non_entry_refusal
 	}

@@ -34,6 +34,8 @@ Dns_Peer_Https :: struct {
 	archive_response: []u8,
 	archive_marker: string,
 	archive_hash, tree_hash: string,
+	build_hash: string,
+	build_case: Archive_Build_Case,
 }
 
 // The signed test image borrows the object until dns_peer_close.
@@ -83,21 +85,28 @@ dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (objec
 	return object, true
 }
 
-dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
+dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, build_input := false) -> bool {
 	allocator := memory.arena_allocator(arena)
 	writer := tar.tar_writer_init(allocator)
+	entry_name := "lexicon.lex" if build_input else "source"
 	payload := transmute([]u8)string("modus source\n")
-	if tar.tar_write_entry(&writer, {name = "source", entry_type = .Regular, data = payload}) != .None do return false
+	if build_input do payload = transmute([]u8)string("lexicon { outputs = { tree = here() } }")
+	if tar.tar_write_entry(&writer, {name = entry_name, entry_type = .Regular, data = payload}) != .None do return false
 	data, built := tar.tar_writer_finish(&writer)
 	if built != .None do return false
 	compressed, made := gzip.compress(data, {}, allocator)
 	if made != .None do return false
-	entries := [1]tree.Entry{{kind = .Object, name = "source", digest = blake3.hash(payload)}}
+	entries := [1]tree.Entry{{kind = .Object, name = entry_name, digest = blake3.hash(payload)}}
 	digest, hashed := tree.hash_entries(entries[:], allocator)
 	if hashed != .None do return false
 	file := blake3_hex(arena, blake3.hash(compressed)) or { return false }
 	folder := blake3_hex(arena, digest) or { return false }
 	state.archive_hash, state.tree_hash = file, folder
+	if build_input {
+		output := [1]tree.Entry{{kind = .Tree, name = "lib", digest = digest}}
+		built_hash := tree.hash_entries(output[:], allocator) or { return false }
+		state.build_hash = blake3_hex(arena, built_hash) or { return false }
+	}
 	state.archive_marker = fmt_arena(arena, "[https_check] Archive {} tree {}", file, folder) or { return false }
 	if state.scenario == .Missing_Close {
 		state.refusal_marker = fmt_arena(arena, "[https_check] TLS refused: premature end after body {}\r", file) or { return false }

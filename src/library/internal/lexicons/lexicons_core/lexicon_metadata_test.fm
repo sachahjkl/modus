@@ -10,7 +10,7 @@ _rt :: #import "base:runtime"
 mod :: #import "modus:contract/module"
 pr :: #import "modus:contract/plans_recipes"
 
-@(private = "file")
+@(private)
 eval_lexicon_source :: proc(t: ^testing.T, source: string, out_buf: []u8, descriptions_only := false) -> []u8 {
 	ws := (^lex_evaluator.Declaration_Workspace)(_rt.heap_alloc(size_of(lex_evaluator.Declaration_Workspace)))
 	defer _rt.heap_free(ws)

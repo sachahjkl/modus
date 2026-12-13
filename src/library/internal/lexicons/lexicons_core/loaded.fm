@@ -3,7 +3,7 @@
 //
 // lexicons.load reads the evaluation of lexicon.lex and the evaluation of
 // pins.lex once, each the canonical output of the evaluation process: the
-// service parses no text. Each update changes at most one line of the
+// service parses no text. Each update changes at most one input of the
 // canonical pins.lex, so a principal can review each input separately.
 //
 // Each loaded lexicon is one object of the private store of the service
@@ -134,7 +134,7 @@ find_loaded :: proc "contextless" (table: ^Loaded_Lexicons, principal: u64, name
 
 // load_lexicon reads the evaluation of lexicon.lex and the evaluation of
 // pins.lex of the lexicon name, for principal; an empty pins_evaluation is a
-// lexicon with no input. It registers the lexicon for lexicons.enter. A load
+// lexicon with no pins. It registers the lexicon for lexicons.enter. A load
 // of a name that principal already loaded replaces it. On a refusal,
 // nothing changes; a refusal of the pins gives Pins_Refused, and the
 // problem of the contract in pins_problem.
@@ -221,9 +221,26 @@ lexicon_take :: proc "contextless" (
 pin_index :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> (index: int, refusal: pr.Lexicon_Refusal) {
 	if !pr.lex_field_name_valid(input_name) do return 0, .Invalid_Pin_Name
 	for index in 0 ..< lexicon.pin_count {
-		if lexicon_pins.pin_name(&lexicon.pins[index]) == string(input_name) do return index, .None
+		name := lexicon_pins.pin_name(&lexicon.pins[index])
+		if name == string(input_name) do return index, .None
+		if name > string(input_name) do return index, .Pin_Not_Found
 	}
-	return 0, .Pin_Not_Found
+	return lexicon.pin_count, .Pin_Not_Found
+}
+
+@(private = "file")
+archive_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> (address: string, index: int, insert: bool, refusal: pr.Lexicon_Refusal) {
+	source, _, problem := pr.lexicon_archive_source(&lexicon.declaration, lexicon.evaluation[:lexicon.evaluation_length], string(input_name))
+	if problem != .None do return "", 0, false, problem
+	index, refusal = pin_index(lexicon, input_name)
+	if refusal == .Pin_Not_Found {
+		if lexicon.pin_count == len(lexicon.pins) do return "", 0, false, .Pins_Refused
+		return source, index, true, .None
+	}
+	if refusal != .None do return "", 0, false, refusal
+	pin := &lexicon.pins[index]
+	if _, archive := pin.bytes.?; !archive || lexicon_pins.pin_address(pin) != source do return "", 0, false, .Pins_Refused
+	return source, index, false, .None
 }
 
 // The service owns the address until the next change of the loaded lexicon.
@@ -231,12 +248,8 @@ archive_pin_address :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexi
 	lexicon := lexicon_of(table, state, principal, name) or lexicon_refusal {
 		return "", lexicon_refusal
 	}
-	index := pin_index(lexicon, input_name) or pin_refusal {
-		return "", pin_refusal
-	}
-	pin := &lexicon.pins[index]
-	if _, archive := pin.bytes.?; !archive do return "", .Pins_Refused
-	return lexicon_pins.pin_address(pin), .None
+	address, _, _, refusal = archive_target(lexicon, input_name)
+	return address, refusal
 }
 
 // update_pin moves the input input_name of the loaded lexicon name of
@@ -285,20 +298,26 @@ apply_pin_update :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, lexicon_refusal
 	}
-	found := pin_index(lexicon, input_name) or pin_refusal {
-		state.counters.total_refusals += 1
-		return {}, pin_refusal
-	}
 	bytes_hash, resolved_archive := new_bytes_hash.?
+	found: int
+	insert: bool
+	if resolved_archive {
+		source: string
+		source, found, insert, refusal = archive_target(lexicon, input_name)
+		if refusal == .None && source != address do refusal = .Pins_Refused
+	} else {
+		found, refusal = pin_index(lexicon, input_name)
+		if refusal == .None {
+			if _, archive := lexicon.pins[found].bytes.?; archive do refusal = .Pins_Refused
+		}
+	}
+	if refusal != .None {
+		state.counters.total_refusals += 1
+		return {}, refusal
+	}
 	if new_tree_hash == {} || (resolved_archive && bytes_hash == {}) {
 		state.counters.total_refusals += 1
 		return {}, .Zero_Hash
-	}
-	pin := &lexicon.pins[found]
-	_, archive := pin.bytes.?
-	if archive != resolved_archive || (archive && lexicon_pins.pin_address(pin) != address) {
-		state.counters.total_refusals += 1
-		return {}, .Pins_Refused
 	}
 	old_length, old_problem := lexicon_pins.pins_write_text(lexicon.pins[:lexicon.pin_count], old_text)
 	if old_problem.refusal != .None {
@@ -306,11 +325,23 @@ apply_pin_update :: proc "contextless" (
 		return {}, old_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
 	}
 	table.staging_pins = lexicon.pins
-	outcome.old_tree_hash = table.staging_pins[found].tree
-	table.staging_pins[found].bytes = new_bytes_hash
-	table.staging_pins[found].tree = new_tree_hash
+	count := lexicon.pin_count
+	if insert {
+		pin, problem, _ := lexicon_pins.archive_pin_make(string(input_name), address, bytes_hash, new_tree_hash)
+		if problem != .None {
+			state.counters.total_refusals += 1
+			return {}, .Pins_Refused
+		}
+		copy(table.staging_pins[found + 1:count + 1], lexicon.pins[found:count])
+		table.staging_pins[found] = pin
+		count += 1
+	} else {
+		outcome.old_tree_hash = table.staging_pins[found].tree
+		table.staging_pins[found].bytes = new_bytes_hash
+		table.staging_pins[found].tree = new_tree_hash
+	}
 	outcome.new_tree_hash = new_tree_hash
-	new_length, new_problem := lexicon_pins.pins_write_text(table.staging_pins[:lexicon.pin_count], new_text)
+	new_length, new_problem := lexicon_pins.pins_write_text(table.staging_pins[:count], new_text)
 	if new_problem.refusal != .None {
 		state.counters.total_refusals += 1
 		return {}, new_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
@@ -320,12 +351,13 @@ apply_pin_update :: proc "contextless" (
 	// The new pins.lex goes to the store first, in the one object of the
 	// lexicon: a refusal of the store leaves the pins as they were.
 	if outcome.changed_lines > 0 {
-		if refusal = lexicon_persist(table, principal, name, lexicon.evaluation[:lexicon.evaluation_length], table.staging_pins[:lexicon.pin_count]); refusal != .None {
+		if refusal = lexicon_persist(table, principal, name, lexicon.evaluation[:lexicon.evaluation_length], table.staging_pins[:count]); refusal != .None {
 			state.counters.total_refusals += 1
 			return {}, refusal
 		}
 	}
 	lexicon.pins = table.staging_pins
+	lexicon.pin_count = count
 	table.updates += 1
 	state.counters.total_updates += 1
 	return outcome, .None

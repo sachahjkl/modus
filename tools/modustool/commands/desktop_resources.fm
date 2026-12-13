@@ -5,6 +5,7 @@
 
 #import "modus:contract/chosen_values"
 #import "modus:contract/plan_values"
+#import "modus:contract/root_plan_values"
 #import "modus:contract/powerbox"
 #import "modus:contract/plans_recipes"
 
@@ -226,6 +227,8 @@ read_sessions_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) 
 @(private = "file")
 plan_budget_field_valid :: proc "contextless" (name: string, val: u64) -> bool {
 	switch name {
+	case root_plan_values.STORE_BLOCKS_FIELD:
+		return val >= root_plan_values.STORE_BLOCKS_LEAST && val <= root_plan_values.STORE_BLOCKS_MOST
 	case "budget_pages", "budget_ceiling_pages", "budget_processor", "budget_screen_pages":
 		return val > 0
 	case "budget_share_parts":

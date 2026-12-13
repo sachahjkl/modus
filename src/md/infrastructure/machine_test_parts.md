@@ -131,11 +131,24 @@ Left: a way for `nix flake check` to take the bound by memory, which today only 
 
 `archive_check` uses the caller's lexicon as the only record of progress.
 Only an explicit unknown-lexicon reply permits it to load `archive_fixture`.
-The initial archive and tree hashes differ from the fixture hashes. This
-makes a reply that echoes the old pin visible.
+The declaration contains the HTTPS archive address and its provenance.
+Load an empty pin record. The resolver must create the first pin from
+the declaration alone. No previous hash or caller address can supply it.
 
 The first boot checks both the isolated update reply and a separate read
 of the pin. The next boot checks the same row without loading or updating.
 Distinct facts let the host reject a second successful download if the
 store lost the pin. The guest calls only `lexicons`, so it cannot bypass
 the service to fetch the archive or inspect its private store.
+
+## A pinned archive in a build
+
+The console store holds a root lexicon and its pins. An unused pin has a
+wrong type to expose eager evaluation. The only input the recipe uses is
+a gzip archive whose lexicon exports its own tree. The inputs-tree
+builder places that tree under the name lib. The host computes this
+output hash independently. On a second boot without a network adapter,
+request the same build from the cache. Neither boot updates the pin.
+A second machine starts with an empty disk and the same declaration
+and pin. It must build the same output. Two other empty disks isolate
+the refusals for a changed archive hash and a changed tree hash.

@@ -121,6 +121,9 @@ A machine signs the realisations of its own builds with the key of the principal
 ### The inputs tree builder
 
 One recipe runs no module: a recipe whose builder hash is `inputs_tree_builder_hash()` (the BLAKE3 key of the context `"modus builder inputs tree v1"`) gives one tree whose entries are its inputs, each under its name, a Blob as an object and a Tree as a tree. It takes no argument and gives a Tree only.
+For this builder, Lex encodes the absence of arguments as zero bytes.
+This gives the same recipe hash as the service when all fields are inputs.
+A nonempty argument record still causes a refusal.
 
 Both a registered recipe and a recipe copied from the command ring use the same local builder dispatch. The service resolves the module builder key only against the signed image. A recipe cannot supply a different implementation by naming a file in its own input tree. Cache lookup precedes this resolution. An image that lacks the builder can still read a realisation.
 
@@ -218,6 +221,15 @@ the service description so the drawer prints both hashes in full. A shortened
 hash cannot serve as a pin.
 
 ### Pinned source archives
+
+Only a forced archive input of the root lexicon can request an archive.
+On `Archive_Absent`, the console evaluates only the named field of the
+root `pins.lex` with the same bundle and zero grants. Other pins stay lazy.
+The console checks the address and both hashes through the pin reader.
+It asks `recipes.fetch_pinned` for that pin and checks both returned hashes.
+The service alone uses the archive grant. The console adds the root through
+`recipes.fetch_object` before it retries. A repeated root or a refusal stops
+the build. An ordinary `Tree_Absent` never requests an archive.
 
 The trusted recipes core takes archive bytes and the two hashes of a pin.
 It checks both hashes before it touches the private store. The archive

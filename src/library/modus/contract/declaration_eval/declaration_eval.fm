@@ -541,6 +541,7 @@ Failure_Kind :: enum u8 {
 	Output_Name_Reserved         = 24, // An output is named inputs, source or outputs: the detail is the name.
 	Outputs_Read                 = 25, // x.outputs of a lexicon: the value of a lexicon is its outputs, so x.<output> reads one.
 	Input_Override_Not_Reference = 26, // with { inputs... } on a lexicon record made in the same evaluation rather than a declaration reference.
+	Archive_Absent               = 27, // The root node of a pinned archive input of the root lexicon is absent. The detail is the input name.
 }
 
 // Canonical value tags in the output buffer.

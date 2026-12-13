@@ -414,6 +414,19 @@ scan_module_records :: proc(arena: ^memory.Arena, texts: []string) -> []Discover
 	return collections.to_slice(&recs)
 }
 
+// A rights set in system.Lent opens a brace inside the parameter list.
+export_body_start :: proc(line: string, depth: ^int) -> bool {
+	for i in 0 ..< len(line) {
+		switch line[i] {
+		case '(': depth^ += 1
+		case ')': depth^ -= 1
+		case '{':
+			if depth^ == 0 do return true
+		}
+	}
+	return false
+}
+
 find_matching_paren :: proc(s: string, open_idx: int) -> int {
 	depth := 0
 	for i := open_idx; i < len(s); i += 1 {
@@ -658,7 +671,7 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_text
 		pending_link := ""
 		attributes := ""
 		for line, line_idx in lines {
-			trimmed := strings.trim_space(line)
+trimmed := strings.trim_space(strip_line_comment(line))
 			if len(trimmed) == 0 || strings.has_prefix(trimmed, "//") do continue
 			if strings.has_prefix(trimmed, "@(") {
 				if strings.contains(trimmed, "export") {
@@ -700,15 +713,16 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_text
 								cl_link, _ := memory.arena_clone_string(arena, link)
 								cl_proc, _ := memory.arena_clone_string(arena, pname)
 								sig_text := after
-								if strings.index_byte(sig_text, '{') < 0 {
+								depth := 0
+								if !export_body_start(sig_text, &depth) {
 									sb := strings.builder_make(0, memory.arena_allocator(arena))
 									_ = sb_append_str(&sb, after)
 									for k := line_idx + 1; k < len(lines); k += 1 {
-										next_t := strings.trim_space(lines[k])
+next_t := strings.trim_space(strip_line_comment(lines[k]))
 										if len(next_t) == 0 || strings.has_prefix(next_t, "//") do continue
 										_ = sb_append_str(&sb, " ")
 										_ = sb_append_str(&sb, next_t)
-										if strings.index_byte(next_t, '{') >= 0 do break
+										if export_body_start(next_t, &depth) do break
 									}
 									sig_text = strings.to_string(&sb)
 								}
