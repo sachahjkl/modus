@@ -119,6 +119,8 @@ Qemu_Session :: struct {
 	qmp_port:       u16,
 	qmp_stream:     socket.Tcp_Stream,
 	qmp_connected:  bool,
+	keyboard_reads: string,
+	keyboard_timeout_ms: i64,
 	failure_reason: string,
 }
 
@@ -170,6 +172,7 @@ qemu_session_start :: proc(
 	guest_disk: string = "",
 	disks: Machine_Disks = .Desktop,
 	tablet: bool = false,
+	keyboard_timeout_ms: i64 = 0,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -294,6 +297,13 @@ qemu_session_start :: proc(
 		_ = collections.append(&qargs, "-qmp"); _ = collections.append(&qargs, qmp_arg)
 	}
 
+	if keyboard_timeout_ms > 0 {
+		trace_path := join_path(arena, work_dir, "keyboard.log") or { return sess, false }
+		sess.keyboard_reads = trace_path
+		sess.keyboard_timeout_ms = keyboard_timeout_ms
+		trace_arg := fmt_arena(arena, "enable=ps2_read_data,file={}", trace_path) or { return sess, false }
+		_ = collections.append(&qargs, "-trace"); _ = collections.append(&qargs, trace_arg)
+	}
 	// Prepare argv C-strings.
 	arg_slice := collections.to_slice(&qargs)
 	exec_cstr, eok := cstr_dup(arena, tc.qemu_bin)
@@ -600,7 +610,39 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 			_ = sb_append_str(&b, "}}}")
 		}
 	}
-	return qmp_input(arena, sess, strings.to_string(&b))
+	events := strings.to_string(&b)
+	if len(sess.keyboard_reads) == 0 do return qmp_input(arena, sess, events)
+
+	// QMP returns before the guest reads the PS/2 controller. This test
+	// uses translated scan codes: one make and one break per key.
+	file := os.open(sess.keyboard_reads, {.Read}) or { return false }
+	defer _ = os.close(file)
+	offset := os.file_size(file) or { return false }
+	remaining := 0
+	for key in keys {
+		if key != "" do remaining += 2
+	}
+	// The arrow keys in the manual also send E0 before both bytes.
+	if qkey == "down" || qkey == "up" do remaining += 2
+	if !qmp_input(arena, sess, events) do return false
+	deadline := os.monotonic_nanoseconds() + sess.keyboard_timeout_ms * 1_000_000
+	// Stream the trace in page-sized chunks, even when a line spans reads.
+	buffer: [4096]u8
+	for remaining > 0 {
+		if os.monotonic_nanoseconds() >= deadline {
+			sess.failure_reason = "the guest did not read the injected PS/2 keys"
+			return false
+		}
+		end := os.file_size(file) or { return false }
+		if end <= offset do continue
+		count, issue := os.read_at(file, buffer[:min(end - offset, i64(len(buffer)))], offset)
+		if issue != .None || count <= 0 do return false
+		offset += i64(count)
+		for byte in buffer[:count] {
+			if byte == '\n' do remaining -= 1
+		}
+	}
+	return true
 }
 
 @(private = "file")
@@ -1734,6 +1776,8 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 		if item.name == "monitor" {
 			if !qmp_send_key_name(arena, sess, "3", false) do return false
 			cursor = qemu_session_wait_for(arena, sess, "[monitor] #00000000:8bd899 02m02", cursor, timeout_ms) or { return false }
+			if !qmp_send_key_name(arena, sess, "5", false) do return false
+			cursor = qemu_session_wait_for(arena, sess, "[monitor] #00000000:8aa449", cursor, timeout_ms) or { return false }
 		}
 		if item.name == "manual" {
 			if !qmp_tap_keys(arena, sess, []string{"n", "o", "t", "e", "s", "esc", "down", "up"}) do return false
@@ -1772,7 +1816,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response")
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if opts.subcommand == "windows" else 0)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false

@@ -36,8 +36,7 @@ monitor_root_tag: u32 = 1
 
 // Cached live grants per process slot/serial fetched non-blockingly over monitor_root_ring.
 Process_Grant_Cache_Entry :: struct {
-	used:          bool,
-	slot:          u64,
+	state:         Grant_State,
 	serial:        u64,
 	granted_mask:  u64,
 	revoked_mask:  u64,
@@ -51,7 +50,8 @@ Pending_Grant_Query :: struct {
 	serial: u64,
 }
 
-grant_cache: [PROCESS_TABLE_CAPACITY]Process_Grant_Cache_Entry
+// Each kernel slot has one current occupant. Its serial guards reuse.
+grant_cache: [op.PROCESS_SLOTS_MOST]Process_Grant_Cache_Entry
 pending_grant_queries: [32]Pending_Grant_Query
 pending_grant_count: int
 grant_poll_cursor: int
@@ -153,39 +153,39 @@ toast_show :: proc "contextless" (msg: string) {
 	toast_notice.until_ms = system.time() + 2500
 }
 
-// grants_cache_find returns cached grant info for (slot, serial), if available.
-grants_cache_find :: proc "contextless" (slot, serial: u64) -> ^Process_Grant_Cache_Entry {
-	for i in 0 ..< len(grant_cache) {
-		e := &grant_cache[i]
-		if e.used && e.slot == slot && e.serial == serial {
-			return e
-		}
+grants_cache_put :: proc "contextless" (query: Pending_Grant_Query, reply: ring.Record) {
+	if query.slot == 0 || query.slot >= len(grant_cache) || query.serial == 0 do return
+	entry := &grant_cache[query.slot]
+	entry^ = {serial = query.serial, state = .Unavailable}
+	if reply.kind != u32(call_outcome.Call_Outcome.Succeeded) do return
+	entry.state = .Known
+	entry.granted_mask, entry.revoked_mask = reply.values[0], reply.values[1]
+	if reply.values[2] == 0 {
+		entry.principal_len = copy(entry.principal[:], "machine")
+	} else {
+		name := system.name_unpack({reply.values[3], reply.values[4], reply.values[5], reply.values[6]})
+		entry.principal_len = copy(entry.principal[:], system.name_of(name[:]))
 	}
-	return nil
 }
 
-grants_cache_put :: proc "contextless" (slot, serial, granted, revoked: u64, principal: string) {
-	free_idx := -1
-	for i in 0 ..< len(grant_cache) {
-		e := &grant_cache[i]
-		if e.used && e.slot == slot && e.serial == serial {
-			e.granted_mask = granted
-			e.revoked_mask = revoked
-			e.principal_len = copy(e.principal[:], principal)
-			return
-		}
-		if !e.used && free_idx < 0 {
-			free_idx = i
-		}
-	}
-	target := free_idx >= 0 ? free_idx : int(slot % u64(len(grant_cache)))
-	e := &grant_cache[target]
-	e^ = {used = true, slot = slot, serial = serial, granted_mask = granted, revoked_mask = revoked}
-	e.principal_len = copy(e.principal[:], principal)
+grant_principal :: proc "contextless" (row: ^Process_Row) -> string {
+	if row.slot == 1 do return "machine"
+	if row.grant_state != .Known || row.principal_len == 0 do return "—"
+	return string(row.principal_name[:row.principal_len])
 }
 
-// grants_poll_step drains completed Root_Command.Grants replies and issues up
-// to 6 non-blocking queries per tick so every process's grants stay fresh.
+grant_summary :: proc "contextless" (row: ^Process_Row, buffer: []u8) -> string {
+	if row.slot == 1 do return "root service"
+	switch row.grant_state {
+	case .Known:
+		return grant_mask_summary(buffer, row.granted_mask)
+	case .Unavailable:
+		return "not available"
+	case .Pending:
+		return "waiting"
+	}
+	return ""
+}
 grants_poll_step :: proc "contextless" () {
 	if !monitor_root_ring_open {
 		return
@@ -197,20 +197,17 @@ grants_poll_step :: proc "contextless" () {
 				q := pending_grant_queries[pi]
 				pending_grant_queries[pi] = pending_grant_queries[pending_grant_count - 1]
 				pending_grant_count -= 1
-				if rec.kind == u32(call_outcome.Call_Outcome.Succeeded) {
-					pname := system.name_unpack({rec.values[3], rec.values[4], rec.values[5], rec.values[6]})
-					grants_cache_put(q.slot, q.serial, rec.values[0], rec.values[1], system.name_of(pname[:]))
-				}
+				grants_cache_put(q, rec)
 				break
 			}
 		}
 	}
-	// Issue a batch of non-blocking Grants queries so every process loads within ~1s.
+	// Leave half the pending slots for replies that cross a sample.
 	if process_table.count == 0 {
 		return
 	}
 	sent := false
-	batch := min(16, process_table.count)
+	batch := min(len(pending_grant_queries) / 2, process_table.count)
 	for _ in 0 ..< batch {
 		if pending_grant_count >= len(pending_grant_queries) {
 			break
@@ -223,16 +220,12 @@ grants_poll_step :: proc "contextless" () {
 		if row.slot == 1 {
 			continue
 		}
-		name := process_row_name(row)
-		if len(name) == 0 {
-			continue
-		}
-		packed := system.name_pack(name)
+
 		monitor_root_tag += 1
 		req := ring.Record {
 			kind   = u32(root_ring.Root_Command.Grants),
 			tag    = monitor_root_tag,
-			values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]},
+			values = {4 = row.slot, 5 = row.process_serial},
 		}
 		if system.send(&monitor_root_ring.commands, req) {
 			pending_grant_queries[pending_grant_count] = {tag = monitor_root_tag, slot = row.slot, serial = row.process_serial}
@@ -247,15 +240,36 @@ grants_poll_step :: proc "contextless" () {
 	}
 }
 
+grant_rows_ready :: proc "contextless" () -> bool {
+	known := false
+	for &row in process_table.rows[:process_table.count] {
+		if row.slot == 1 do continue
+		switch row.grant_state {
+		case .Pending:
+			return false
+		case .Unavailable:
+		case .Known:
+			known = true
+		}
+	}
+	return known
+}
+
 grants_apply_to_rows :: proc "contextless" () {
 	for i in 0 ..< process_table.count {
 		row := &process_table.rows[i]
-		if cached := grants_cache_find(row.slot, row.process_serial); cached != nil {
-			row.granted_mask = cached.granted_mask
-			row.revoked_mask = cached.revoked_mask
-			row.principal_len = copy(row.principal_name[:], string(cached.principal[:cached.principal_len]))
-			row.grants_loaded = true
+		row.grant_state = .Pending
+		row.granted_mask, row.revoked_mask, row.principal_len = 0, 0, 0
+		if !monitor_root_ring_open || row.slot >= len(grant_cache) {
+			row.grant_state = .Unavailable
+			continue
 		}
+		cached := &grant_cache[row.slot]
+		if cached.serial != row.process_serial do continue
+		row.grant_state = cached.state
+		row.granted_mask = cached.granted_mask
+		row.revoked_mask = cached.revoked_mask
+		row.principal_len = copy(row.principal_name[:], cached.principal[:cached.principal_len])
 	}
 }
 
@@ -643,9 +657,9 @@ grants_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_
 	for i in 0 ..< rc {
 		row := &process_table.rows[i]
 		table_row_map[i] = i
-		pname := row.principal_len > 0 ? string(row.principal_name[:row.principal_len]) : "machine"
-		g_str := row.slot == 1 ? "machine root (all)" : (row.grants_loaded ? grant_mask_summary(table_grant_strs[i][:], row.granted_mask) : "querying...")
-		r_str := row.grants_loaded ? (row.revoked_mask != 0 ? grant_mask_summary(table_rev_strs[i][:], row.revoked_mask) : "—") : "—"
+		pname := grant_principal(row)
+		g_str := grant_summary(row, table_grant_strs[i][:])
+		r_str := row.grant_state == .Known ? (row.revoked_mask != 0 ? grant_mask_summary(table_rev_strs[i][:], row.revoked_mask) : "—") : "—"
 		table_rows_buf[i] = {
 			kind     = .Item,
 			id       = row.slot,
@@ -740,7 +754,7 @@ inspector_drawer_draw :: proc "contextless" (table: ^interface.Draw_Table, area:
 
 	// Inline Grants summary line.
 	gbuf: [96]u8
-	gtxt := row.slot == 1 ? "machine root (all)" : (row.grants_loaded ? grant_mask_summary(gbuf[:], row.granted_mask) : "querying...")
+	gtxt := grant_summary(row, gbuf[:])
 	gb: interface.Text_Builder
 	interface.text_put(&gb, "Grants: ")
 	interface.text_put(&gb, gtxt)
@@ -904,7 +918,7 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		kv_row(table, ix, y, iw, "Kernel entries", row.entries, 0, false, tokens)
 
 	case .Grants:
-		pname := row.principal_len > 0 ? string(row.principal_name[:row.principal_len]) : "machine"
+		pname := grant_principal(row)
 		interface.draw_text(table, ix, y, "Principal", tokens.text_dim, FONT_CAPTION_UI)
 		interface.draw_text_right(table, ix + iw, y, pname, tokens.text, FONT_CAPTION_UI)
 		y += 24
@@ -912,10 +926,11 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		y += 20
 		if row.slot == 1 {
 			interface.draw_text(table, ix, y, "Machine root service (holds all boot handles).", tokens.text, interface.FONT_INTERFACE)
-		} else if !row.grants_loaded {
-			interface.draw_text(table, ix, y, "Querying root service...", tokens.text_dim, interface.FONT_INTERFACE)
+		} else if row.grant_state != .Known {
+			heading: [96]u8
+			interface.draw_text(table, ix, y, grant_summary(row, heading[:]), tokens.text_dim, interface.FONT_INTERFACE)
 		} else if transmute(system.Root_Grants)row.granted_mask == {} {
-			interface.draw_text(table, ix, y, "No elevated recorded grants (sandboxed process).", tokens.text_dim, interface.FONT_INTERFACE)
+			interface.draw_text(table, ix, y, "No active grants recorded.", tokens.text_dim, interface.FONT_INTERFACE)
 		} else {
 			grants := transmute(system.Root_Grants)row.granted_mask
 			px := ix

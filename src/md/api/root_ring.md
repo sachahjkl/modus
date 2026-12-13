@@ -34,6 +34,13 @@ The root ring is the border between the root service and each process that asks 
 
 **The `unlock` of the root service** is one record, `Unlock_Run`, with one stage: Stopped, Starting, Running, Stop_Asked. The stage says when `start` takes the name `unlock`, whether a stop counts toward the bound of its restarts, and whether a reader of the records sees a principal that is created.
 
+**Reading grants for a sampled process.** A console can ask for a
+process by name. The monitor instead supplies the kernel slot and
+serial together, without a name. A display name can be a disk nickname
+or match a process in a different session. The root service applies
+the same principal scope to both queries. A missing or reused slot
+never falls back to a name.
+
 ## The refused forms
 
 - **A cast of the kind, then a `#partial switch`.** A word past the last member became a member that does not exist, and a new command with no case compiled and answered `Bad_Operation`.

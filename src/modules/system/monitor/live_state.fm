@@ -274,6 +274,12 @@ Sort_Direction :: enum u8 {
 }
 
 // One live process row collected during a sample tick.
+Grant_State :: enum u8 {
+	Pending,
+	Unavailable,
+	Known,
+}
+
 Process_Row :: struct {
 	slot:               u64,
 	process_serial:     u64,
@@ -300,7 +306,7 @@ Process_Row :: struct {
 	revoked_mask:       u64,
 	principal_name:     [32]u8,
 	principal_len:      int,
-	grants_loaded:      bool,
+	grant_state:        Grant_State,
 	from_disk:          bool,
 	disk_hash_prefix:   [process_page.HASH_PREFIX_DIGITS]u8,
 }

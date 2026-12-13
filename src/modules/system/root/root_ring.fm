@@ -202,7 +202,20 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		}
 	case .Grants:
 		answer.outcome = root_ring.refuse(&answer.values, .Nothing_Has_That_Name, kind, .Absent, .Processes, 1)
-		other := grants_manage_only(item) ? find_for_principal(name, item.principal) : find(name)
+		other: ^Started
+		slot, serial := record.values[4], record.values[5]
+		if record.values[6] != 0 do return answer
+		if slot == 0 && serial == 0 && len(name) > 0 {
+			other = grants_manage_only(item) ? find_for_principal(name, item.principal) : find(name)
+		} else if slot != 0 && serial != 0 && (record.values[0] | record.values[1] | record.values[2] | record.values[3]) == 0 {
+			for &candidate in started {
+				if candidate.process == 0 || candidate.is_terminal do continue
+				if candidate.process_slot != slot || candidate.process_serial != serial do continue
+				if grants_manage_only(item) && candidate.principal != item.principal do continue
+				other = &candidate
+				break
+			}
+		}
 		if other != nil {
 			packed := system.name_pack(principal_name(other.principal))
 			answer.values = {transmute(u64)other.granted, transmute(u64)other.revoked, other.principal, packed[0], packed[1], packed[2], packed[3]}

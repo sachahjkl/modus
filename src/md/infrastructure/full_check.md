@@ -159,6 +159,15 @@ Each fact that the two runs proved is proved by the one run of the flake: the bu
 - **A rule of order, `nix flake check` first.** With the pictures in the source, `screenshots` after the check changes the source, and the next check runs every machine again; a rule that a developer must keep is weaker than a source that does not change.
 - **Empty pictures in the repository.** The checks need the names only in the sandbox; the documents need the bytes.
 
+## Keyboard input in the window check
+
+A QMP reply acknowledges injection, not consumption. A burst can reach
+the next key while the guest still reads the previous one. The window
+check has no pointer traffic. It enables only the PS/2 read trace and
+waits for the translated make and break bytes of each chord. This avoids
+a fixed delay and does not record key values. The response check exercises
+bursts separately and counts the resulting text.
+
 ## Subtle points
 
 - The flake sees only the tracked files and the folders that `flake.nix` names. A new file must be added to git before the full check, or the check proves a tree without it.

@@ -90,6 +90,13 @@ Each place comes from a layout tree of `modus:layout` ([box_layout.md](box_layou
 - **A graph card** is a header of 20 pixels and the plot, 40 pixels high, at the width of the card less its insets. A wider window gives a wider graph: the sample history places its curve again in the new box, once for the change (`sample_history_box_set`), never at a frame with the same box.
 - **The table card** takes the height left: its title, the band of the column titles in `recess`, then the rows, every second one on a band of `recess` at alpha 150. `table_columns` gives its columns: the name (184 pixels and a gap), the resident pages under the title `resident`, the name of the field of the record `Process` of `monitor.processes()` that it shows, so that the window and the export name one value with one word (68 pixels, or the title and a gap when the title is wider; the number at the right), the bar of the processor share, which takes the width left, never under 100 pixels, and the share (`100%`, 32 pixels, at the right) at the edge of the content. At the start size the table holds ten rows of one line; the last line counts the rows that do not fit, as before.
 
+## Process grants
+
+A grant reply belongs to one slot and serial. A refused query clears
+the earlier grant set and the principal. A missing reply, a refusal and
+a reply with no grants are different states. Only the root service can
+identify the principal. An empty label cannot identify the machine.
+
 ## The refused forms
 
 - **A continuous gradient of hue for a gauge.** Each value would have its own color, and no color would have a meaning: an orange at 71 % names no concept. A reader would compare hues to read a value that the number already gives. Three steps with stated thresholds give three meanings.

@@ -38,6 +38,7 @@ No_Inspect_Grant :: struct {}
 @(log_fact = "monitor: ok")
 Window_Ready :: struct {}
 
+
 @(log_fact = "monitor: Resources sampled {measured} processors and shows {displayed} bars")
 Processor_Samples :: struct {
 	measured: u64,
@@ -61,3 +62,6 @@ Settings_Unreadable :: struct {
 
 @(log_fact = "monitor: the store did not keep a setting, which holds for this run only: kind {kind}, unit {unit}, operation {operation}, argument {argument}, value {value}, limit {limit}, found {found}")
 Settings_Write_Refused :: distinct errors.Error_Record_Fact_Fields
+
+@(log_fact = "monitor: the Grants tab shows the available records after all replies")
+Grant_Rows_Shown :: struct {}

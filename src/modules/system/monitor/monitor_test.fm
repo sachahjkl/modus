@@ -1,6 +1,7 @@
 #module monitor
 
 #import "std:testing"
+#import "modus:contract/call_outcome"
 #import "modus:contract/draw_record"
 bus :: #import "modus:contract/session_bus"
 #import "internal:monitor/sample_history"
@@ -453,8 +454,35 @@ processor_samples_use_one_interval :: proc(t: ^testing.T) {
 	testing.expect(t, valid && percent == 27)
 }
 
+@(test)
+grant_replies_belong_to_one_process :: proc(t: ^testing.T) {
+	monitor_root_ring_open = true
+	defer monitor_root_ring_open = false
+	process_table_reset(&process_table)
+	defer process_table_reset(&process_table)
+	query := Pending_Grant_Query{slot = 5, serial = 7}
+	defer grant_cache[5] = {}
+	process_table_add(&process_table, {slot = 5, process_serial = 8})
+	row := &process_table.rows[0]
+	grants_cache_put(query, {kind = u32(call_outcome.Call_Outcome.Succeeded), values = {0 = 1}})
+	grants_apply_to_rows()
+	testing.expect(t, row.grant_state == .Pending && row.granted_mask == 0 && grant_principal(row) == "—")
+	query.serial = 8
+	grants_cache_put(query, {kind = u32(call_outcome.Call_Outcome.Succeeded), values = {0 = 2, 1 = 4}})
+	grants_apply_to_rows()
+	testing.expect(t, grant_rows_ready() && row.granted_mask == 2 && grant_principal(row) == "machine")
+	grants_cache_put(query, {kind = u32(call_outcome.Call_Outcome.Nothing_Has_That_Name)})
+	grants_apply_to_rows()
+	testing.expect(t, row.grant_state == .Unavailable && row.granted_mask == 0 && row.revoked_mask == 0)
+	testing.expect(t, grant_principal(row) == "—" && !grant_rows_ready())
+	grants_cache_put(query, {kind = u32(call_outcome.Call_Outcome.Succeeded), values = {2 = 9}})
+	grants_apply_to_rows()
+	testing.expect(t, row.grant_state == .Known && row.granted_mask == 0 && grant_principal(row) == "—")
+}
+
 run_monitor_tests :: proc() -> int {
 	t: testing.T
+	grant_replies_belong_to_one_process(&t)
 	processor_samples_use_one_interval(&t)
 	monitor_layout_refuses_each_size_out_of_bounds(&t)
 	monitor_layout_at_the_start_size(&t)

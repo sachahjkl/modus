@@ -835,6 +835,7 @@ previous_time: u64
 // The processor indices fit the kernel placement mask.
 processor_counters: [op.PLACEMENT_PROCESSOR_CAPACITY]u64
 resources_logged: bool
+grants_logged: bool
 lost_inspect: bool
 pointer_left_down: bool
 
@@ -1018,6 +1019,10 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		details_modal_draw(table, window.width, window.height, tokens)
 		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
+		if !grants_logged && grant_rows_ready() {
+			system.log_fact(.Info, Grant_Rows_Shown{})
+			grants_logged = true
+		}
 		draw_elapsed_ms := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
 		pictures += 1
