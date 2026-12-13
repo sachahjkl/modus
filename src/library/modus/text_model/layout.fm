@@ -59,6 +59,8 @@ Layout :: struct {
 	grow:          Row_Grow,
 	grow_data:     rawptr,
 	row_count:     int, // At least 1 after layout_compute: an empty text has one empty row.
+	tail_count:    int, // Rows at the end of storage, relative to the document end.
+	byte_count:    int,
 	line_count:    int,
 	columns:       int, // The cells of a row, of the last layout that was not refused.
 	wrap:          Wrap,
@@ -73,6 +75,7 @@ layout_init_buffer :: proc "contextless" (layout: ^Layout, buffer: []Row, grow: 
 	layout.grow = grow
 	layout.grow_data = grow_data
 	layout.row_count = 0
+	layout.tail_count, layout.byte_count = 0, 0
 	layout.line_count = 0
 	layout.tier_moves = 0
 }
@@ -106,6 +109,9 @@ layout_ensure_capacity :: proc "contextless" (layout: ^Layout, needed: int, used
 	if !same_base && used > 0 {
 		copy(grown[:used], storage[:used])
 	}
+	if layout.tail_count > 0 {
+		copy(grown[len(grown) - layout.tail_count:], storage[len(storage) - layout.tail_count:])
+	}
 	layout.external_rows = grown
 	layout.rows = grown
 	layout.tier_moves += 1
@@ -125,11 +131,32 @@ cell_width :: proc "contextless" (value: u8, column: int) -> int {
 	return 1
 }
 
-// layout_compute makes the rows of the whole text, columns cells wide. A
-// width or a wrap out of its range is refused, and the rows stay.
-// If unchanged is positive, the caller guarantees that the prefix of
-// that many bytes still matches the previous layout.
-layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int, wrap: Wrap, unchanged: int = 0) -> Layout_Problem {
+// The prefix uses absolute positions. The suffix uses distances from
+// the end, so a change before it cannot invalidate any of its rows.
+layout_row :: proc "contextless" (layout: ^Layout, row: int) -> Row {
+	if row < layout.row_count - layout.tail_count do return layout.rows[row]
+	item := layout.rows[len(layout.rows) - (layout.row_count - row)]
+	return {item.start + i32(layout.byte_count), item.line + i32(layout.line_count)}
+}
+
+@(private)
+layout_move_gap :: proc "contextless" (layout: ^Layout, keep: int) {
+	// Copy towards the gap. The source and destination can overlap.
+	for layout.tail_count < keep {
+		layout.tail_count += 1
+		item := layout.rows[layout.row_count - layout.tail_count]
+		layout.rows[len(layout.rows) - layout.tail_count] = {item.start - i32(layout.byte_count), item.line - i32(layout.line_count)}
+	}
+	for layout.tail_count > keep {
+		index := layout.row_count - layout.tail_count
+		layout.rows[index] = layout_row(layout, index)
+		layout.tail_count -= 1
+	}
+}
+
+// A caller that supplies a prefix or suffix guarantees that those bytes
+// still match the previous layout. A change of width discards both.
+layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int, wrap: Wrap, unchanged: int = 0, suffix: int = 0) -> Layout_Problem {
 	if columns < COLUMNS_LEAST || columns > COLUMNS_LIMIT {
 		return .Columns_Out_Of_Range
 	}
@@ -139,25 +166,41 @@ layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int
 	if !layout_ensure_capacity(layout, 1, 0) {
 		return .Rows_Full
 	}
-	first := 0
-	if unchanged > 0 && unchanged <= text_length(text) && layout.row_count > 0 && layout.columns == columns && layout.wrap == wrap {
+	length := text_length(text)
+	first, keep, stop, lines_after := 0, 0, length, 0
+	if layout.row_count > 0 && layout.columns == columns && layout.wrap == wrap && unchanged >= 0 && suffix >= 0 &&
+	   unchanged <= min(layout.byte_count, length) - suffix && (unchanged > 0 || suffix > 0) {
 		first = row_of(layout, unchanged)
 		// A shorter word or a character replacing a tab can fit one row earlier.
 		if !row_first_of_line(layout, first) do first -= 1
+		if suffix > 0 {
+			last := row_of(layout, layout.byte_count - suffix)
+			next := int(layout_row(layout, last).line) + 1
+			if start, ok := place_of_line(layout, next); ok {
+				keep = layout.row_count - row_of(layout, start)
+				stop = length - (layout.byte_count - start)
+				lines_after = layout.line_count - next
+			}
+		}
+		layout_move_gap(layout, keep)
+	} else {
+		layout.tail_count = 0
 	}
 	layout.columns, layout.wrap = columns, wrap
 	layout.rows[0] = {start = 0, line = 0}
 	layout.row_count = first + 1
+	layout.byte_count = length
 	column, line := 0, int(layout.rows[first].line)
 	row_start := int(layout.rows[first].start)
 	// The place after the last space or tab of the row: a row that wraps
 	// by word goes on from there. -1: the row has none.
 	word_start := -1
-	length := text_length(text)
-	for place in row_start ..< length {
+	for place in row_start ..< stop {
 		value := byte_at(text, place)
 		if value == LINE_END {
-			if !layout_ensure_capacity(layout, layout.row_count + 1, layout.row_count) {
+			if keep > 0 && place + 1 == stop do break
+			if !layout_ensure_capacity(layout, layout.row_count + 1 + keep, layout.row_count) {
+				layout.tail_count = 0
 				layout.line_count = line + 1
 				return .Rows_Full
 			}
@@ -169,7 +212,8 @@ layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int
 		}
 		width := cell_width(value, column)
 		if width > 0 && column + width > columns {
-			if !layout_ensure_capacity(layout, layout.row_count + 1, layout.row_count) {
+			if !layout_ensure_capacity(layout, layout.row_count + 1 + keep, layout.row_count) {
+				layout.tail_count = 0
 				layout.line_count = line + 1
 				return .Rows_Full
 			}
@@ -197,7 +241,8 @@ layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int
 			word_start = place + 1
 		}
 	}
-	layout.line_count = line + 1
+	layout.row_count += keep
+	layout.line_count = line + 1 + lines_after
 	return .None
 }
 
@@ -211,7 +256,7 @@ row_of :: proc "contextless" (layout: ^Layout, place: int) -> int {
 	low, high := 0, layout.row_count - 1
 	for low < high {
 		middle := (low + high + 1) / 2
-		if int(layout.rows[middle].start) <= place {
+		if int(layout_row(layout, middle).start) <= place {
 			low = middle
 		} else {
 			high = middle - 1
@@ -223,7 +268,7 @@ row_of :: proc "contextless" (layout: ^Layout, place: int) -> int {
 // row_first_of_line says if a row is the first row of its line: the
 // gutter shows the line number only there.
 row_first_of_line :: proc "contextless" (layout: ^Layout, row: int) -> bool {
-	return row == 0 || layout.rows[row - 1].line != layout.rows[row].line
+	return row == 0 || layout_row(layout, row - 1).line != layout_row(layout, row).line
 }
 
 // row_end gives the last place that the caret can take on a row: the line
@@ -234,8 +279,8 @@ row_end :: proc "contextless" (layout: ^Layout, text: ^Text, row: int) -> int {
 	if row + 1 >= layout.row_count {
 		return text_length(text)
 	}
-	next := layout.rows[row + 1]
-	if next.line != layout.rows[row].line {
+	next := layout_row(layout, row + 1)
+	if next.line != layout_row(layout, row).line {
 		return int(next.start) - 1 // The line end.
 	}
 	return previous_character_start(text, int(next.start))
@@ -247,8 +292,8 @@ row_bytes_end :: proc "contextless" (layout: ^Layout, text: ^Text, row: int) -> 
 	if row + 1 >= layout.row_count {
 		return text_length(text)
 	}
-	next := layout.rows[row + 1]
-	if next.line != layout.rows[row].line {
+	next := layout_row(layout, row + 1)
+	if next.line != layout_row(layout, row).line {
 		return int(next.start) - 1
 	}
 	return int(next.start)
@@ -257,7 +302,7 @@ row_bytes_end :: proc "contextless" (layout: ^Layout, text: ^Text, row: int) -> 
 // column_of gives the cell column of a place on its row.
 column_of :: proc "contextless" (layout: ^Layout, text: ^Text, row: int, place: int) -> int {
 	column := 0
-	for at in int(layout.rows[row].start) ..< place {
+	for at in int(layout_row(layout, row).start) ..< place {
 		column += cell_width(byte_at(text, at), column)
 	}
 	return column
@@ -268,7 +313,7 @@ column_of :: proc "contextless" (layout: ^Layout, text: ^Text, row: int, place: 
 // before the row gives its start; past it, row_end.
 place_at_column :: proc "contextless" (layout: ^Layout, text: ^Text, row: int, column: int) -> int {
 	end := row_end(layout, text, row)
-	place := int(layout.rows[row].start)
+	place := int(layout_row(layout, row).start)
 	at_column := 0
 	for place < end {
 		width := cell_width(byte_at(text, place), at_column)
@@ -291,26 +336,26 @@ place_of_line :: proc "contextless" (layout: ^Layout, line: int) -> (place: int,
 	low, high := 0, layout.row_count - 1
 	for low < high {
 		middle := (low + high) / 2
-		if int(layout.rows[middle].line) < line {
+		if int(layout_row(layout, middle).line) < line {
 			low = middle + 1
 		} else {
 			high = middle
 		}
 	}
-	if int(layout.rows[low].line) != line {
+	if int(layout_row(layout, low).line) != line {
 		return 0, false
 	}
-	return int(layout.rows[low].start), true
+	return int(layout_row(layout, low).start), true
 }
 
 // line_first_row gives the first display row of the line of a row, by a
 // binary search: a reader never walks the rows of a long line.
 line_first_row :: proc "contextless" (layout: ^Layout, row: int) -> int {
-	line := layout.rows[row].line
+	line := layout_row(layout, row).line
 	low, high := 0, row
 	for low < high {
 		middle := (low + high) / 2
-		if layout.rows[middle].line < line {
+		if layout_row(layout, middle).line < line {
 			low = middle + 1
 		} else {
 			high = middle
@@ -394,10 +439,10 @@ caret_move :: proc "contextless" (text: ^Text, layout: ^Layout, motion: Motion, 
 		for row > 0 && !row_first_of_line(layout, row) {
 			row -= 1
 		}
-		text.caret = int(layout.rows[row].start)
+		text.caret = int(layout_row(layout, row).start)
 	case .Line_End:
 		row := row_of(layout, text.caret)
-		for row + 1 < layout.row_count && layout.rows[row + 1].line == layout.rows[row].line {
+		for row + 1 < layout.row_count && layout_row(layout, row + 1).line == layout_row(layout, row).line {
 			row += 1
 		}
 		text.caret = row_end(layout, text, row)

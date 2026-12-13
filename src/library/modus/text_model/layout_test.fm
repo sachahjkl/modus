@@ -49,13 +49,13 @@ edited_rows_match_a_fresh_layout_at_every_character_boundary :: proc(t: ^testing
 					} else {
 						testing.expect_value(t, text_insert(text, transmute([]u8)replacement), Edit_Problem.None)
 					}
-					testing.expect_value(t, layout_compute(updated, text, width, wrap, at), Layout_Problem.None)
+					testing.expect_value(t, layout_compute(updated, text, width, wrap, at, text.after_count), Layout_Problem.None)
 					testing.expect_value(t, layout_compute(fresh, text, width, wrap), Layout_Problem.None)
 					testing.expect_value(t, updated.row_count, fresh.row_count)
 					testing.expect_value(t, updated.line_count, fresh.line_count)
 					for i in 0 ..< min(updated.row_count, fresh.row_count) {
-						testing.expect_value(t, updated.rows[i].start, fresh.rows[i].start)
-						testing.expect_value(t, updated.rows[i].line, fresh.rows[i].line)
+						testing.expect_value(t, layout_row(updated, i).start, fresh.rows[i].start)
+						testing.expect_value(t, layout_row(updated, i).line, fresh.rows[i].line)
 					}
 				}
 			}
@@ -188,10 +188,48 @@ the_rows_of_a_full_text_of_words_stay_in_their_capacity :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+a_row_gap_survives_growth_and_edits_on_both_sides :: proc(t: ^testing.T) {
+	text := text_with("ab\ncd\nef\n")
+	defer _rt.heap_free(text)
+	updated := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(updated)
+	fresh := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(fresh)
+	// Four lines exactly fill the first buffer. Inserting a newline
+	// grows it while the three trailing rows occupy its upper end.
+	small: [4]Row
+	large: [32]Row
+	grow :: proc "contextless" (data: rawptr, current: []Row, needed: int) -> ([]Row, bool) {
+		buffer := (^[32]Row)(data)
+		return buffer[:], needed <= len(buffer)
+	}
+	layout_init_buffer(updated, small[:], grow, &large)
+	testing.expect_value(t, layout_compute(updated, text, 5, .Word), Layout_Problem.None)
+	Edit :: struct { first, last: int, bytes: string }
+	for edit in ([?]Edit{{1, 1, "\n"}, {7, 7, "more words "}, {0, 4, "a"}, {3, 10, "\nx\n"}, {1, 1, "\t"}, {0, 0, "ä"}}) {
+		selection_set(text, edit.first, edit.last)
+		testing.expect_value(t, text_insert(text, transmute([]u8)edit.bytes), Edit_Problem.None)
+		testing.expect_value(t, layout_compute(updated, text, 5, .Word, edit.first, text.after_count), Layout_Problem.None)
+		testing.expect_value(t, layout_compute(fresh, text, 5, .Word), Layout_Problem.None)
+		testing.expect_value(t, updated.row_count, fresh.row_count)
+		testing.expect_value(t, updated.line_count, fresh.line_count)
+		for i in 0 ..< min(updated.row_count, fresh.row_count) {
+			testing.expect_value(t, layout_row(updated, i).start, fresh.rows[i].start)
+			testing.expect_value(t, layout_row(updated, i).line, fresh.rows[i].line)
+			testing.expect_value(t, row_of(updated, int(fresh.rows[i].start)), i)
+		}
+	}
+	testing.expect_value(t, updated.tier_moves, u64(1))
+	testing.expect_value(t, layout_compute(updated, text, 8, .Word, 1, text.after_count), Layout_Problem.None)
+	testing.expect_value(t, updated.tail_count, 0)
+}
+
 run_layout_test :: proc() -> int {
 	state: _ft.T
 	a_width_out_of_range_and_an_unknown_wrap_are_refused_and_keep_the_rows(&state)
 	edited_rows_match_a_fresh_layout_at_every_character_boundary(&state)
+	a_row_gap_survives_growth_and_edits_on_both_sides(&state)
 	the_least_and_the_largest_widths_are_taken(&state)
 	a_word_that_does_not_fit_goes_whole_to_the_next_row(&state)
 	a_space_that_does_not_fit_starts_the_next_row(&state)

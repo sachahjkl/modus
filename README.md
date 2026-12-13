@@ -203,7 +203,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - [Test the desktop from USB](docs/INSTALL.md#usb-rehearsal) without granting access to internal block devices.
 - Run `modustool machine windows` in the development shell to check desktop windows and capture their contents.
 - Run `modustool lex search . collatz` to find an output by its description without building it. In the console, use `lexicons.search` on a loaded lexicon.
-- Press F3 in Notes to record frame costs for typing, scrolling and resizing. See [the machine checks](docs/TOOLS.md). The check includes a note with 40,960 line breaks.
+- Press F3 in Notes to record frame costs for typing, scrolling and resizing. See [the machine checks](docs/TOOLS.md). The check types at both ends of a note with 40,960 line breaks.
 - The kernel has one entry point. Each kernel operation is a command record in the kernel ring.
 - Each process has its own address space and its own handle table. A process reaches only the objects of its handles.
 - The root service loads all other processes in user space and grants their handles.

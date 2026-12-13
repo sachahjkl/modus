@@ -430,9 +430,9 @@ response_report :: proc "contextless" () {
 		" submit ", drawing.submit_time, " row ", u64(top_row), " bytes ", u64(text_model.text_length(&text)))
 }
 
-layout_refresh :: proc "contextless" (unchanged: int = 0) {
+layout_refresh :: proc "contextless" (unchanged: int = 0, suffix: int = 0) {
 	start := system.nanoseconds() if response.enabled else u64(0)
-	text_model.layout_compute(&layout, shown_text(), columns, .Word, unchanged)
+	text_model.layout_compute(&layout, shown_text(), columns, .Word, unchanged, suffix)
 	if response.enabled do response.layout += system.nanoseconds() - start
 	scroll_to_caret()
 }
@@ -508,7 +508,7 @@ change_end :: proc "contextless" (unchanged: int) {
 		problem_shown = .None
 	}
 	title_refresh()
-	layout_refresh(unchanged)
+	layout_refresh(unchanged, text.after_count)
 }
 
 // text_take writes bytes from the store into a text: each invalid sequence
@@ -1118,7 +1118,7 @@ pointer_event :: proc "contextless" (event: display.Event) {
 
 // row_draw draws the text of one display row, and the selection under it.
 row_draw :: proc "contextless" (table: ^interface.Draw_Table, source: ^text_model.Text, row: int, y: int, first, last: int) {
-	start := int(layout.rows[row].start)
+	start := int(text_model.layout_row(&layout, row).start)
 	end := text_model.row_bytes_end(&layout, source, row)
 	from, to := max(first, start), min(last, end)
 	if from < to {
@@ -1265,9 +1265,9 @@ draw :: proc "contextless" (window: ^display.Window) {
 		// A note that could not be read has its problem at the left, which
 		// says that it is not written: no state at the right.
 		if session.locked {
-			right_words = system.format(right_buffer[:], "line ", u64(layout.rows[caret_row].line) + 1, ", ", u64(text_model.text_length(&text)), " bytes")
+			right_words = system.format(right_buffer[:], "line ", u64(text_model.layout_row(&layout, caret_row).line) + 1, ", ", u64(text_model.text_length(&text)), " bytes")
 		} else {
-			right_words = system.format(right_buffer[:], "line ", u64(layout.rows[caret_row].line) + 1, ", ", u64(text_model.text_length(&text)), " bytes, ", state)
+			right_words = system.format(right_buffer[:], "line ", u64(text_model.layout_row(&layout, caret_row).line) + 1, ", ", u64(text_model.text_length(&text)), " bytes, ", state)
 		}
 	}
 	boxes := layout_build(window, table, right_words)
@@ -1357,6 +1357,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// Before the store thread starts: it reads and writes the memory of the
 	// notes in the arenas.
 	arenas_start()
+	// The first frame can precede the store reply. Even an empty note
+	// needs a row for the caret and its line number.
+	layout_refresh()
 	// Each call of the storage service runs on the store thread: this
 	// thread draws while the store works.
 	if _, status := system.thread_start(store_thread_entry, ctx, STORE_THREAD_STACK_PAGES); status != .Succeeded {

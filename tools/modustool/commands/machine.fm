@@ -1633,6 +1633,8 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	return true
 }
 notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	// The compositor can announce the tile before the terminal accepts keys.
+	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"notes\")") do return false
 	cursor := qemu_session_wait_for(arena, sess, "[notes] #00000000:632fd6", 0, timeout_ms) or { return false }
 	cursor = qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", 0, timeout_ms) or { return false }
@@ -1673,11 +1675,14 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 		pasted := fmt_arena(arena, "[notes] Response pasted total {}\r", bytes) or { return false }
 		cursor = qemu_session_wait_for(arena, sess, pasted, cursor, timeout_ms) or { return false }
 	}
-	for _ in 0 ..< 7 {
-		if !qmp_send_key_name(arena, sess, "x", false) do return false
-		bytes += 1
-		marker := fmt_arena(arena, " bytes {}\r", bytes) or { return false }
-		cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+	for position in ([2]string{"end", "home"}) {
+		if position == "home" && !qmp_send_key_combo(arena, sess, "ctrl", "home") do return false
+		for _ in 0 ..< 7 {
+			if !qmp_send_key_name(arena, sess, "x", false) do return false
+			bytes += 1
+			marker := fmt_arena(arena, " bytes {}\r", bytes) or { return false }
+			cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+		}
 	}
 	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
 	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }

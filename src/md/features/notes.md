@@ -44,6 +44,14 @@ previous row. An explicit line break stops this dependency. The old
 row index gives the restart point by binary search. A new text or width
 has no reusable prefix.
 
+The first line break in the unchanged suffix ends the dependency on
+the edit. Keep the following rows at the end of the row buffer. Store
+their byte and line positions relative to the document end. Moving the
+edit across lines moves the row gap, like the text gap. More edits
+on the same line leave both gaps in place. Resolve a suffix row only
+when a reader needs it. Compare each edit with a fresh layout, including
+edits that cross a former gap and a change of width.
+
 - **One object for each note** in the private store. A new note gets the name `note_` and a serial of six digits, the next after the largest of the store, so the order of the names is the order of creation and the list needs no object of its own. The store holds a new note from its first commit: an empty new note that the principal leaves is not written. Each other object of the store is a note too, under its own name (a `storage.clone` from the console shows as a note).
 - **The title is the first line.** The list shows each note by its first line, cut after a whole character in 255 bytes (matching the object name limit of the data disk); a change of the first line renames the note, with no rename of its object. The start reads the first 259 bytes of each object with `read_range`, not the whole note.
 - **A commit after a pause, or after 5 seconds.** A change waits until the keys pause for one second, or until 5 seconds have passed since the first change that waits, or until another note is shown, the versions open or the note is deleted; then the whole text is one commit. A sentence typed in one go is one version, not one version for each key. A principal who types with no pause of a second gets a version each 5 seconds: without that bound, the change would wait as long as the keys go on. The loop of the window waits for its events with the nearer of the two ends as its deadline.
