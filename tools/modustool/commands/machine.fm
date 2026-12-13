@@ -165,7 +165,7 @@ create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 }
 
 @(private = "file")
-Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk, Record_Writes, Existing_Data, Installed}
+Machine_Disks :: enum {Desktop, Usb_Only, Usb_Hotplug, Usb_With_Test_Disk, Record_Writes, Existing_Data, Installed}
 
 qemu_session_start :: proc(
 	arena: ^memory.Arena,
@@ -203,8 +203,9 @@ qemu_session_start :: proc(
 
 	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
-	usb_boot := disks == .Usb_Only || disks == .Usb_With_Test_Disk
-	if disks != .Installed && ((disks != .Usb_Only && disks != .Existing_Data && !create_zero_disk(data_disk, 64 << 20)) ||
+	usb_input := disks == .Usb_Only || disks == .Usb_Hotplug
+	usb_boot := usb_input || disks == .Usb_With_Test_Disk
+	if disks != .Installed && ((!usb_input && disks != .Existing_Data && !create_zero_disk(data_disk, 64 << 20)) ||
 	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes))) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
@@ -217,7 +218,7 @@ qemu_session_start :: proc(
 	}
 
 	qargs := collections.array_make(string, 0, memory.arena_allocator(arena))
-	_ = collections.append(&qargs, "-machine"); _ = collections.append(&qargs, "q35,i8042=off" if disks == .Usb_Only else "q35")
+	_ = collections.append(&qargs, "-machine"); _ = collections.append(&qargs, "q35,i8042=off" if usb_input else "q35")
 	if os.exists("/dev/kvm") {
 		_ = collections.append(&qargs, "-accel"); _ = collections.append(&qargs, "kvm")
 	}
@@ -278,15 +279,15 @@ qemu_session_start :: proc(
 		if usb_boot {
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "qemu-xhci,id=usb")
 			if disks == .Usb_Only {
-				_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-kbd,bus=usb.0")
-				_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-mouse,bus=usb.0")
+				_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-kbd,id=keyboard,bus=usb.0,port=1")
+				_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-mouse,id=mouse,bus=usb.0,port=2")
 			}
-			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-storage,bus=usb.0,drive=boot,removable=on,bootindex=0")
+			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-storage,bus=usb.0,port=3,drive=boot,removable=on,bootindex=0")
 		} else {
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=boot,bootindex=0,disable-legacy=on,addr=0x10" if disks == .Installed else "virtio-blk-pci,drive=boot,bootindex=0")
 		}
 	}
-	if disks != .Usb_Only && disks != .Installed {
+	if !usb_input && disks != .Installed {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
 		if disks == .Record_Writes {
 			log := join_path(arena, work_dir, "writes.log") or { return sess, false }
@@ -349,8 +350,8 @@ qemu_session_start :: proc(
 		trace_path := join_path(arena, work_dir, "keyboard.log") or { return sess, false }
 		sess.keyboard_reads = trace_path
 		sess.keyboard_timeout_ms = keyboard_timeout_ms
-		sess.usb_keyboard = disks == .Usb_Only
-		trace_arg := fmt_arena(arena, "enable={},file={}", "usb_xhci_xfer_success" if disks == .Usb_Only else "ps2_read_data", trace_path) or { return sess, false }
+		sess.usb_keyboard = usb_input
+		trace_arg := fmt_arena(arena, "enable={},file={}", "usb_xhci_xfer_success" if usb_input else "ps2_read_data", trace_path) or { return sess, false }
 		_ = collections.append(&qargs, "-trace"); _ = collections.append(&qargs, trace_arg)
 	}
 	// Prepare argv C-strings.
@@ -655,13 +656,14 @@ qmp_send_key_name :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, qkey: strin
 // Send the press and release together. QEMU can discard scheduled
 // send-key events before they reach the virtual keyboard during a burst.
 @(private)
-qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: string, qkey: string, shifted: bool = false, wait_release: bool = true) -> bool {
+qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: string, qkey: string, shifted: bool = false, wait_release: bool = true, hold: bool = false) -> bool {
 	if !sess.qmp_connected do return false
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 	keys := [3]string{mod_key, "shift" if shifted else "", qkey}
 	b := strings.builder_make(0, memory.arena_allocator(arena))
 	for pressed in ([2]bool{true, false}) {
+		if hold && !pressed do break
 		for index in 0 ..< len(keys) {
 			key := keys[index if pressed else len(keys) - index - 1]
 			if key == "" do continue
@@ -692,6 +694,7 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 			remaining += 2
 		}
 	}
+	if hold do remaining /= 2
 	// Shutdown can stop the controller before the release of Enter.
 	if !wait_release do remaining -= 1
 	if !qmp_input(arena, sess, events) do return false
@@ -2598,6 +2601,51 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 	return EXIT_OK
 }
 
+usb_mouse_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
+	offset := len(strings.to_string(&sess.com1_log))
+	if !qmp_input(arena, sess, `{"type":"rel","data":{"axis":"x","value":48}},{"type":"rel","data":{"axis":"y","value":24}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
+	// From (768,432) to (816,456), then back. The second press needs the first release.
+	offset = qemu_session_wait_for(arena, sess, "[compositor] #00000000:786dd0 3003lc801\r", offset, sess.keyboard_timeout_ms) or { print_session_failure(arena, "USB mouse", sess); return false }
+	if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+	if !qmp_input(arena, sess, `{"type":"rel","data":{"axis":"x","value":-48}},{"type":"rel","data":{"axis":"y","value":-24}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:786dd0 g03lb001\r", offset, sess.keyboard_timeout_ms) or { print_session_failure(arena, "USB mouse return", sess); return false }
+	out_str("modustool: [PASS] USB mouse moved both ways and released between presses\n")
+	if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+	return true
+}
+
+usb_device_change :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, command, payload: string) -> bool {
+	cursor := len(strings.to_string(&sess.com1_log))
+	message := fmt_arena(arena, "{}\r\n", command) or { return false }
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)message) != .None || !qmp_action_reply(arena, sess, command) do return false
+	// QEMU acknowledges the request before the guest observes the port change.
+	_ = machine_fact(arena, sess, "[usb_hid] #", payload, cursor, sess.keyboard_timeout_ms) or {
+		print_session_failure(arena, command, sess)
+		return false
+	}
+	return true
+}
+
+usb_attach_inputs :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
+	return usb_device_change(arena, sess, `{"execute":"device_add","arguments":{"driver":"usb-kbd","id":"keyboard","bus":"usb.0","port":"1"}}`, "6b6579626f617264") &&
+	       usb_device_change(arena, sess, `{"execute":"device_add","arguments":{"driver":"usb-mouse","id":"mouse","bus":"usb.0","port":"2"}}`, "6d6f757365")
+}
+
+usb_hotplug_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
+	if !usb_attach_inputs(arena, sess) || !usb_mouse_check(arena, sess) do return false
+	cursor := len(strings.to_string(&sess.com1_log))
+	if !qmp_type_ascii_line(arena, sess, "70") do return false
+	_ = machine_fact(arena, sess, "[console] #", "02i3730", cursor, sess.keyboard_timeout_ms) or {
+		print_session_failure(arena, "USB keyboard after attachment", sess)
+		return false
+	}
+	// Only the lost binding can release Shift before the next shutdown().
+	if !qmp_send_key_combo(arena, sess, "", "shift", hold = true) do return false
+	if !usb_device_change(arena, sess, `{"execute":"device_del","arguments":{"id":"keyboard"}}`, "6b6579626f6172645f6f6666") ||
+	   !usb_device_change(arena, sess, `{"execute":"device_del","arguments":{"id":"mouse"}}`, "6d6f7573655f6f6666") do return false
+	return usb_attach_inputs(arena, sess)
+}
+
 boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, development: Development_Image = {}, store_bytes: int = 0, other_target: bool = false, cached_archive: ^Dns_Peer_Https = nil) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
@@ -3021,17 +3069,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			err_str("modustool: the block device exclusion does not match the test disk at 00:10.0\n")
 			return false
 		}
-		if disks == .Usb_Only {
+		if disks == .Usb_Only || disks == .Usb_Hotplug {
 			out_str("modustool: [PASS] USB desktop opened the console without a data disk\n")
-			offset := len(strings.to_string(&sess.com1_log))
-			if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"x","value":48}},{"type":"rel","data":{"axis":"y","value":24}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
-			// From (768,432) to (816,456), then back. The second press needs the first release.
-			offset = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:786dd0 3003lc801\r", offset, timeout_ms) or { print_session_failure(arena, "USB mouse", &sess); return false }
-			if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
-			if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"x","value":-48}},{"type":"rel","data":{"axis":"y","value":-24}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
-			_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:786dd0 g03lb001\r", offset, timeout_ms) or { print_session_failure(arena, "USB mouse return", &sess); return false }
-			out_str("modustool: [PASS] USB mouse moved both ways and released between presses\n")
-			if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+			if disks == .Usb_Hotplug && !usb_hotplug_check(arena, &sess) do return false
+			if !usb_mouse_check(arena, &sess) do return false
 		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false
 		if _, typed := machine_fact(arena, &sess, "[console] #", "0ai73687574646f776e2829", 0, timeout_ms); !typed ||
@@ -3039,7 +3080,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "usb keyboard", &sess)
 			return false
 		}
-		out_fmt(arena, "modustool: [PASS] USB desktop accepted shutdown() from the {} keyboard\n", "USB" if disks == .Usb_Only else "PS/2")
+		out_fmt(arena, "modustool: [PASS] USB desktop accepted shutdown() from the {} keyboard\n", "USB" if sess.usb_keyboard else "PS/2")
 		return true
 	}
 	if opts.subcommand == "store_growth" {
@@ -3541,7 +3582,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
 		out_str("  refuse_disk <previous.img> <next.img> Check rejection of an incompatible disk\n")
-		out_str("  usb              Build and boot a GPT USB desktop with and without a test disk\n")
+		out_str("  usb              Check USB input at boot, after reconnection and with a test disk\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
 		out_str("  linux_chromium <desktop.img> <guest.img>   Verify a local page and keyboard input in Chromium\n")
@@ -3603,6 +3644,9 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			return EXIT_FAILURE
 		}
 		if !boot_desktop_volume(arena, tc, opts, folder, image, count, start, disks = .Usb_Only) do return EXIT_FAILURE
+		hotplug_folder :: folder + "/hotplug"
+		if os.make_directory_all(hotplug_folder) != .None do return EXIT_FAILURE
+		if !boot_desktop_volume(arena, tc, opts, hotplug_folder, image, count, start, disks = .Usb_Hotplug) do return EXIT_FAILURE
 		test_folder :: folder + "/with_disk"
 		if os.make_directory_all(test_folder) != .None do return EXIT_FAILURE
 		if !boot_desktop_volume(arena, tc, opts, test_folder, image, count, start, disks = .Usb_With_Test_Disk) do return EXIT_FAILURE

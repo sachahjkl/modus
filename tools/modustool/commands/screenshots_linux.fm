@@ -108,19 +108,22 @@ screenshot_folder :: proc(arena: ^memory.Arena) -> (string, bool) {
 }
 
 qmp_action_reply :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, action: string) -> bool {
-	// QMP ends each reply with a newline. A TCP read can split the reply.
-	response := strings.builder_make(0, memory.arena_allocator(arena))
+	// DEVICE_DELETED can precede the reply to device_del or the next command.
 	for {
-		byte: [1]u8
-		if n, issue := socket.tcp_read(sess.qmp_stream, byte[:]); issue != .None || n != 1 do return false
-		if byte[0] == '\n' do break
-		_ = sb_append_byte(&response, byte[0])
-	}
-	if !strings.contains(strings.to_string(&response), `"return"`) {
-		err_fmt(arena, "modustool: QEMU could not complete {}: {}\n", action, strings.to_string(&response))
+		// QMP ends each reply with a newline. A TCP read can split the reply.
+		response := strings.builder_make(0, memory.arena_allocator(arena))
+		for {
+			byte: [1]u8
+			if n, issue := socket.tcp_read(sess.qmp_stream, byte[:]); issue != .None || n != 1 do return false
+			if byte[0] == '\n' do break
+			_ = sb_append_byte(&response, byte[0])
+		}
+		line := strings.to_string(&response)
+		if strings.contains(line, `"event"`) do continue
+		if strings.contains(line, `"return"`) do return true
+		err_fmt(arena, "modustool: QEMU could not complete {}: {}\n", action, line)
 		return false
 	}
-	return true
 }
 
 capture_application :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder, name: string, background: [3]u8 = {}, visible: ^bool = nil) -> bool {

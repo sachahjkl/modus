@@ -15,6 +15,9 @@ op :: #import "modus:contract/operation"
 // Plan value: calm 50 Hz idle polling cadence for non-blocking Interrupt-IN reads.
 POLL_INTERVAL_MILLISECONDS :: u64(20)
 
+// Plan value: one topology check per USB attach debounce interval.
+DISCOVERY_INTERVAL_MILLISECONDS :: u64(100)
+
 // Package-level zero-initialized state (never lives on the thread stack).
 usb_ring: ring.Ring
 usb_service_process: system.Handle
@@ -115,7 +118,7 @@ deliver_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw: []u8) 
 }
 
 // Finish each hold even when the device can no longer report its release.
-release_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind) {
+release_device :: proc "contextless" (bindings: ^Bindings, kind: usb_hid.Hid_Device_Kind) {
 	switch kind {
 	case .None:
 	case .Boot_Keyboard:
@@ -125,6 +128,9 @@ release_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind) {
 		empty: [usb_hid.BOOT_MOUSE_REPORT_MIN_BYTES]u8
 		deliver_report(kind, empty[:])
 	}
+	bindings.endpoints[kind] = {}
+	// A scan for the other kind can already have seen the replacement.
+	bindings.scanned_generation = 0
 }
 
 Endpoint :: struct {
@@ -141,7 +147,7 @@ bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.R
 	packet_size := u16(device.values[5] >> 24)
 	interval := u8(device.values[5] >> 40)
 	if dci < 3 || packet_size == 0 do return {}, false
-	grant := usb_call(.Open_Device_Grant, {0 = u64(port)}) or { return {}, false }
+	grant := usb_call(.Open_Device_Grant, {0 = u64(port), 1 = device.values[6]}) or { return {}, false }
 	token := grant.values[0]
 	defer {
 		if !bound {
@@ -177,7 +183,52 @@ bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.R
 		deliver_report(kind, buf[:count])
 	}
 	bound = true
+	system.log_fact(.Info, Binding_Changed{state = kind_field(kind)})
 	return {token, slot, dci}, bound
+}
+
+Bindings :: struct {
+	endpoints: [usb_hid.Hid_Device_Kind]Endpoint,
+	scanned_generation: u64,
+	next_check: u64,
+}
+
+discovery_due :: proc "contextless" (bindings: ^Bindings, now: u64) -> bool {
+	return now >= bindings.next_check &&
+		(bindings.endpoints[.Boot_Keyboard].dci == 0 || bindings.endpoints[.Boot_Mouse].dci == 0)
+}
+
+forget_device :: proc "contextless" (bindings: ^Bindings, kind: usb_hid.Hid_Device_Kind) {
+	release_device(bindings, kind)
+	system.log_fact(.Info, Binding_Changed{state = kind_field(kind, false)})
+}
+
+discover :: proc "contextless" (bindings: ^Bindings) {
+	defer bindings.next_check = system.time() + DISCOVERY_INTERVAL_MILLISECONDS
+	info := usb_call(.Controller_Info) or { return }
+	generation := info.values[6]
+	if generation == 0 || generation == bindings.scanned_generation do return
+	device_count := info.values[3]
+	complete := true
+	for idx in u64(0) ..< device_count {
+		device := usb_call(.List_Device, {0 = idx}) or { return }
+		if device.values[6] != generation do return
+		codes := device.values[4]
+		kind := usb_hid.classify_interface_codes(u8(codes >> 24), u8(codes >> 32), u8(codes >> 40)) or_continue
+		if bindings.endpoints[kind].dci != 0 do continue
+		endpoint, bound := bind_device(kind, device)
+		if !bound {
+			complete = false
+			continue
+		}
+		bindings.endpoints[kind] = endpoint
+	}
+	// Retry unfinished scans even if the topology stays the same.
+	if !complete do return
+	bindings.scanned_generation = generation
+	if bindings.endpoints[.Boot_Keyboard].dci == 0 && bindings.endpoints[.Boot_Mouse].dci == 0 {
+		system.log_fact(.Info, No_Hid_Device{devices = device_count})
+	}
 }
 
 @(export, link_name = "entry")
@@ -198,39 +249,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("cannot open the HID input ring")
 	}
 
-	info_reply, info_ok := usb_call(.Controller_Info)
-	if !info_ok {
-		fail("USB host controller did not answer Controller_Info")
-	}
-	device_count := info_reply.values[3]
-
-	endpoints: [usb_hid.Hid_Device_Kind]Endpoint
-	bound := false
-	for idx in u64(0) ..< device_count {
-		device := usb_call(.List_Device, {0 = idx}) or_continue
-		codes := device.values[4]
-		kind := usb_hid.classify_interface_codes(u8(codes >> 24), u8(codes >> 32), u8(codes >> 40)) or_continue
-		if endpoints[kind].dci != 0 do continue
-		endpoint := bind_device(kind, device) or_continue
-		endpoints[kind] = endpoint
-		bound = true
-	}
-	if !bound {
-		system.log_fact(.Info, No_Hid_Device{devices = device_count})
-	}
+	bindings: Bindings
+	discover(&bindings)
 	system.ready()
 
 	for {
 		if system.answer_wait_of(system.time(), system.WAIT_FOREVER, usb_service_state()) == .Stopped {
 			for kind in usb_hid.Hid_Device_Kind {
-				if endpoints[kind].dci != 0 do release_device(kind)
+				if bindings.endpoints[kind].dci != 0 do forget_device(&bindings, kind)
 			}
 			system.log_fact(.Info, Service_Stopped_Host{})
 			system.stop(.Done)
 		}
 		received := false
 		for kind in usb_hid.Hid_Device_Kind {
-			endpoint := endpoints[kind]
+			endpoint := bindings.endpoints[kind]
 			if endpoint.dci == 0 do continue
 			reply, ok := usb_call(.Interrupt_In_Poll, {
 				0 = endpoint.token, 1 = u64(endpoint.slot), 2 = u64(endpoint.dci),
@@ -238,8 +271,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if !ok {
 				// A timeout says nothing about which keys are still down.
 				if reply.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) {
-					release_device(kind)
-					endpoints[kind] = {}
+					forget_device(&bindings, kind)
 				}
 				continue
 			}
@@ -249,6 +281,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			deliver_report(kind, buf[:count])
 			received = true
 		}
+		if discovery_due(&bindings, system.time()) do discover(&bindings)
 		if received do continue
 		wait := system.wait_begin()
 		system.wait_end(&wait, system.time() + POLL_INTERVAL_MILLISECONDS)

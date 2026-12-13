@@ -758,6 +758,40 @@ mouse_beyond_fourth_slot :: proc(t: ^testing.T) {
 	count, refusal := enumerate_ports(&ctrl)
 	testing.expect(t, count == 5 && refusal == .None)
 	testing.expect(t, ctrl.devices[4].port_id == 5 && ctrl.devices[4].interface_protocol == 2)
+
+	old, first := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[0])
+	other, second := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[4])
+	testing.expect(t, first == .None && second == .None)
+	generation := ctrl.topology_generation
+	// A replacement can arrive before the first disconnect event is read.
+	fake.portsc[0] |= PORTSC_CSC | PORTSC_PLC | PORTSC_PEC
+	_, ready, _ := port_reset_and_enable(&ctrl, 1)
+	testing.expect(t, !ready && ctrl.ports_changed && fake.portsc[0] & PORTSC_CSC != 0)
+	testing.expect_value(t, refresh_ports(&ctrl, 10), Xhci_Refusal.None)
+	testing.expect(t, fake.portsc[0] & (PORTSC_CSC | PORTSC_PLC | PORTSC_PEC | PORTSC_PED) == PORTSC_PED)
+	_, stale := usb.endpoint_grant_find(&ctrl.endpoint_grants, old.token)
+	testing.expect(t, !stale && ctrl.device_count == 4 && ctrl.dcbaa[1] == 0 && !ctrl.slot_rings[0].active)
+	testing.expect(t, ctrl.topology_generation != generation && ctrl.next_connection == 110)
+	fake.portsc[0] |= PORTSC_CSC
+	ctrl.ports_changed = true
+	testing.expect_value(t, refresh_ports(&ctrl, 109), Xhci_Refusal.None)
+	testing.expect_value(t, refresh_ports(&ctrl, 208), Xhci_Refusal.None)
+	testing.expect(t, ctrl.device_count == 4 && ctrl.next_connection == 209)
+	fake.next_slot_id = 1
+	testing.expect_value(t, refresh_ports(&ctrl, 209), Xhci_Refusal.None)
+	testing.expect(t, ctrl.device_count == 5 && ctrl.devices[4].slot_id == 1)
+	replacement, minted := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[4])
+	testing.expect(t, minted == .None && replacement.token != old.token)
+	live, found := usb.endpoint_grant_find(&ctrl.endpoint_grants, other.token)
+	testing.expect(t, found && live.slot_id == 5 && ctrl.slot_rings[4].active)
+
+	// A failed disable must not make DMA available for another device.
+	fake.portsc[0] = PORTSC_CSC
+	fake.inject_cmd_fail = true
+	ctrl.ports_changed = true
+	testing.expect_value(t, refresh_ports(&ctrl, 210), Xhci_Refusal.Command_Failed)
+	_, retained := usb.endpoint_grant_find(&ctrl.endpoint_grants, replacement.token)
+	testing.expect(t, !retained && ctrl.slot_rings[0].active && ctrl.dcbaa[1] != 0)
 }
 
 @(test)

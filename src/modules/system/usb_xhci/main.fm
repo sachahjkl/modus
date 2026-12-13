@@ -60,7 +60,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			3 = u64(controller.device_count),
 			4 = u64(controller.endpoint_grants.count),
 			5 = controller.events_processed,
-			6 = controller.commands_issued,
+			6 = controller.topology_generation,
 		})
 	case .List_Device:
 		idx := command.values[0]
@@ -100,9 +100,13 @@ handle_command :: proc "contextless" (command: ring.Record) {
 				(u64(intr_dci) << 16) |
 				(u64(intr_mps) << 24) |
 				(u64(intr_interval) << 40),
-			6 = u64(controller.device_count),
+			6 = controller.topology_generation,
 		})
 	case .Open_Device_Grant:
+		if command.values[1] == 0 || command.values[1] != controller.topology_generation {
+			reply(command.tag, .Wrong_State, errors.ring_fail(command.kind, .Refused, .None, 2, i64(command.values[1])))
+			return
+		}
 		port_id := command.values[0]
 		target: ^usb.Enumerated_Device
 		for i in u32(0) ..< controller.device_count {
@@ -357,6 +361,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			xhci.controller_stop(&controller)
 			system.stop(.Failed)
 		}
+		if problem := xhci.refresh_ports(&controller, system.time()); problem != .None {
+			system.log_fact(.Error, Controller_Fault{refusal = u64(problem)})
+			xhci.controller_stop(&controller)
+			system.stop(.Failed)
+		}
 		answered := false
 		for ring.count(&clients.completions) < ring.capacity(&clients.completions) {
 			command := system.receive(&clients.commands) or_break
@@ -366,7 +375,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if answered {
 			system.wake_reader(&clients.completions)
 		}
+		if controller.ports_changed do continue
 		system.wait_records(&wait, &clients.commands)
-		system.wait_end(&wait)
+		deadline := controller.next_connection
+		system.wait_end(&wait, deadline == 0 ? system.WAIT_FOREVER : deadline)
 	}
 }

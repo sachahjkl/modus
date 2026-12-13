@@ -95,9 +95,9 @@ Direction :: enum u8 {
 // Closed set of commands accepted on the usb_xhci class ring.
 Ring_Command :: enum u32 {
 	None                   = 0,
-	Controller_Info        = 1, // Returns max_slots, max_ports, enumerated_devices, active_grants.
-	List_Device            = 2, // Returns enumerated USB device summary at index values[0].
-	Open_Device_Grant      = 3, // Mints an isolated per-USB-device endpoint handle token for port values[0].
+	Controller_Info        = 1, // Device count in values[3], topology generation in values[6].
+	List_Device            = 2, // Summary at index values[0], topology generation in values[6].
+	Open_Device_Grant      = 3, // Port values[0] and generation values[1] from List_Device.
 	Close_Device_Grant     = 4, // Revokes an active per-USB-device endpoint handle token values[0].
 	Control_Transfer       = 5, // Executes an EP0 control transfer authorized strictly by token values[0].
 	Configure_Interrupt_In = 6, // Configures a granted Interrupt-IN endpoint on slot values[1], dci values[2].

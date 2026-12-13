@@ -33,8 +33,45 @@ mouse_reports :: proc(t: ^testing.T) {
 	testing.expect_value(t, release.values, [7]u64{})
 }
 
+@(test)
+mouse_replacement :: proc(t: ^testing.T) {
+	pages: [ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64)]u64
+	opened: bool
+	hid_output, opened = ring.open(&pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	defer hid_output = {}
+	defer mouse_state = {}
+
+	bindings := Bindings{next_check = DISCOVERY_INTERVAL_MILLISECONDS}
+	testing.expect(t, !discovery_due(&bindings, bindings.next_check - 1))
+	testing.expect(t, discovery_due(&bindings, bindings.next_check))
+	keyboard := Endpoint{1, 1, 3}
+	bindings.endpoints[.Boot_Keyboard] = keyboard
+	bindings.endpoints[.Boot_Mouse] = {2, 2, 3}
+	bindings.scanned_generation = 7
+	testing.expect(t, !discovery_due(&bindings, bindings.next_check))
+
+	report := [3]u8{1, 0, 0}
+	deliver_report(.Boot_Mouse, report[:])
+	release_device(&bindings, .Boot_Mouse)
+	testing.expect(t, bindings.endpoints[.Boot_Keyboard] == keyboard)
+	testing.expect(t, bindings.endpoints[.Boot_Mouse] == Endpoint{})
+	testing.expect(t, bindings.scanned_generation == 0)
+	testing.expect(t, discovery_due(&bindings, bindings.next_check))
+	// A replacement with the same held button starts a new press.
+	deliver_report(.Boot_Mouse, report[:])
+	expected := [3]u64{1, 0, 1}
+	for buttons in expected {
+		event, got := ring.pop(&hid_output.commands)
+		testing.expect(t, got && event.kind == u32(usb_hid.Hid_Device_Kind.Boot_Mouse))
+		testing.expect_value(t, event.values, [7]u64{0 = buttons})
+	}
+	testing.expect(t, ring.empty(&hid_output.commands))
+}
+
 run_report_test :: proc() -> int {
 	state: testing.T
 	mouse_reports(&state)
+	mouse_replacement(&state)
 	return state.failed
 }

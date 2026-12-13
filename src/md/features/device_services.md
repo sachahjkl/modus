@@ -101,6 +101,25 @@ The boot scan cannot handle replacement. A port change needs grant
 revocation, retirement of pending transfers and slots, a new enumeration
 and HID rebinding. Otherwise an old grant can reach a new device.
 
+## Root port lifetime
+
+The host owns the topology. A port change wakes it even when a command
+or control transfer consumed the event. The connection change bit remains
+set across a quick unplug and replug. A connected bit alone cannot prove
+that the device is still the same.
+
+Revoke the old grants before disabling a slot. Consume the completion of
+Disable Slot before reusing its DMA memory. If the command fails, stop
+the controller. Keep DMA storage indexed by hardware slot and compact
+only the public list of devices. Other devices keep their queues.
+
+After a connection change, wait for the USB debounce interval on that
+port without delaying other endpoints. Restart the interval on another
+change. The public list has a generation, not just a count. Opening a
+grant requires the generation of the observed device. The HID service
+releases held keys and buttons when it loses the grant and binds missing
+devices again, including when none existed at startup.
+
 ## USB keyboard and mouse input
 
 Bind one boot keyboard and one boot mouse on separate USB devices.

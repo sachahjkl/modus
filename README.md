@@ -202,7 +202,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - A UEFI boot program loads the kernel module and the boot image, then leaves the firmware.
 - In [Settings → Keyboard](docs/FONTS.md#7-the-setting), set the repeat delay and rate for PS/2 and USB keyboards.
 - [Test the desktop from USB](docs/INSTALL.md#usb-rehearsal) with USB and PS/2 keyboards without granting access to internal block devices.
-- Connect a USB boot mouse and keyboard to separate ports before startup. See the [Acer test conditions](docs/INSTALL.md#first-boot-on-the-acer-swift-3-sf314-54).
+- Connect a USB boot mouse and keyboard to separate ports before or after startup. See the [Acer test conditions](docs/INSTALL.md#first-boot-on-the-acer-swift-3-sf314-54).
 - Run `modustool machine windows` in the development shell to resize all 16 windows, reopen the assistant twice, check the manual, Sound, Network and System in `settings`, Resources and Grants in `monitor`, and `inspect`, and capture each window.
 - Open [System in `settings`](docs/TOOLS.md#saved-settings) with Ctrl+9. You can use the window while it reloads saved choices.
 - In **Keyboard**, select a layout and type in the tester. The list marks the active layout and reports session-only changes.

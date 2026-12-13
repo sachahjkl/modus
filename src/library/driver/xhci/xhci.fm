@@ -298,6 +298,11 @@ Controller :: struct {
 	slot_rings:        [MAX_MANAGED_DEVICES]Device_Ring_State,
 	devices:           [MAX_MANAGED_DEVICES]usb.Enumerated_Device,
 	device_count:      u32,
+	topology_generation: u64,
+	ports_changed: bool,
+	// xHCI MaxPorts is a byte. Index by root port number minus one.
+	connect_after: [max(u8)]u64,
+	next_connection: u64,
 	endpoint_grants:   usb.Endpoint_Grant_Table,
 	events_processed:  u64,
 	commands_issued:   u64,
@@ -769,7 +774,8 @@ poll_event :: proc "contextless" (ctrl: ^Controller) -> (ev: Trb, ready: bool, r
 		status    = intrinsics.volatile_load(&slot.status),
 		control   = control,
 	}
-	if _, type_ok := trb_type_of(ev); !type_ok {
+	kind, type_ok := trb_type_of(ev)
+	if !type_ok {
 		ctrl.faulted = true
 		return {}, false, .Malformed_Event_Trb
 	}
@@ -783,6 +789,9 @@ poll_event :: proc "contextless" (ctrl: ^Controller) -> (ev: Trb, ready: bool, r
 	ir_write_64(ctrl, IR_ERDP, next_phys | ERDP_EHB)
 	ir_write_32(ctrl, IR_IMAN, IMAN_IP | IMAN_IE)
 	ctrl.events_processed += 1
+	// Command waits consume events too. Preserve the notification until
+	// the service can change the topology outside the command loop.
+	if kind == .Port_Status_Change_Event do ctrl.ports_changed = true
 	return ev, true, .None
 }
 
@@ -896,7 +905,8 @@ command_disable_slot :: proc "contextless" (ctrl: ^Controller, slot_id: u8) -> X
 		return .Invalid_Slot_Id
 	}
 	trb := Trb{control = (u32(Trb_Type.Disable_Slot) << 10) | (u32(slot_id) << 24)}
-	_, ref := submit_command(ctrl, trb)
+	completion, ref := submit_command(ctrl, trb)
+	if ref == .None && completion.slot_id != slot_id do return .Invalid_Slot_Id
 	return ref
 }
 
@@ -1051,9 +1061,11 @@ capture_interrupt_transfer_event :: proc "contextless" (ctrl: ^Controller, ev: T
 	ev_slot := u8((ev.control >> 24) & 0xFF)
 	ev_dci := u8((ev.control >> 16) & 0x1F)
 	sr := find_slot_ring(ctrl, ev_slot)
-	if sr == nil || !sr.intr_active || sr.intr_dci != ev_dci {
+	if sr == nil || sr.intr_dci == 0 || sr.intr_dci != ev_dci {
 		return false
 	}
+	// Disable Slot can complete a pending transfer before its own event.
+	if !sr.intr_active do return true
 	code, code_ok := completion_code_of(ev)
 	if code_ok && (code == .Success || code == .Short_Packet) {
 		residual := ev.status & 0x00FF_FFFF
@@ -1410,6 +1422,7 @@ poll_interrupt_in_granted :: proc "contextless" (
 	status := op_read_32(ctrl, portsc_offset(sr.port_id))
 	if driver_harness.is_surprise_unplug_32(status) || status & (PORTSC_CCS | PORTSC_CSC) != PORTSC_CCS {
 		sr.intr_active = false
+		ctrl.ports_changed = true
 		return 0, false, .Surprise_Unplug
 	}
 	if !sr.intr_report_ready {
@@ -1442,10 +1455,10 @@ port_reset_and_enable :: proc "contextless" (ctrl: ^Controller, port_id: u8) -> 
 	if (portsc & PORTSC_CCS) == 0 {
 		return .Unknown, false, .None
 	}
-	// A later change belongs to another connection, even if the device
-	// was unplugged and plugged back in between two polls.
+	// A replacement since the scan needs its own debounce interval.
 	if portsc & PORTSC_CSC != 0 {
-		op_write_32(ctrl, off, (portsc &~ PORTSC_RW1CS_MASK) | PORTSC_CSC)
+		ctrl.ports_changed = true
+		return .Unknown, false, .None
 	}
 	// Reset port if not yet enabled (standard USB 2.0 connect flow).
 	if (portsc & PORTSC_PED) == 0 {
@@ -1531,25 +1544,94 @@ read_device_descriptor :: proc "contextless" (ctrl: ^Controller, slot_id: u8, sp
 	return desc, .None
 }
 
-// enumerate_ports scans all root hub ports, resets connected ports, allocates
-// xHCI slots, addresses each USB device, fetches its 18-byte Device Descriptor
-// over EP0, and registers the enumerated device for isolated per-device grants.
+// USB 2.0 section 7.1.7.3: stable connection before port reset.
+CONNECT_DEBOUNCE_MS :: u64(100)
+
+@(private = "file")
+retire_port :: proc "contextless" (ctrl: ^Controller, port: u8) -> Xhci_Refusal {
+	for device, index in ctrl.devices[:ctrl.device_count] {
+		if device.port_id != port do continue
+		slot := device.slot_id
+		for grant in ctrl.endpoint_grants.grants[:ctrl.endpoint_grants.count] {
+			if grant.slot_id == slot {
+				// Only one grant can exist for a slot.
+				if !usb.endpoint_grant_revoke(&ctrl.endpoint_grants, grant.token) do return .Endpoint_Access_Refused
+				break
+			}
+		}
+		sr := &ctrl.slot_rings[slot - 1]
+		sr.intr_active = false
+		command_disable_slot(ctrl, slot) or problem { return problem }
+		ctrl.dcbaa[slot] = 0
+		sr^ = {}
+		ctrl.device_count -= 1
+		ctrl.devices[index] = ctrl.devices[ctrl.device_count]
+		ctrl.devices[ctrl.device_count] = {}
+		ctrl.topology_generation += 1
+		break
+	}
+	return .None
+}
+
+// A pending change bit can suppress the next port event. Writing one
+// to PED disables the port, so acknowledge only observed change bits.
+@(private = "file")
+acknowledge_changes :: proc "contextless" (ctrl: ^Controller, off: u64, status: u32) {
+	if status & (PORTSC_RW1CS_MASK &~ PORTSC_PED) != 0 {
+		op_write_32(ctrl, off, status &~ PORTSC_PED)
+	}
+}
+
+// The startup pass has no live clients. Later changes use a separate
+// deadline for each port so input on another port keeps flowing.
 @(require_results)
 enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, refusal: Xhci_Refusal) {
-	if ctrl == nil || !ctrl.initialized {
-		return 0, .Not_Initialized
+	if ctrl == nil || !ctrl.initialized do return 0, .Not_Initialized
+	if ctrl.topology_generation != 0 do return ctrl.device_count, .Command_Failed
+	ctrl.topology_generation = 1
+	for &due, index in ctrl.connect_after[:ctrl.caps.max_ports] {
+		off := portsc_offset(u8(index + 1))
+		status := op_read_32(ctrl, off)
+		if driver_harness.is_surprise_unplug_32(status) do return 0, .Surprise_Unplug
+		acknowledge_changes(ctrl, off, status)
+		due = 1
 	}
-	ctrl.device_count = 0
-	// USB 2.0 section 7.1.7.3: allow 100 ms for connection debounce
-	// after the controller starts, before the one startup scan.
-	if ctrl.recover != nil {
-		ctrl.recover(100)
+	if ctrl.recover != nil do ctrl.recover(CONNECT_DEBOUNCE_MS)
+	return enumerate_ready(ctrl, 1)
+}
+
+@(require_results)
+refresh_ports :: proc "contextless" (ctrl: ^Controller, now: u64) -> Xhci_Refusal {
+	if ctrl == nil || !ctrl.initialized do return .Not_Initialized
+	if !ctrl.ports_changed && (ctrl.next_connection == 0 || now < ctrl.next_connection) do return .None
+	ctrl.ports_changed = false
+	// Retire every lost connection before allocating any replacement.
+	for &due, index in ctrl.connect_after[:ctrl.caps.max_ports] {
+		port := u8(index + 1)
+		off := portsc_offset(port)
+		status := op_read_32(ctrl, off)
+		if driver_harness.is_surprise_unplug_32(status) do return .Surprise_Unplug
+		acknowledge_changes(ctrl, off, status)
+		if status & PORTSC_CSC == 0 && status & PORTSC_CCS != 0 do continue
+		due = status & PORTSC_CCS != 0 ? now + CONNECT_DEBOUNCE_MS : 0
+		retire_port(ctrl, port) or problem { return problem }
 	}
-	for port_index in 0 ..< int(ctrl.caps.max_ports) {
-		port_id := u8(port_index + 1)
-		if ctrl.device_count >= u32(ctrl.enabled_slots) {
-			break
+	_, problem := enumerate_ready(ctrl, now)
+	return problem
+}
+
+@(private = "file")
+enumerate_ready :: proc "contextless" (ctrl: ^Controller, now: u64) -> (enumerated: u32, refusal: Xhci_Refusal) {
+	ctrl.next_connection = 0
+	for &due, port_index in ctrl.connect_after[:ctrl.caps.max_ports] {
+		if due == 0 do continue
+		if ctrl.device_count >= u32(ctrl.enabled_slots) do break
+		if due > now {
+			if ctrl.next_connection == 0 || due < ctrl.next_connection do ctrl.next_connection = due
+			continue
 		}
+		due = 0
+		port_id := u8(port_index + 1)
 		speed, connected, port_ref := port_reset_and_enable(ctrl, port_id)
 		if port_ref == .Surprise_Unplug {
 			return ctrl.device_count, .Surprise_Unplug
@@ -1563,10 +1645,13 @@ enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, r
 			}
 			continue
 		}
-		managed_idx := int(ctrl.device_count)
+		managed_idx := int(slot_id) - 1
+		if ctrl.slot_rings[managed_idx].active do return ctrl.device_count, .Invalid_Slot_Id
 		addr_ref := prepare_address_device(ctrl, managed_idx, slot_id, port_id, speed)
 		if addr_ref != .None {
-			_ = command_disable_slot(ctrl, slot_id)
+			command_disable_slot(ctrl, slot_id) or disable_ref {
+				return ctrl.device_count, disable_ref
+			}
 			if addr_ref == .Surprise_Unplug || addr_ref == .Host_System_Error || addr_ref == .Malformed_Event_Trb {
 				return ctrl.device_count, addr_ref
 			}
@@ -1621,7 +1706,7 @@ enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, r
 			}
 		}
 
-		ctrl.devices[managed_idx] = {
+		ctrl.devices[ctrl.device_count] = {
 			active              = true,
 			slot_id             = slot_id,
 			port_id             = port_id,
@@ -1636,6 +1721,7 @@ enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, r
 			endpoint_cnt        = ep_cnt,
 		}
 		ctrl.device_count += 1
+		ctrl.topology_generation += 1
 	}
 	return ctrl.device_count, .None
 }

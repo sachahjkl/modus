@@ -29,6 +29,11 @@ Device_Bound :: struct {
 	dci:     u64,
 }
 
+@(log_fact = "usb_hid: {state}")
+Binding_Changed :: struct {
+	state: [16]u8,
+}
+
 @(log_fact = "usb_hid: USB host controller stopped; exiting")
 Service_Stopped_Host :: struct {}
 
@@ -38,14 +43,14 @@ failure_field :: proc "contextless" (text: string) -> [FAILURE_FIELD_BYTES]u8 {
 	return value_kinds.text_field(text, FAILURE_FIELD_BYTES)
 }
 
-kind_field :: proc "contextless" (kind: usb_hid.Hid_Device_Kind) -> [KIND_FIELD_BYTES]u8 {
+kind_field :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, bound: bool = true) -> [KIND_FIELD_BYTES]u8 {
 	switch kind {
 	case .None:
 		return value_kinds.text_field("unknown", KIND_FIELD_BYTES)
 	case .Boot_Keyboard:
-		return value_kinds.text_field("keyboard", KIND_FIELD_BYTES)
+		return value_kinds.text_field(bound ? "keyboard" : "keyboard_off", KIND_FIELD_BYTES)
 	case .Boot_Mouse:
-		return value_kinds.text_field("mouse", KIND_FIELD_BYTES)
+		return value_kinds.text_field(bound ? "mouse" : "mouse_off", KIND_FIELD_BYTES)
 	}
 	return value_kinds.text_field("unknown", KIND_FIELD_BYTES)
 }
