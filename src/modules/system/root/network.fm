@@ -261,6 +261,7 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 		return 0, 0, root_ring.refuse(refusal, .Callee_Busy, kind, .Busy, .Requests)
 	}
 	slot.endpoint, slot.network_service, slot.endpoint_add_tag = given[0], service, tag
+	if tag != 0 do slot.endpoint_deadline = system.answer_deadline(system.time())
 	return ring_memory, region_memory, .Succeeded
 }
 
@@ -287,7 +288,7 @@ endpoint_revoke :: proc "contextless" (item: ^Started) -> (count: u64, ok: bool)
 
 // network_answers reads the completions of the control ring of each network
 // service: a refused endpoint goes on the log.
-network_answers :: proc "contextless" (wait: ^system.Wait) {
+network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 	for &item in started {
 		if item.process == 0 || item.network.head == nil {
 			continue
@@ -303,7 +304,12 @@ network_answers :: proc "contextless" (wait: ^system.Wait) {
 					if outcome != .Succeeded {
 						// The service already closed its copies on refusal.
 						client.network_service, client.endpoint = nil, 0
+						client.held_entry, client.endpoint_entry = 0, 0
 						started_process_stop(&client)
+					} else if client.endpoint_entry != 0 {
+						entry := client.endpoint_entry
+						client.endpoint_entry = 0
+						if system.process_release(client.process, entry) != .Succeeded do started_process_stop(&client)
 					}
 					break
 				}
@@ -317,6 +323,20 @@ network_answers :: proc "contextless" (wait: ^system.Wait) {
 			system.wait_records(wait, &item.network.completions)
 		}
 	}
+	// Drain replies before testing the deadline so a queued reply wins.
+	now := system.time()
+	deadline := u64(system.WAIT_FOREVER)
+	for &client in started {
+		if client.endpoint_add_tag == 0 do continue
+		if now >= client.endpoint_deadline {
+			client.held_entry, client.endpoint_entry = 0, 0
+			endpoint_close(&client)
+			started_process_stop(&client)
+		} else {
+			deadline = min(deadline, client.endpoint_deadline)
+		}
+	}
+	return deadline
 }
 
 // network_end forgets a network service that stopped.
@@ -326,6 +346,7 @@ network_end :: proc "contextless" (item: ^Started) {
 		if other.network_service == item {
 			if other.endpoint_add_tag != 0 {
 				other.endpoint_add_tag = 0
+				other.held_entry, other.endpoint_entry = 0, 0
 				started_process_stop(&other)
 			}
 			other.network_service, other.endpoint = nil, 0

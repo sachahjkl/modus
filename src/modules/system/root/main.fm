@@ -394,6 +394,8 @@ Started :: struct {
 	endpoint:        system.Handle, // A process with an endpoint: its datagram ring, as the network service names it.
 	network_service: ^Started,
 	endpoint_add_tag: u32, // Nonzero until the network service answers a named Add.
+	endpoint_entry: u64, // Entry held for admission, separate from a debugger hold.
+	endpoint_deadline: u64,
 	// The principal whose session the process belongs to (docs/PRINCIPALS.md):
 	// 0, the machine, for the processes of the system and each process that a
 	// process of the machine starts; the named principal whose session runs
@@ -1546,7 +1548,6 @@ root_loop_pass :: proc "contextless" () {
 	script_fonts_step()
 	persisted_tables_step()
 	storage_reclaim_step(&wait) // principals.odin
-	network_answers(&wait)
 	wiring_request_step(&wait)
 	devices_answers(&wait)
 	principals_answers(&wait)
@@ -1556,6 +1557,8 @@ root_loop_pass :: proc "contextless" () {
 	// erase that must register wait_room in this same pass.
 	storage_erase_step(&wait) // principals.odin
 	apps_pressure_step(&wait) // budgets.odin
+	// Wiring can start a client and its network service during this pass.
+	endpoint_deadline := network_answers(&wait)
 	system.wait_records(&wait, &control.completions)
 	for &item in started {
 		if item.process != 0 && item.requests.head != nil {
@@ -1573,7 +1576,7 @@ root_loop_pass :: proc "contextless" () {
 	// read of the entropy device in flight (entropy.odin), the hang
 	// bound of a start policy that runs, and any in-flight request to
 	// the delegated wiring service.
-	system.wait_end(&wait, min(disk_load_deadline(), persisted_tables_deadline(), fresh_bytes_deadline, entropy_read_deadline_time(), start_policy_wake(), wiring_request_deadline(), screen_budgets_drain_wake(), picker_listing_deadline(), wide_grant_deadline))
+	system.wait_end(&wait, min(disk_load_deadline(), persisted_tables_deadline(), fresh_bytes_deadline, entropy_read_deadline_time(), start_policy_wake(), wiring_request_deadline(), screen_budgets_drain_wake(), picker_listing_deadline(), wide_grant_deadline, endpoint_deadline))
 }
 
 // control_ring_serve answers the control ring of the compositor: a start
@@ -2029,7 +2032,7 @@ debug_end :: proc "contextless" (target: ^Started) -> (count: u64) {
 			target.held_entry = 0
 			started_process_stop(target)
 		} else {
-			_ = held_process_release(target)
+			if held_process_release(target) != .Succeeded do started_process_stop(target)
 		}
 	}
 	holder, caller := target.debugger, target.debug_for

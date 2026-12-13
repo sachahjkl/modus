@@ -171,6 +171,10 @@ example, use `network_host = "source.example", network_port = 443`.
 The module must already have the Network start grant. The name grant
 applies only to principal 0. The signed test plan can replace the pair.
 A missing field in a pair prevents the module from starting.
+Start reports creation of the process. The process runs its first
+instruction only after the network service accepts the endpoint. If
+the service refuses, stops or misses the answer deadline, root stops
+the waiting process.
 
 | Form | Local ports | Remotes | Use |
 |---|---|---|---|

@@ -112,9 +112,14 @@ there is no second table of grants or independent limit on its size.
 Until the Add command enters the ring, the root service owns the transfer
 and revokes each copy on failure. After that point the network service
 owns the copies. The root service matches a named Add reply to the start
-and stops the client on refusal. An acknowledgement cannot hold up the
-root ring. The client can run before the answer, but the network service
-accepts no traffic before it admits the endpoint.
+and holds the first instruction until the service accepts the endpoint.
+Start reports process creation. The root ring stays available while the
+network service answers. Refusal, service exit or expiry of the common
+answer deadline stops the process without running client code.
+
+A debugger can also hold the entry. If it releases first, transfer the
+entry to the pending admission. If admission finishes first, the debugger
+keeps the entry. Only the last release can start the process.
 
 If the control ring has no place for a revocation, refuse the request
 before changing the recorded grant. The caller can try again.

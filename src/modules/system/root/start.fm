@@ -984,6 +984,7 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 	held_entry: ^u64
 	switch work.hold {
 	case .None:
+		if work.slot.endpoint_add_tag != 0 do held_entry = &work.slot.endpoint_entry
 	case .At_First_Instruction:
 		held_entry = &work.slot.held_entry
 	case .For_Replay:

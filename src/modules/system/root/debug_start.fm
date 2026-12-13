@@ -119,5 +119,9 @@ held_process_of :: proc "contextless" (holder: ^Started, caller: ^Started, calle
 held_process_release :: proc "contextless" (item: ^Started) -> call_outcome.Call_Outcome {
 	entry := item.held_entry
 	item.held_entry = 0
+	if item.endpoint_add_tag != 0 {
+		item.endpoint_entry = entry
+		return .Succeeded
+	}
 	return system.process_release(item.process, entry)
 }
