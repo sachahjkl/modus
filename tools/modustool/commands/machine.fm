@@ -1134,80 +1134,13 @@ build_desktop_scenario_volume :: proc(
 	git_test: bool = false,
 	git_fixture_tree: string = "",
 	tag_fixture: bool = false,
+	includes_wad: ^bool = nil,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
 
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
-	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
-	desktop_modules :: "root,recipes,archive_source,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,assistant,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
-	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
-	if len(ssh_authorized) != 0 do desktop_filter = desktop_modules + ",ssh_server"
-	if len(wifi_bundle) != 0 {
-		if !no_block_devices && len(wifi_record) != wifi_profile.SEALED_BYTES do return "", 0, false
-		desktop_filter = desktop_modules + ",usb_xhci,usb_hid,intel_wifi"
-	}
-	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
-	if fetch_test || origin_test do desktop_filter = desktop_modules
-	if close_test do desktop_filter = desktop_modules + ",close_unanswered"
-	if growth_test do desktop_filter = desktop_modules + ",hierarchy"
-	if target_test do desktop_filter = desktop_modules + ",target_check"
-	if remote_window_test do desktop_filter = desktop_modules + ",remote"
-	if archive_test do desktop_filter = desktop_modules + ",lexicons,archive_check"
-	if archive_build do desktop_filter = desktop_modules + ",declaration_eval"
-	if mozilla do desktop_filter = desktop_modules + ",declaration_eval,nss_builder"
-	if development != nil && !mozilla do desktop_filter = desktop_modules + ",module_files,declaration_eval,lexicons,image_builder"
-	if git_test do desktop_filter = desktop_modules + ",git_check"
-	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
-	if !mres.ok do return "", 0, false
-
-	// Collect built modules (excluding alternate console renderers so `terminal` owns Terminal).
-	want_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
-	names, _ := split_by_byte(arena, desktop_filter, ',')
-	for n in names do _ = collections.set(&want_map, strings.trim_space(n), true)
-	if all_mods, derr := discover_all_modules(arena); len(derr) == 0 {
-		for {
-			added := false
-			for m in all_mods {
-				if _, w := collections.get(&want_map, m.name); !w do continue
-				for imp in m.imports {
-					if _, already := collections.get(&want_map, imp); !already {
-						_ = collections.set(&want_map, imp, true)
-						added = true
-					}
-				}
-			}
-			if !added do break
-		}
-	}
-
-	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	entries := list_dir(arena, WORK_MODULES_DIR) or { return "", 0, false }
-	dir_names := collections.array_make(string, 0, memory.arena_allocator(arena))
-	for e in entries {
-		if e.is_dir {
-			if e.name == "serial_terminal" || e.name == "grid_terminal" || e.name == "dom_terminal" do continue
-			if _, wanted := collections.get(&want_map, e.name); wanted {
-				_ = collections.append(&dir_names, e.name)
-			}
-		}
-	}
-	dnslice := collections.to_slice(&dir_names)
-	sort_strings(dnslice)
-	for pass in 0 ..< 2 {
-		for name in dnslice {
-			if (pass == 0 && name != "root") || (pass == 1 && name == "root") do continue
-			mp_b := strings.builder_make(0, memory.arena_allocator(arena))
-			_ = sb_append_str(&mp_b, WORK_MODULES_DIR); _ = sb_append_byte(&mp_b, '/')
-			_ = sb_append_str(&mp_b, name); _ = sb_append_byte(&mp_b, '/')
-			_ = sb_append_str(&mp_b, name); _ = sb_append_str(&mp_b, ".module")
-			if data, rok := read_file_bytes(arena, strings.to_string(&mp_b)); rok {
-				_ = collections.append(&bmods, Boot_Image_File{name = name, data = data})
-			}
-		}
-	}
-
 	start_rows := [9]Start_Row_Spec{
 		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
 		{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
@@ -1231,6 +1164,61 @@ build_desktop_scenario_volume :: proc(
 	s_bytes, ok1 := encode_start_list_v6(arena, start_rows[:])
 	r_bytes, ok2 := encode_start_list_v6(arena, rescue_rows[:])
 	if !ok1 || !ok2 do return "", 0, false
+	base := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	if collections.append(&base, Boot_Image_File{name = "start_list", data = s_bytes}) != .None ||
+	   collections.append(&base, Boot_Image_File{name = "rescue_list", data = r_bytes}) != .None do return "", 0, false
+	if !append_desktop_resources(arena, &base, https_roots) do return "", 0, false
+	desktop := desktop_selection(arena, release, collections.to_slice(&base)) or {
+		err_str("modustool: cannot resolve the desktop in images.lex\n")
+		return "", 0, false
+	}
+	desktop_modules := desktop.filter
+	additional := ""
+	switch {
+	case len(wifi_bundle) != 0:
+		if !no_block_devices && len(wifi_record) != wifi_profile.SEALED_BYTES do return "", 0, false
+		additional = ",usb_xhci,usb_hid,intel_wifi"
+	case len(ssh_authorized) != 0: additional = ",ssh_server"
+	case git_test: additional = ",git_check"
+	case mozilla: additional = ",declaration_eval,nss_builder"
+	case development != nil: additional = ",module_files,declaration_eval,lexicons,image_builder"
+	case archive_build: additional = ",declaration_eval"
+	case archive_test: additional = ",lexicons,archive_check"
+	case remote_window_test: additional = ",remote"
+	case target_test: additional = ",target_check"
+	case growth_test: additional = ",hierarchy"
+	case close_test: additional = ",close_unanswered"
+	case fetch_test || origin_test:
+	case viewer_test: additional = ",remote_display"
+	case len(https_roots) != 0: additional = ",https_check"
+	case name_test: additional = ",name_check"
+	case persistence_test: additional = ",persistence_check"
+	case download_test: additional = ",module_files"
+	case no_block_devices: additional = ",usb_xhci,usb_hid"
+	}
+	desktop_filter := fmt_arena(arena, "{}{}", desktop_modules, additional) or { return "", 0, false }
+	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
+	if !mres.ok do return "", 0, false
+
+	// Keep the declared order. Test-only imports follow the base image.
+	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	for file in desktop.modules {
+		if collections.append(&bmods, file) != .None do return "", 0, false
+	}
+	for item in mres.modules {
+		if image_has_module(desktop.modules, item.name) do continue
+		if additional == "" {
+			err_fmt(arena, "modustool: images.lex omits the desktop import {}\n", item.name)
+			return "", 0, false
+		}
+		if collections.append(&bmods, Boot_Image_File{name = item.name}) != .None do return "", 0, false
+	}
+	if len(collections.to_slice(&bmods)) != mres.built_count do return "", 0, false
+	for &file in collections.to_slice(&bmods) {
+		path := fmt_arena(arena, "{}/{}/{}.module", WORK_MODULES_DIR, file.name, file.name) or { return "", 0, false }
+		file.data = read_file_bytes(arena, path) or { return "", 0, false }
+	}
+
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
 	if development != nil {
@@ -1249,8 +1237,6 @@ build_desktop_scenario_volume :: proc(
 		out_fmt(arena, "modustool: development catalog hash: {}\n", development.catalog)
 		if collections.append(&extra_res, catalog) != .None do return "", 0, false
 	}
-	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
-	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
 	install_range: [2 * size_of(u64)]u8
 	if len(install_efi) != 0 {
 		offset := bytes.index(install_efi, install_image)
@@ -1308,9 +1294,10 @@ build_desktop_scenario_volume :: proc(
 		if no_block_devices || len(wifi_bundle) == 0 do return "", 0, false
 		if collections.append(&extra_res, Boot_Image_File{name = "intel_wifi_profile", data = wifi_record}) != .None do return "", 0, false
 	}
-	if !append_desktop_resources(arena, &extra_res, https_roots) do return "", 0, false
-	t_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return "", 0, false }
-	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = t_bytes})
+	if !select_desktop_resources(arena, desktop.resources, collections.to_slice(&base), &extra_res) {
+		err_str("modustool: the desktop resources do not match images.lex\n")
+		return "", 0, false
+	}
 
 
 	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
@@ -1332,6 +1319,16 @@ build_desktop_scenario_volume :: proc(
 	}
 	proof: boot_image.Proof
 	signed_img := boot_image.encode(arena, kbytes, mod_slice, collections.to_slice(&extra_res), &proof, &seed) or { return "", 0, false }
+	resources := collections.to_slice(&extra_res)
+	if includes_wad != nil {
+		includes_wad^ = false
+		for resource in resources do if resource.name == "freedoom/freedoom1.wad" do includes_wad^ = true
+	}
+	if !desktop_image_matches(proof.key, signed_img, kbytes, mod_slice, resources) {
+		err_str("modustool: the signed desktop differs from its selected files\n")
+		return "", 0, false
+	}
+	out_fmt(arena, "modustool: [PASS] images.lex desktop: {} modules, {} resources, kernel and signed bytes verified\n", len(mod_slice), len(resources))
 	img_path, _ := join_path(arena, work_dir, "boot_desktop.image")
 	if os.write_entire_file(img_path, signed_img) != .None do return "", 0, false
 
@@ -1942,7 +1939,8 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if len(roots) == 0 do return false
 	}
 	development: Development_Image
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, ssh_authorized = ssh.authorized, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" || opts.subcommand == "mozilla" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, public_asset = opts.subcommand == "github_asset", asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", origin_test = opts.subcommand == "origin", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	includes_wad: bool
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, includes_wad = &includes_wad, ssh_authorized = ssh.authorized, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" || opts.subcommand == "mozilla" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, public_asset = opts.subcommand == "github_asset", asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", origin_test = opts.subcommand == "origin", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -1954,7 +1952,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return true
 	}
 	if opts.subcommand == "target" && !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, other_target = true) do return false
-	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer, development = development, ssh = &ssh) do return false
+	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer, development = development, ssh = &ssh, includes_wad = includes_wad) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && !source_build && opts.subcommand != "fetch_file" && opts.subcommand != "git_pin" do return true
 	if source_build {
 		for item in ([3]Archive_Build_Case{.Wrong_Bytes, .Wrong_Tree, .Valid}) {
@@ -1987,7 +1985,8 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	if len(driver) == 0 do return false
 	rebuild := Desktop_Rebuild{driver = driver}
 	folder :: WORK_MACHINE_DIR + "/native_desktop"
-	_, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, &rebuild)
+	includes_wad: bool
+	_, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, &rebuild, includes_wad = &includes_wad)
 	if !ready do return false
 	// Each machine owns its input files. Keep no arena pointers across boots.
 	memory.arena_reset(arena, mark)
@@ -2017,7 +2016,7 @@ run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	out_fmt(arena, "modustool: [PASS] desktop fixed point: {} bytes, two identical generations\n", size)
 	final_dir :: folder + "/second"
 	if os.make_directory_all(final_dir) != .None do return false
-	return boot_desktop_volume(arena, tc, opts, final_dir, second, count, start)
+	return boot_desktop_volume(arena, tc, opts, final_dir, second, count, start, includes_wad = includes_wad)
 }
 
 check_kino :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, start: int, timeout_ms: i64) -> bool {
@@ -2733,7 +2732,7 @@ usb_hotplug_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
 	return usb_attach_inputs(arena, sess)
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, development: Development_Image = {}, store_bytes: int = 0, other_target: bool = false, cached_archive: ^Dns_Peer_Https = nil, ssh: ^Ssh_Check = nil) -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, development: Development_Image = {}, store_bytes: int = 0, other_target: bool = false, cached_archive: ^Dns_Peer_Https = nil, ssh: ^Ssh_Check = nil, includes_wad: bool = true) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -3382,6 +3381,14 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	cursor := len(strings.to_string(&sess.com1_log))
 	// Seven paired samples give a median without a timing assertion.
 	steps := app_steps[:]
+	if !includes_wad {
+		for step, index in steps {
+			if step.picture == "doom" {
+				steps = steps[:index]
+				break
+			}
+		}
+	}
 	kino_steps := [?]App_Check{
 		{picture = "kino", cmd = "start(\"kino\")", expect = "[kino] Kino view E1M1", refocus_back = true},
 		{cmd = "stop(\"kino\")", expect = "[root] #00000000:41956a 02i6b696e6f"},
@@ -3462,7 +3469,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		out_str("modustool: [PASS] gameplay, pointer lock and clean shutdown\n")
 		return true
 	}
-	out_fmt(arena, "modustool: [PASS] machine desktop: {} modules, compositor + clock/trame_demo/notes/files/doom + clean shutdown() exit {} in {}\n", mcnt, sess.exit_code, format_duration_ms(arena, elapsed))
+	out_fmt(arena, "modustool: [PASS] machine desktop: {} modules, {} application commands + clean shutdown() exit {} in {}\n", mcnt, len(steps), sess.exit_code, format_duration_ms(arena, elapsed))
 	return true
 }
 

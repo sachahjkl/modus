@@ -65,6 +65,14 @@ let
   modules = modules_for("debug"),
   release_modules = modules_for("release"),
   images = import("images.lex"),
+  desktop_for = (catalog_modules) =>
+  let image = images.desktop in
+  {
+    kernel = field(catalog_modules, image.kernel).module,
+    modules = map(image.modules, (name) => [name, field(catalog_modules, name).module]),
+    builder = image.builder,
+    resources = image.resources,
+  },
   boot_run_for = (catalog_modules) =>
   let image = images.boot_run in
   recipe(catalog_modules.image_builder.module, from_entries(flat_map([
@@ -100,6 +108,8 @@ lexicon {
   outputs       = {
     catalog = described({
       images = images,
+      desktop = desktop_for(modules),
+      release_desktop = desktop_for(release_modules),
       boot_run = boot_run_for(modules),
       release_boot_run = boot_run_for(release_modules),
       modules = modules,

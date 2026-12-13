@@ -468,6 +468,27 @@ append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^coll
 	return collections.append(extra_res, Boot_Image_File{name = source_trust.RESOURCE, data = selected}) == .None
 }
 
+// Test grants are already in the output. Only base files come from the catalog.
+select_desktop_resources :: proc(arena: ^memory.Arena, names: []string, base: []Boot_Image_File, output: ^collections.Array(Boot_Image_File)) -> bool {
+	selected := 0
+	for name in names {
+		if name == "image_tree" {
+			if selected != len(base) do return false
+			tree := encode_image_tree_v2(arena, collections.to_slice(output)) or { return false }
+			return collections.append(output, Boot_Image_File{name = name, data = tree}) == .None
+		}
+		found := false
+		for file in base {
+			if file.name != name do continue
+			if found || len(file.data) == 0 || collections.append(output, file) != .None do return false
+			found = true
+			selected += 1
+		}
+		if !found do return false
+	}
+	return false
+}
+
 append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File), roots: []u8 = nil) -> bool {
 	if !append_required_desktop_resources(arena, extra_res, roots) do return false
 	if !append_pointer_themes(arena, extra_res) do return false

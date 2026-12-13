@@ -1,0 +1,69 @@
+#module desktop_check_test
+
+#collection modus "../../../src/library/modus"
+#collection driver "../../../src/library/driver"
+#collection lex "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
+#collection sysmod "../../../src/modules/system"
+
+#import "../commands"
+#import "../commands/boot_image"
+info :: #import "modus:contract/boot_info"
+#import "std:crypto/ed25519"
+#import "std:hash/blake3"
+#import "std:os"
+#import "std:testing"
+
+run_desktop_check_tests :: proc() -> int {
+	t: testing.T
+	test_desktop_image_matches(&t)
+	return t.failed
+}
+
+test_desktop_image_matches :: proc(t: ^testing.T) {
+	arena := os.arena_reserve(8 << 20) or { testing.expect(t, false); return }
+	defer os.arena_release(arena)
+	kernel := [?]u8{1}
+	root := [?]u8{2}
+	font := [?]u8{3}
+	modules := [?]commands.Boot_Image_File{{"root", root[:]}}
+	resources := [?]commands.Boot_Image_File{{"font", font[:]}, {"plan", font[:]}}
+	proof: boot_image.Proof
+	seed: ed25519.Seed
+	image := boot_image.encode(&arena, kernel[:], modules[:], resources[:], &proof, &seed) or { testing.expect(t, false); return }
+	matches :: proc(bytes, kernel_bytes: []u8, selected, extra: []commands.Boot_Image_File) -> bool {
+		return commands.desktop_image_matches(ed25519.public_key(ed25519.Seed{}), bytes, kernel_bytes, selected, extra)
+	}
+	testing.expect(t, !matches(nil, kernel[:], modules[:], resources[:]))
+	testing.expect(t, !matches(image[:len(image)-1], kernel[:], modules[:], resources[:]))
+	testing.expect(t, !matches(image, root[:], modules[:], resources[:]))
+	testing.expect(t, !matches(image, kernel[:], nil, resources[:]))
+	testing.expect(t, !matches(image, kernel[:], modules[:], resources[:1]))
+	reversed := [?]commands.Boot_Image_File{resources[1], resources[0]}
+	testing.expect(t, !matches(image, kernel[:], modules[:], reversed[:]))
+	font[0] += 1
+	testing.expect(t, !matches(image, kernel[:], modules[:], resources[:]))
+	font[0] -= 1
+
+	entries, files, valid := info.image_tables(image)
+	if !testing.expect(t, valid) do return
+	offset := entries[0].offset
+	entries[0].offset = max(u64)
+	testing.expect(t, !matches(image, kernel[:], modules[:], resources[:]))
+	entries[0].offset = offset
+	// Changing both the signature and its unsigned entry hash must still fail.
+	signature := &files[len(files)-1]
+	data := image[signature.offset:][:signature.size]
+	data[0] = ~data[0]
+	signature.hash = blake3.hash(data)
+	testing.expect(t, !matches(image, kernel[:], modules[:], resources[:]))
+	data[0] = ~data[0]
+	signature.hash = blake3.hash(data)
+	for &file in files {
+		original := image[file.offset]
+		image[file.offset] = ~original
+		testing.expect(t, !matches(image, kernel[:], modules[:], resources[:]))
+		image[file.offset] = original
+	}
+	testing.expect(t, matches(image, kernel[:], modules[:], resources[:]))
+}

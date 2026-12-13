@@ -57,6 +57,21 @@ This image has no resources.
 Use `modustool build --modules=NAME` to compile another module alongside the boot modules.
 Only the ordered list in `images.lex` determines which modules enter the image.
 
+## Build the desktop image
+
+Run `nix develop -c modustool build desktop --release`.
+The output directory is `build/desktop-release`.
+It contains `boot_desktop.image`, `BOOTX64.EFI` and `boot_desktop_volume.img`.
+
+The desktop list in `images.lex` starts with `root` and includes imported modules.
+The tool adds `formula_builder` last, with the compiler pins of this checkout.
+The resource selection includes the owner pointer theme, the game files and the recorder only when their sources are available.
+The tool creates `image_tree` last.
+It checks each name, position, size, hash and file against the signed image before writing the volume.
+
+Run `nix develop -c modustool machine desktop --release` for a headless boot.
+Run `nix develop -c modustool machine native_desktop --debug` to rebuild from `hex0` and compare the two disks.
+
 ## Build an installation disk image
 
 Run `modustool install --out=build/installed.img` after building the EFI program and boot image.

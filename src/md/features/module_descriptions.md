@@ -200,6 +200,20 @@ module_build({
 - **A boot image is a recipe over module recipes**: the kernel of its volume, the module of each description whose placement and `boot_image` select it, and the resources. The release boot image takes no description of the group `tests` and no `boot_image`, as `release_test_module_problem` refuses today.
 - **The description of the boot volumes moves** from `boot_volumes.odin` to `images.lex`, which `lexicon.lex` reads, and the tool reads it through the evaluator, as it reads `module.lex`.
   For the minimal boot test, placement determines eligibility. An ordered list in `images.lex` selects the files. A catalog entry resolves each selected name in the requested mode. This keeps the minimal image independent of old files in the build directory. The kernel is separate from the module list. The minimal test has no resources. The development desktop assembles the unsigned pair offline. The host checks both files against its selected inputs before signing the minimal image.
+
+  The desktop selection resolves the kernel and each ordinary module to
+  the module entry of a recipe in the same mode. Its list includes imports
+  and starts with root. The host builds the Formula builder separately
+  because its compiler pins come from the full source tree. It occupies
+  the last module slot. Test images add their own modules and grants.
+  The build directory never selects a file.
+
+  The resource list names the files in signing order. An optional file
+  can be absent when its source is absent. The list selects the files;
+  the encoders still own their formats. Generate image_tree last from
+  the selected bytes. Check the encoded image against the selected files
+  before writing the boot volume. A declaration-only catalog resolves
+  recipes but cannot prove the identity of compiled bytes.
   The unsigned assembly stage takes each file as a first-level recipe input. The order of modules and resources is a separate argument because recipe inputs sort by name. The kernel contributes to the description, never to the list of files in the image.
   Both builders use the same encoder over caller-owned memory. The outputs are the boot image without the two proof resources and its system description. The signing stage binds that description to the selected bytes. It rejects a mismatch before adding either proof resource. A private signing key never enters the assembly stage.
   The normal build and both compiler stages of the bootstrap proof use the same selection and signing path. A module filter adds compilation targets without changing the boot image. Desktop resources belong to desktop images.
@@ -276,4 +290,4 @@ Done: layer 1. The 185 files `module.lex` describe the 188 modules, and the 4 ou
 
 Done, layer 2 less the boot images: `subtree`, `entries` and `field`; `lexicon.lex` at the root with `module_recipe`, `modules` and the C tools, whose builder is the module build ("The module build before the toolchain seed"); the output entries of a recipe, which the service `recipes` realises from its local store or a cache before a build. Host tests: `tools/modustool/commands/build.fm` checks one recipe for each description that the tool reads, the refusal of an import of no module, of a cycle and of a name twice, the re-key of one module and its importer and no other, and that collatz forces the 4 module recipes of the C tools of all the catalog and realises those 4 and no other. The evaluation of the catalog reads the descriptions in about a second on the host, most of it the hash of the files of the repository.
 
-Left: the toolchain seed and the guest build of a module recipe; the boot images as recipes and `images.lex`; the layers 3 and 4; the about sentences written by hand. The flake builds the system as one derivation.
+Left: the toolchain seed and the guest build of a module recipe; the console and browser image selections and guest desktop assembly; the layers 3 and 4; the about sentences written by hand. The flake builds the system as one derivation.

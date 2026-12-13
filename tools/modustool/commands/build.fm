@@ -1639,6 +1639,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 }
 
 Modules_Build_Stats :: struct {
+	modules:        []Module_Desc,
 	ok:             bool,
 	built_count:    int,
 	compiled_count: int,
@@ -1823,6 +1824,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		}
 	}
 	stats.ok = stats.built_count > 0 && stats.failed_count == 0
+	stats.modules = final_slice
 
 	// Print a compact summary and sample of built modules with BLAKE3 hashes.
 	shown := 0

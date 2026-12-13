@@ -371,6 +371,13 @@ The image contains `root` and `math` in the order from `images.lex`.
 The description covers those files and the kernel. The assembly recipe has no signing key.
 Use `modustool boot-run` to test the signed image.
 
+The desktop selections are `catalog.desktop` and `catalog.release_desktop`.
+Each selection resolves the kernel and the ordered module names to the
+`module` entries of the matching recipes. Its `resources` function takes
+the available file names. It returns the signing order from `images.lex`.
+The host supplies the encoded resources and signs the image.
+See [Build the desktop image](TOOLS.md#build-the-desktop-image).
+
 ### Open a development console
 
 In a debug development image, replace `HASH` with the catalog hash printed by `modustool machine development`.

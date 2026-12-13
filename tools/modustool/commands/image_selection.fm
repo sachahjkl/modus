@@ -18,13 +18,18 @@ boot_run_selection :: proc(arena: ^memory.Arena, tree: ^Search_Tree, release: bo
 	if issue != .None do return nil, false
 	if !selection_list(&reader, 3) do return nil, false
 	if selection_text(&reader) != "kernel" || !selection_list(&reader, 0) do return nil, false
-	tag := declaration_eval.output_read_tag(&reader) or { return nil, false }
-	count := declaration_eval.output_read_u32(&reader) or { return nil, false }
+	files := selection_modules(arena, &reader, descriptions) or { return nil, false }
+	return files, reader.offset == len(result)
+}
+
+selection_modules :: proc(arena: ^memory.Arena, reader: ^declaration_eval.Output_Reader, descriptions: []Module_Desc) -> ([]Boot_Image_File, bool) {
+	tag := declaration_eval.output_read_tag(reader) or { return nil, false }
+	count := declaration_eval.output_read_u32(reader) or { return nil, false }
 	if tag != .List || count == 0 || int(count) > len(descriptions) do return nil, false
 	files := memory.arena_allocate_slice(arena, Boot_Image_File, int(count)) or { return nil, false }
 	for &file, index in files {
-		if !selection_list(&reader, 2) do return nil, false
-		name := selection_text(&reader)
+		if !selection_list(reader, 2) do return nil, false
+		name := selection_text(reader)
 		if name == "" || (index == 0 && name != "root") do return nil, false
 		for previous in files[:index] {
 			if previous.name == name do return nil, false
@@ -36,14 +41,10 @@ boot_run_selection :: proc(arena: ^memory.Arena, tree: ^Search_Tree, release: bo
 			break
 		}
 		if !eligible do return nil, false
-		entry := declaration_eval.output_read_tag(&reader) or { return nil, false }
-		if entry != .Entry_Ref do return nil, false
-		_ = declaration_eval.output_read_hash(&reader) or { return nil, false }
-		output := declaration_eval.output_read_string(&reader) or { return nil, false }
-		if output != "module" do return nil, false
+		if !selection_module_entry(reader) do return nil, false
 		file = {name = name}
 	}
-	return files, reader.offset == len(result)
+	return files, true
 }
 
 selection_list :: proc(reader: ^declaration_eval.Output_Reader, expected: u32) -> bool {
@@ -82,18 +83,85 @@ boot_run_sign :: proc(arena: ^memory.Arena, kernel_path, directory: string, boot
 }
 
 boot_run_files :: proc(arena: ^memory.Arena, release: bool) -> ([]Boot_Image_File, string, bool) {
-	source := Catalog_Source{arena = arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, memory.arena_allocator(arena))}
-	tree: Search_Tree
-	tree.root = catalog_folder(&source, "") or { return nil, "", false }
-	catalog := catalog_encode(&source, tree.root) or { return nil, "", false }
-	tree.bytes = catalog.data
+	tree := image_catalog(arena) or { return nil, "", false }
 	descriptions, issue := discover_all_modules(arena)
 	if issue != "" do return nil, "", false
 	files := boot_run_selection(arena, &tree, release, descriptions) or { return nil, "", false }
+	return files, image_filter(arena, files), true
+}
+
+image_filter :: proc(arena: ^memory.Arena, files: []Boot_Image_File) -> string {
 	filter := strings.builder_make(0, memory.arena_allocator(arena))
 	for file, index in files {
 		if index != 0 do _ = sb_append_str(&filter, ",")
 		_ = sb_append_str(&filter, file.name)
 	}
-	return files, strings.to_string(&filter), true
+	return strings.to_string(&filter)
+}
+
+image_catalog :: proc(arena: ^memory.Arena) -> (Search_Tree, bool) {
+	source := Catalog_Source{arena = arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, memory.arena_allocator(arena))}
+	tree: Search_Tree
+	tree.root = catalog_folder(&source, "") or { return {}, false }
+	catalog := catalog_encode(&source, tree.root) or { return {}, false }
+	tree.bytes = catalog.data
+	return tree, true
+}
+
+Desktop_Selection :: struct {
+	modules: []Boot_Image_File,
+	filter: string,
+	resources: []string,
+}
+
+selection_module_entry :: proc(reader: ^declaration_eval.Output_Reader) -> bool {
+	entry := declaration_eval.output_read_tag(reader) or { return false }
+	if entry != .Entry_Ref do return false
+	_ = declaration_eval.output_read_hash(reader) or { return false }
+	output := declaration_eval.output_read_string(reader) or { return false }
+	return output == "module"
+}
+
+image_has_module :: proc(files: []Boot_Image_File, name: string) -> bool {
+	for file in files do if file.name == name do return true
+	return false
+}
+
+desktop_selection :: proc(arena: ^memory.Arena, release: bool, base: []Boot_Image_File) -> (selection: Desktop_Selection, ok: bool) {
+	tree := image_catalog(arena) or_return
+	field := "release_desktop" if release else "desktop"
+	available := strings.builder_make(0, memory.arena_allocator(arena))
+	for file in base {
+		if !append_quoted_literal(&available, file.name) || !sb_append_byte(&available, ',') do return
+	}
+	program := fmt_arena(arena, "let catalog = declaration(here()).catalog, image = catalog.{} in [catalog.images.desktop.kernel, image.kernel, image.builder, image.resources([{}]), image.modules]", field, strings.to_string(&available)) or_return
+	result := catalog_evaluate(arena, &tree, program, "images.lex", false) or_return
+	_, reader, issue := declaration_eval.output_read_header(result)
+	if issue != .None || !selection_list(&reader, 5) do return
+	if selection_text(&reader) != "kernel" || !selection_module_entry(&reader) || selection_text(&reader) != "formula_builder" do return
+	tag := declaration_eval.output_read_tag(&reader) or { return }
+	count := declaration_eval.output_read_u32(&reader) or { return }
+	if tag != .List || count == 0 || int(count) > len(result) do return
+	selection.resources = memory.arena_allocate_slice(arena, string, int(count)) or_return
+	for &name, index in selection.resources {
+		name = selection_text(&reader)
+		if name == "" || (name == "image_tree") != (index == len(selection.resources)-1) do return
+		for earlier in selection.resources[:index] do if earlier == name do return
+	}
+	descriptions, problem := discover_all_modules(arena)
+	if problem != "" do return
+	selection.modules = selection_modules(arena, &reader, descriptions) or_return
+	// A test module can also import a missing base dependency.
+	for item in descriptions {
+		if !image_has_module(selection.modules, item.name) do continue
+		for dependency in item.imports {
+			if !image_has_module(selection.modules, dependency) {
+				err_fmt(arena, "modustool: images.lex omits {} imported by {}\n", dependency, item.name)
+				return
+			}
+		}
+	}
+	if reader.offset != len(result) do return
+	selection.filter = image_filter(arena, selection.modules)
+	return selection, len(selection.filter) > 0
 }

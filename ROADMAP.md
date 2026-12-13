@@ -11,7 +11,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 - **Identify physical installation targets.** Exclude the boot medium and disks in use before granting a blank physical disk. Verify installation and persistence on that disk. [Design](src/md/features/disk_installer.md)
 
-- **Build the other boot images from recipes.** Move their module and resource selections into `images.lex`. Verify the assembled files before signing each volume. [Design](src/md/features/module_descriptions.md)
+- **Build the console and browser images from recipes.** Select their modules and resources in `images.lex`. Check each assembled image against the selected files. [Design](src/md/features/module_descriptions.md)
 - **Nested consoles and additional store rights.** Pass the rights of the active console to a nested console only when requested. Ask for consent before adding rights. [Design](src/md/features/declarations.md)
 - **Signed realisations of each module of a release.** Each release puts one signed realisation for each module of its release boot image on `cache.modus.systems`, and the running system holds the realisations of its own modules, so a machine takes one module by substitution with no network to its own release, and a change of one module re-signs only that module and its importers. [Design](src/md/features/module_descriptions.md)
 - **Inputs that name where they come from.** `github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:…)`, `git(…)` and `archive(…)` declare an input with its address and its key in the file, and `lexicons.new` writes a lexicon on the release that the machine runs. [Design](src/md/features/lexicon_inputs.md)
