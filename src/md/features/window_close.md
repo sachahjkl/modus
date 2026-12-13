@@ -117,4 +117,11 @@ the sandbox. Treating a refusal as silence loses text after the bound.
 
 ## State
 
+The close test gives Notes room for the store root only. A real write
+refusal keeps the draft alive. Wait for the first drawing of each choice
+before sending keys: a refusal alone does not mean that input is armed.
+Retry must produce a second refusal. Return must keep the draft and
+restore focus. Discard must stop the process. A silent window follows
+the separate unanswered path.
+
 Built: the event `Close_Asked`, the commands `Close_Ready` and `Close_Not_Kept`, the trusted close dialog, the state of the window in the display library with `display.unkept_changes_set`, the state of the client and the bound in the compositor, the keep at the close in `paint`, `notes` and `edit`, and the machine test of a stroke that a close at once keeps, and of a window that never answers and stops at the bound (the test module `close_unanswered`).

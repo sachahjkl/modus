@@ -484,7 +484,7 @@ qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_m
 	}
 }
 
-@(private = "file")
+@(private)
 qemu_session_wait_for :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, needle: string, from_com1_offset: int, timeout_ms: i64, from_com2_offset: int = 0) -> (matched_at: int, ok: bool) {
 	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
 	fatals := MACHINE_FATAL_MARKERS
@@ -547,7 +547,7 @@ qemu_session_send_serial_line :: proc(sess: ^Qemu_Session, line: string) -> bool
 	}
 }
 
-@(private = "file")
+@(private)
 qemu_session_wait_clean_exit :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
 	for !sess.exited {
@@ -643,7 +643,7 @@ qmp_send_key_name :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, qkey: strin
 
 // Send the press and release together. QEMU can discard scheduled
 // send-key events before they reach the virtual keyboard during a burst.
-@(private = "file")
+@(private)
 qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: string, qkey: string, shifted: bool = false, wait_release: bool = true) -> bool {
 	if !sess.qmp_connected do return false
 	mark := memory.arena_mark(arena)
@@ -704,7 +704,7 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 	return true
 }
 
-@(private = "file")
+@(private)
 qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string, wait_enter_release: bool = true) -> bool {
 	for ch in transmute([]u8)text {
 		qkey := ""
@@ -1067,6 +1067,8 @@ build_desktop_scenario_volume :: proc(
 	https_roots: []u8 = nil,
 	https_host: string = "source.test",
 	fetch_test: bool = false,
+	close_test: bool = false,
+	remote_window_test: bool = false,
 	archive_test: bool = false,
 	archive_build: bool = false,
 	mozilla: bool = false,
@@ -1081,6 +1083,8 @@ build_desktop_scenario_volume :: proc(
 	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
 	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
 	if fetch_test do desktop_filter = desktop_modules + ",archive_source"
+	if close_test do desktop_filter = desktop_modules + ",close_unanswered"
+	if remote_window_test do desktop_filter = desktop_modules + ",remote"
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
 	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
@@ -1159,8 +1163,10 @@ build_desktop_scenario_volume :: proc(
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
 	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
-	if name_test || len(https_roots) != 0 {
+	if name_test || len(https_roots) != 0 || close_test {
 		plan := `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`
+		// One block pays for the store root but leaves no room for a note.
+		if close_test do plan = `owners = [{owner = "notes", store_blocks = 1}]`
 		if len(https_roots) != 0 {
 			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
 			owner := "archive_source" if fetch_test || archive_test || archive_build || mozilla else "https_check"
@@ -1681,7 +1687,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	dns_peer: ^Dns_Peer
 	roots: []u8
 	isolated_https := opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive" || opts.subcommand == "archive_build" || opts.subcommand == "fetch_file"
-	if opts.subcommand == "dns" || isolated_https {
+	if opts.subcommand == "dns" || opts.subcommand == "remote_window" || isolated_https {
 		if !dns_peer_open(&peer) do return false
 		dns_peer = &peer
 	}
@@ -1696,7 +1702,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
 		if len(roots) == 0 do return false
 	}
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive", archive_build = opts.subcommand == "archive_build")
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, remote_window_test = opts.subcommand == "remote_window", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive", archive_build = opts.subcommand == "archive_build")
 	if !vok do return false
 	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && opts.subcommand != "archive_build" && opts.subcommand != "fetch_file" do return true
@@ -2021,6 +2027,41 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	out_str("modustool: [PASS] machine linux: automatic login, uname on hvc0, clean shutdown\n")
 	return true
 }
+notes_close_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `start("notes")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[notes] display: notes: the first picture of 764x816", cursor, timeout_ms) or { return false }
+	if !qmp_send_key_name(arena, sess, "f3", false) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[notes] Response measures on", cursor, timeout_ms) or { return false }
+	if !qmp_send_key_name(arena, sess, "a", false) do return false
+	cursor = qemu_session_wait_for(arena, sess, " bytes 1\r", cursor, timeout_ms, max(int)) or { return false }
+	if !qmp_send_key_combo(arena, sess, "alt", "q", true) do return false
+	prompt :: "[compositor] #00000000:0cfd6c\r"
+	cursor = qemu_session_wait_for(arena, sess, prompt, cursor, timeout_ms) or { return false }
+	// Retry must attempt another write before the next dialog.
+	if !qmp_tap_keys(arena, sess, []string{"tab", "ret"}) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[notes] #00000000:87cf9d ", cursor, timeout_ms) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, prompt, cursor, timeout_ms) or { return false }
+	// Return must restore focus and consume both edges of Enter.
+	if !qmp_tap_keys(arena, sess, []string{"ret", "b"}) do return false
+	cursor = qemu_session_wait_for(arena, sess, " bytes 2\r", cursor, timeout_ms, max(int)) or { return false }
+	if !qmp_send_key_combo(arena, sess, "alt", "q", true) do return false
+	cursor = qemu_session_wait_for(arena, sess, prompt, cursor, timeout_ms) or { return false }
+	if !qmp_tap_keys(arena, sess, []string{"left", "ret"}) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[root] #00000000:41956a 02i6e6f746573", cursor, timeout_ms) or { return false }
+	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
+	out_str("modustool: [PASS] Notes retried, returned to the two-byte draft and closed without saving\n")
+	if !qmp_type_ascii_line(arena, sess, `start("close_unanswered")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:087d70 636c6f73655f756e616e737765726564", cursor, timeout_ms) or { return false }
+	if !qmp_send_key_combo(arena, sess, "alt", "q", true) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[close_unanswered] #00000000:632fd6\r", cursor, timeout_ms) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:346584 8813l636c6f73655f756e616e737765726564", cursor, timeout_ms) or { return false }
+	_ = qemu_session_wait_for(arena, sess, "[root] #00000000:41956a 02i636c6f73655f756e616e737765726564", cursor, timeout_ms) or { return false }
+	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
+	out_str("modustool: [PASS] stopped the window that did not answer\n")
+	return qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+}
+
 notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	// The compositor can announce the tile before the terminal accepts keys.
 	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
@@ -2461,8 +2502,14 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return true
 	}
 	if dns_peer != nil {
+		_ = qemu_session_wait_for(arena, &sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
 		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:e3841e 31302e302e322e33n01", 0, timeout_ms) or { print_session_failure(arena, "dns", &sess); return false }
+		if opts.subcommand == "remote_window" {
+			if remote_window_check(arena, &sess, cursor, timeout_ms) do return true
+			print_session_failure(arena, opts.subcommand, &sess)
+			return false
+		}
 		if dns_peer.https != nil {
 			if opts.subcommand == "archive_build" {
 				return archive_build_guest(arena, &sess, dns_peer.https, false, timeout_ms) && dns_peer.https_served && dns_peer.https_closed && dns_peer.questions == 1
@@ -2621,6 +2668,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()") || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
 		out_fmt(arena, "modustool: [PASS] DHCP, link down and up in settings, {} bytes stored and read back, BLAKE3 {}\n", len(body), hash)
 		return true
+	}
+	if opts.subcommand == "close" {
+		if notes_close_check(arena, &sess, timeout_ms) do return true
+		print_session_failure(arena, "close", &sess)
+		return false
 	}
 	if opts.subcommand == "windows" || opts.subcommand == "session" {
 		if window_check(arena, &sess, timeout_ms, opts.subcommand == "session") do return true
@@ -3093,6 +3145,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  viewer /absolute/viewer viewer-public-key --out=new-directory   Check two view-only connections to a fresh desktop\n")
 		out_str("  viewer_control /absolute/viewer viewer-public-key --out=new-directory   Check remote input on a disposable memory screen\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
+		out_str("  remote_window    Check remote resize, keyboard focus, scrolling and close on an isolated desktop\n")
+		out_str("  close            Check a refused save in Notes and a window that never answers\n")
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
 		out_str("  https            Follow a redirect and verify the source archive\n")
@@ -3222,7 +3276,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK
 	case "https":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts, .Redirect) else EXIT_FAILURE
-	case "desktop", "windows", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "mozilla":
+	case "desktop", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

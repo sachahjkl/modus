@@ -235,6 +235,7 @@ close_prompt_identity :: proc "contextless" (builder: ^interface.Text_Builder, c
 // The normal scene has already been drawn and captured. Reuse its buffers
 // after the last client layer so no surface can cover the choice.
 close_prompt_draw :: proc "contextless" (areas: []Rectangle) {
+	was_drawn := close_prompt.drawn
 	close_prompt.drawn = false
 	if !close_prompt_visible() {
 		return
@@ -266,6 +267,7 @@ close_prompt_draw :: proc "contextless" (areas: []Rectangle) {
 	count := rectangles_of_areas(areas, rectangles[:])
 	screen_draw_part(&table, 0, table.record_count, nil, frame, rectangles[:count])
 	close_prompt.drawn = true
+	if !was_drawn do system.log_fact(.Info, Close_Choice_Shown{})
 }
 
 // window_close_turn makes the stop of each close whose bound passed due, and

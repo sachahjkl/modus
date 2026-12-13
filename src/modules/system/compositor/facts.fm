@@ -665,6 +665,7 @@ Window_Close_Asked :: struct {
 	window: value_kinds.Module_Name_Field,
 }
 
+
 // The process of a closed window answered Close_Ready: the stop goes to the
 // root service.
 @(log_fact = "compositor: the window {window} answered the close: its process stops")
@@ -1587,3 +1588,6 @@ Wide_Grant_Viewer_Input_Refused :: struct {
 Wide_Grant_Revoke_Pressed :: struct {
 	grant: u64,
 }
+
+@(log_fact = "compositor: the choice after a refused save is visible")
+Close_Choice_Shown :: struct {}

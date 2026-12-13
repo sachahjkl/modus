@@ -1,0 +1,50 @@
+#module commands
+
+#import "std:memory"
+#import "std:text/strconv"
+#import "std:strings"
+
+remote_window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start: int, timeout_ms: i64) -> bool {
+	// A vertical split puts the view below the minimum layout height even
+	// with no calls in the connection list.
+	if !qmp_send_key_combo(arena, sess, "alt", "v") do return false
+	if !qmp_type_ascii_line(arena, sess, `start("remote")`) do return false
+	shown := qemu_session_wait_for(arena, sess, "[compositor] #00000000:087d70 72656d6f7465", start, timeout_ms) or { return false }
+	// The compositor and the client can report the same frame in either order.
+	short_layout :: "[remote] interface: remote: the layout of 1532x552 scrolls in a view of 1532x"
+	height := qemu_session_wait_for(arena, sess, short_layout, start, timeout_ms) or { return false }
+	end := qemu_session_wait_for(arena, sess, "\r", height, timeout_ms, max(int)) or { return false }
+	tile := fmt_arena(arena, "[remote] display: remote: the first picture of 1532x{} after a resize", strings.to_string(&sess.com1_log)[height:end - 1]) or { return false }
+	frame := qemu_session_wait_for(arena, sess, tile, start, timeout_ms) or { return false }
+	cursor := max(shown, frame)
+	for expected in ([2]string{"[remote] display: remote: the first picture of 1532x816 after a resize", tile}) {
+		if !qmp_send_key_combo(arena, sess, "alt", "f") do return false
+		cursor = qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or { return false }
+	}
+	for focus in ([2]string{"[compositor] #00000000:ef08a6 636f6e736f6c65", "[compositor] #00000000:ef08a6 72656d6f7465"}) {
+		if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+		cursor = qemu_session_wait_for(arena, sess, focus, cursor, timeout_ms) or { return false }
+	}
+
+	// A key delivery alone does not prove that the view moved.
+	position :: "[remote] interface: remote: the keys move the view to 0,"
+	if !qmp_send_key_combo(arena, sess, "", "pgdn") do return false
+	offset := qemu_session_wait_for(arena, sess, position, cursor, timeout_ms) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, "\r", offset, timeout_ms, max(int)) or { return false }
+	y, parsed := strconv.parse_i64(strings.to_string(&sess.com1_log)[offset:cursor - 1], 10)
+	if !parsed || y <= 0 {
+		sess.failure_reason = "Page Down did not move the remote window view down"
+		return false
+	}
+	if !qmp_send_key_combo(arena, sess, "", "pgup") do return false
+	cursor = qemu_session_wait_for(arena, sess, position + "0\r", cursor, timeout_ms) or { return false }
+
+	// Window_Close_Answered excludes a forced stop after an unanswered close.
+	if !qmp_send_key_combo(arena, sess, "alt", "q", true) do return false
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:0d732b 72656d6f7465", cursor, timeout_ms) or { return false }
+	_ = qemu_session_wait_for(arena, sess, "[root] #00000000:41956a 02i72656d6f7465", cursor, timeout_ms) or { return false }
+	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
+	out_str("modustool: [PASS] remote window opened, resized, regained focus, scrolled and closed\n")
+	return true
+}

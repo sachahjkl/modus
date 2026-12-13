@@ -53,6 +53,14 @@ A process that reads its events itself reads them with `interface.window_next_ev
 
 ## Subtle points
 
+- **A short tile tests the real window without remote calls.** The opt-in
+  `remote_window` machine test splits the console vertically before it starts
+  `remote`. The tile is shorter than the minimum layout. Page Down and Page Up
+  must move the window view after focus leaves and returns. The connection
+  list stays empty. Its own scroll bar has a separate host test. The network
+  service gets its adapter from the isolated machine peer so that the normal
+  service can open its endpoint without access to an external network.
+
 - **A fixed window takes the clamp in `display.next_event`.** Its `Resized` is always a clamp, and its layout keeps its size, so the answer needs no choice of the process: display releases its surface and offers the surface of the view itself, and a process whose loop reads its events with no window layer (`monitor` and `log` did) takes the clamp too. A resizable process that does not answer keeps its size: the next present declines the request, as for each request, and the compositor asks the clamp again, at most `CLAMP_ASKS_MOST` times in a row.
 - **PageUp and PageDown that no element took go to the window view.** An element with the focus that takes them, as a list, keeps them: the window view takes them at the end of the frame, after each element.
 - **The places that a window writes in its log** (`interface: <window>: the element ... at x,y`) are in the coordinates of the layout. A machine test that clicks an element of a window that scrolls takes the scroll into account, or uses the keys.
