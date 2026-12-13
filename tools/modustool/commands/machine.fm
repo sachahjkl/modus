@@ -20,6 +20,7 @@
 #module commands
 
 #import "base:intrinsics"
+#import "../site/foundation"
 #import "boot_image"
 #import "std:collections"
 encoding :: #import "std:encoding/base"
@@ -289,6 +290,8 @@ qemu_session_start :: proc(
 			_ = sb_append_str(&b, "if=none,id=data,format=raw,file=")
 		}
 		_ = sb_append_str(&b, data_disk)
+		// Even an interrupted viewer check must leave no grant on the data disk.
+		if dns_peer != nil && dns_peer.relay.handle.open do _ = sb_append_str(&b, ",snapshot=on")
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=data,disable-legacy=on,addr=0x10")
 	}
@@ -405,13 +408,19 @@ qemu_session_start :: proc(
 qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_ms: i32) {
 	// Poll COM2 stdout pipe with bounded timeout (no fixed sleep).
 	if sess.com2_out_fd >= 0 {
-		fds := [2]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}, {descriptor = -1}}
+		fds := [3]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}, {descriptor = -1}, {descriptor = -1}}
 		if sess.dns_peer != nil {
 			fds[1] = {descriptor = i32(sess.dns_peer.wire.handle.raw), events = linux.POLLIN}
+			if sess.dns_peer.relay.handle.open {
+				fds[2] = {descriptor = i32(sess.dns_peer.relay.handle.raw), events = linux.POLLIN}
+			}
 		}
 		ready := linux.poll_wait(fds[:], dns_peer_timeout_ms(sess.dns_peer, wait_ms))
 		if sess.dns_peer != nil && (fds[1].returned_events != 0 || dns_peer_timeout_ms(sess.dns_peer, 1) == 0) && !dns_peer_step(sess.dns_peer) {
-			sess.failure_reason = "DNS peer could not exchange a frame"
+			sess.failure_reason = "The test peer could not exchange a frame."
+		}
+		if fds[2].returned_events != 0 && !dns_peer_viewer_step(sess.dns_peer) {
+			sess.failure_reason = "The test peer could not relay a viewer datagram."
 		}
 		if ready > 0 && fds[0].returned_events != 0 {
 			chunk: [4096]u8
@@ -1049,6 +1058,7 @@ build_desktop_scenario_volume :: proc(
 	no_block_devices: bool = false,
 	persistence_test: bool = false,
 	download_test: bool = false,
+	viewer_test: bool = false,
 	name_test: bool = false,
 	https_roots: []u8 = nil,
 	https_host: string = "source.test",
@@ -1061,6 +1071,7 @@ build_desktop_scenario_volume :: proc(
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
 	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
 	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
+	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1424,6 +1435,114 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	elapsed := os.monotonic_nanoseconds() - t0
 	out_fmt(arena, "modustool: [PASS] machine console: {} modules, {}/{} interactive commands + clean shutdown() exit {} in {}\n", mcnt, len(steps), len(steps), sess.exit_code, format_duration_ms(arena, elapsed))
 	return true
+}
+
+// Fact tags depend on compiler type IDs. Identify the two startup facts by
+// their source, order and wire format. Text drops its trailing zero bytes.
+viewer_machine_key :: proc(arena: ^memory.Arena, log: string) -> (string, bool) {
+	prefix :: "[remote_display] #00000000:"
+	rows := split_by_byte(arena, log, '\r') or { return "", false }
+	key := ""
+	for row in rows {
+		start := strings.index_string(row, prefix)
+		if start < 0 do continue
+		tag := row[start + len(prefix):]
+		if len(tag) < 7 || tag[6] != ' ' do continue
+		payload := tag[7:]
+		// Listening: UDP 7101 and eight slots, two little-endian words.
+		if payload == "bd1bl08" do return key, len(key) == 64
+		if len(payload) != 128 do continue
+		// Public_Key_Made wraps the hexadecimal key in serial hex encoding.
+		text := encoding.hex_decode(payload, memory.arena_allocator(arena)) or { return "", false }
+		if _, ok := cache_serve_decode_hex_32(string(text)); !ok || key != "" do return "", false
+		key = string(text)
+	}
+	return "", false
+}
+
+machine_viewer_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Options, port: u16, timeout_ms: i64, cursor: int, grant: string) -> bool {
+	granted := qemu_session_wait_for(arena, sess, grant, cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "start(\"remote_display\")") do return false
+	listening := qemu_session_wait_for(arena, sess, " bd1bl08\r", granted, timeout_ms) or { return false }
+	key := viewer_machine_key(arena, strings.to_string(&sess.com1_log)[granted:listening]) or {
+		sess.failure_reason = "cannot read the remote_display public key from the startup facts"
+		return false
+	}
+	address := fmt_arena(arena, "127.0.0.1:{}", port) or { return false }
+	args := [?]string{"viewer", opts.positional[1], address, key}
+	check := opts
+	check.positional = args[:]
+	return remote_session_viewer(arena, check, sess) == EXIT_OK
+}
+
+machine_wait_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, command: []string) -> bool {
+	child := os.process_start({command = command}) or { return false }
+	defer _ = os.process_close(&child)
+	deadline := os.monotonic_nanoseconds() + foundation.HANG_BOUND
+	wait := temporal.Duration(foundation.HANG_BOUND) if sess == nil else temporal.Duration(0)
+	for {
+		state, problem := os.process_wait(&child, wait)
+		if problem == .None do return state.success && (sess == nil || (!sess.exited && sess.failure_reason == ""))
+		if problem != .Timeout || sess == nil || sess.exited || sess.failure_reason != "" do break
+		remaining := deadline - os.monotonic_nanoseconds()
+		if remaining <= 0 {
+			sess.failure_reason = "The viewer did not finish before the hang bound."
+			break
+		}
+		qemu_session_poll_once(arena, sess, i32(min(SYS_POLL_WAIT_MS, (remaining + 999_999) / 1_000_000)))
+	}
+	_ = os.process_kill(&child)
+	_, _ = os.process_wait(&child, temporal.Duration(foundation.HANG_BOUND))
+	return false
+}
+
+viewer_wait_revocation :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, cursor: int, timeout_ms: i64) -> bool {
+	// A disk persistence warning starts with the same count and text.
+	suffix :: " connections to services ended"
+	match := qemu_session_wait_for(arena, sess, suffix, cursor, timeout_ms, max(int)) or { return false }
+	end := qemu_session_wait_for(arena, sess, "\r", match, timeout_ms, max(int)) or { return false }
+	log := strings.to_string(&sess.com1_log)
+	start := cursor + strings.last_index_byte(log[cursor:match], '\n') + 1
+	prefix :: "[console] "
+	line := log[start:match-len(suffix)]
+	if end != match + 1 || len(line) <= len(prefix) || line[:len(prefix)] != prefix do return false
+	for digit in line[len(prefix):] {
+		if digit < '0' || digit > '9' do return false
+	}
+	return true
+}
+
+machine_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Options, port: u16, timeout_ms: i64) -> bool {
+	key := strings.to_lower(opts.positional[2], memory.arena_allocator(arena)) or { return false }
+	allow := fmt_arena(arena, "remote_display_allow(\"{}\",\"view\")", key) or { return false }
+	revoke := fmt_arena(arena, "remote_disallow(\"{}\")", key) or { return false }
+	// Client_Key_Allowed_For_Display ends with the key head, eight zero
+	// bytes of padding and the text "view". Reject any broader grant.
+	head := encoding.hex_encode(transmute([]u8)key[:16], false, memory.arena_allocator(arena)) or { return false }
+	grant := fmt_arena(arena, "{}n76696577\r", head) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "start(\"network\")") do return false
+	cursor := qemu_session_wait_for(arena, sess, "[network] #00000000:087d70 ", 0, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, allow) do return false
+	captured := machine_viewer_capture(arena, sess, opts, port, timeout_ms, cursor, grant)
+	// A capture error must not stop the serial waits for cleanup.
+	capture_failure := sess.failure_reason
+	sess.failure_reason = ""
+	defer if capture_failure != "" {
+		if sess.failure_reason == "" {
+			sess.failure_reason = capture_failure
+		} else {
+			err_fmt(arena, "Viewer capture: {}\n", capture_failure)
+		}
+	}
+	cursor = len(strings.to_string(&sess.com1_log))
+	if !qmp_type_ascii_line(arena, sess, revoke) do return false
+	if !viewer_wait_revocation(arena, sess, cursor, timeout_ms) {
+		if sess.failure_reason == "" do sess.failure_reason = "The console did not confirm persistent revocation of the viewer grant."
+		return false
+	}
+	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
+	if captured do out_str("modustool: [PASS] viewer reconnected to the test desktop and the console revoked its grant\n")
+	return captured
 }
 
 run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
@@ -2119,6 +2238,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return false
 	}
 
+	if opts.subcommand == "viewer" {
+		if machine_viewer(arena, &sess, opts, dns_peer.relay_port, timeout_ms) do return true
+		print_session_failure(arena, "viewer", &sess)
+		return false
+	}
 	if len(guest_disk) > 0 {
 		check: Linux_Check
 		switch opts.subcommand {
@@ -2725,6 +2849,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
+		out_str("  viewer /absolute/viewer viewer-public-key --out=new-directory   Check two view-only connections to a fresh desktop\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
@@ -2811,6 +2936,28 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return round_trip_check(arena, tc, opts)
 	case "power":
 		return EXIT_OK if power_check(arena, tc, opts) else EXIT_FAILURE
+	case "viewer":
+		args := opts.positional
+		if len(args) != 3 || len(args[1]) == 0 || args[1][0] != '/' || !is_regular_file(args[1]) ||
+		   len(args[2]) != 64 || len(opts.out_dir) == 0 || os.exists(opts.out_dir) {
+			err_str("Usage: modustool machine viewer /absolute/viewer viewer-public-key --out=new-directory\n")
+			return EXIT_USAGE
+		}
+		key, valid := cache_serve_decode_hex_32(args[2])
+		empty_key: [32]u8
+		if !valid || key == empty_key {
+			err_str("The viewer public key must have 64 hexadecimal digits and cannot be zero.\n")
+			return EXIT_USAGE
+		}
+		folder :: WORK_MACHINE_DIR + "/viewer"
+		start := os.monotonic_nanoseconds()
+		volume, count, ready := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, viewer_test = true)
+		if !ready do return EXIT_FAILURE
+		peer: Dns_Peer
+		if !dns_peer_open(&peer) do return EXIT_FAILURE
+		defer dns_peer_close(&peer)
+		if !dns_peer_new_relay(&peer) do return EXIT_FAILURE
+		return EXIT_OK if boot_desktop_volume(arena, tc, opts, folder, volume, count, start, dns_peer = &peer) else EXIT_FAILURE
 	case "desktop", "windows", "session", "link", "dns", "https", "github":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":

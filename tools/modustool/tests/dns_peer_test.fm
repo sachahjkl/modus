@@ -17,6 +17,9 @@
 #import "std:net/address"
 #import "std:net/socket"
 #import "std:testing"
+#import "std:memory"
+#import "std:strings"
+#import "std:sys/linux"
 
 GUEST :: network.Hardware{0x52, 0x54, 0, 0x12, 0x34, 0x56}
 
@@ -25,6 +28,9 @@ run_dns_peer_tests :: proc() -> int {
 	lease(&t)
 	arp(&t)
 	questions(&t)
+	viewer_relay(&t)
+	viewer_facts(&t)
+	viewer_revocation(&t)
 	https(&t)
 	return t.failed
 }
@@ -61,9 +67,128 @@ lease :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, output.event == .Bound && client.lease.address == 0x0A00_020F && client.lease.prefix == 24)
+	testing.expect(t, peer.guest_hardware == GUEST)
 	testing.expect(t, client.lease.router == 0x0A00_0202 && client.lease.server == client.lease.router)
 	testing.expect(t, client.lease.name_server_count == 1 && client.lease.name_servers[0] == 0x0A00_0203)
 	testing.expect(t, peer.questions == 0)
+}
+
+@(test)
+viewer_relay :: proc(t: ^testing.T) {
+	bound :: system.TEST_HANG_BOUND_MILLISECONDS * temporal.Millisecond
+	peer: commands.Dns_Peer
+	testing.expect(t, !commands.dns_peer_new_relay(&peer))
+	if !testing.expect(t, commands.dns_peer_open(&peer)) do return
+	defer commands.dns_peer_close(&peer)
+	if !testing.expect(t, commands.dns_peer_new_relay(&peer)) do return
+	guest := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
+	defer socket.udp_close(&guest)
+	viewer := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
+	defer socket.udp_close(&viewer)
+	local := socket.udp_local_address(viewer) or { testing.expect(t, false); return }
+	guest_address := socket.udp_local_address(guest) or { testing.expect(t, false); return }
+	relay := address.Socket_Address{address = address.IP4_LOOPBACK, port = peer.relay_port}
+	wire := address.Socket_Address{address = address.IP4_LOOPBACK, port = peer.peer_port}
+	peer.guest_port = guest_address.port
+	peer.guest_hardware = GUEST
+	frame: [commands.DNS_PEER_FRAME]u8
+	data: [commands.DNS_PEER_FRAME - commands.DNS_PEER_DATA + 1]u8
+	data[0], data[len(data)-2] = 17, 91
+	for attempt in 0 ..< 3 {
+		length := len(data) if attempt == 0 else len(data)-1
+		client := guest if attempt == 2 else viewer
+		sent, status := socket.udp_send_to(client, data[:length], relay)
+		if !testing.expect(t, status == .None && sent == length) do return
+		ready, problem := socket.poll_readable_udp(peer.relay, bound)
+		if !testing.expect(t, ready && problem == .None && commands.dns_peer_viewer_step(&peer)) do return
+		if attempt != 1 {
+			queued, _ := socket.poll_readable_udp(guest, 0)
+			testing.expect(t, !queued && peer.viewer_port == (0 if attempt == 0 else local.port))
+			continue
+		}
+		available, err := socket.poll_readable_udp(guest, bound)
+		if !testing.expect(t, available && err == .None) do return
+		count, sender, received := socket.udp_recv_from(guest, frame[:])
+		testing.expect(t, received == .None && address.socket_address_equal(sender, wire))
+		packet, fault := network.parse(frame[:count])
+		testing.expect(t, fault.kind == .None && packet.destination == GUEST && packet.source == commands.DNS_PEER_HARDWARE)
+		testing.expect(t, packet.source_port == local.port && packet.destination_port == 7101)
+		testing.expect(t, packet.source_address == commands.DNS_PEER_ROUTER && packet.destination_address == commands.DNS_PEER_GUEST)
+		payload, ok := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify)
+		testing.expect(t, ok && len(payload) == length && payload[0] == 17 && payload[length-1] == 91)
+	}
+	for attempt in 0 ..< 7 {
+		source := commands.DNS_PEER_SERVER if attempt == 0 else commands.DNS_PEER_GUEST
+		target := commands.DNS_PEER_SOURCE if attempt == 1 else commands.DNS_PEER_ROUTER
+		port := u16(7102) if attempt == 2 else u16(7101)
+		destination := u16(0) if attempt == 3 else local.port
+		frame[commands.DNS_PEER_DATA] = u8(attempt)
+		length := network.udp_header_write(frame[network.IPV4_DATA:], source, target, port, destination, 1)
+		size := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, source, target, network.PROTOCOL_UDP, length, 0)
+		if attempt == 4 do frame[commands.DNS_PEER_DATA] = 99
+		client := viewer if attempt == 5 else guest
+		sent, status := socket.udp_send_to(client, frame[:size], wire)
+		if !testing.expect(t, status == .None && sent == size) do return
+		ready, problem := socket.poll_readable_udp(peer.wire, bound)
+		if !testing.expect(t, ready && problem == .None && commands.dns_peer_step(&peer)) do return
+		if attempt != 6 {
+			queued, _ := socket.poll_readable_udp(viewer, 0)
+			testing.expect(t, !queued && peer.viewer_port == local.port)
+			continue
+		}
+		available, err := socket.poll_readable_udp(viewer, bound)
+		if !testing.expect(t, available && err == .None) do return
+		count, sender, received := socket.udp_recv_from(viewer, data[:])
+		testing.expect(t, received == .None && address.socket_address_equal(sender, relay) && count == 1 && data[0] == 6)
+	}
+	// Leave a packet queued when the first viewer exits.
+	_, queued := socket.udp_send_to(viewer, data[:1], relay)
+	ready, status := socket.poll_readable_udp(peer.relay, bound)
+	if !testing.expect(t, queued == .None && ready && status == .None) do return
+	if !testing.expect(t, commands.dns_peer_new_relay(&peer)) do return
+	testing.expect(t, peer.relay_port != relay.port && peer.viewer_port == 0)
+	testing.expect(t, commands.dns_peer_viewer_step(&peer) && peer.viewer_port == 0)
+	relay.port = peer.relay_port
+	_, sent := socket.udp_send_to(guest, data[:1], relay)
+	ready, status = socket.poll_readable_udp(peer.relay, bound)
+	if !testing.expect(t, sent == .None && ready && status == .None) do return
+	testing.expect(t, commands.dns_peer_viewer_step(&peer) && peer.viewer_port == guest_address.port)
+}
+
+@(test)
+viewer_facts :: proc(t: ^testing.T) {
+	storage: [8192]u8
+	arena := memory.arena_make(storage[:])
+	payload :: "31323334353637383930616263646566" + "31323334353637383930616263646566" + "31323334353637383930616263646566" + "31323334353637383930616263646566"
+	key :: "[remote_display] #00000000:33c617 " + payload + "\r\n"
+	listening :: "[remote_display] #00000000:45f792 bd1bl08\r"
+	refused := [?]string{key, listening + key, key + key + listening, "[other] #00000000:33c617 " + payload + "\r\n" + listening}
+	for log in refused {
+		_, ok := commands.viewer_machine_key(&arena, log)
+		testing.expect(t, !ok)
+	}
+	text, ok := commands.viewer_machine_key(&arena, key + listening)
+	testing.expect(t, ok && text == "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef")
+}
+
+@(test)
+viewer_revocation :: proc(t: ^testing.T) {
+	storage: [8192]u8
+	arena := memory.arena_make(storage[:])
+	success :: "[console] 0 connections to services ended"
+	responses := [?]string{success + "; the disk grant table did not take the revocation\r", "[other] 0 connections to services ended\r", success + "\r"}
+	for line, index in responses {
+		reader, writer, opened := linux.pipe_open(linux.O_NONBLOCK)
+		if !testing.expect(t, opened) do return
+		defer _ = linux.file_close(reader)
+		defer _ = linux.file_close(writer)
+		sess := commands.Qemu_Session{com1_fd = reader, com2_out_fd = -1}
+		sess.com1_log = strings.builder_make(0, memory.arena_allocator(&arena))
+		// The response is absent from the log until the first serial poll.
+		if !testing.expect(t, linux.write_bytes(writer, transmute([]u8)line) == i64(len(line))) do return
+		ok := commands.viewer_wait_revocation(&arena, &sess, 0, system.TEST_HANG_BOUND_MILLISECONDS)
+		testing.expect(t, ok == (index == 2))
+	}
 }
 
 @(test)

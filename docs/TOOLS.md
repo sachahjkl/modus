@@ -1379,6 +1379,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `call <key> "<call>"` | Calls an export of a service of the machine that `run` started, through the process `remote` over QUIC, and prints the typed result. The call acts for the principal that allowed the key of the client of the peer; with no such principal it fails: "remote refused the key of this client in the handshake (access_denied)" |
 | `assistant --remote-key <key> --client-key <key> [--fake <script>] [--once] [--key-in-clear-off-host]` | The agent runner of the window `assistant` (`docs/ASSISTANT.md`): it answers each request of the window through `remote`, with the model of `MODUS_ASSISTANT_ENDPOINT` and the key of `MODUS_ASSISTANT_KEY`, or the replies of a script with `--fake`, and runs each act only through the host agent bridge. It never prints the key. The endpoint is this machine unless `--key-in-clear-off-host` accepts that the key crosses the network in clear |
 | `remote-session` | Check the viewer protocol in memory. The check exchanges session headers, decodes pixels, acknowledges frames and checks pointer records, input echoes and a resize. It repeats the exchange with fresh state. It opens no window or network connection. It does not test desktop input or release of control. |
+| `remote-session viewer` | [Connect the native viewer twice](#the-headless-viewer-check) and decode both pictures. |
 | `test [part]` | The parts of the machine test (below), several at once; the part `host_modules` holds the tests of the loader and of the system descriptions on the host. It prints the time of each part, then the times of the test (below), and ends with "modustool: all tests passed" |
 | `test <part> from <folder>` | One part on the test inputs of a folder, with no build, and the count of its checks in `build/checks_passed.txt`: the command of a part derivation of the flake ("The derivations of the check") |
 | `test <part> steps <first> to <last> [of <machine>] [with <first> to <last>]...` | The boot steps, the setup steps of each `with` and the steps of the range of one machine of a part, then the part ends ("A step range") |
@@ -2517,6 +2518,32 @@ A few lines that say what the file is.
 **The last rule, and its limit.** The tool cannot know that a work is done. It knows that an entry of the changelog has the summary of an entry of the roadmap. So the fragment that ends a planned work takes the summary of its roadmap entry as its bold summary, and the check then fails until the entry is removed: the removal cannot be forgotten in that commit. A fragment with another summary is not seen: the rule helps the writer who follows it, and proves nothing about the others. Two summaries that are equal by chance name two works with one name; the roadmap entry then takes a more exact summary. Two summaries are compared with no regard to the case and to the marks (`roadmap_summary_key`).
 
 The code is `tools/modustool/commands/check.fm`; the host tests are `roadmap_test.odin`. The page of the site: `SITE.md`, "The roadmap".
+
+## The headless viewer check
+
+Set `VIEWER` to the absolute path of the [native viewer](https://github.com/sachahjkl/modus-viewer). Set `OUTPUT` to a new directory under an existing directory.
+
+### Fresh test desktop
+
+Run `"$VIEWER" -print-key`. Set `VIEWER_KEY` to the 64 hexadecimal digits of the viewer public key.
+
+```sh
+nix develop -c modustool machine viewer "$VIEWER" "$VIEWER_KEY" --out="$OUTPUT"
+```
+
+QEMU starts a test desktop with a fresh data disk. The test peer relays viewer traffic from loopback to UDP port 7101 on the isolated desktop. The console grants view access to this key and starts `remote_display`. The check reads the machine public key from the serial log. After both pictures or a capture failure, it revokes access. QEMU discards disk changes on exit.
+
+### Running desktop
+
+1. Run `"$VIEWER" -print-key` under the account that will run the check.
+2. On the desktop, have the principal allow that public key with `remote_display_allow("<viewer-public-key>", "view")`.
+3. Read the machine public key from the `remote_display` log on the desktop. Set `MACHINE_KEY` to its 64 hexadecimal digits.
+4. Set `ADDRESS` to the host and UDP port. The service listens on UDP port `7101`. If you forward the port, use the forwarded address and port.
+5. Run `nix develop -c modustool remote-session viewer "$VIEWER" "$ADDRESS" "$MACHINE_KEY" --out="$OUTPUT"`.
+
+The viewer runs without a window. After it draws a whole frame and exits, the check decodes `first.png`. A new viewer process repeats the check for `reconnect.png`. If a viewer reaches the hang bound, the check stops it and waits for it to exit. If either process or picture check fails, the command returns a nonzero status.
+
+The check does not send input, resize the desktop or verify release of control. If the grant was temporary, revoke it with `remote_disallow("<viewer-public-key>")` on the desktop.
 
 ## The bounds of the tests
 

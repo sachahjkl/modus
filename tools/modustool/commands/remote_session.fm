@@ -1,8 +1,13 @@
 #module commands
 
+#import "std:media/image/png"
 #import "std:memory"
+#import "std:os"
 
 cmd_remote_session :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	if len(opts.positional) != 0 || len(opts.out_dir) != 0 {
+		return remote_session_viewer(arena, opts)
+	}
 	// This suite needs the same freestanding collections as the library tests.
 	cases := [?]Test_Case{{
 		file_path = "tools/modustool/commands/remote_session/check.fm",
@@ -12,4 +17,58 @@ cmd_remote_session :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		domain = .Library,
 	}}
 	return run_test_cases(arena, opts, cases[:])
+}
+
+remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qemu_Session = nil) -> int {
+	args := opts.positional
+	if len(args) != 4 || args[0] != "viewer" || len(args[1]) == 0 || args[1][0] != '/' ||
+	   !cache_serve_endpoint_valid(args[2]) || len(args[3]) != 64 || len(opts.out_dir) == 0 {
+		err_str("Usage: modustool remote-session viewer /path/to/modus-viewer host:port machine-public-key --out=new-directory\n")
+		return EXIT_USAGE
+	}
+	if _, ok := cache_serve_decode_hex_32(args[3]); !ok {
+		err_str("The machine public key must have 64 hexadecimal digits.\n")
+		return EXIT_USAGE
+	}
+	if !is_regular_file(args[1]) {
+		err_fmt(arena, "Cannot find the viewer at {}.\n", args[1])
+		return EXIT_FAILURE
+	}
+	// A stale picture must never count as a frame from this run.
+	if os.make_directory(opts.out_dir, {.Read_User, .Write_User, .Execute_User}) != .None {
+		err_fmt(arena, "Cannot create {}. Choose a new directory under an existing directory.\n", opts.out_dir)
+		return EXIT_FAILURE
+	}
+	key := fmt_arena(arena, "-machine-key:{}", args[3]) or { return EXIT_FAILURE }
+	names := [?]string{"first.png", "reconnect.png"}
+	for name, index in names {
+		endpoint := args[2]
+		if sess != nil && index != 0 {
+			if !dns_peer_new_relay(sess.dns_peer) do return EXIT_FAILURE
+			endpoint = fmt_arena(arena, "127.0.0.1:{}", sess.dns_peer.relay_port) or { return EXIT_FAILURE }
+		}
+		address := fmt_arena(arena, "-address:{}", endpoint) or { return EXIT_FAILURE }
+		path := join_path(arena, opts.out_dir, name) or { return EXIT_FAILURE }
+		screenshot := fmt_arena(arena, "-screenshot:{}", path) or { return EXIT_FAILURE }
+		command := [?]string{args[1], "-headless", address, key, screenshot}
+		if !machine_wait_viewer(arena, sess, command[:]) {
+			err_fmt(arena, "The viewer did not finish the session for {}.\n", path)
+			return EXIT_FAILURE
+		}
+		// The serial builders can grow during the wait. Keep their allocations.
+		mark := memory.arena_mark(arena)
+		defer memory.arena_reset(arena, mark)
+		data, read := read_file_bytes(arena, path)
+		if !read {
+			err_fmt(arena, "Cannot read the viewer picture {}.\n", path)
+			return EXIT_FAILURE
+		}
+		picture, problem := png.decode(data, memory.arena_allocator(arena))
+		if problem != .None || picture.width <= 0 || picture.height <= 0 {
+			err_fmt(arena, "Cannot decode the viewer picture {}.\n", path)
+			return EXIT_FAILURE
+		}
+		out_fmt(arena, "Viewer picture: {} ({} x {})\n", path, picture.width, picture.height)
+	}
+	return EXIT_OK
 }
