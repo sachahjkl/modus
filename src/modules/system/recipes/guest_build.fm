@@ -351,9 +351,9 @@ retention_pass :: proc "contextless" () -> recipes_core.Retention_Result {
 // retention_collect_for_room runs a mark-and-sweep pass before
 // retention_make_room evicts any live realisation, reclaiming orphaned outputs
 // and unreferenced tree children first.
-retention_collect_for_room :: proc "contextless" (_: rawptr) -> int {
+retention_collect_for_room :: proc "contextless" (_: rawptr) -> bool {
 	result := retention_pass()
-	return result.refusal == .None ? result.removed : 0
+	return result.refusal == .None
 }
 
 // stored_recipe_register registers the recipe object of recipe_hash that the

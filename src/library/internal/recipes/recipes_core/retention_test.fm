@@ -340,13 +340,26 @@ retention_keeps_active_build_and_pinned_trees :: proc(t: ^testing.T) {
 	testing.expect_value(t, after.kept, 0)
 }
 
-// retention_make_room runs collect_before_evict to reclaim unreferenced orphans
-// before evicting any live cached realisation.
-@(test)
-retention_make_room_collects_orphans_before_evicting_realisations :: proc(t: ^testing.T) {
-	test := retention_test_make()
-	defer retention_test_end(test)
+Test_Collector :: struct {
+	state:     ^Recipes_State,
+	workspace: ^Retention_Workspace,
+	calls:     int,
+}
 
+@(private)
+test_collector_install :: proc(collector: ^Test_Collector) {
+	collector.state.collect_before_evict = proc "contextless" (user_data: rawptr) -> bool {
+		context_data := (^Test_Collector)(user_data)
+		context_data.calls += 1
+		state := context_data.state
+		result := retention_collect(state, state.registry, nil, context_data.workspace)
+		return result.refusal == .None
+	}
+	collector.state.collect_before_evict_user = collector
+}
+
+@(private = "file")
+retention_test_limit :: proc(test: ^Retention_Test) {
 	// Give the memory store a usage callback with a tight 20-block limit
 	// (75% retention guard = 15 blocks).
 	test.state.store.usage = proc "contextless" (user: rawptr) -> (blocks: i64, limit: i64, status: pr.Private_Store_Status) {
@@ -359,6 +372,61 @@ retention_make_room_collects_orphans_before_evicting_realisations :: proc(t: ^te
 		}
 		return total, 20, .Ok
 	}
+}
+
+// The oldest head names a blob that is also a leaf of the newer tree.
+// Removing the head alone frees enough space. The tree and its leaf stay.
+@(test)
+retention_evicts_only_the_head_of_a_shared_leaf :: proc(t: ^testing.T) {
+	test := retention_test_make()
+	defer retention_test_end(test)
+	retention_test_limit(test)
+	collector := Test_Collector{state = test.state, workspace = test.workspace}
+	test_collector_install(&collector)
+
+	leaf := []u8{'a'}
+	hash := blake3.hash(leaf)
+	ret_put_object(test, leaf)
+	store_local_object(test.state, hash, .Blob, u64(len(leaf)))
+	entry, _ := tree_hash.tree_entry_make(.Object, "leaf", hash)
+	entries := [1]tree_hash.Tree_Entry{entry}
+	tree, bytes := ret_put_tree(test, 0, entries[:])
+	first := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'1'}), output_hash = hash, output_kind = .Blob}
+	second := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'2'}), output_hash = tree, output_kind = .Tree}
+	head: [pr.REALISATION_OBJECT_HEAD_SIZE]u8
+	first_name := pr.realisation_object_name(first.recipe_hash)
+	second_name := pr.realisation_object_name(second.recipe_hash)
+	written, _ := pr.encode_realisation_object(&first, 1, u64(len(leaf)), head[:])
+	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&first_name), head[:written]) == .Ok)
+	written, _ = pr.encode_realisation_object(&second, 1, u64(len(bytes)), head[:])
+	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&second_name), head[:written]) == .Ok)
+
+	test.state.collect_before_evict = proc "contextless" (_: rawptr) -> bool { return false }
+	testing.expect_value(t, retention_make_room(test.state, 7 * STORE_BLOCK_BYTES), pr.Recipe_Refusal.Store_Failed)
+	testing.expect(t, test.state.counters.retention_removals == 0)
+	test_collector_install(&collector)
+	// Eight blocks in use plus nine requested exceed the share by one head.
+	testing.expect_value(t, retention_make_room(test.state, 7 * STORE_BLOCK_BYTES), pr.Recipe_Refusal.None)
+	testing.expect_value(t, test.state.counters.retention_removals, u64(1))
+	testing.expect(t, pr.memory_private_store_find(test.store, pr.private_object_name_text(&first_name)) == nil)
+	testing.expect(t, pr.memory_private_store_find(test.store, pr.private_object_name_text(&second_name)) != nil)
+	testing.expect(t, ret_has_blob(test, tree) && ret_has_blob(test, hash))
+	testing.expect(t, find_local_object(test.state, hash) != nil)
+
+	// The last head releases the whole tree, including the indexed leaf.
+	testing.expect_value(t, retention_make_room(test.state, 9 * STORE_BLOCK_BYTES), pr.Recipe_Refusal.None)
+	testing.expect(t, !ret_has_blob(test, tree) && !ret_has_blob(test, hash))
+	testing.expect(t, find_local_object(test.state, hash) == nil)
+}
+
+// retention_make_room runs collect_before_evict to reclaim unreferenced orphans
+// before evicting any live cached realisation.
+@(test)
+retention_make_room_collects_orphans_before_evicting_realisations :: proc(t: ^testing.T) {
+	test := retention_test_make()
+	defer retention_test_end(test)
+
+	retention_test_limit(test)
 
 	// Write one live realisation referencing a 4 KiB output (3 blocks + head).
 	live_payload: [4096]u8
@@ -386,18 +454,9 @@ retention_make_room_collects_orphans_before_evicting_realisations :: proc(t: ^te
 		assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&oname), buf[:]) == .Ok)
 	}
 
-	Collect_Ctx :: struct {
-		test:  ^Retention_Test,
-		calls: int,
-	}
-	ctx := Collect_Ctx{test = test}
-	test.state.collect_before_evict = proc "contextless" (user_data: rawptr) -> int {
-		c := (^Collect_Ctx)(user_data)
-		c.calls += 1
-		res := retention_collect(c.test.state, c.test.registry, nil, c.test.workspace)
-		return res.refusal == .None ? res.removed : 0
-	}
-	test.state.collect_before_evict_user = &ctx
+	ctx := Test_Collector{state = test.state, workspace = test.workspace}
+	test.state.registry = test.registry
+	test_collector_install(&ctx)
 
 	// Asking room for a 4 KiB output must collect the 4 orphans and keep the live realisation intact.
 	refusal := retention_make_room(test.state, 4096)
@@ -501,6 +560,7 @@ run_retention_test :: proc() -> int {
 	retention_walks_a_put_tree_that_a_recipe_names(&state)
 	retention_keeps_what_the_queue_will_read(&state)
 	retention_keeps_active_build_and_pinned_trees(&state)
+	retention_evicts_only_the_head_of_a_shared_leaf(&state)
 	retention_make_room_collects_orphans_before_evicting_realisations(&state)
 	builder_output_block_limit_reserves_parent_headroom(&state)
 	retention_keeps_inputs_of_stored_output_entry_recipe(&state)

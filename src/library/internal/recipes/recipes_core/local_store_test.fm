@@ -315,6 +315,9 @@ the_retention_rule_removes_the_oldest_realisations :: proc(t: ^testing.T) {
 	store: Large_Store
 	defer large_store_destroy(&store)
 	state_init(state, large_store_port(&store))
+	collector := Test_Collector{state = state, workspace = (^Retention_Workspace)(_rt.heap_alloc(size_of(Retention_Workspace)))}
+	defer _rt.heap_free(collector.workspace)
+	test_collector_install(&collector)
 	store.block_limit = 400 // A share of 300 blocks: about 7 outputs of 40 blocks.
 	OUTPUT :: 39 * 4096
 	hashes: [12]blake3.Hash
@@ -351,6 +354,7 @@ the_retention_rule_removes_the_oldest_realisations :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(out_again))
 	builder := Large_Builder{output = out_again}
 	state_init(state, large_store_port(&store))
+	test_collector_install(&collector)
 	store.block_limit = 400
 	large_spec_fill(spec, 0)
 	again := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
@@ -421,6 +425,9 @@ the_retention_rule_keeps_inputs_and_removes_nothing_in_vain :: proc(t: ^testing.
 	defer large_store_destroy(&store)
 	state_init(state, large_store_port(&store))
 	state.registry = registry
+	collector := Test_Collector{state = state, workspace = (^Retention_Workspace)(_rt.heap_alloc(size_of(Retention_Workspace)))}
+	defer _rt.heap_free(collector.workspace)
+	test_collector_install(&collector)
 	store.block_limit = 400 // A share of 300 blocks.
 	OUTPUT :: 39 * 4096 // 40 blocks, and 2 of its head.
 	hashes: [7]blake3.Hash

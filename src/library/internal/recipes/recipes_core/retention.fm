@@ -412,6 +412,9 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 				continue
 			}
 			if pr.private_store_remove(port, text) == .Ok {
+				if slot := find_local_object(state, key); slot != nil {
+					slot^ = {}
+				}
 				result.removed += 1
 			}
 		}
