@@ -325,6 +325,8 @@ settings_request_open_category :: proc "contextless" (category: settings.Open_Ca
 	if status != .Succeeded || address == nil {
 		return
 	}
-	settings.request_category((^settings.Page)(address), category)
+	page := (^settings.Page)(address)
+	settings.request_category(page, category)
+	system.word_wake(&page.requested_category)
 	system.memory_unmap(address)
 }

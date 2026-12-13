@@ -35,6 +35,11 @@ have separate states. Replacing one cannot repair the other.
 
 ## Live services
 
+The bar can request a tab while the settings window is idle. After
+storing the category, root wakes the waiter on that word before it
+unmaps the page. A new window reads the word on startup. A running
+window needs no other event to notice it.
+
 Settings keeps service calls on the discovery worker. The sound, network
 and compositor services can answer at different times. The interface reads
 the last complete snapshot and queues actions. A slow reply must not stall

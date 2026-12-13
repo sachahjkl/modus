@@ -50,6 +50,7 @@ A tool with no grant to inspect the machine reads nothing. It says so in its win
 ## Sound and network devices
 
 Click the volume or NET button on the bar to open Sound or Network in `settings`.
+If the window is already open, the click switches tabs.
 In `settings`, press Ctrl+6 for Sound or Ctrl+7 for Network.
 Each tab shows devices from its service. If the service is unavailable, the tab hides its device controls.
 The session volume control stays available.
