@@ -158,7 +158,7 @@ create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 }
 
 @(private = "file")
-Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk}
+Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk, Record_Writes, Replay_Writes}
 
 qemu_session_start :: proc(
 	arena: ^memory.Arena,
@@ -190,8 +190,8 @@ qemu_session_start :: proc(
 
 	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
-	usb_boot := disks != .Desktop
-	if (disks != .Usb_Only && !create_zero_disk(data_disk, 64 << 20)) ||
+	usb_boot := disks == .Usb_Only || disks == .Usb_With_Test_Disk
+	if (disks != .Usb_Only && disks != .Replay_Writes && !create_zero_disk(data_disk, 64 << 20)) ||
 	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes)) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
@@ -256,7 +256,15 @@ qemu_session_start :: proc(
 	}
 	if disks != .Usb_Only {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=none,id=data,format=raw,file=")
+		if disks == .Record_Writes {
+			log := join_path(arena, work_dir, "writes.log") or { return sess, false }
+			if !write_text_file(log, "") do return sess, false
+			_ = sb_append_str(&b, "if=none,id=data,driver=blklogwrites,log-sector-size=512,log-super-update-interval=1,log.driver=file,log.filename=")
+			_ = sb_append_str(&b, log)
+			_ = sb_append_str(&b, ",file.driver=file,file.filename=")
+		} else {
+			_ = sb_append_str(&b, "if=none,id=data,format=raw,file=")
+		}
 		_ = sb_append_str(&b, data_disk)
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=data,disable-legacy=on,addr=0x10")
@@ -1000,6 +1008,7 @@ build_desktop_scenario_volume :: proc(
 	clean: bool,
 	rebuild: ^Desktop_Rebuild = nil,
 	no_block_devices: bool = false,
+	persistence_test: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1007,7 +1016,8 @@ build_desktop_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
-	desktop_filter :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
+	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
+	desktop_filter := desktop_modules + ",persistence_check" if persistence_test else desktop_modules
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1733,6 +1743,27 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 	return true
 }
 
+power_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, run: ^Power_Run) -> bool {
+	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "start(\"persistence_check\")") do return false
+	note := "" if run.expected == 0 else "a"
+	marker := fmt_arena(arena, "[persistence_check] Opened count {} note {}.\r", run.expected, note) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+	if run.expected == 0 {
+		if !qmp_tap_keys(arena, sess, []string{"a", "f3"}) do return false
+		cursor = qemu_session_wait_for(arena, sess, "[persistence_check] Kept count 1", cursor, timeout_ms) or { return false }
+		run.first = power_boundary() or { return false }
+		run.before = read_file_bytes(arena, POWER_DISK) or { return false }
+		if !qmp_send_key_name(arena, sess, "f3", false) do return false
+		cursor = qemu_session_wait_for(arena, sess, "[persistence_check] Kept count 2", cursor, timeout_ms) or { return false }
+		run.end = power_boundary() or { return false }
+		run.after = read_file_bytes(arena, POWER_DISK) or { return false }
+	}
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+}
+
 window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, folder: string, sample: ^string) -> bool {
 	Window_Case :: struct {name, title: string}
 	cases := [?]Window_Case{
@@ -1824,7 +1855,7 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop) -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -1842,7 +1873,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if (opts.subcommand == "windows" || opts.subcommand == "session") else 0)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if (opts.subcommand == "windows" || opts.subcommand == "session" || power != nil) else 0)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -1882,6 +1913,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if opts.subcommand == "response" {
 		if notes_response_check(arena, &sess, timeout_ms) do return true
 		print_session_failure(arena, "response", &sess)
+		return false
+	}
+	if power != nil {
+		if power_guest(arena, &sess, timeout_ms, power) do return true
+		print_session_failure(arena, "power", &sess)
 		return false
 	}
 	if opts.subcommand == "windows" || opts.subcommand == "session" {
@@ -2343,6 +2379,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
+		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  usb              Build and boot a GPT USB desktop with and without a test disk\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
@@ -2416,6 +2453,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		}
 		out_str("modustool: [PASS] USB desktop left the test disk unchanged\n")
 		return EXIT_OK
+	case "power":
+		return EXIT_OK if power_check(arena, tc, opts) else EXIT_FAILURE
 	case "desktop", "windows", "session":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":

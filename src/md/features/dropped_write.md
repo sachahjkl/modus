@@ -59,6 +59,25 @@ A refused commit has no other limit: with the read back of the blocks before the
 
 The same test device drops one write of zeros of an erase of versions in `modustool test principals`: a write of a block of zero bytes over a block that holds a marker, the salt of the old file of a principal ([version_erase.md](version_erase.md), "The machine test of a dropped write of zeros").
 
+### Restart after each write of a commit
+
+The host model cannot catch a change to the write order of the service.
+The power scenario records the data device with QEMU's blklogwrites
+filter. The guest keeps a one-byte note and a three-block count. Between
+two acknowledged counts the host records the exact range of the log
+and the disk image before and after the second commit.
+
+Replay each prefix on a fresh copy. A new firmware boot opens the
+result with the real storage service. The note must survive. Every
+word in the three blocks must agree with the old count until the
+root write and with the new count after it. A flush changes no bytes
+but is a separate restart point. Split a merged write at every store
+block. Split the root at every 512-byte sector. Its final sector holds
+the check, so a torn root must leave the preceding root in use.
+The final replay must equal the
+recorded disk. This checks ordered writes, not arbitrary reordering
+inside the device.
+
 ## Refused forms
 
 - **A read back of the root only.** A root that reached the disk says nothing of the blocks that it names: the dropped write in the test is a block of data under a whole root.

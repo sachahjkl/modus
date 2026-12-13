@@ -466,6 +466,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if first_picture {
 			first_picture = false
 			system.log_fact(.Info, First_Picture_Presented{})
+			if restored_good {
+				system.log(.Info, "Opened count ", count, " note ", string(note[:note_count]), ".")
+			}
 		}
 		// A press on an item of the action bar runs its key, as the key
 		// does; the next turn draws what it changed.
@@ -506,6 +509,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 // bar that a press ran.
 key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Press) {
 	switch press.code {
+	case display.KEY_F3:
+		// Isolate one three-block commit for the power test.
+		count += 1
+		if keep_count() {
+			system.log(.Info, "Kept count ", count)
+		}
+		return
 	case display.KEY_UP:
 		if shown < 0 {
 			history_read()

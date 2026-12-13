@@ -617,6 +617,13 @@ Each step is one tested capability on a system that works.
 
 ## 6. The tests
 
+Run `modustool machine power` to record a commit with the QEMU block filter `blklogwrites`.
+The test starts a new VM after each 4 KiB data block, each 512-byte root sector and each flush.
+Each VM reads an unchanged note and checks every word of a three-block counter.
+Until the last root sector reaches the disk, the counter must hold the previous value.
+The final disk must match the recorded disk byte for byte.
+This test preserves write order.
+
 - Host tests of the B+ tree (`src/library/internal/storage/storage_tree`): inserts in a random order that split leaves and branches, a branch whose record 0 keeps a stale name, removes that merge and rebalance, the order of the keys, the pages of a listing, copy on write (the tree before a commit is still whole), the sizes of the format, the names that are refused.
 - Host tests of the block tree (`src/library/internal/storage/storage_object`): the official vectors of BLAKE3 through the block tree, past one and two levels of nodes; a sparse object of 8 GiB with its hash computed again from its definition, its holes and a read across a block edge; a change across a block edge and across a level edge, with the state before whole; a cut to 10 bytes that lowers the levels to 0, an extension, a block of zero bytes that becomes a hole; a whole write that keeps the blocks whose bytes did not change.
 - Host tests of the open (`src/library/internal/storage/storage_mount`): damage of a node, of an object node and of a block of data, a block tree that two states share, the recount of a store; the hash index: two names of one object give one root with two entries, a removal of one name keeps the root, two roots with one hash are counted and the second has no slot, a removal in a run of slots that goes around the end of the table keeps each other root found, a run longer than the bound of a search, a hidden root and a rekey, and a seeded run of 400 writes, removals and renames whose index is the index of a new open of the same entries.
