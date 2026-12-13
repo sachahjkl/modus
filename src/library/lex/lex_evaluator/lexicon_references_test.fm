@@ -591,6 +591,38 @@ an_output_entry_names_its_recipe :: proc(t: ^testing.T) {
 // outermost decides, and the output writes the reference with its
 // override. The successes come last.
 @(test)
+source_overrides_apply_after_the_parent_pin :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	files := []Test_File{
+		{path = "pins.lex", content = pins_text("lib=sub")},
+		{tree = "sub", path = "lexicon.lex", content = `lexicon { inputs = { dep = github("a/old") }, outputs = dep }`},
+		{tree = "origin", path = "lexicon.lex", content = `lexicon { outputs = github("a/b") }`},
+		{tree = "new", path = "lexicon.lex", content = `lexicon { outputs = { name = "new" } }`},
+	}
+	folder := evaluation_make(files)
+	input := `lexicon { inputs = { lib = github("a/b") with { inputs.`
+	ending := ` } }, outputs = { name = lib.name } }`
+	replacement := lr_concat({"declaration(", literal_of("new"), ")"})
+	expect_refusal(t, evaluate(folder, lr_concat({"declaration(", literal_of("origin"), ") with { inputs.unknown = ", replacement, " }"}), ""), .Field_Unknown, "unknown")
+	expect_refusal(t, evaluate(folder, lr_concat({input, "unknown = ", replacement, ending}), "outputs.name"), .Field_Unknown, "unknown")
+	expect_refusal(t, evaluate(folder, lr_concat({input, "dep = false", ending}), "outputs.name"), .Type_Error, "dep")
+	root := lr_concat({input, "dep = ", replacement, ending})
+	result := evaluate(folder, root, "outputs.name")
+	testing.expect(t, text_of(folder, result) == "new", "the child has no pin: its parent supplies the declaration")
+	whole := evaluate(folder, lr_concat({input, "dep = ", replacement, " } }, outputs = { whole = lib } }"}), "outputs.whole")
+	index := decl_reference_of_value(folder.workspace, whole.value)
+	testing.expect(t, whole.ok && index >= 0 && folder.workspace.declarations[index].tree == tree_of("sub"), "forwarded outputs retain the child identity")
+	h := blake3.hasher_make()
+	hash_ok, _ := hash_value_stream(folder.workspace, &h, whole.value, 0)
+	testing.expect(t, hash_ok, "the forwarded declaration must not become its own override")
+	outer := lr_concat({input, "dep = false } with { inputs.dep = ", replacement, ending})
+	result = evaluate(folder, outer, "outputs.name")
+	testing.expect(t, text_of(folder, result) == "new", "only the last override is forced on lookup")
+	missing := evaluation_make(nil)
+	expect_refusal(t, evaluate(missing, root, "outputs.name"), .Input_Not_Pinned, "lib")
+}
+
+@(test)
 an_input_override_replaces_the_pin :: proc(t: ^testing.T) {
 	arena := lr_arena_reset()
 	sub := "lexicon {\n  inputs = { modus = github(\"sachahjkl/modus\", newest_tag = \"v{version}\") },\n  outputs = { name = modus.name },\n}\n"
@@ -931,6 +963,7 @@ run_lexicon_references_test :: proc() -> int {
 	subtree_entries_and_field_read_the_nodes(&state)
 	an_output_entry_names_its_recipe(&state)
 	an_input_override_replaces_the_pin(&state)
+	source_overrides_apply_after_the_parent_pin(&state)
 	a_lexicon_that_reads_itself_stops(&state)
 	missing_pins_blob_reports_tree_absent(&state)
 	local_lexicon_override_refused_and_cache_hashes_overrides(&state)
