@@ -71,6 +71,19 @@ Refused for this layer:
 - **A pool of read regions shared by all endpoints.** One region for each endpoint keeps the end of an endpoint the end of its declaration.
 - **The completion after the check.** The process would write its place while the device reads it, with no way to know when the device is done.
 
+## Link changes
+
+The frame service reads the carrier on each Info request. A boot-time
+copy cannot describe a cable pulled later. The network service requests
+Info at the traffic sample boundary. One request can be outstanding.
+If the command ring has no room, skip the sample. Do not spend a data
+place or block the service loop. Only a successful reply with a known
+link value changes the adapter. The administrative switch is independent:
+a returning carrier cannot enable a disabled adapter.
+
+The machine check uses an isolated QEMU network. A link change is
+complete when the guest reports it, not when QMP accepts the request.
+
 ## The refused forms
 
 - **Pages move, bytes do not, on receive.** The service gives the page of a frame to the process. This is one change of a mapping for each frame: a kernel entry for each packet, or a new batch operation. The service also needs a handle on the process to map into it, an authority that it must not hold. Each unmap needs a message to each processor that runs a thread of the process. A copy of 1460 bytes costs less.

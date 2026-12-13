@@ -22,6 +22,10 @@ The kernel carries no network data and holds no network protocol. A process that
 
 ## The parts
 
+The network service requests the physical link state at each traffic sample.
+It keeps the administrative switch separate. When the link returns, a disabled adapter stays disabled.
+The frame service does not report a link speed. The adapter reports zero for an unknown speed.
+
 Each part of the network is a process or a library of user space. The table names each one, where its code is, and what it does.
 
 | Part | Where | What it does |

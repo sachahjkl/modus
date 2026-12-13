@@ -59,8 +59,7 @@ mgmt_refused :: proc "contextless" (error: ^errors.Error_Record, refusal: networ
 adapters_init :: proc "contextless" (now: u64) {
 	adapter_table = {}
 	eth0_enabled = true
-	eth0_id, _ = network_mgmt.adapter_add(&adapter_table, "eth0", .Ethernet, hardware, 1000, network_mgmt.SIGNAL_WIRED)
-	network_mgmt.adapter_set_link(&adapter_table, eth0_id, link_up)
+	eth0_id, _ = network_mgmt.adapter_add(&adapter_table, "eth0", .Ethernet, hardware, 0, network_mgmt.SIGNAL_WIRED)
 	adapters_sync_eth0()
 
 	lo_id, _ = network_mgmt.adapter_add(&adapter_table, "lo", .Loopback, {}, 0, network_mgmt.SIGNAL_WIRED)

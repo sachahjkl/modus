@@ -272,6 +272,12 @@ Address_Lost :: struct {
 	address: [16]u8,
 }
 
+@(log_fact = "network: the physical link is up again")
+Carrier_Restored :: struct {}
+
+@(log_fact = "network: the physical link is down")
+Carrier_Lost :: struct {}
+
 // address_field gives the Text field of an IPv4 address, in the digits of
 // the line before the fact.
 address_field :: proc "contextless" (address: u32) -> [ADDRESS_FIELD_BYTES]u8 {

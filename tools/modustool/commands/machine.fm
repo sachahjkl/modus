@@ -173,6 +173,7 @@ qemu_session_start :: proc(
 	disks: Machine_Disks = .Desktop,
 	tablet: bool = false,
 	keyboard_timeout_ms: i64 = 0,
+	network_test: bool = false,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -215,7 +216,12 @@ qemu_session_start :: proc(
 	_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
 	_ = collections.append(&qargs, "-no-reboot")
 	_ = collections.append(&qargs, "-rtc"); _ = collections.append(&qargs, "base=utc")
-	_ = collections.append(&qargs, "-net"); _ = collections.append(&qargs, "none")
+	if network_test {
+		_ = collections.append(&qargs, "-netdev"); _ = collections.append(&qargs, "user,id=wire,restrict=on")
+		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-net-pci,id=adapter,netdev=wire,disable-legacy=on,addr=0x12")
+	} else {
+		_ = collections.append(&qargs, "-net"); _ = collections.append(&qargs, "none")
+	}
 	_ = collections.append(&qargs, "-display"); _ = collections.append(&qargs, "none")
 
 	if desktop_mode {
@@ -1976,8 +1982,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
 	wait_for_keyboard := opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
-	                     opts.subcommand == "windows" || opts.subcommand == "session" || power != nil || image_pass != .Normal
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if wait_for_keyboard else 0)
+	                     opts.subcommand == "windows" || opts.subcommand == "session" || opts.subcommand == "link" || power != nil || image_pass != .Normal
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if wait_for_keyboard else 0, opts.subcommand == "link")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2029,6 +2035,23 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if power_guest(arena, &sess, timeout_ms, power) do return true
 		print_session_failure(arena, "power", &sess)
 		return false
+	}
+	if opts.subcommand == "link" {
+		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
+		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:2cfa56 ", 0, timeout_ms) or { return false }
+		for up in ([2]bool{false, true}) {
+			prefix :: `{"execute":"set_link","arguments":{"name":"adapter","up":`
+			message := fmt_arena(arena, "{}{}{}", prefix, "true" if up else "false", "}}\r\n") or { return false }
+			if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)message) != .None || !qmp_action_reply(arena, &sess, "set_link") do return false
+			marker := "[network] #00000000:cff044\r" if up else "[network] #00000000:087d70\r"
+			cursor = qemu_session_wait_for(arena, &sess, marker, cursor, timeout_ms) or {
+				print_session_failure(arena, "link", &sess)
+				return false
+			}
+		}
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()") || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+		out_str("modustool: [PASS] DHCP lease, link down and link up in one desktop\n")
+		return true
 	}
 	if opts.subcommand == "windows" || opts.subcommand == "session" {
 		if window_check(arena, &sess, timeout_ms, opts.subcommand == "session") do return true
@@ -2488,6 +2511,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
+		out_str("  link             Disconnect and restore the desktop network after DHCP\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
@@ -2569,7 +2593,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return round_trip_check(arena, tc, opts)
 	case "power":
 		return EXIT_OK if power_check(arena, tc, opts) else EXIT_FAILURE
-	case "desktop", "windows", "session":
+	case "desktop", "windows", "session", "link":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

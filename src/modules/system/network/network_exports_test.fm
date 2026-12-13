@@ -26,6 +26,7 @@ network_exports_list_and_traffic_history :: proc(t: ^testing.T) {
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, count, i64(2))
 	testing.expect_value(t, snaps[0].id, eth0_id)
+	testing.expect_value(t, snaps[0].link_speed_mbps, i64(0))
 	testing.expect_value(t, snaps[0].ipv4, [4]u8{10, 0, 2, 15})
 	testing.expect_value(t, snaps[0].mac, [6]u8{0x52, 0x54, 0x00, 0xAB, 0xCD, 0xEF})
 	testing.expect_value(t, snaps[0].state, i64(network_mgmt.Adapter_State.Up))
@@ -87,9 +88,37 @@ network_exports_toggle_and_configure :: proc(t: ^testing.T) {
 	testing.expect(t, !dhcp_in_use)
 }
 
+@(private = "file")
+network_link_changes :: proc(t: ^testing.T) {
+	link_up = true
+	local_address = 0x0A00_020F
+	adapters_init(0)
+	success := u32(call_outcome.Call_Outcome.Succeeded)
+	testing.expect(t, !link_sample_apply({kind = success}) && eth0_active())
+	link_sample_pending = true
+	testing.expect(t, !link_sample_apply({kind = success, values = {1 = 2}}) && eth0_active())
+	testing.expect(t, !link_sample_pending)
+	link_sample_pending = true
+	testing.expect(t, !link_sample_apply({kind = u32(call_outcome.Call_Outcome.Callee_Unavailable)}) && eth0_active())
+	link_sample_pending = true
+	testing.expect(t, link_sample_apply({kind = success}) && !eth0_active())
+	rows: [network_mgmt.MAX_ADAPTERS]Adapter_Row
+	view := rows[:]
+	err: errors.Error_Record
+	_, count := list_adapters(&view, &err)
+	testing.expect(t, count == 2 && rows[0].state == i64(network_mgmt.Adapter_State.Down))
+	_, _ = toggle_adapter(eth0_id, 0, &err)
+	link_sample_pending = true
+	testing.expect(t, link_sample_apply({kind = success, values = {1 = 1}}) && !eth0_active())
+	_, _ = toggle_adapter(eth0_id, 1, &err)
+	_, _ = list_adapters(&view, &err)
+	testing.expect(t, eth0_active() && rows[0].state == i64(network_mgmt.Adapter_State.Up))
+}
+
 run_network_exports_tests :: proc() -> int {
 	t: testing.T
 	network_exports_list_and_traffic_history(&t)
 	network_exports_toggle_and_configure(&t)
+	network_link_changes(&t)
 	return t.failed
 }

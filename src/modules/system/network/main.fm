@@ -224,6 +224,26 @@ free_send_count: int
 send_owners: [PLACE_COUNT - RECEIVE_PLACES]Send_Owner // By send place - RECEIVE_PLACES.
 hardware: network.Hardware
 link_up: bool
+link_sample_pending: bool
+
+link_sample_request :: proc "contextless" () {
+	if link_sample_pending do return
+	if ring.push(&frames.commands, ring.Record{kind = u32(frame.Command.Info), tag = TAG_INFO}) {
+		link_sample_pending = true
+		frames_changed = true
+	}
+}
+
+link_sample_apply :: proc "contextless" (record: ring.Record) -> bool {
+	if !link_sample_pending do return false
+	link_sample_pending = false
+	if record.kind != u32(call_outcome.Call_Outcome.Succeeded) || record.values[1] > 1 do return false
+	up := record.values[1] == 1
+	if up == link_up do return false
+	link_up = up
+	network_mgmt.adapter_set_link(&adapter_table, eth0_id, up)
+	return true
+}
 control: ring.Ring
 control_memory: system.Handle
 endpoints: [ENDPOINT_CAPACITY]Endpoint
@@ -1412,6 +1432,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					system.log_fact(.Error, Read_Region_Refused{outcome = call_outcome.Call_Outcome_Word(record.kind), owner = owner_field(endpoint.name)})
 				}
 			case tag >= TAG_READ_REGION_REMOVE && tag < TAG_READ_REGION_REMOVE + ENDPOINT_CAPACITY:
+			case tag == TAG_INFO:
+				if link_sample_apply(record) {
+					if link_up {
+						system.log_fact(.Info, Carrier_Restored{})
+					} else {
+						system.log_fact(.Info, Carrier_Lost{})
+					}
+				}
 			case tag == TAG_STATISTICS:
 				for &item in pending {
 					if item.kind == .Statistics {
@@ -1452,6 +1480,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 		}
+		if next_traffic_sample_ms != 0 && now >= next_traffic_sample_ms do link_sample_request()
 		deadline := min(expire(now), min(dhcp_step(now), adapters_sample_step(now)))
 		if frames_changed {
 			frames_changed = false
