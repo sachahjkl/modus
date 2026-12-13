@@ -21,10 +21,11 @@ op :: #import "modus:contract/operation"
 // Event_Kind.Pointer_Delta, and Event_Kind.Pointer_Lock_Changed).
 // 7: the close of a window that keeps its unkept changes
 // (Event_Kind.Close_Asked and Command.Close_Ready).
-DISPLAY_CONTRACT_VERSION :: u32(7)
+// 8: tagged close requests and answers, including Command.Close_Not_Kept.
+DISPLAY_CONTRACT_VERSION :: u32(8)
 
 // Closed counts of the Display ring protocols, matching the compositor faces.
-DISPLAY_WINDOW_COMMAND_COUNT :: u32(24)
+DISPLAY_WINDOW_COMMAND_COUNT :: u32(31)
 DISPLAY_WINDOW_EVENT_COUNT :: u32(16)
 DISPLAY_CONTROL_COMMAND_COUNT :: u32(7)
 DISPLAY_CONTROL_EVENT_COUNT :: u32(2)

@@ -1130,6 +1130,16 @@ The design: `src/md/features/powerbox.md`, "The trusted display".
 
 Do not use: secure desktop, system UI server, shell.
 
+### Close dialog
+
+The close dialog is the trusted choice that appears when a window reports a refused write during close.
+
+The principal can retry the write, return to the window or close without saving. The compositor keeps a separate choice for each window.
+
+The design: `src/md/features/window_close.md`, "A refused write at close".
+
+Do not use: save prompt, close veto.
+
 ### Grant dialog
 
 A grant dialog is the one screen of the trusted display that lists each pending grant item of one process, grouped by kind, for the principal to keep or refuse.

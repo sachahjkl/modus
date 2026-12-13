@@ -550,6 +550,14 @@ close_requested :: proc "contextless" () {
 	retry_paused = false
 }
 
+close_update :: proc "contextless" (window: ^display.Window) {
+	display.unkept_changes_set(window, change_wait.waiting || write_gate.in_flight)
+	if closing && retry_paused && change_wait.waiting && !write_gate.in_flight {
+		closing = false
+		display.close_not_kept(window)
+	}
+}
+
 save_due :: proc "contextless" (now: u64) -> bool {
 	return change_wait.waiting && !retry_paused && !write_gate.in_flight && (closing || note_list.change_wait_due(&change_wait, now))
 }
@@ -868,7 +876,6 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 				if !change_wait.waiting do changes.change = {retry_image = true}
 				change_wait.waiting = true
 				retry_paused = true
-				closing = false
 			}
 			problem_shown = .Not_Kept
 			return
@@ -1482,9 +1489,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			first_picture = false
 			system.log_fact(.Info, First_Picture_Presented{})
 		}
-		// After the events and the commit of this turn: a close is answered
-		// when no change waits and the store answered the last Write.
-		display.unkept_changes_set(&window, change_wait.waiting || write_gate.in_flight)
+		close_update(&window)
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_event(&wait, &results_event, results_seen)

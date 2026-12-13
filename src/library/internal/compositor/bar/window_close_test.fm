@@ -13,19 +13,19 @@ BOUND :: display.CLOSE_ANSWER_BOUND_MILLISECONDS
 @(test)
 a_close_ready_with_no_press_or_a_value_stops_nothing :: proc(t: ^testing.T) {
 	close: Window_Close
-	cause, refused := close_ready(&close, {})
+	cause, refused := close_answer(&close, close.tag, {}, true)
 	testing.expect(t, refused && cause == .None)
 	testing.expect(t, !close_stop_waits(&close))
 	testing.expect(t, close_press(&close, 1000))
 	for place in 0 ..< 7 {
 		values: [7]u64
 		values[place] = 1
-		cause, refused = close_ready(&close, values)
+		cause, refused = close_answer(&close, close.tag, values, true)
 		testing.expect(t, refused && cause == .None, "a value at %v was taken")
 	}
 	testing.expect_value(t, close.answers_refused, 8)
 	testing.expect(t, !close_stop_waits(&close))
-	cause, refused = close_ready(&close, {})
+	cause, refused = close_answer(&close, close.tag, {}, true)
 	testing.expect(t, !refused && cause == .Answered)
 	testing.expect(t, close_stop_waits(&close))
 }
@@ -62,8 +62,8 @@ the_bound_makes_the_stop_due_once :: proc(t: ^testing.T) {
 	_ = close_press(&past, 1000)
 	testing.expect_value(t, close_turn(&past, 1000 + BOUND + 1), Close_Stop_Cause.Unanswered)
 	// An answer after the bound changes nothing.
-	cause, refused := close_ready(&close, {})
-	testing.expect(t, !refused && cause == .None)
+	cause, refused := close_answer(&close, close.tag, {}, true)
+	testing.expect(t, refused && cause == .None)
 }
 
 // An answer and the bound in one turn: the first one makes the stop due,
@@ -72,13 +72,13 @@ the_bound_makes_the_stop_due_once :: proc(t: ^testing.T) {
 an_answer_and_the_bound_in_one_turn_send_one_stop :: proc(t: ^testing.T) {
 	close: Window_Close
 	_ = close_press(&close, 1000)
-	cause, _ := close_ready(&close, {})
+	cause, _ := close_answer(&close, close.tag, {}, true)
 	testing.expect_value(t, cause, Close_Stop_Cause.Answered)
 	testing.expect_value(t, close_turn(&close, 1000 + BOUND), Close_Stop_Cause.None)
 	testing.expect(t, close_stop_waits(&close))
 	close_stop_taken(&close)
 	testing.expect(t, !close_stop_waits(&close))
-	cause, _ = close_ready(&close, {})
+	cause, _ = close_answer(&close, close.tag, {}, true)
 	testing.expect_value(t, cause, Close_Stop_Cause.None)
 	testing.expect(t, !close_stop_waits(&close))
 }
@@ -105,19 +105,57 @@ a_full_control_ring_keeps_the_stop_waiting :: proc(t: ^testing.T) {
 a_slot_after_client_remove_starts_with_no_close :: proc(t: ^testing.T) {
 	close: Window_Close
 	_ = close_press(&close, 1000)
-	_, _ = close_ready(&close, {})
+	_, _ = close_answer(&close, close.tag, {}, true)
 	close_stop_taken(&close)
 	close = {}
 	testing.expect_value(t, close_turn(&close, 1000 + BOUND), Close_Stop_Cause.None)
 	_, due := close_wake(&close)
 	testing.expect(t, !due)
-	cause, refused := close_ready(&close, {})
+	cause, refused := close_answer(&close, close.tag, {}, true)
 	testing.expect(t, refused && cause == .None, "the answer of the window before is no answer of this one")
 	testing.expect(t, close_press(&close, 2000))
 }
 
+@(test)
+only_the_principal_ends_a_refused_close :: proc(t: ^testing.T) {
+	first, second: Window_Close
+	_, refused := close_answer(&first, 0, {}, false)
+	testing.expect(t, refused && !close_choose(&first, .Discard))
+	for close in ([]^Window_Close{&first, &second}) {
+		testing.expect(t, close_press(close, 1))
+		for place in 0 ..< 7 {
+			values: [7]u64
+			values[place] = max(u64)
+			_, refused = close_answer(close, close.tag, values, false)
+			testing.expect(t, refused && !close.choosing)
+		}
+		_, refused = close_answer(close, close.tag, {}, false)
+		testing.expect(t, !refused && close.choosing)
+		for kept in ([]bool{false, true}) {
+			_, refused = close_answer(close, close.tag, {}, kept)
+			testing.expect(t, refused && !close.stop_due)
+		}
+		_, due := close_wake(close)
+		testing.expect(t, !due && close_turn(close, BOUND + 1) == .None)
+	}
+	old := first.tag
+	testing.expect(t, close_choose(&first, .Retry) && close_press(&first, BOUND + 2))
+	_, refused = close_answer(&first, old, {}, false)
+	testing.expect(t, refused && !first.choosing)
+	testing.expect(t, close_turn(&first, 2 * BOUND + 2) == .Unanswered)
+	_, refused = close_answer(&first, first.tag, {}, false)
+	testing.expect(t, refused && close_stop_waits(&first))
+	testing.expect(t, second.choosing && close_choose(&second, .Return))
+	testing.expect(t, second.asked_at == 0 && !close_stop_waits(&second))
+	testing.expect(t, close_press(&second, 3))
+	_, refused = close_answer(&second, second.tag, {}, false)
+	testing.expect(t, !refused && close_choose(&second, .Discard))
+	testing.expect(t, close_stop_waits(&second) && !close_choose(&second, .Return))
+}
+
 run_window_close_test :: proc() -> int {
 	state: _ft.T
+	only_the_principal_ends_a_refused_close(&state)
 	a_close_ready_with_no_press_or_a_value_stops_nothing(&state)
 	a_second_press_keeps_the_first_close(&state)
 	the_bound_makes_the_stop_due_once(&state)

@@ -1155,6 +1155,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				case powerbox_and_wide_grant_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3])):
 					// Trusted powerbox modal or Ctrl+Shift+Escape wide-grant revocation always takes priority.
 					window_switcher_cancel()
+				case close_prompt_key(u32(record.values[0]), record.values[2] != 0):
 				case pointer_lock_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3]), record.values):
 					// Pointer-locked window: Super or Ctrl+Shift+Escape releases lock; other keys bypass desktop shortcuts.
 				case layer_key_event(record.values):
@@ -1195,7 +1196,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// past a hand is cut, as the window layer cuts it.
 				wheel := int(clamp(i64(record.values[3]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
 				before_x, before_y := pointer_x, pointer_y
-				pointer_moved(int(i64(record.values[0])), int(i64(record.values[1])), u32(record.values[2]), wheel)
+				pointer_moved(int(i64(record.values[0])), int(i64(record.values[1])), close_prompt_buttons(u32(record.values[2])), wheel)
 				if pointer_x != before_x || pointer_y != before_y {
 					capture_note_machine_pointer_move()
 				}
@@ -1222,7 +1223,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				wheel := int(clamp(i64(record.values[3]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
 				buttons_masked := u32(record.values[2] & u64(display.BUTTON_LEFT | display.BUTTON_RIGHT))
 				before_x, before_y := pointer_x, pointer_y
-				pointer_moved_absolute(int(target_x), int(target_y), buttons_masked, wheel)
+				pointer_moved_absolute(int(target_x), int(target_y), close_prompt_buttons(buttons_masked), wheel)
 				if pointer_x != before_x || pointer_y != before_y {
 					capture_note_machine_pointer_move()
 				}
@@ -1372,8 +1373,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					capture_command(index, command, record) // capture.odin
 				case .Pointer_Lock:
 					pointer_lock_command(index, record) // pointer_lock.odin
-				case .Close_Ready:
-					window_close_ready_take(&client, record) // window_close.odin
+				case .Close_Ready, .Close_Not_Kept:
+					window_close_answer_take(&client, command, record)
 				case .Clipboard_Mode:
 					if mode, ok := display.clipboard_key_mode_of_word(record.values[0]); ok {
 						client.clipboard_mode = mode
@@ -1430,6 +1431,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		plan_difference_asker_check()
 		wide_grant_screen_waiting_open() // wide_grant_screen.odin: a screen that waited for another dialog.
 		pointer_update(now) // After each change of what is under the pointer.
+		// Redraw the full card when another trusted surface hides or reveals it.
+		if close_prompt_visible() != close_prompt.drawn {
+			close_prompt.key = 0
+			close_prompt.pressed = false
+			damage_whole_screen()
+		}
 		if second_of_bar(now) != shown_second {
 			shown_second = second_of_bar(now)
 			damage_clock()
@@ -1629,6 +1636,7 @@ client_remove :: proc "contextless" (memory: system.Handle) {
 // that is about the window, which window_unmade shares.
 window_leave :: proc "contextless" (index: int) {
 	client := &clients[index]
+	close_prompt_remove(client)
 	was_unlock_created := client.created && is_unlock_client(client)
 	// The window leaves the bound of a wide grant and the screen: its id
 	// is never given again, so no later window takes its place there.
@@ -1703,6 +1711,12 @@ window_unmade :: proc "contextless" (index: int) {
 	kept := Client {
 		ring_memory      = client.ring_memory,
 		ring             = client.ring,
+		generation       = client.generation,
+		window_serial    = window_serial_next(),
+		given_name       = client.given_name,
+		given_name_length = client.given_name_length,
+		local_input_only = client.local_input_only,
+		exclude_from_capture = client.exclude_from_capture,
 		capture_allowed  = client.capture_allowed,
 		layer_allowed    = client.layer_allowed,
 		from_disk        = client.from_disk,
@@ -1971,6 +1985,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	// learns from this line where the press landed.
 	if pressed {
 		system.log_fact(.Info, Left_Button_Pressed{x = u64(pointer_x), y = u64(pointer_y)})
+	}
+	if close_prompt_pointer(pressed, released) {
+		return
 	}
 	if pressed || right_pressed {
 		taskbar_preview_press(pointer_x, pointer_y) // A press outside the preview of the bar closes it.
@@ -2551,6 +2568,7 @@ draw_areas :: proc "contextless" (areas: []Rectangle) {
 	if !capture_layer_included(.Overlay) {
 		layer_composite_band(.Overlay, areas)
 	}
+	close_prompt_draw(areas)
 
 	for area in areas {
 		canvas := graphics.view(frame, area.left, area.top, area.right - area.left, area.bottom - area.top)

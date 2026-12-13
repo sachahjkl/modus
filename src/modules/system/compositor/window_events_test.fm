@@ -1,0 +1,53 @@
+#+build !freestanding
+#+build !modus
+#module compositor
+
+#import "modus:contract/ring"
+#import "modus:display"
+#import "modus:system"
+#import "std:testing"
+
+@(test)
+last_key_precedes_close :: proc(t: ^testing.T) {
+	for use_wait in ([2]bool{false, true}) {
+		client := &clients[0]
+		memory: [ring.PAGE_COUNT * ring.PAGE_SIZE]u8
+		opened, ok := ring.open(&memory[0], ring.PAGE_COUNT)
+		assert(ok)
+		client.ring = opened
+		records: [1]ring.Record
+		window_queues[0].records = records[:]
+		defer {
+			client^ = {}
+			window_queues[0] = {}
+		}
+		target := &client.ring.completions
+		for ring.push(target, ring.Record{kind = u32(display.Event_Kind.Presentation)}) {}
+		window_event_send(client, .Key, {19})
+		client.close.tag = 7
+		if !use_wait do _, _ = ring.pop(target)
+		window_event_send(client, .Close_Asked, {})
+		if use_wait do _, _ = ring.pop(target)
+		for index in 0 ..< 2 {
+			if use_wait {
+				wait: system.Wait
+				window_events_wait(&wait)
+			} else {
+				window_events_pass()
+			}
+			last: ring.Record
+			for record in ring.pop(target) do last = record
+			if index == 0 {
+				testing.expect(t, last.kind == u32(display.Event_Kind.Key) && last.values[0] == 19 && client.close_event_due)
+			} else {
+				testing.expect(t, last == ring.Record{kind = u32(display.Event_Kind.Close_Asked), tag = 7} && !client.close_event_due)
+			}
+		}
+	}
+}
+
+run_window_events_test :: proc() -> int {
+	state: testing.T
+	last_key_precedes_close(&state)
+	return state.failed
+}

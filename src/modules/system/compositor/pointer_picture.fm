@@ -257,6 +257,9 @@ pointer_theme_choose :: proc "contextless" (setting: settings.Pointer_Theme) {
 
 // pointer_shape_under gives the shape for what is under the pointer.
 pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
+	if close_prompt_visible() {
+		return .Arrow
+	}
 	if dragging >= 0 {
 		return .Move
 	}

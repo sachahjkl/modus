@@ -63,7 +63,7 @@ plan_difference_dialog: bar.Plan_Difference_Dialog
 // shows: one at a time, so a key or a press acts on the one that the
 // principal sees.
 trusted_dialog_open :: proc "contextless" () -> bool {
-	return powerbox_prompt.open || plan_difference_dialog.open || wide_grant_trusted_surface_open()
+	return powerbox_prompt.open || plan_difference_dialog.open || wide_grant_trusted_surface_open() || close_prompt.client != nil
 }
 
 powerbox_prompt_open :: proc "contextless" (kind: powerbox.Request_Item_Kind, process_name, resource_text: string, principal: u64 = 0, capture_session_id: u64 = 0) -> u64 {
@@ -763,15 +763,14 @@ plan_difference_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	// the accept counts only after.
 	hint := dialog.seen_through ? "Tab: move" : "Down: read all"
 	interface.draw_text(table, text_x, button_y + (button_height - graphics.CELL_HEIGHT) / 2, hint, graphics.colors.dim, interface.FONT_INTERFACE)
-	plan_difference_button_records(table, accept_x, button_y, button_width, button_height, accept, "Enter", true, dialog.focus == .Accept)
-	plan_difference_button_records(table, refuse_x, button_y, button_width, button_height, "Refuse", "Esc", false, dialog.focus == .Refuse)
+	trusted_button_records(table, accept_x, button_y, button_width, button_height, accept, "Enter", true, dialog.focus == .Accept)
+	trusted_button_records(table, refuse_x, button_y, button_width, button_height, "Refuse", "Esc", false, dialog.focus == .Refuse)
 }
 
-// plan_difference_button_records draws a button of the dialog of a plan in
+// trusted_button_records draws a button of the dialog of a plan in
 // its fixed place, in the look of the buttons of the grant dialog, with
 // the ring of the focus on the button that Enter acts on.
-@(private = "file")
-plan_difference_button_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, width, height: int, act, key: string, grants, focused: bool) {
+trusted_button_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, width, height: int, act, key: string, grants, focused: bool) {
 	interface.draw_element_push(table, {x, y, width, height}, u32(interface.identity(act)), .Button, {name = act})
 	defer interface.draw_element_pop(table)
 	if grants {

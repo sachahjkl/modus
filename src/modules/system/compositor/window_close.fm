@@ -4,15 +4,11 @@
 #import "modus:contract/ring"
 #import "modus:contract/value_kinds"
 #import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
 #import "modus:system"
 
-// The close of a window (src/md/features/window_close.md): a press of the
-// close button asks the process with Close_Asked; the stop goes to the root
-// service at the answer Close_Ready, or at display.CLOSE_ANSWER_BOUND_MILLISECONDS
-// after the press, whichever comes first. The stop stays the one stop that
-// the principal asks of the root service, so the root service and the
-// supervision of a start list read one cause for each close. The decisions
-// are the pure procedures of bar (window_close.odin there).
+// The root service sees one stop cause for a close, including a discard.
 
 // window_close_ask starts the close of the window of a client. The window
 // leaves the front, so the keys go to the next window and a pointer lock of
@@ -33,13 +29,243 @@ window_close_ask :: proc "contextless" (client: ^Client) {
 	system.log_fact(.Info, Window_Close_Asked{window = window_field(client.title[:])})
 }
 
-// window_close_ready_take takes the answer Close_Ready of a window. An
-// answer with no press before it, or with a value, is refused and counted
-// (client_remove writes the count): a process never stops itself through
-// the compositor.
-window_close_ready_take :: proc "contextless" (client: ^Client, record: ring.Record) {
-	cause, _ := bar.close_ready(&client.close, record.values)
+window_close_answer_take :: proc "contextless" (client: ^Client, command: display.Command, record: ring.Record) {
+	if client.close_event_due {
+		client.close.answers_refused += 1
+		return
+	}
+	cause, refused := bar.close_answer(&client.close, record.tag, record.values, command == .Close_Ready)
+	if refused {
+		return
+	}
+	if client.close.choosing && screen_of_memory {
+		if bar.close_choose(&client.close, .Return) do close_return(client)
+	} else if client.close.choosing && close_prompt.client == nil {
+		close_prompt_show(client)
+	}
 	window_close_stop_cause_tell(client, cause)
+}
+
+// Keep each choice on its client. A later refusal never changes the
+// target of a press already in progress.
+Close_Prompt :: struct {
+	client: ^Client,
+	focus: bar.Close_Choice,
+	drawn: bool,
+	key: u32,
+	pressed: bool,
+	button: bar.Close_Choice,
+}
+
+close_prompt: Close_Prompt
+
+// A viewer cannot release a physical button held across a keyboard choice.
+close_prompt_held_buttons: u32
+
+close_prompt_buttons :: proc "contextless" (physical: u32) -> u32 {
+	close_prompt_held_buttons &= physical
+	return physical & ~close_prompt_held_buttons
+}
+
+close_prompt_show :: proc "contextless" (client: ^Client) {
+	close_prompt = {client = client, focus = .Return}
+	window_switcher_cancel()
+	keyboard_window_end(false)
+	bar_focus = {}
+	tray_widget_close()
+	tray_others_close()
+	taskbar_preview_dismiss()
+	tiling_resize_mode = false
+	layer_pointer_grab = -1
+	if layer_on_demand_focus >= 0 {
+		layer_on_demand_focus = -1
+		layer_recompute()
+	}
+	mod_left_rip = {}
+	tiling_divider_drag = {}
+	mod_right_drag = {}
+	if palette_is_open() {
+		palette_close("")
+	}
+	pointer_lock_release(.Focus_Lost)
+	pointer_leaves_front()
+	dragging = -1
+	if resizing >= 0 {
+		bar.live_resize_cancel(&clients[resizing].live_resize)
+		resizing = -1
+	}
+	damage_whole_screen()
+}
+
+close_prompt_remove :: proc "contextless" (client: ^Client) {
+	if close_prompt.client != client {
+		return
+	}
+	close_prompt_held_buttons |= buttons
+	buttons = 0
+	close_prompt = {}
+	damage_whole_screen()
+	for &other in clients {
+		if &other != client && other.close.choosing {
+			close_prompt_show(&other)
+			break
+		}
+	}
+}
+
+close_prompt_visible :: proc "contextless" () -> bool {
+	return close_prompt.client != nil && !powerbox_prompt.open && !plan_difference_dialog.open &&
+		!wide_grant_trusted_surface_open() && !unlock_window_active()
+}
+
+close_return :: proc "contextless" (client: ^Client) {
+	client.minimized = false
+	client.tiling_hidden = false
+	for position in 0 ..< order_count {
+		if &clients[order[position]] == client {
+			_ = raise(position)
+			break
+		}
+	}
+}
+
+close_prompt_choose :: proc "contextless" (choice: bar.Close_Choice) {
+	client := close_prompt.client
+	if client == nil || !bar.close_choose(&client.close, choice) {
+		return
+	}
+	switch choice {
+	case .Return:
+		close_return(client)
+	case .Retry:
+		window_close_ask(client)
+	case .Discard:
+		// window_close_turn sends the generation-checked stop.
+	}
+	close_prompt_remove(client)
+}
+
+close_prompt_key :: proc "contextless" (code: u32, pressed: bool) -> bool {
+	if !close_prompt_visible() {
+		return false
+	}
+	if !close_prompt.drawn {
+		return true
+	}
+	// Consume both edges so Return cannot insert a newline in the document.
+	if !pressed {
+		if code == close_prompt.key && code != 0 {
+			close_prompt_choose(code == display.KEY_ESCAPE ? bar.Close_Choice.Return : close_prompt.focus)
+		}
+		return true
+	}
+	close_prompt.key = 0
+	switch code {
+	case display.KEY_ESCAPE, display.KEY_ENTER:
+		close_prompt.key = code
+	case display.KEY_TAB, display.KEY_RIGHT, display.KEY_DOWN, display.KEY_LEFT, display.KEY_UP:
+		back := code == display.KEY_LEFT || code == display.KEY_UP
+		switch close_prompt.focus {
+		case .Return:
+			close_prompt.focus = back ? bar.Close_Choice.Discard : bar.Close_Choice.Retry
+		case .Retry:
+			close_prompt.focus = back ? bar.Close_Choice.Return : bar.Close_Choice.Discard
+		case .Discard:
+			close_prompt.focus = back ? bar.Close_Choice.Retry : bar.Close_Choice.Return
+		}
+		damage_whole_screen()
+	}
+	return true
+}
+
+// Stack the actions so the longest label fits even on a narrow desktop.
+close_prompt_place :: proc "contextless" () -> (x, y, width, height: int) {
+	width = min(POWERBOX_DIALOG_WIDTH, desktop_width)
+	height = POWERBOX_TITLE_HEIGHT + 3 * POWERBOX_MARGIN + graphics.CELL_HEIGHT +
+		3 * POWERBOX_BUTTON_HEIGHT + 2 * POWERBOX_BUTTON_GAP
+	x = (desktop_width - width) / 2
+	y = (desktop_height - height) / 2
+	return
+}
+
+close_prompt_button :: proc "contextless" (choice: bar.Close_Choice) -> (x, y, width: int) {
+	left, top, room, height := close_prompt_place()
+	x = left + POWERBOX_MARGIN
+	width = room - 2 * POWERBOX_MARGIN
+	y = top + height - POWERBOX_MARGIN - POWERBOX_BUTTON_HEIGHT -
+		(int(bar.Close_Choice.Discard) - int(choice)) * (POWERBOX_BUTTON_HEIGHT + POWERBOX_BUTTON_GAP)
+	return
+}
+
+close_prompt_pointer :: proc "contextless" (pressed, released: bool) -> bool {
+	if !close_prompt_visible() {
+		return false
+	}
+	if close_prompt.drawn && (pressed || released) {
+		for choice in bar.Close_Choice {
+			x, y, width := close_prompt_button(choice)
+			if inside(pointer_x, pointer_y, x, y, width, POWERBOX_BUTTON_HEIGHT) {
+				if pressed {
+					close_prompt.pressed = true
+					close_prompt.button = choice
+				} else if close_prompt.pressed && close_prompt.button == choice {
+					close_prompt_choose(choice)
+				}
+				break
+			}
+		}
+	}
+	if released {
+		close_prompt.pressed = false
+	}
+	return true
+}
+
+close_prompt_identity :: proc "contextless" (builder: ^interface.Text_Builder, client: ^Client) -> string {
+	builder.count = 0
+	interface.text_put(builder, "Window ")
+	interface.text_put_number(builder, client.window_serial)
+	if client.given_name_length > 0 {
+		interface.text_put(builder, ": ")
+		interface.text_put(builder, string(client.given_name[:client.given_name_length]))
+	}
+	return interface.text_of(builder)
+}
+
+// The normal scene has already been drawn and captured. Reuse its buffers
+// after the last client layer so no surface can cover the choice.
+close_prompt_draw :: proc "contextless" (areas: []Rectangle) {
+	close_prompt.drawn = false
+	if !close_prompt_visible() {
+		return
+	}
+	table := interface.Draw_Table{records = screen_records[:], text = screen_text[:], interface_font = display.interface_font_of(), scale = scale}
+	x, y, width, height := close_prompt_place()
+	title :: "Changes were not saved"
+	interface.draw_element_push(&table, {x, y, width, height}, u32(interface.identity(title)), .Alert_Dialog, {name = title})
+	trusted_card_records(&table, x, y, width, height, title)
+	identity: interface.Text_Builder
+	name := close_prompt_identity(&identity, close_prompt.client)
+	interface.draw_text(&table, x + POWERBOX_MARGIN, y + POWERBOX_TITLE_HEIGHT + POWERBOX_MARGIN,
+		interface.text_fit(&table, interface.FONT_INTERFACE_BOLD, name, width - 2 * POWERBOX_MARGIN), graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
+	for choice in bar.Close_Choice {
+		label := switch choice {
+		case .Return:
+			"Return"
+		case .Retry:
+			"Retry"
+		case .Discard:
+			"Close without saving"
+		}
+		left, top, room := close_prompt_button(choice)
+		focused := choice == close_prompt.focus
+		trusted_button_records(&table, left, top, room, POWERBOX_BUTTON_HEIGHT, label, focused ? "Enter" : "", false, focused)
+	}
+	interface.draw_element_pop(&table)
+	rectangles: [DAMAGE_CAPACITY]interface.Rectangle
+	count := rectangles_of_areas(areas, rectangles[:])
+	screen_draw_part(&table, 0, table.record_count, nil, frame, rectangles[:count])
+	close_prompt.drawn = true
 }
 
 // window_close_turn makes the stop of each close whose bound passed due, and

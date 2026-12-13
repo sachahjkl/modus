@@ -1,6 +1,6 @@
 # The close of a window
 
-A press on the close button of a window stops its process. Before the stop, the process gets a bounded time to keep its unkept changes: a stroke of `paint`, the group of changes of `edit` and the change of `notes` that waits for its pause reach the store, then the process stops.
+A close asks the process to keep its changes before it stops. If the store refuses a write, the principal decides how to proceed.
 
 ## Purpose
 
@@ -25,39 +25,43 @@ Each process of the desktop keeps its changes with no save action ([`docs/PROPER
 3. A process that keeps changes keeps its unkept change now, with no pause: it asks for its keep at once, and waits for the result of the store.
 4. The process calls `display.unkept_changes_set(window, unkept)` in each turn of its loop, after it took its events and asked for its keep. The first call with false after `Close_Asked` answers `Close_Ready`.
 5. At `Close_Ready`, the compositor sends `display.Control.Stop` for the window to the root service, which stops the process as before.
-6. If no `Close_Ready` comes within `display.CLOSE_ANSWER_BOUND_MILLISECONDS` of the press, the compositor sends `display.Control.Stop` and writes one line: the window did not answer the close.
+6. If no answer comes within `display.CLOSE_ANSWER_BOUND_MILLISECONDS` of the press, the compositor sends `display.Control.Stop` and writes one line: the window did not answer the close.
 
 ### The state of a window in the library
 
-The display library keeps four facts in `display.Window`. Only the thread of the window reads and writes them.
+Only the window thread reads and writes the close state in `display.Window`.
 
-- `keeps_changes`: the process called `display.unkept_changes_set` at least once. From then on, only that call answers the close.
+- `keeps_changes`: the process called `display.unkept_changes_set` at least once. From then on, the process answers after it handles its events.
 - `unkept_changes`: the process holds a change that its store does not hold yet, as its last call of `display.unkept_changes_set` said.
 - `close_asked`: `Close_Asked` came.
 - `close_answered`: `Close_Ready` is in the command ring of the window.
+- `close_tag`: the tag of the request. Both answers echo it so an earlier answer cannot end a retry.
+- `close_refusal_due`: the store refused a write and the command ring has not taken the refusal.
 
-The library answers once: at `Close_Asked` for a process that keeps no change, or at the first `unkept_changes_set(window, false)` after `Close_Asked` for one that keeps changes. A full command ring keeps the answer due: the next `next_event` sends it for a process that keeps no change, the next `unkept_changes_set` for one that keeps changes. While an answer is due and not sent, `display.wait_events` adds the room of the command ring to the wait, so the wait ends when the compositor reads the ring and the next turn sends the answer. Past the bound, the compositor stops the process anyway.
+A full command ring keeps the answer due. `display.wait_events` waits for room. The next `next_event` or `unkept_changes_set` retries a pending refusal before any ready answer.
 
 **Why the answer of a process that keeps changes waits for its call.** `next_event` gives the events in order: the release of a stroke, then `Close_Asked`, can come in one turn. The process marks the stroke as unkept when it takes the release, after `next_event` gave it. An answer inside `next_event` would read the state before the stroke and stop the process with the stroke unkept. The call at the end of the turn reads the state after each event of the turn.
 
 ### The state of a client in the compositor
 
-The compositor keeps four facts for each client in `bar.Window_Close`, and the pure procedures of `bar` (`window_close.odin` there, with host tests) decide each change of them:
+The compositor keeps one `bar.Window_Close` per client. The pure procedures in `bar/window_close.fm` decide each transition:
 
 - `asked_at`: the time of the system, in milliseconds, of the press, or 0.
-- `stop_due`: the answer or the bound came, so the stop is due.
+- `stop_due`: the window is ready, the deadline passed or the principal chose to discard changes.
 - `stop_sent`: the control ring took `Control.Stop` for the client.
-- `answers_refused`: the `Close_Ready` records that the compositor refused.
+- `answers_refused`: the count of malformed or unexpected answers.
+- `tag`: the serial of the last close request, retained across Return and Retry.
+- `choosing`: the principal has a choice pending for this client.
 
-The compositor sends `Control.Stop` once for each client: at the first `Close_Ready` after the press, or at the bound. A second press on the close button while the close runs does nothing more. `Client_Remove`, at the reap of the process, frees the slot and its facts. A `Close_Ready` with no press before it, or with a value that is not 0, is refused and counted: it never stops a process, and `client_remove` writes the count in one line.
+The compositor sends `Control.Stop` once at `Close_Ready`, at the unanswered bound or on explicit discard. A second press while the close runs does nothing. `Client_Remove` frees the slot and its facts.
 
 **The turn.** The compositor takes the bound of each close in each turn of its loop, after the records of the windows, so an answer that came in the turn goes before its bound. The loop wakes at the nearest bound. A stop that a full control ring refused waits for the room of that ring, not for a time: the loop sleeps until the root service reads the ring.
 
-**`Close_Asked` is never dropped.** A full ring of the window keeps it in a flag of the client (`close_event_due`), as the answer of a surface request is kept; `window_events_pass` sends it before the queued events, and the loop waits for the room of that ring. The queue of the events, which can refuse a record when it is full too, never holds it.
+**`Close_Asked` is never dropped.** A full ring of the window keeps it in a flag of the client (`close_event_due`), as the answer of a surface request is kept; `window_events_pass` sends it after the queued events so that the last key reaches the window before it saves, and the loop waits for the room of that ring. The queue of the events, which can refuse a record when it is full too, never holds it.
 
 ### The bound
 
-`display.CLOSE_ANSWER_BOUND_MILLISECONDS` is 5000. Its kind is a plan value. Its reason: the keep of each process of the system at a close is one commit of a band of rows or of one text, a few milliseconds on the machine of the test, and 5 seconds is the longest wait of a change for its keep in `paint` and `notes` already. A principal who presses close sees the window go within that time.
+`display.CLOSE_ANSWER_BOUND_MILLISECONDS` is 5000. Its kind is a plan value. Its reason: the keep of each process of the system at a close is one commit of a band of rows or of one text, a few milliseconds on the machine of the test, and 5 seconds is the longest wait of a change for its keep in `paint` and `notes` already. A principal who presses close gets an answer or a stop within that time.
 
 A process whose keep takes longer is stopped in the middle of its keep. Each commit of the store holds a whole object ([paint_application.md](paint_application.md), "Each committed state is one whole picture"), so the store keeps the state of the last commit, never a part of a change.
 
@@ -66,6 +70,33 @@ A process whose keep takes longer is stopped in the middle of its keep. Each com
 - **`paint`.** At `Close_Asked`, paint writes which path the close takes: a keep first, or no change that waits, so a reader and the machine test see it. The keep of the open picture is due at once: `paint_model.keep_step` takes the close as the end of the pause, and `keep_wake` wakes the loop at once. The unkept change is the band of changed rows of a named picture, a keep that runs, or a long change that runs on the worker of the changes, whose rows go to the band at its end. A keep that the store refused has no unkept change during its wait for the next try: the status line said that the picture is not kept, and the close does not wait for a second refusal.
 - **`notes`.** At `Close_Asked`, the change that waits for its pause is due at once. The unkept change is a change that waits, or a write that the store thread has not answered yet.
 - **`edit`.** At `Close_Asked`, `edit` commits the group of changes in progress. Its write runs on the thread of the window, so the answer goes after the commit in the same turn.
+
+## A refused write at close
+
+A refusal is an answer. Silence is not. A window that still holds
+changes can answer a pending close once with `Close_Not_Kept`. Like
+`Close_Ready`, it has no payload. The library retains a pending answer
+across a full ring. After sending a refusal it clears the close request
+and keeps the changes. Only the compositor can resume input.
+
+On a screen of memory, apply Return immediately. Only a remote viewer
+can operate this screen, and the viewer cannot see or answer a trusted
+dialog ([remote_display.md](remote_display.md)). Waiting for a choice
+would block the desktop. Discarding the changes would lose the text.
+
+The compositor suspends the stop deadline for that answered request.
+It owns the choice and its words. The client cannot draw over the
+choice or receive its input. Retry starts a fresh bounded close.
+Return restores focus and editing with the original text. Close without
+saving uses the same generation-checked stop as a ready answer.
+Silence still ends at the original deadline. A stale refusal, a second
+answer or a refusal with data cannot postpone a stop. Removal clears
+the choice before the slot can be reused. Concurrent refusals must
+each retain their choice.
+
+Only an explicit user choice can abandon unsaved changes after the
+refusal. Giving an application an unconditional veto conflicts with
+the sandbox. Treating a refusal as silence loses text after the bound.
 
 ## The refused forms
 
@@ -86,4 +117,4 @@ A process whose keep takes longer is stopped in the middle of its keep. Each com
 
 ## State
 
-Built: the event `Close_Asked`, the command `Close_Ready`, the state of the window in the display library with `display.unkept_changes_set`, the state of the client and the bound in the compositor, the keep at the close in `paint`, `notes` and `edit`, and the machine test of a stroke that a close at once keeps, and of a window that never answers and stops at the bound (the test module `close_unanswered`).
+Built: the event `Close_Asked`, the commands `Close_Ready` and `Close_Not_Kept`, the trusted close dialog, the state of the window in the display library with `display.unkept_changes_set`, the state of the client and the bound in the compositor, the keep at the close in `paint`, `notes` and `edit`, and the machine test of a stroke that a close at once keeps, and of a window that never answers and stops at the bound (the test module `close_unanswered`).

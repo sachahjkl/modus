@@ -2,7 +2,7 @@
 
 // The close of a window as a state machine with no ring and no clock
 // (src/md/features/window_close.md): the compositor gives it the press, the
-// answer Close_Ready, the time of a turn and the take of its stop by the
+// answer, the time of a turn and the take of its stop by the
 // control ring, and it says what to send. The zero value is a window with
 // no close, so a slot that Client_Remove clears starts again from it.
 
@@ -12,7 +12,9 @@ Window_Close :: struct {
 	asked_at:        u64, // The time of the system of the press, in milliseconds, or 0: no close.
 	stop_due:        bool, // The answer or the bound came: the stop goes to the root service.
 	stop_sent:       bool, // The control ring took the stop.
-	answers_refused: u64, // The Close_Ready records with no press before them, or with a value.
+	answers_refused: u64,
+	tag:             u32,
+	choosing:        bool,
 }
 
 // Why a stop of a close is due.
@@ -30,29 +32,50 @@ close_press :: proc "contextless" (close: ^Window_Close, now: u64) -> (ask: bool
 		return false
 	}
 	close.asked_at = max(now, 1)
+	close.tag += 1
 	return true
 }
 
-// close_ready takes a Close_Ready of the window. An answer with no press,
-// or with a value, is refused and counted: it stops nothing. An answer
-// after the stop is due changes nothing.
-close_ready :: proc "contextless" (close: ^Window_Close, values: [7]u64) -> (cause: Close_Stop_Cause, refused: bool) {
-	if close.asked_at == 0 || values != {} {
+Close_Choice :: enum {
+	Return,
+	Retry,
+	Discard,
+}
+
+// Only an answer to this request can suspend or end the wait.
+close_answer :: proc "contextless" (close: ^Window_Close, tag: u32, values: [7]u64, kept: bool) -> (cause: Close_Stop_Cause, refused: bool) {
+	if close.asked_at == 0 || close.tag != tag || values != {} || close.choosing || close.stop_due {
 		close.answers_refused += 1
 		return .None, true
 	}
-	if close.stop_due {
+	if !kept {
+		close.choosing = true
 		return .None, false
 	}
 	close.stop_due = true
 	return .Answered, false
 }
 
+close_choose :: proc "contextless" (close: ^Window_Close, choice: Close_Choice) -> bool {
+	if !close.choosing {
+		return false
+	}
+	close.choosing = false
+	switch choice {
+	case .Return, .Retry:
+		// Retry goes through the same press as a new close.
+		close.asked_at = 0
+	case .Discard:
+		close.stop_due = true
+	}
+	return true
+}
+
 // close_turn takes the time of a turn: the bound of a press with no answer
 // makes the stop due. It gives the cause once, at the turn that makes it
 // due.
 close_turn :: proc "contextless" (close: ^Window_Close, now: u64) -> Close_Stop_Cause {
-	if close.asked_at == 0 || close.stop_due {
+	if close.asked_at == 0 || close.stop_due || close.choosing {
 		return .None
 	}
 	if now >= close.asked_at && now - close.asked_at >= display.CLOSE_ANSWER_BOUND_MILLISECONDS {
@@ -79,7 +102,7 @@ close_stop_taken :: proc "contextless" (close: ^Window_Close) {
 // answer. A stop that waits for room in the control ring has no time: the
 // room wakes the loop.
 close_wake :: proc "contextless" (close: ^Window_Close) -> (time: u64, due: bool) {
-	if close.asked_at == 0 || close.stop_due {
+	if close.asked_at == 0 || close.stop_due || close.choosing {
 		return 0, false
 	}
 	return close.asked_at + display.CLOSE_ANSWER_BOUND_MILLISECONDS, true

@@ -221,7 +221,7 @@ display_contract_hash_is_deterministic_and_sensitive :: proc(t: ^testing.T) {
 		hex_buf[idx * 2] = hex_digits[b >> 4]
 		hex_buf[idx * 2 + 1] = hex_digits[b & 0x0F]
 	}
-	testing.expect_value(t, string(hex_buf[:]), "3ab8a58e39961a8f9f4586f8204862196890a034a3c180d12cb717cd681873ed")
+	testing.expect_value(t, string(hex_buf[:]), "313b6efb9edd1631992a25b683c3d93f10c1d9de814bbd42a41c044f9937c437")
 
 	mutated := display_contract()
 	mutated.version += 1

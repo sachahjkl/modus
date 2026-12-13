@@ -3,6 +3,9 @@
 #module notes
 
 #import "std:testing"
+#import "modus:display"
+#import "modus:contract/ring"
+_rt :: #import "base:runtime"
 #import "modus:text_model"
 #import "internal:notes/note_list"
 #import "internal:notes/store_work"
@@ -257,7 +260,20 @@ notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 	testing.expect(t, save_due(0) && commit())
 	testing.expect_value(t, string(save_snapshot()), "draft")
 	requests = {}
+	memory := _rt.heap_alloc(int(ring.PAGE_COUNT * ring.PAGE_SIZE))
+	defer _rt.heap_free(memory)
+	window: display.Window
+	window.ring, loaded = ring.open(memory, ring.PAGE_COUNT)
+	assert(loaded)
+	window.close_asked, window.close_tag = true, 17
+	close_update(&window)
+	testing.expect_value(t, ring.count(&window.ring.commands), 0)
 	result_apply(&refused)
+	close_update(&window)
+	close_update(&window)
+	answer, received := ring.pop(&window.ring.commands)
+	testing.expect(t, received && answer == ring.Record{kind = u32(display.Command.Close_Not_Kept), tag = 17})
+	testing.expect_value(t, ring.count(&window.ring.commands), 0)
 	testing.expect(t, !closing && change_wait.waiting && retry_paused && !save_due(max(u64)))
 	testing.expect_value(t, string(text_model.text_bytes(text)), "draft")
 

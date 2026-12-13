@@ -1,0 +1,125 @@
+#+build !freestanding
+#module compositor
+
+#import "internal:compositor/bar"
+#import "modus:display"
+#import "modus:interface"
+#import "std:testing"
+
+@(test)
+close_prompt_keeps_each_decision_on_its_window :: proc(t: ^testing.T) {
+	clients = {}
+	order_count = 0
+	desktop_width, desktop_height = 800, 600
+	first, second := &clients[0], &clients[1]
+	for client in ([]^Client{first, second}) {
+		testing.expect(t, bar.close_press(&client.close, 1))
+		window_close_answer_take(client, .Close_Not_Kept, {tag = client.close.tag})
+	}
+	testing.expect(t, trusted_dialog_open() && close_prompt.client == first)
+	testing.expect(t, close_prompt_key(display.KEY_ENTER, true))
+	close_prompt.drawn = true
+	testing.expect(t, close_prompt_key(display.KEY_ENTER, false))
+	testing.expect(t, first.close.choosing)
+	testing.expect(t, close_prompt_key(display.KEY_TAB, true) && close_prompt.focus == .Retry)
+	testing.expect(t, close_prompt_key(display.KEY_ESCAPE, true))
+	testing.expect(t, close_prompt_key(display.KEY_ESCAPE, false))
+	testing.expect(t, first.close.asked_at == 0 && !first.close.stop_due)
+	testing.expect(t, close_prompt.client == second && !close_prompt.drawn)
+	close_prompt.drawn = true
+	x, y, width := close_prompt_button(.Discard)
+	pointer_x, pointer_y = x + width, y
+	testing.expect(t, close_prompt_pointer(true, false))
+	pointer_x = x
+	testing.expect(t, close_prompt_pointer(false, true) && second.close.choosing)
+	testing.expect(t, close_prompt_pointer(true, false))
+	testing.expect(t, close_prompt_pointer(false, true))
+	testing.expect(t, bar.close_stop_waits(&second.close) && !trusted_dialog_open())
+	testing.expect(t, bar.close_press(&first.close, 2))
+	window_close_answer_take(first, .Close_Not_Kept, {tag = first.close.tag})
+	close_prompt_remove(first)
+	first^ = {}
+	testing.expect(t, !close_prompt_key(display.KEY_ENTER, true) && !first.close.stop_due)
+}
+
+@(test)
+close_prompt_unmade_window_yields_to_next_choice :: proc(t: ^testing.T) {
+	clients = {}
+	order_count, opened_count = 0, 0
+	first, second := &clients[0], &clients[1]
+	first.window_serial, second.window_serial = 1, 2
+	window_serial_last = 2
+	first.generation = 17
+	first.local_input_only, first.exclude_from_capture = true, true
+	for client in ([]^Client{first, second}) {
+		client.given_name_length = copy(client.given_name[:], "notes")
+		testing.expect(t, bar.close_press(&client.close, 1))
+		window_close_answer_take(client, .Close_Not_Kept, {tag = client.close.tag})
+	}
+	identity: interface.Text_Builder
+	testing.expect(t, close_prompt_identity(&identity, close_prompt.client) == "Window 1: notes")
+	window_unmade(0)
+	testing.expect(t, close_prompt.client == second && !first.close.choosing)
+	testing.expect(t, close_prompt_identity(&identity, close_prompt.client) == "Window 2: notes")
+	testing.expect(t, first.generation == 17 && first.local_input_only && first.exclude_from_capture)
+	testing.expect(t, close_prompt_identity(&identity, first) == "Window 3: notes")
+	window_unmade(1)
+	testing.expect(t, !trusted_dialog_open())
+}
+
+@(test)
+close_prompt_ends_desktop_input_modes :: proc(t: ^testing.T) {
+	clients = {}
+	order[0], order[1], order_count = 0, 1, 2
+	clients[0].minimized = true
+	clients[0].tiling_hidden = true
+	keyboard_window_mode, keyboard_window = .Move, 1
+	bar_focus.kind, menu_open = .Start, .Start
+	desktop_context_menu.open = true
+	layer_pointer_grab, layer_on_demand_focus, layer_keyboard_focus = 0, 0, 0
+	mod_left_rip.active, tiling_divider_drag.active = true, true
+	mod_right_drag.mode = .Floating
+	tiling_resize_mode = true
+	client := &clients[0]
+	testing.expect(t, bar.close_press(&client.close, 1))
+	window_close_answer_take(client, .Close_Not_Kept, {tag = client.close.tag})
+	testing.expect(t, keyboard_window_mode == .None && keyboard_window == -1 && bar_focus.kind == .None)
+	testing.expect(t, menu_open == .None && !desktop_context_menu.open)
+	testing.expect(t, layer_pointer_grab == -1 && layer_on_demand_focus == -1 && layer_keyboard_focus == -1)
+	testing.expect(t, !mod_left_rip.active && !tiling_divider_drag.active && mod_right_drag.mode == .None && !tiling_resize_mode)
+	close_prompt.drawn = true
+	buttons = display.BUTTON_LEFT | display.BUTTON_RIGHT
+	testing.expect(t, close_prompt_key(display.KEY_ESCAPE, true))
+	testing.expect(t, close_prompt_key(display.KEY_ESCAPE, false))
+	testing.expect(t, buttons == 0 && !trusted_dialog_open())
+	testing.expect(t, order[order_count - 1] == 0 && window_shown(client))
+	testing.expect(t, close_prompt_buttons(display.BUTTON_LEFT | display.BUTTON_RIGHT) == 0)
+	testing.expect(t, close_prompt_buttons(display.BUTTON_RIGHT) == 0)
+	testing.expect(t, close_prompt_buttons(display.BUTTON_LEFT | display.BUTTON_RIGHT) == display.BUTTON_LEFT)
+	testing.expect(t, close_prompt_buttons(0) == 0)
+	testing.expect(t, close_prompt_buttons(display.BUTTON_RIGHT) == display.BUTTON_RIGHT)
+}
+
+@(test)
+memory_screen_returns_to_unsaved_window :: proc(t: ^testing.T) {
+	screen_of_memory = true
+	defer screen_of_memory = false
+	order_count = 0
+	client := &clients[0]
+	client^ = {minimized = true, tiling_hidden = true}
+	testing.expect(t, bar.close_press(&client.close, 1))
+	window_close_answer_take(client, .Close_Not_Kept, {tag = client.close.tag})
+	testing.expect(t, close_prompt.client == nil && !client.close.choosing && client.close.asked_at == 0)
+	testing.expect(t, !client.minimized && !client.tiling_hidden && !bar.close_stop_waits(&client.close))
+	testing.expect(t, bar.close_press(&client.close, 2))
+	client^ = {}
+}
+
+run_close_prompt_test :: proc() -> int {
+	state: testing.T
+	close_prompt_keeps_each_decision_on_its_window(&state)
+	close_prompt_unmade_window_yields_to_next_choice(&state)
+	close_prompt_ends_desktop_input_modes(&state)
+	memory_screen_returns_to_unsaved_window(&state)
+	return state.failed
+}

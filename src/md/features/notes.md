@@ -147,8 +147,9 @@ A restore changes the note itself, so it still loads the committed text.
   destination and the deletion. Keep the text and
   the pending edits. With no newer edits, retry the worker's image.
   Suspend automatic retries until an edit, navigation or a close request.
-  Never answer a close with unkept text. The compositor still enforces
-  its stop deadline and accepts no cancellation ([window_close.md](window_close.md)).
+  If the store refuses a write during close, answer with `Close_Not_Kept`.
+  Keep the editable text and the retry image. Only the compositor can
+  return input, retry the close or discard the changes ([window_close.md](window_close.md)).
 
 - **A stop loses at most 5 seconds.** A change waits for its commit up to one second after the last key, and never more than 5 seconds after the first change that waits; a stop of the process in that wait loses it, except a close of its window, which commits it first ([window_close.md](window_close.md)). A full queue starts the wait again from the time of the refusal. The status band says "a change waits" while it waits.
 - **A note that cannot be read is never written.** A note larger than the budget of `notes` holds, or that the store cannot give, is not shown and keeps its bytes; a damaged note shows empty, and its next change writes a new text with the damaged one kept as a version.

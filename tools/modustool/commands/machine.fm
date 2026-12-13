@@ -121,6 +121,7 @@ Qemu_Session :: struct {
 	qmp_connected:  bool,
 	keyboard_reads: string,
 	keyboard_timeout_ms: i64,
+	usb_keyboard: bool,
 	failure_reason: string,
 }
 
@@ -319,6 +320,7 @@ qemu_session_start :: proc(
 		trace_path := join_path(arena, work_dir, "keyboard.log") or { return sess, false }
 		sess.keyboard_reads = trace_path
 		sess.keyboard_timeout_ms = keyboard_timeout_ms
+		sess.usb_keyboard = disks == .Usb_Only
 		trace_arg := fmt_arena(arena, "enable={},file={}", "usb_xhci_xfer_success" if disks == .Usb_Only else "ps2_read_data", trace_path) or { return sess, false }
 		_ = collections.append(&qargs, "-trace"); _ = collections.append(&qargs, trace_arg)
 	}
@@ -640,8 +642,13 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 	for key in keys {
 		if key != "" do remaining += 2
 	}
-	// The arrow keys in the manual also send E0 before both bytes.
-	if qkey == "down" || qkey == "up" do remaining += 2
+	// The PS/2 controller sends E0 before each edge of an extended key.
+	if !sess.usb_keyboard {
+		switch qkey {
+		case "down", "up", "left", "right", "home", "end", "pgup", "pgdn", "delete", "insert":
+			remaining += 2
+		}
+	}
 	// Shutdown can stop the controller before the release of Enter.
 	if !wait_release do remaining -= 1
 	if !qmp_input(arena, sess, events) do return false
@@ -2010,8 +2017,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	wait_for_keyboard := disks == .Usb_Only || opts.command == .Screenshots || opts.subcommand == "response" || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
-	                     opts.subcommand == "windows" || opts.subcommand == "session" || opts.subcommand == "link" || power != nil || image_pass != .Normal
+	// QMP acknowledges injection before the guest drains the controller.
+	// Every desktop boot types commands, including both native generations.
 	listener: socket.Tcp_Listener
 	download_port: u16
 	if opts.subcommand == "link" {
@@ -2023,7 +2030,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		download_port = address.port
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms if wait_for_keyboard else 0, download_port)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false

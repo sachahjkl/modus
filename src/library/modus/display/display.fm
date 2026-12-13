@@ -235,6 +235,9 @@ Command :: enum u32 {
 	// values[1]: parent_surface (low 32) | preferred_width (32..47) | preferred_height (48..63);
 	// values[2..6]: 0.
 	Window_Hints           = 30,
+	// The store refused a write. Both close answers echo the request tag
+	// and carry zero values. Only the principal decides what to do next.
+	Close_Not_Kept         = 31,
 }
 
 // Semantic role of a desktop window, used by the compositor for placement and
@@ -330,7 +333,7 @@ window_hints_set :: proc "contextless" (window: ^Window, hints: Window_Hints) ->
 
 // The longest time from a press of the close button to the stop of the
 // process of the window, in milliseconds: past it, the compositor stops a
-// process that did not answer Close_Ready. Plan value: a keep at a close is
+// process that did not answer the close. Plan value: a keep at a close is
 // one commit of the store, a few milliseconds, and 5 seconds is already the
 // longest wait of a change for its keep in paint and notes
 // (src/md/features/window_close.md, "The bound").
@@ -793,12 +796,8 @@ Event_Kind :: enum u32 {
 	// values[1]: Pointer_Lock_Reason (Acquire allows Window_Request only).
 	// values[2..6]: 0.
 	Pointer_Lock_Changed = 15,
-	// The principal pressed the close button of the window: the process
-	// keeps its unkept changes, then the library answers Close_Ready
-	// (unkept_changes_set). The compositor sends no more keys and no more
-	// pointer events, and stops the process at the answer or at
-	// CLOSE_ANSWER_BOUND_MILLISECONDS (src/md/features/window_close.md).
-	// values: all 0.
+	// Both answers echo the request tag with zero values. Input resumes
+	// only if the principal returns to the window after Close_Not_Kept.
 	Close_Asked          = 16,
 }
 
@@ -1138,15 +1137,14 @@ Window :: struct {
 	picture_count:      u64, // The pictures presented.
 	picture_time:       u64, // Nanoseconds: the sum of the times of the pictures.
 	pointer_locked:     bool, // True while the compositor confirmed pointer lock for this window.
-	// The close of the window (src/md/features/window_close.md): the
-	// process called unkept_changes_set at least once, so only that call
-	// answers; the process holds a change that its store does not hold
-	// yet; Close_Asked came; Close_Ready is in the command ring. Only the
-	// thread of the window reads and writes them.
+	// Only the window thread answers a close. Retain the request tag and
+	// the refusal across a full command ring.
 	keeps_changes:  bool,
 	unkept_changes: bool,
 	close_asked:    bool,
 	close_answered: bool,
+	close_tag: u32,
+	close_refusal_due: bool,
 }
 
 PICTURES_MEASURED :: 10 // The pictures after which a measure run writes its last line.
@@ -1622,23 +1620,35 @@ pointer_lock_set :: proc "contextless" (window: ^Window, locked: bool) -> bool {
 // unkept_changes_set says whether the process holds a change that its store
 // does not hold yet. After Close_Asked, the first call with false answers
 // Close_Ready, and the compositor stops the process
-// (src/md/features/window_close.md). From its first call, only this call
-// answers the close: a process calls it in each turn of its loop, after it
-// took its events and asked for its keep.
+// (src/md/features/window_close.md). Call this after processing events.
 unkept_changes_set :: proc "contextless" (window: ^Window, unkept: bool) {
 	window.keeps_changes = true
 	window.unkept_changes = unkept
 	close_answer_send(window)
 }
 
-// close_answer_send sends Close_Ready once, when the close is asked and no
-// change waits. A full command ring keeps it due for the next call.
-@(private)
-close_answer_send :: proc "contextless" (window: ^Window) {
-	if !window.close_asked || window.close_answered || window.unkept_changes {
+// A refusal leaves the change in the window, even while the ring is full.
+close_not_kept :: proc "contextless" (window: ^Window) {
+	if !window.close_asked || window.close_answered || !window.unkept_changes {
 		return
 	}
-	if system.send(&window.ring.commands, ring.Record{kind = u32(Command.Close_Ready)}) {
+	window.close_refusal_due = true
+	close_answer_send(window)
+}
+
+@(private)
+close_answer_send :: proc "contextless" (window: ^Window) {
+	if !close_answer_held(window) {
+		return
+	}
+	answer := window.close_refusal_due ? Command.Close_Not_Kept : Command.Close_Ready
+	if !system.send(&window.ring.commands, ring.Record{kind = u32(answer), tag = window.close_tag}) {
+		return
+	}
+	if window.close_refusal_due {
+		window.close_refusal_due = false
+		window.close_asked = false
+	} else {
 		window.close_answered = true
 	}
 }
@@ -1783,12 +1793,10 @@ wait_events :: proc "contextless" (list: ^system.Wait, window: ^Window) {
 	}
 }
 
-// close_answer_held says if Close_Ready is due and not sent: a full command
-// ring refused it, or a process that keeps changes said "nothing unkept"
-// before the close came and has not called unkept_changes_set since.
+// Waiting for ring space must also wake a window that still holds changes.
 @(private)
 close_answer_held :: proc "contextless" (window: ^Window) -> bool {
-	return window.close_asked && !window.close_answered && (!window.keeps_changes || !window.unkept_changes)
+	return window.close_asked && !window.close_answered && (window.close_refusal_due || !window.keeps_changes || !window.unkept_changes)
 }
 
 // key_character_of gives the character of a key record: its code point, or
@@ -1804,10 +1812,8 @@ key_character_of :: proc "contextless" (value: u64) -> rune {
 next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 	// A record of the rescale that a full ring did not take goes first.
 	rescale_due_run(window)
-	// An answer of the close that a full ring did not take, for a process
-	// that keeps no change: the answer of one that keeps changes goes with
-	// its next unkept_changes_set.
-	if !window.keeps_changes {
+	// A refused write has a definite answer even before the next edit turn.
+	if window.close_refusal_due || !window.keeps_changes {
 		close_answer_send(window)
 	}
 	for {
@@ -1882,7 +1888,8 @@ next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 		// keeps changes answers through unkept_changes_set, after it took
 		// the events before this one: a stroke whose release came in the
 		// same turn is not marked yet.
-		if read.kind == .Close_Asked {
+		if read.kind == .Close_Asked && !window.close_asked {
+			window.close_tag = record.tag
 			window.close_asked = true
 			if !window.keeps_changes {
 				close_answer_send(window)
