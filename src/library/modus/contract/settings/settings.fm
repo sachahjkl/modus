@@ -188,6 +188,8 @@ Setting :: enum u32 {
 	Sticky_Keys      = 16, // Accessibility sticky modifier keys: `Sticky_Keys`.
 	Slow_Keys_Ms     = 17, // Accessibility slow-keys acceptance delay: `Slow_Keys_Ms`.
 	Audio_Muted      = 18, // Whether master audio output is muted: `Audio_Muted`.
+	Repeat_Delay     = 19,
+	Repeat_Rate      = 20,
 }
 
 // The values of each setting. 0 is the default.
@@ -378,6 +380,30 @@ slow_keys_milliseconds :: proc "contextless" (mode: Slow_Keys_Ms) -> u32 {
 	return 0
 }
 
+Repeat_Delay :: enum u32 {
+	Brief = 0,
+	Short = 1,
+	Medium = 2,
+	Long = 3,
+}
+
+Repeat_Rate :: enum u32 {
+	Off = 0,
+	Slow = 1,
+	Medium = 2,
+	Fast = 3,
+}
+
+repeat_delay_ms :: proc "contextless" (delay: Repeat_Delay) -> u64 {
+	delays := [Repeat_Delay]u64{.Brief = 100, .Short = 200, .Medium = 350, .Long = 500}
+	return delays[delay]
+}
+
+repeats_per_second :: proc "contextless" (rate: Repeat_Rate) -> u64 {
+	rates := [Repeat_Rate]u64{.Off = 0, .Slow = 10, .Medium = 25, .Fast = 50}
+	return rates[rate]
+}
+
 // Whether master audio output is muted.
 Audio_Muted :: enum u32 {
 	Off = 0,
@@ -455,6 +481,8 @@ descriptions := [Setting]Description {
 	.Sticky_Keys      = {"sticky_keys", "sticky keys", {0 = "off", 1 = "on"}, len(Sticky_Keys), 0},
 	.Slow_Keys_Ms     = {"slow_keys_ms", "slow keys", {0 = "off", 1 = "short", 2 = "medium", 3 = "long"}, len(Slow_Keys_Ms), 0},
 	.Audio_Muted      = {"audio_muted", "audio muted", {0 = "off", 1 = "on"}, len(Audio_Muted), 0},
+	.Repeat_Delay     = {"repeat_delay", "repeat delay", {0 = "brief", 1 = "short", 2 = "medium", 3 = "long"}, len(Repeat_Delay), 0},
+	.Repeat_Rate      = {"repeat_rate", "repeat rate", {0 = "off", 1 = "slow", 2 = "medium", 3 = "fast"}, len(Repeat_Rate), 0},
 }
 #assert(len(scale_factor.Scale) <= VALUE_NAME_CAPACITY)
 #assert(len(Keyboard_Layout) <= VALUE_NAME_CAPACITY)
@@ -493,7 +521,7 @@ first_word_of :: proc "contextless" (setting: Setting) -> u32 {
 	switch setting {
 	case .Font, .Subpixel_Order, .Pointer_Theme, .Grid_Fit, .Keyboard_Layout, .Appearance, .Tiling_Modifier,
 	     .Contrast_Mode, .Motion_Mode, .Pointer_Size, .Scroll_Direction, .Primary_Button, .Focus_Policy,
-	     .Window_Gap, .Pointer_Speed, .Sticky_Keys, .Slow_Keys_Ms, .Audio_Muted:
+	     .Window_Gap, .Pointer_Speed, .Sticky_Keys, .Slow_Keys_Ms, .Audio_Muted, .Repeat_Delay, .Repeat_Rate:
 		return 0
 	case .Scale:
 		return u32(min(scale_factor.Scale))
@@ -542,6 +570,10 @@ value_counts :: proc "contextless" (setting: Setting) -> u32 {
 		return len(Slow_Keys_Ms)
 	case .Audio_Muted:
 		return len(Audio_Muted)
+	case .Repeat_Delay:
+		return len(Repeat_Delay)
+	case .Repeat_Rate:
+		return len(Repeat_Rate)
 	}
 	return 0
 }
@@ -800,6 +832,8 @@ Choice :: struct {
 	sticky_keys:         Sticky_Keys,
 	slow_keys_ms:        Slow_Keys_Ms,
 	audio_muted:         Audio_Muted,
+	repeat_delay:        Repeat_Delay,
+	repeat_rate:         Repeat_Rate,
 	master_volume:       Master_Volume,
 	appearance_in_force: Appearance_In_Force, // The appearance that each process draws now.
 	zone_offset_minutes: i32, // The time zone that the principal chose, kept valid.
@@ -816,6 +850,8 @@ choice_default :: proc "contextless" () -> Choice {
 		appearance    = .Dark,
 		scale         = scale_factor.DEFAULT,
 		pointer_speed = .Standard,
+		repeat_delay  = .Short,
+		repeat_rate   = .Fast,
 		master_volume = MASTER_VOLUME_DEFAULT,
 	}
 }
@@ -888,6 +924,12 @@ value_valid :: proc "contextless" (setting: Setting, word: u32) -> bool {
 	case .Audio_Muted:
 		_, ok := enum_word.member_of_word(Audio_Muted, u64(word))
 		return ok
+	case .Repeat_Delay:
+		_, ok := enum_word.member_of_word(Repeat_Delay, u64(word))
+		return ok
+	case .Repeat_Rate:
+		_, ok := enum_word.member_of_word(Repeat_Rate, u64(word))
+		return ok
 	}
 	return false
 }
@@ -929,6 +971,8 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 	choice.sticky_keys, member_ok[.Sticky_Keys] = enum_word.member_of_word(Sticky_Keys, u64(values[.Sticky_Keys]))
 	choice.slow_keys_ms, member_ok[.Slow_Keys_Ms] = enum_word.member_of_word(Slow_Keys_Ms, u64(values[.Slow_Keys_Ms]))
 	choice.audio_muted, member_ok[.Audio_Muted] = enum_word.member_of_word(Audio_Muted, u64(values[.Audio_Muted]))
+	choice.repeat_delay, member_ok[.Repeat_Delay] = enum_word.member_of_word(Repeat_Delay, u64(values[.Repeat_Delay]))
+	choice.repeat_rate, member_ok[.Repeat_Rate] = enum_word.member_of_word(Repeat_Rate, u64(values[.Repeat_Rate]))
 	choice.master_volume = MASTER_VOLUME_DEFAULT
 	for setting in Setting {
 		if !member_ok[setting] {
@@ -1038,6 +1082,8 @@ values_of :: proc "contextless" (choice: Choice) -> (values: [Setting]u32) {
 	values[.Sticky_Keys] = u32(choice.sticky_keys)
 	values[.Slow_Keys_Ms] = u32(choice.slow_keys_ms)
 	values[.Audio_Muted] = u32(choice.audio_muted)
+	values[.Repeat_Delay] = u32(choice.repeat_delay)
+	values[.Repeat_Rate] = u32(choice.repeat_rate)
 	return values
 }
 
@@ -1332,6 +1378,8 @@ setting_borders := [Setting]proc "contextless" (word: u64) -> bool {
 	.Sticky_Keys      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Sticky_Keys, word)},
 	.Slow_Keys_Ms     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Slow_Keys_Ms, word)},
 	.Audio_Muted      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Audio_Muted, word)},
+	.Repeat_Delay     = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Repeat_Delay, word)},
+	.Repeat_Rate      = proc "contextless" (word: u64) -> bool {return word_of_setting_valid(.Repeat_Rate, word)},
 }
 
 @(private = "file")

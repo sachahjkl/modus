@@ -220,8 +220,82 @@ mouse_delivery :: proc(t: ^testing.T) {
 	testing.expect(t, ring.empty(&usb.commands) && ring.empty(&output.commands))
 }
 
+held_key_delivery :: proc(t: ^testing.T) {
+	pages: [ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64)]u64
+	opened: bool
+	output, opened = ring.open(&pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	defer output = {}
+	choice := settings.choice_default()
+	MS :: u64(1_000_000)
+	keyboard_byte(0x1e, choice, 0)
+	expect_key(t, 0x1e, 'a', true, 0)
+	keyboard_byte(0x1e, choice, 100 * MS)
+	testing.expect(t, repeat_step(choice, 200 * MS - 1) == 0 && ring.empty(&output.commands))
+	testing.expect(t, repeat_step(choice, 200 * MS) == 0)
+	expect_key(t, 0x1e, 'a', true, 0)
+	testing.expect(t, repeat_step(choice, 220 * MS - 1) == 0 && ring.empty(&output.commands))
+	testing.expect(t, repeat_step(choice, 220 * MS) == 0)
+	expect_key(t, 0x1e, 'a', true, 0)
+	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+	testing.expect(t, repeat_step(choice, 240 * MS) == 1)
+	for _ in 0 ..< ring.CAPACITY {
+		_, got := ring.pop(&output.commands)
+		testing.expect(t, got)
+	}
+	testing.expect(t, repeat_step(choice, 999 * MS) == 0)
+	expect_key(t, 0x1e, 'a', true, 0)
+	testing.expect(t, repeat_step(choice, 999 * MS) == 0 && ring.empty(&output.commands))
+	choice.repeat_delay = .Long
+	choice.repeat_rate = .Slow
+	usb_key(key_event(4, .Pressed), choice, 1000 * MS)
+	expect_key(t, 0x1e, 'a', true, 0)
+	keyboard_byte(0x9e, choice, 1000 * MS)
+	expect_key(t, 0x1e, 'a', false, 0)
+	testing.expect(t, repeat_step(choice, 1500 * MS - 1) == 0 && ring.empty(&output.commands))
+	testing.expect(t, repeat_step(choice, 1500 * MS) == 0)
+	expect_key(t, 0x1e, 'a', true, 0)
+	testing.expect(t, repeating.due_ns == 1600 * MS)
+	usb_key(key_event(4, .Released), choice, 1600 * MS)
+	expect_key(t, 0x1e, 'a', false, 0)
+	testing.expect(t, repeat_step(choice, 1600 * MS) == 0 && ring.empty(&output.commands))
+	choice.repeat_rate = .Off
+	keyboard_byte(0x1e, choice, 1700 * MS)
+	expect_key(t, 0x1e, 'a', true, 0)
+	keyboard_byte(0x1e, choice, 1800 * MS)
+	testing.expect(t, repeat_step(choice, 2400 * MS) == 0 && ring.empty(&output.commands))
+	keyboard_byte(0x9e, choice, 2500 * MS)
+	expect_key(t, 0x1e, 'a', false, 0)
+}
+
+slow_repeat_delivery :: proc(t: ^testing.T) {
+	pages: [ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64)]u64
+	opened: bool
+	output, opened = ring.open(&pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	defer output = {}
+	choice := settings.choice_default()
+	choice.slow_keys_ms = .Short
+	MS :: u64(1_000_000)
+	keyboard_byte(0x1e, choice, 0)
+	usb_key(key_event(5, .Pressed, 10 * MS), choice, 10 * MS)
+	usb_key(key_event(5, .Released, 11 * MS), choice, 11 * MS)
+	controller_pause(&controller_clock, 50 * MS)
+	controller_resume(&controller_clock, 150 * MS)
+	testing.expect(t, repeat_step(choice, 249 * MS) == 0 && ring.empty(&output.commands))
+	testing.expect(t, repeat_step(choice, 250 * MS) == 0)
+	expect_key(t, 0x1e, 'a', true, 0)
+	testing.expect(t, repeat_step(choice, 450 * MS) == 0)
+	expect_key(t, 0x1e, 'a', true, 0)
+	keyboard_byte(0x9e, choice, 451 * MS)
+	expect_key(t, 0x1e, 'a', false, 0)
+	controller_clock = {}
+}
+
 run_keyboard_test :: proc() -> int {
 	state: testing.T
+	held_key_delivery(&state)
+	slow_repeat_delivery(&state)
 	keyboard_delivery(&state)
 	mouse_delivery(&state)
 	return state.failed

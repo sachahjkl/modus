@@ -182,7 +182,8 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		poll_buf: [usb.INLINE_TRANSFER_BYTES]u8
 		received, ready, ref := xhci.poll_interrupt_in_granted(&controller, token, slot_id, dci, poll_buf[:])
 		if ref != .None {
-			outcome: call_outcome.Call_Outcome = ref == .Endpoint_Access_Refused ? .Grant_Or_Right_Missing : .Wrong_State
+			lost := ref == .Endpoint_Access_Refused || ref == .Surprise_Unplug
+			outcome: call_outcome.Call_Outcome = lost ? .Grant_Or_Right_Missing : .Wrong_State
 			reply(command.tag, outcome, errors.ring_fail(command.kind, .Refused, .None, 1, i64(ref)))
 			return
 		}

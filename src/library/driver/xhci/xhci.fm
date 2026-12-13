@@ -1314,6 +1314,14 @@ poll_interrupt_in_granted :: proc "contextless" (
 	if sr == nil || !sr.intr_active || sr.intr_dci != dci {
 		return 0, false, .Endpoint_Access_Refused
 	}
+	// An idle endpoint and a disconnected keyboard both stop reporting.
+	// Only the latter must end the current hold.
+	if sr.port_id == 0 || sr.port_id > ctrl.caps.max_ports do return 0, false, .Endpoint_Access_Refused
+	status := op_read_32(ctrl, portsc_offset(sr.port_id))
+	if driver_harness.is_surprise_unplug_32(status) || status & (PORTSC_CCS | PORTSC_CSC) != PORTSC_CCS {
+		sr.intr_active = false
+		return 0, false, .Surprise_Unplug
+	}
 	if !sr.intr_report_ready {
 		return 0, false, .None
 	}
@@ -1344,6 +1352,11 @@ port_reset_and_enable :: proc "contextless" (ctrl: ^Controller, port_id: u8) -> 
 	if (portsc & PORTSC_CCS) == 0 {
 		return .Unknown, false, .None
 	}
+	// A later change belongs to another connection, even if the device
+	// was unplugged and plugged back in between two polls.
+	if portsc & PORTSC_CSC != 0 {
+		op_write_32(ctrl, off, (portsc &~ PORTSC_RW1CS_MASK) | PORTSC_CSC)
+	}
 	// Reset port if not yet enabled (standard USB 2.0 connect flow).
 	if (portsc & PORTSC_PED) == 0 {
 		write_val := (portsc &~ PORTSC_RW1CS_MASK) | PORTSC_PR
@@ -1355,8 +1368,8 @@ port_reset_and_enable :: proc "contextless" (ctrl: ^Controller, port_id: u8) -> 
 				return .Unknown, false, .Surprise_Unplug
 			}
 			if (cur & PORTSC_PR) == 0 && (cur & PORTSC_PED) != 0 {
-				// Clear PRC and CSC status change bits without disabling PED.
-				op_write_32(ctrl, off, (cur &~ PORTSC_RW1CS_MASK) | PORTSC_PRC | PORTSC_CSC)
+				// Preserve a connection change during the reset.
+				op_write_32(ctrl, off, (cur &~ PORTSC_RW1CS_MASK) | PORTSC_PRC)
 				portsc = cur
 				reset_done = true
 				break

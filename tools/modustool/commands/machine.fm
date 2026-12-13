@@ -3086,13 +3086,13 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			if !qmp_tap_keys(arena, &sess, []string{"tab"}) do return false
 		}
 		if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
-		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 706170", cursor, timeout_ms) or { return false }
+		cursor = machine_fact(arena, &sess, "[settings] #", "70617065725f6dg726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "paper", "36ab8eac981d0802d2f5bc429f4c45ee0b3c7d00ec5c22e6e0842f4a6596629f", nil, timeout_ms) do return false
 		if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
-		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 73706c", cursor, timeout_ms) or { return false }
+		cursor = machine_fact(arena, &sess, "[settings] #", "73706c65656eh726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "spleen", "3437671bc23d1e27f00b4732124f45a34cf658ee14601ca8ac28a676fc284a83", nil, timeout_ms) do return false
 		if !qmp_tap_keys(arena, &sess, []string{"up", "up", "ret"}) do return false
-		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 766563", cursor, timeout_ms) or { return false }
+		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "b612", "53ccbaa505e259589321e0fb27e08a3e263f2e661769a801dbda287eaec14fa7", nil, timeout_ms) do return false
 		for i in 0 ..< 11 {
 			if !qmp_send_key_combo(arena, &sess, "shift", "tab") do return false
@@ -3101,10 +3101,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		cursor = qemu_session_wait_for(arena, &sess, "73657474696e6773zr53656172636820706f696e74657273", cursor, timeout_ms) or { return false }
 		if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"x","value":120}}`) do return false
 		if !qmp_tap_keys(arena, &sess, []string{"tab", "down", "ret"}) do return false
-		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 766563746f72h726762k7379", cursor, timeout_ms) or { return false }
+		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k73797374656dh6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "system", "", files[1].data, timeout_ms) do return false
 		if !qmp_tap_keys(arena, &sess, []string{"up", "ret"}) do return false
-		cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:b6c90e 766563746f72h726762k6f77", cursor, timeout_ms) or { return false }
+		cursor = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el7573l6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
 		if !settings_capture(arena, &sess, folder, "posy", "", files[0].data, timeout_ms) do return false
 		// Escape must discard the pending Auto choice. Enter applies Light.
 		cursor = len(strings.to_string(&sess.com1_log))
@@ -3119,10 +3119,9 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		cursor = machine_fact(arena, &sess, "[settings] #", light, saved, timeout_ms) or { return false }
 		if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
 		_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
-		for check in ([3][2]string{
+		for check in ([2][2]string{
 			{"settings.set(keyboard_layout = .unknown)", "Keyboard_Layout has no member .unknown"},
 			{"settings.keyboard_layout()", "[console] .united_states"},
-			{"settings.set(keyboard_layout = .french)", "[settings] #00000000:4bee61 766563746f72h726762k6f776e6572i6f6el6672656e6368h6c69676874i312e3235j6175746f"},
 		}) {
 			cursor = len(strings.to_string(&sess.com1_log))
 			if !qmp_type_ascii_line(arena, &sess, check[0]) do return false
@@ -3131,6 +3130,9 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				return false
 			}
 		}
+		cursor = len(strings.to_string(&sess.com1_log))
+		if !qmp_type_ascii_line(arena, &sess, "settings.set(keyboard_layout = .french)") do return false
+		_ = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el6672656e6368h6c69676874i312e3235j6175746f", cursor, timeout_ms) or { return false }
 		out_str("modustool: [PASS] settings.set refused an unknown layout, kept US, then changed only the layout to French\n")
 		return settings_shutdown(arena, &sess, timeout_ms)
 	}

@@ -609,6 +609,9 @@ change :: proc "contextless" (choice: settings.Choice, zone_offset_minutes: i32,
 	}
 	if !values_same {
 		system.log_fact(.Info, Values_Changed{font = value_field(choice, .Font), subpixel_order = value_field(choice, .Subpixel_Order), pointer_theme = value_field(choice, .Pointer_Theme), grid_fit = value_field(choice, .Grid_Fit), keyboard_layout = value_field(choice, .Keyboard_Layout), appearance = value_field(choice, .Appearance), scale = value_field(choice, .Scale), tiling_modifier = value_field(choice, .Tiling_Modifier), store = store_field(keep_result)})
+		if current.repeat_delay != choice.repeat_delay || current.repeat_rate != choice.repeat_rate {
+			system.log_fact(.Info, Key_Repeat_Changed{delay_ms = settings.repeat_delay_ms(choice.repeat_delay), rate = settings.repeats_per_second(choice.repeat_rate)})
+		}
 	}
 	if current.zone_offset_minutes != zone {
 		zone_buffer: [settings.ZONE_TEXT_SIZE]u8
@@ -1310,6 +1313,8 @@ setting_texts := [settings.Setting]Setting_Text {
 	.Sticky_Keys      = {"Sticky keys", "Latches modifier keys so shortcuts can be pressed one key at a time.", {0 = "Sticky keys off", 1 = "Sticky keys on"}},
 	.Slow_Keys_Ms     = {"Slow keys", "Minimum hold time before a key press is accepted.", {0 = "Slow keys off", 1 = "Short (150 ms)", 2 = "Medium (300 ms)", 3 = "Long (500 ms)"}},
 	.Audio_Muted      = {"Audio mute", "Mutes or unmutes master audio output.", {0 = "Unmuted", 1 = "Muted"}},
+	.Repeat_Delay     = {"Repeat delay", "Wait before a held key repeats.", {0 = "100 ms", 1 = "200 ms", 2 = "350 ms", 3 = "500 ms"}},
+	.Repeat_Rate      = {"Repeat rate", "Repetitions per second.", {0 = "Repeat off", 1 = "10", 2 = "25", 3 = "50"}},
 }
 
 // Short, crisp segment labels for `draw_segmented_control` while `setting_texts`
@@ -1333,6 +1338,8 @@ segmented_short_labels := [settings.Setting][5]string {
 	.Sticky_Keys      = {0 = "Off", 1 = "On"},
 	.Slow_Keys_Ms     = {0 = "Off", 1 = "150 ms", 2 = "300 ms", 3 = "500 ms"},
 	.Audio_Muted      = {0 = "Unmuted", 1 = "Muted"},
+	.Repeat_Delay     = {0 = "100 ms", 1 = "200 ms", 2 = "350 ms", 3 = "500 ms"},
+	.Repeat_Rate      = {0 = "Off", 1 = "10", 2 = "25", 3 = "50"},
 }
 
 // Settings rendered as toggle switches instead of multi-segment bars.
@@ -1387,6 +1394,7 @@ pointer_settings := [?]settings.Setting{.Pointer_Theme, .Pointer_Size, .Pointer_
 wm_settings := [?]settings.Setting{.Tiling_Modifier, .Focus_Policy, .Window_Gap}
 @(rodata)
 accessibility_settings := [?]settings.Setting{.Contrast_Mode, .Motion_Mode, .Pointer_Size, .Sticky_Keys, .Slow_Keys_Ms}
+keyboard_settings := [?]settings.Setting{.Repeat_Delay, .Repeat_Rate}
 @(rodata)
 sound_settings := [?]settings.Setting{.Audio_Muted}
 
@@ -1402,7 +1410,9 @@ settings_of_category :: proc "contextless" (category: Navigation_Category) -> []
 		return accessibility_settings[:]
 	case .Sound:
 		return sound_settings[:]
-	case .Keyboard, .Network, .Region_And_Language, .System:
+	case .Keyboard:
+		return keyboard_settings[:]
+	case .Network, .Region_And_Language, .System:
 		return nil
 	}
 	return nil
@@ -2105,6 +2115,9 @@ category_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_B
 	case .Keyboard:
 		boxes.cards[category] = card_open(builder, tokens, true)
 		boxes.kb_filter = builder_add(builder, line_box(SIDEBAR_SEARCH_HEIGHT + 2))
+		for setting in settings_of_category(category) {
+			setting_row_add(builder, boxes, &boxes.setting_boxes[setting], table, texts, setting, room, tokens)
+		}
 		matched: [len(settings.Keyboard_Layout)]settings.Keyboard_Layout
 		matched_count := keyboard_layouts_matching(kb_query, matched[:])
 		if matched_count == 0 {

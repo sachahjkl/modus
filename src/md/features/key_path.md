@@ -29,6 +29,17 @@ Which form a queue takes follows from one question: what stops when the writer w
 - **The compositor cannot wait for a window.** One process that does not read must not stop the desktop. So the compositor keeps the records that a ring refused, for each window, and sends them in order before any newer record. The bound of that queue is stated, and a refusal past it is counted.
 - **The terminal cannot wait for its process.** Its first thread also draws the window. Its queue has a stated bound and a counted refusal.
 
+## Held keys
+
+The input service owns repeat timing. A PS/2 keyboard sends extra make bytes.
+A USB keyboard reports a held position without extra presses. Neither device sets the cadence.
+Only the last accepted printable or editing key repeats. A new non-modifier press replaces it.
+Track physical positions separately on each keyboard so that a release on one cannot stop the other.
+Do not repeat shortcuts, modifiers, dead accents or Enter. Recheck the layout and modifiers at each repeat.
+A release already queued wins over a deadline. After a stall, emit at most one repeat and skip missed intervals.
+A full ring delays the repeat until there is room. Never queue a burst of overdue characters.
+An xHCI port loss ends delivery from its old endpoint. The HID service sends an empty report to release held keys and buttons. A new device needs a new binding.
+
 ## The refused forms
 
 - **A larger ring alone.** A capacity of 1024 records makes the loss need a longer stall. It does not make it impossible, and it keeps the silence. The capacity is not the fault: the unread answer of the send is.

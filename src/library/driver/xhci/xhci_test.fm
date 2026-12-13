@@ -572,6 +572,14 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, idle_ref, Xhci_Refusal.None)
 	testing.expect(t, !idle_ready && got_idle == 0)
 
+	testing.expect(t, fake.portsc[0] & PORTSC_CSC == 0)
+	fake.portsc[0] |= PORTSC_CSC | PORTSC_CCS
+	_, detached_ready, detached := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report_buf[:])
+	testing.expect(t, !detached_ready && detached == .Surprise_Unplug)
+	fake.portsc[0] = PORTSC_CCS
+	_, stale_ready, stale := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report_buf[:])
+	testing.expect(t, !stale_ready && stale == .Endpoint_Access_Refused)
+
 	controller_stop(&ctrl)
 	testing.expect(t, !ctrl.initialized && ctrl.endpoint_grants.count == 0)
 }

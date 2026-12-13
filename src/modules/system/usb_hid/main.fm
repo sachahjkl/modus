@@ -114,6 +114,19 @@ deliver_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw: []u8) 
 	}
 }
 
+// Finish each hold even when the device can no longer report its release.
+release_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind) {
+	switch kind {
+	case .None:
+	case .Boot_Keyboard:
+		empty: [usb_hid.BOOT_KEYBOARD_REPORT_BYTES]u8
+		deliver_report(kind, empty[:])
+	case .Boot_Mouse:
+		empty: [usb_hid.BOOT_MOUSE_REPORT_MIN_BYTES]u8
+		deliver_report(kind, empty[:])
+	}
+}
+
 Endpoint :: struct {
 	token: u64,
 	slot: u8,
@@ -209,6 +222,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	for {
 		if system.answer_wait_of(system.time(), system.WAIT_FOREVER, usb_service_state()) == .Stopped {
+			for kind in usb_hid.Hid_Device_Kind {
+				if endpoints[kind].dci != 0 do release_device(kind)
+			}
 			system.log_fact(.Info, Service_Stopped_Host{})
 			system.stop(.Done)
 		}
@@ -216,9 +232,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		for kind in usb_hid.Hid_Device_Kind {
 			endpoint := endpoints[kind]
 			if endpoint.dci == 0 do continue
-			reply := usb_call(.Interrupt_In_Poll, {
+			reply, ok := usb_call(.Interrupt_In_Poll, {
 				0 = endpoint.token, 1 = u64(endpoint.slot), 2 = u64(endpoint.dci),
-			}) or_continue
+			})
+			if !ok {
+				// A timeout says nothing about which keys are still down.
+				if reply.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) {
+					release_device(kind)
+					endpoints[kind] = {}
+				}
+				continue
+			}
 			if reply.values[0] == 0 do continue
 			buf: [usb.INLINE_TRANSFER_BYTES]u8
 			_, count := usb.payload_unpack(reply.values, &buf)

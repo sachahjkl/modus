@@ -256,6 +256,8 @@ values_differ_compares_the_values_only :: proc(t: ^testing.T) {
 		sticky_keys      = .On,
 		slow_keys_ms     = .Long,
 		audio_muted      = .On,
+		repeat_delay     = .Long,
+		repeat_rate      = .Medium,
 		master_volume    = 50,
 	}
 	other_values := values_of(other)
@@ -1043,8 +1045,10 @@ chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	chosen.pointer_speed = .Fast
 	chosen.master_volume = 65
 	chosen.audio_muted = .On
+	chosen.repeat_delay = .Long
+	chosen.repeat_rate = .Slow
 	kept := kept_changes_of(defaults, 0, chosen, 0)
-	testing.expect_value(t, kept.count, 6)
+	testing.expect_value(t, kept.count, 8)
 
 	buffer: [chosen_values.HEADER_SIZE + 24 * chosen_values.ENTRY_SIZE]u8
 	written, problem := chosen_values.write_record({}, kept.changes[:kept.count], buffer[:])
@@ -1058,6 +1062,8 @@ chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, restored.pointer_speed, Pointer_Speed.Fast)
 	testing.expect_value(t, restored.master_volume, Master_Volume(65))
 	testing.expect_value(t, restored.audio_muted, Audio_Muted.On)
+	testing.expect_value(t, repeat_delay_ms(restored.repeat_delay), u64(500))
+	testing.expect_value(t, repeats_per_second(restored.repeat_rate), u64(10))
 	testing.expect(t, !values_differ(restored, chosen))
 	testing.expect_value(t, layers.values[.Keyboard_Layout], chosen_values.Layer.Chosen)
 	testing.expect_value(t, layers.values[.Pointer_Speed], chosen_values.Layer.Chosen)

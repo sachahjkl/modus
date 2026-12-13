@@ -253,6 +253,9 @@ The titles of the cards (the card of `src/library/modus/interface`) are drawn in
 
 ## 7. The setting
 
+In **Settings → Keyboard**, choose **Repeat delay** (100, 200, 350 or 500 ms) and **Repeat rate** (Off, 10, 25 or 50 repeats per second).
+The default is 200 ms and 50 repeats per second. Without a store, changes last until shutdown.
+
 Settings opens with the built-in font. You can switch sections and change
 settings while fonts, pointer previews and saved choices load. Settings
 applies queued changes after it reads your saved choices.

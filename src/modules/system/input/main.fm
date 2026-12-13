@@ -135,6 +135,15 @@ Keyboard :: enum { Usb, Ps2 }
 Modifier :: enum { Left_Shift, Right_Shift, Left_Control, Right_Control, Alt, Alt_Graph }
 Held_Modifiers :: bit_set[Modifier; u8]
 modifiers: [Keyboard]Held_Modifiers
+
+// A translated scan code has one byte and one extended bit.
+down: [Keyboard][display.KEY_EXTENDED * 2]bool
+Held_Key :: struct {
+	source: Keyboard,
+	code: u32,
+	due_ns: u64,
+}
+repeating: Held_Key
 extended: bool
 // The packets of the mouse, in the protocol that its identity gave.
 mouse_decoder: key_path.Mouse_Decoder
@@ -363,7 +372,23 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// and turned with no wait until the compositor read.
 			system.wait_room_for(&wait, &output.commands, room_needed)
 		}
-		system.wait_end(&wait)
+		deadline := system.WAIT_FOREVER
+		if !held {
+			choice := choice_now()
+			now := system.nanoseconds()
+			key := next_held_key(choice)
+			if key.due_ns != 0 && key.due_ns <= now {
+				missing := repeat_step(choice, now)
+				if missing != 0 {
+					system.wait_room_for(&wait, &output.commands, missing)
+					key = {}
+				} else {
+					key = next_held_key(choice)
+				}
+			}
+			if key.due_ns != 0 do deadline = (key.due_ns + 999_999) / 1_000_000
+		}
+		system.wait_end(&wait, deadline)
 	}
 }
 
@@ -554,12 +579,14 @@ keyboard_transition :: proc "contextless" (source: Keyboard, code: u32, pressed:
 		keyboard_emit(choice.keyboard_layout, code, pressed, effective, true, now)
 		return
 	}
+	if pressed && down[source][code] do return
+	down[source][code] = pressed
+	if pressed || (source == repeating.source && code == repeating.code) do repeating = {}
 	switch key_path.slow_keys_step(&slow_keys[source], code, pressed, hold_time, choice.slow_keys_ms) {
 	case .Ignore:
 		return
 	case .Emit_Press:
-		effective := key_path.sticky_keys_step(&sticky_keys, 0, true, choice.sticky_keys)
-		keyboard_emit(choice.keyboard_layout, code, true, effective, false, now)
+		accepted_press(source, code, choice, now)
 	case .Emit_Release:
 		effective := key_path.sticky_keys_step(&sticky_keys, 0, false, choice.sticky_keys)
 		keyboard_emit(choice.keyboard_layout, code, false, effective, false, now)
@@ -569,6 +596,77 @@ keyboard_transition :: proc "contextless" (source: Keyboard, code: u32, pressed:
 		effective_release := key_path.sticky_keys_step(&sticky_keys, 0, false, choice.sticky_keys)
 		keyboard_emit(choice.keyboard_layout, code, false, effective_release, false, now)
 	}
+}
+
+accepted_press :: proc "contextless" (source: Keyboard, code: u32, choice: settings.Choice, now: u64) {
+	effective := key_path.sticky_keys_step(&sticky_keys, 0, true, choice.sticky_keys)
+	keyboard_emit(choice.keyboard_layout, code, true, effective, false, now)
+	repeating = {}
+	if choice.repeat_rate == .Off || effective & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 do return
+	if keyboard_layout.key_records_needed(&dead_key) > 1 do return
+	if !repeatable(code, choice.keyboard_layout, effective) do return
+	repeating = {source = source, code = code, due_ns = now + settings.repeat_delay_ms(choice.repeat_delay) * 1_000_000}
+}
+
+repeatable :: proc "contextless" (code: u32, layout: settings.Keyboard_Layout, effective: u32) -> bool {
+	for source in Keyboard {
+		if down[source][display.KEY_SUPER] || down[source][display.KEY_EXTENDED | 0x5C] do return false
+	}
+	switch code {
+	case display.KEY_BACKSPACE, display.KEY_DELETE, display.KEY_UP, display.KEY_DOWN, display.KEY_LEFT, display.KEY_RIGHT, display.KEY_PAGE_UP, display.KEY_PAGE_DOWN:
+		return true
+	}
+	held: keyboard_layout.Level_Keys
+	if effective & display.MODIFIER_SHIFT != 0 do held += {.Shift}
+	if .Alt_Graph in modifiers[.Usb] || .Alt_Graph in modifiers[.Ps2] do held += {.Alt_Graph}
+	character := keyboard_layout.key_character(layout, held, code)
+	return character >= ' ' && character != 127
+}
+
+// A slow press owns its own deadline. A second press cannot cancel it.
+// The PS/2 hold clock excludes time with an unread controller byte.
+next_held_key :: proc "contextless" (choice: settings.Choice) -> Held_Key {
+	next := repeating
+	if choice.slow_keys_ms == .Off do return next
+	delay := u64(settings.slow_keys_milliseconds(choice.slow_keys_ms)) * 1_000_000
+	for source in Keyboard {
+		excluded := source == .Ps2 ? controller_clock.excluded : u64(0)
+		for slot in slow_keys[source].slots {
+			if !slot.active || slot.accepted do continue
+			due := slot.pressed_at_ns + excluded + delay
+			if next.due_ns == 0 || due <= next.due_ns {
+				next = {source = source, code = slot.code, due_ns = due}
+			}
+		}
+	}
+	return next
+}
+
+// Drain physical releases first. A late wake never creates a burst of presses.
+repeat_step :: proc "contextless" (choice: settings.Choice, now: u64) -> u32 {
+	key := next_held_key(choice)
+	if key.due_ns == 0 || now < key.due_ns do return 0
+	if missing := room_missing(choice, false); missing != 0 do return missing
+	if key != repeating {
+		hold := key.source == .Ps2 ? now - controller_clock.excluded : now
+		decision := key_path.slow_keys_step(&slow_keys[key.source], key.code, true, hold, choice.slow_keys_ms)
+		if decision == .Emit_Press {
+			accepted_press(key.source, key.code, choice, now)
+		} else {
+			repeating = {}
+		}
+		return 0
+	}
+	rate := settings.repeats_per_second(choice.repeat_rate)
+	effective := key_path.sticky_keys_effective(&sticky_keys, choice.sticky_keys)
+	if rate == 0 || effective & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 || !repeatable(key.code, choice.keyboard_layout, effective) {
+		repeating = {}
+		return 0
+	}
+	keyboard_emit(choice.keyboard_layout, key.code, true, effective, false, now)
+	interval := u64(1_000_000_000) / rate
+	repeating.due_ns += ((now - key.due_ns) / interval + 1) * interval
+	return 0
 }
 
 keyboard_emit :: proc "contextless" (layout: settings.Keyboard_Layout, code: u32, pressed: bool, effective_modifiers: u32, is_modifier: bool, now: u64) {

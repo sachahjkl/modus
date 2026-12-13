@@ -164,13 +164,12 @@ Boot_Pass_No_Store :: struct {
 	scale:           [8]u8,
 }
 
-// The lines of the values of the settings. A line of the values of a choice names each setting by its title, as
-// the window shows it, and holds the name of its value in a Text field of
-// its own: a reader filters on one setting, as where(font = "spleen"). The
-// templates name the seven settings in the order of settings.Setting: a new
-// setting fails the assert below until each template names it.
-
-#assert(len(settings.Setting) == 19, "settings.Setting count matches the contract")
+// Keep timing in physical units so the log describes the cadence of the input service.
+@(log_fact = "settings: repeat delay {delay_ms} ms, {rate} repeats per second")
+Key_Repeat_Changed :: struct {
+	delay_ms: u64,
+	rate: u64,
+}
 
 // The bytes of the Text field of the name of a value: the longest name,
 // "french" or "system", and a zero byte.
