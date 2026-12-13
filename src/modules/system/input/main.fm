@@ -49,7 +49,7 @@
 // **What it does not prove.** It works with the PS/2 controller that QEMU
 // emulates, with two keyboard layouts (src/library/driver/keyboard_layout);
 // AltGr, the right Alt key, gives the third level of the layout of France.
-// It has no USB.
+// The HID service supplies USB boot keyboard transitions.
 #module input
 
 #import "modus:contract/call_outcome"
@@ -128,10 +128,13 @@ MOUSE_SAMPLE_RATE :: 200
 output: ring.Ring
 output_memory: system.Handle
 sticky_keys: key_path.Sticky_Keys_State
-slow_keys: key_path.Slow_Keys_State
-// AltGr is down. It is not a bit of the modifiers of a key record: the
-// character of the record already holds the third level that it gives.
-alt_graph_held: bool
+slow_keys: [Keyboard]key_path.Slow_Keys_State
+controller_clock: Controller_Clock
+// The same physical position can be down on both keyboards.
+Keyboard :: enum { Usb, Ps2 }
+Modifier :: enum { Left_Shift, Right_Shift, Left_Control, Right_Control, Alt, Alt_Graph }
+Held_Modifiers :: bit_set[Modifier; u8]
+modifiers: [Keyboard]Held_Modifiers
 extended: bool
 // The packets of the mouse, in the protocol that its identity gave.
 mouse_decoder: key_path.Mouse_Decoder
@@ -294,6 +297,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 
 	held_before := false // The turn before left a byte in the controller.
+	last_keyboard := Keyboard.Ps2
 	for {
 		// An interrupt of this process is an event.
 		wait := system.wait_begin()
@@ -303,44 +307,39 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			pointer_backlog_send()
 			tablet_backlog_send()
 			tablet_poll()
-			if keyboard.head != nil && ring.count(&keyboard.commands) != 0 {
-				needed := keyboard_layout.key_records_needed(&dead_key) + (choice_now().slow_keys_ms != .Off ? 1 : 0)
-				if int(ring.count(&output.commands)) + needed > int(ring.capacity(&output.commands)) {
-					held = true
-					room_needed = u32(needed)
-					break
-				}
-				if event, got := system.receive(&keyboard.commands); got {
-					usb_key(event)
-					continue
-				}
-			}
 			// An absent controller reads all ones: no byte waits there.
-			if !controller_present {
+			state := controller_present ? system.port_read_8(PORT_STATUS) : u8(0)
+			if controller_clock.paused && state & ps2_controller.STATUS_OUTPUT_FULL == 0 {
+				controller_resume(&controller_clock, system.nanoseconds())
+			}
+			source := next_keyboard(&keyboard, state, last_keyboard) or {
 				break
 			}
-			state := system.port_read_8(PORT_STATUS)
-			if state & ps2_controller.STATUS_OUTPUT_FULL == 0 {
-				break
+			from_mouse := source == .Ps2 && state & ps2_controller.STATUS_MOUSE != 0
+			choice := choice_now()
+			needed := u32(0)
+			switch source {
+			case .Usb:
+				needed = usb_deliver(&keyboard, choice, system.nanoseconds())
+			case .Ps2:
+				needed = room_missing(choice, from_mouse)
 			}
-			from_mouse := state & ps2_controller.STATUS_MOUSE != 0
-			// A byte of the keyboard needs room for two records while an
-			// accent waits: the accent alone and the character. Slow keys can
-			// also emit both a press and a release on a single release byte.
-			records_needed := from_mouse ? 1 : keyboard_layout.key_records_needed(&dead_key) + (choice_now().slow_keys_ms != .Off ? 1 : 0)
-			has_room := int(ring.count(&output.commands)) + records_needed <= int(ring.capacity(&output.commands))
-			if !key_path.input_byte_can_be_read(from_mouse, has_room, pointer_backlog.count) {
-				// No place for the record of this byte: the byte stays in
-				// the controller, and the device holds the ones after it.
+			if needed != 0 {
+				if controller_present && !controller_clock.paused {
+					controller_pause(&controller_clock, system.nanoseconds())
+				}
 				held = true
-				room_needed = u32(records_needed)
+				room_needed = needed
 				break
 			}
-			value := system.port_read_8(PORT_DATA)
-			if from_mouse {
-				mouse_byte(value)
-			} else {
-				keyboard_byte(value)
+			last_keyboard = source
+			if source == .Ps2 {
+				value := system.port_read_8(PORT_DATA)
+				if from_mouse {
+					mouse_byte(value)
+				} else {
+					keyboard_byte(value, choice, system.nanoseconds())
+				}
 			}
 		}
 		if keyboard.head != nil && !held do system.wait_records(&wait, &keyboard.commands)
@@ -416,11 +415,45 @@ pointer_record :: proc "contextless" (pointer: key_path.Pointer_Packet) -> ring.
 	return {kind = u32(display.Input.Pointer), values = {0 = u64(pointer.motion_x), 1 = u64(pointer.motion_y), 2 = pointer.buttons, 3 = u64(pointer.wheel)}}
 }
 
+next_keyboard :: proc "contextless" (usb: ^ring.Ring, status: u8, last: Keyboard) -> (source: Keyboard, ready: bool) {
+	controller_ready := status & ps2_controller.STATUS_OUTPUT_FULL != 0
+	if (!controller_ready || last == .Ps2) && usb.head != nil && ring.count(&usb.commands) != 0 {
+		return .Usb, true
+	}
+	return .Ps2, controller_ready
+}
+
+// A dead key can add an accent and slow keys can add a press on release.
+room_missing :: proc "contextless" (choice: settings.Choice, from_mouse: bool) -> u32 {
+	needed := from_mouse ? 1 : keyboard_layout.key_records_needed(&dead_key) + (choice.slow_keys_ms != .Off ? 1 : 0)
+	has_room := int(ring.count(&output.commands)) + needed <= int(ring.capacity(&output.commands))
+	if key_path.input_byte_can_be_read(from_mouse, has_room, pointer_backlog.count) do return 0
+	return u32(needed)
+}
+
+// The controller cannot date bytes queued during a stall. Exclude that
+// interval from both ends of a hold, even if the press was queued.
+Controller_Clock :: struct {
+	paused: bool,
+	paused_at: u64,
+	excluded: u64,
+}
+
+controller_pause :: proc "contextless" (clock: ^Controller_Clock, now: u64) {
+	clock.paused = true
+	clock.paused_at = now
+}
+
+controller_resume :: proc "contextless" (clock: ^Controller_Clock, now: u64) {
+	clock.excluded += now - clock.paused_at
+	clock.paused = false
+}
+
 // keyboard_byte turns one byte of the keyboard into a record `Key`. The
 // prefix 0xE0 marks the next byte as an extended key; Shift and Control
 // change the modifiers, and AltGr the level of the layout; bit 7 is the
 // release.
-keyboard_byte :: proc "contextless" (value: u8) {
+keyboard_byte :: proc "contextless" (value: u8, choice: settings.Choice, now: u64) {
 	if value == SCAN_EXTENDED {
 		extended = true
 		return
@@ -433,64 +466,83 @@ keyboard_byte :: proc "contextless" (value: u8) {
 		extended = false
 	}
 	// A PS/2 prefix must not change the next USB key.
-	keyboard_transition(code, pressed)
+	hold_time := (controller_clock.paused ? controller_clock.paused_at : now) - controller_clock.excluded
+	keyboard_transition(.Ps2, code, pressed, choice, now, hold_time)
 }
 
-usb_key :: proc "contextless" (event: ring.Record) {
+usb_deliver :: proc "contextless" (keyboard: ^ring.Ring, choice: settings.Choice, now: u64) -> u32 {
+	if needed := room_missing(choice, false); needed != 0 do return needed
+	if event, got := system.receive_erasing(&keyboard.commands); got {
+		usb_key(event, choice, now)
+	}
+	return 0
+}
+
+usb_key :: proc "contextless" (event: ring.Record, choice: settings.Choice, now: u64) {
 	action := enum_word.member_of_word(usb_hid.Key_Action, u64(event.kind)) or { return }
 	code := usb_hid.keyboard_position(event.values[0]) or { return }
 	switch action {
 	case .None: return
-	case .Pressed: keyboard_transition(code, true)
-	case .Released: keyboard_transition(code, false)
+	case .Pressed: keyboard_transition(.Usb, code, true, choice, now, event.values[1])
+	case .Released: keyboard_transition(.Usb, code, false, choice, now, event.values[1])
 	}
 }
 
-keyboard_transition :: proc "contextless" (code: u32, pressed: bool) {
-	choice := choice_now()
+keyboard_transition :: proc "contextless" (source: Keyboard, code: u32, pressed: bool, choice: settings.Choice, now, hold_time: u64) {
+	position: Held_Modifiers
+	group: Held_Modifiers
 	bit: u32
 	switch code {
 	case SCAN_LEFT_SHIFT, SCAN_RIGHT_SHIFT:
+		position = code == SCAN_LEFT_SHIFT ? Held_Modifiers{.Left_Shift} : Held_Modifiers{.Right_Shift}
+		group = {.Left_Shift, .Right_Shift}
 		bit = display.MODIFIER_SHIFT
 	case SCAN_CONTROL, SCAN_CONTROL | display.KEY_EXTENDED:
+		position = code == SCAN_CONTROL ? Held_Modifiers{.Left_Control} : Held_Modifiers{.Right_Control}
+		group = {.Left_Control, .Right_Control}
 		bit = display.MODIFIER_CONTROL
 	case SCAN_ALT:
+		position = {.Alt}
+		group = position
 		bit = display.MODIFIER_ALT
+	case SCAN_ALT | display.KEY_EXTENDED:
+		position = {.Alt_Graph}
+		group = position
 	}
-	// Only the right Alt key is AltGr: the left Alt key changes no
-	// character.
-	alt_graph_key := code == (SCAN_ALT | display.KEY_EXTENDED)
-	if alt_graph_key {
-		alt_graph_held = pressed
-	}
-	if bit != 0 || alt_graph_key {
-		effective := bit != 0 ? key_path.sticky_keys_step(&sticky_keys, bit, pressed, choice.sticky_keys) : key_path.sticky_keys_effective(&sticky_keys, choice.sticky_keys)
-		keyboard_emit(choice.keyboard_layout, code, pressed, effective, true)
+	if position != {} {
+		if pressed {
+			modifiers[source] += position
+		} else {
+			modifiers[source] -= position
+		}
+		held := (modifiers[.Usb] | modifiers[.Ps2]) & group
+		effective := bit != 0 ? key_path.sticky_keys_step(&sticky_keys, bit, held != {}, choice.sticky_keys) : key_path.sticky_keys_effective(&sticky_keys, choice.sticky_keys)
+		keyboard_emit(choice.keyboard_layout, code, pressed, effective, true, now)
 		return
 	}
-	switch key_path.slow_keys_step(&slow_keys, code, pressed, system.nanoseconds(), choice.slow_keys_ms) {
+	switch key_path.slow_keys_step(&slow_keys[source], code, pressed, hold_time, choice.slow_keys_ms) {
 	case .Ignore:
 		return
 	case .Emit_Press:
 		effective := key_path.sticky_keys_step(&sticky_keys, 0, true, choice.sticky_keys)
-		keyboard_emit(choice.keyboard_layout, code, true, effective, false)
+		keyboard_emit(choice.keyboard_layout, code, true, effective, false, now)
 	case .Emit_Release:
 		effective := key_path.sticky_keys_step(&sticky_keys, 0, false, choice.sticky_keys)
-		keyboard_emit(choice.keyboard_layout, code, false, effective, false)
+		keyboard_emit(choice.keyboard_layout, code, false, effective, false, now)
 	case .Emit_Press_And_Release:
 		effective_press := key_path.sticky_keys_step(&sticky_keys, 0, true, choice.sticky_keys)
-		keyboard_emit(choice.keyboard_layout, code, true, effective_press, false)
+		keyboard_emit(choice.keyboard_layout, code, true, effective_press, false, now)
 		effective_release := key_path.sticky_keys_step(&sticky_keys, 0, false, choice.sticky_keys)
-		keyboard_emit(choice.keyboard_layout, code, false, effective_release, false)
+		keyboard_emit(choice.keyboard_layout, code, false, effective_release, false, now)
 	}
 }
 
-keyboard_emit :: proc "contextless" (layout: settings.Keyboard_Layout, code: u32, pressed: bool, effective_modifiers: u32, is_modifier: bool) {
+keyboard_emit :: proc "contextless" (layout: settings.Keyboard_Layout, code: u32, pressed: bool, effective_modifiers: u32, is_modifier: bool, now: u64) {
 	held: keyboard_layout.Level_Keys
 	if effective_modifiers & display.MODIFIER_SHIFT != 0 {
 		held += {.Shift}
 	}
-	if alt_graph_held {
+	if .Alt_Graph in modifiers[.Usb] || .Alt_Graph in modifiers[.Ps2] {
 		held += {.Alt_Graph}
 	}
 	accent_alone, character: rune
@@ -500,9 +552,9 @@ keyboard_emit :: proc "contextless" (layout: settings.Keyboard_Layout, code: u32
 		character = keyboard_layout.key_character(layout, held, code)
 	}
 	if accent_alone != 0 {
-		key_record_send(code, accent_alone, true, effective_modifiers)
+		key_record_send(code, accent_alone, true, effective_modifiers, now)
 	}
-	key_record_send(code, character, pressed, effective_modifiers)
+	key_record_send(code, character, pressed, effective_modifiers, now)
 }
 
 // key_record_send writes one record `Key`. The loop of entry read the byte
@@ -511,8 +563,8 @@ keyboard_emit :: proc "contextless" (layout: settings.Keyboard_Layout, code: u32
 // record holds the time of the system at the read of the byte, the start
 // of the measure of a key to the screen
 // (src/md/features/desktop_to_browser.md, "The three measures on the path of the system").
-key_record_send :: proc "contextless" (code: u32, character: rune, pressed: bool, effective_modifiers: u32) {
-	if !system.send(&output.commands, ring.Record{kind = u32(display.Input.Key), values = {0 = u64(code), 1 = u64(character), 2 = u64(pressed), 3 = u64(effective_modifiers), display.INPUT_KEY_READ_AT = system.nanoseconds()}}) {
+key_record_send :: proc "contextless" (code: u32, character: rune, pressed: bool, effective_modifiers: u32, now: u64) {
+	if !system.send(&output.commands, ring.Record{kind = u32(display.Input.Key), values = {0 = u64(code), 1 = u64(character), 2 = u64(pressed), 3 = u64(effective_modifiers), display.INPUT_KEY_READ_AT = now}}) {
 		key_records_refused += 1
 		system.log_fact(.Info, Key_Records_Lost{key_records = key_records_refused})
 	}

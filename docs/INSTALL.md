@@ -194,6 +194,10 @@ If it appears, type `shutdown()`. Record keyboard input separately.
 The first virtual boot uses a USB boot keyboard with the PS/2 controller disabled.
 The second uses PS/2. Neither identifies the keyboard of the laptop.
 
+When both keyboards are connected, hold Shift on one and type on the other.
+With Slow keys on, each keyboard measures its own holds. A wait for the
+compositor does not count towards the hold threshold.
+
 ## 6. A new release
 
 A new release is another system, with another measure in PCR 11. After a principal writes it to the USB key, the TPM does not release a machine key sealed to the release before it: the window of `unlock` asks for the recovery key once, and with Secure Boot on `unlock` seals the key again to the new system.

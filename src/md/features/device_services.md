@@ -95,6 +95,19 @@ same layout, accents and accessibility settings as for PS/2. Neither
 service logs key values. A full ring stops consumption before another
 transition. A PS/2 prefix belongs only to its own byte stream.
 
+Alternate one USB transition and one controller byte when both wait.
+Keep the turn across a full output ring. Use one settings snapshot for
+the space check and the translation: enabling slow keys between them
+can otherwise add a release that does not fit. Track each modifier by
+side and keyboard. Only the last release ends a shared modifier, so
+an overlapping press cannot clear Shift or latch it early.
+
+Slow keys measures each hold on its own keyboard. Stamp every transition
+in a USB report with the same acquisition time before waiting for room.
+PS/2 has no timestamps. When output stalls, use the start of the stall
+for queued controller bytes until the controller drains. This can shorten
+a hold, but a wait for the compositor cannot turn a tap into a hold.
+
 ## The refused forms
 
 | Form | Why refused |

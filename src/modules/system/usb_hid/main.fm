@@ -89,13 +89,14 @@ decode_and_log_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw:
 	case .None:
 		return 0
 	case .Boot_Keyboard:
+		read_at := system.nanoseconds()
 		events: [usb_hid.MAX_KEYBOARD_EVENTS]usb_hid.Keyboard_Event
 		n := usb_hid.keyboard_parse_report(&keyboard_state, raw, events[:]) or {
 			return 0
 		}
 		for i in 0 ..< n {
 			ev := events[i]
-			record := ring.Record{kind = u32(ev.action), values = {0 = u64(ev.keycode)}}
+			record := ring.Record{kind = u32(ev.action), values = {0 = u64(ev.keycode), 1 = read_at}}
 			for !system.send(&keyboard_output.commands, record) {
 				wait := system.wait_begin()
 				system.wait_room_for(&wait, &keyboard_output.commands, 1)

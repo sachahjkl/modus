@@ -1,0 +1,166 @@
+#+build !freestanding
+#module input
+
+#import "std:testing"
+#import "internal:input/ps2_controller"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "driver:usb_hid"
+
+key_event :: proc(usage: u64, action: usb_hid.Key_Action, read_at: u64 = 0) -> ring.Record {
+	return {kind = u32(action), values = {0 = usage, 1 = read_at}}
+}
+
+expect_key :: proc(t: ^testing.T, code: u32, character: rune, pressed: bool, mask: u32) {
+	record, got := ring.pop(&output.commands)
+	testing.expect(t, got)
+	testing.expect_value(t, record.kind, u32(display.Input.Key))
+	testing.expect_value(t, record.values[0], u64(code))
+	testing.expect_value(t, record.values[1], u64(character))
+	testing.expect_value(t, record.values[2], u64(pressed))
+	testing.expect_value(t, record.values[3], u64(mask))
+}
+
+@(test)
+keyboard_delivery :: proc(t: ^testing.T) {
+	input_pages, output_pages: [ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64)]u64
+	usb, opened := ring.open(&input_pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	output, opened = ring.open(&output_pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	defer output = {}
+	choice := settings.choice_default()
+	choice.keyboard_layout = .French
+
+	usb_key({kind = max(u32), values = {0 = 225}}, choice, 0)
+	usb_key(key_event(max(u64), .Pressed), choice, 0)
+	usb_key(key_event(225, .None), choice, 0)
+	testing.expect(t, ring.empty(&output.commands))
+
+	// A PS/2 prefix crosses a USB press. Only PS/2 receives the prefix.
+	testing.expect(t, ring.push(&usb.commands, key_event(20, .Pressed)))
+	testing.expect(t, ring.push(&usb.commands, key_event(20, .Released)))
+	status := u8(ps2_controller.STATUS_OUTPUT_FULL)
+	source, ready := next_keyboard(&usb, status, .Usb)
+	testing.expect(t, ready && source == .Ps2)
+	keyboard_byte(0xe0, choice, 0)
+	source, ready = next_keyboard(&usb, status, .Ps2)
+	testing.expect(t, ready && source == .Usb)
+	testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(0))
+	expect_key(t, 0x10, 'a', true, 0)
+	source, ready = next_keyboard(&usb, status, .Usb)
+	testing.expect(t, ready && source == .Ps2)
+	keyboard_byte(0x38, choice, 0)
+	expect_key(t, 0x138, 0, true, 0)
+	testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(0))
+	expect_key(t, 0x10, 0, false, 0)
+	usb_key(key_event(230, .Pressed), choice, 0)
+	keyboard_byte(0xe0, choice, 0)
+	keyboard_byte(0xb8, choice, 0)
+	usb_key(key_event(39, .Pressed), choice, 0)
+	expect_key(t, 0x138, 0, true, 0)
+	expect_key(t, 0x138, 0, false, 0)
+	expect_key(t, 0x0b, '@', true, 0)
+	usb_key(key_event(230, .Released), choice, 0)
+	expect_key(t, 0x138, 0, false, 0)
+
+	// A repeated make does not require an extra break. Both sides count.
+	keyboard_byte(0x2a, choice, 0)
+	keyboard_byte(0x2a, choice, 0)
+	usb_key(key_event(225, .Pressed), choice, 0)
+	usb_key(key_event(229, .Pressed), choice, 0)
+	usb_key(key_event(225, .Released), choice, 0)
+	keyboard_byte(0xaa, choice, 0)
+	usb_key(key_event(20, .Pressed), choice, 0)
+	usb_key(key_event(229, .Released), choice, 0)
+	for _ in 0 ..< 3 do expect_key(t, 0x2a, 0, true, display.MODIFIER_SHIFT)
+	expect_key(t, 0x36, 0, true, display.MODIFIER_SHIFT)
+	expect_key(t, 0x2a, 0, false, display.MODIFIER_SHIFT)
+	expect_key(t, 0x2a, 0, false, display.MODIFIER_SHIFT)
+	expect_key(t, 0x10, 'A', true, display.MODIFIER_SHIFT)
+	expect_key(t, 0x36, 0, false, 0)
+
+	// Releasing only one Control must not consume the other as a latch.
+	choice.sticky_keys = .On
+	usb_key(key_event(224, .Pressed), choice, 0)
+	usb_key(key_event(228, .Pressed), choice, 0)
+	usb_key(key_event(224, .Released), choice, 0)
+	keyboard_byte(0x03, choice, 0)
+	keyboard_byte(0x83, choice, 0)
+	usb_key(key_event(228, .Released), choice, 0)
+	expect_key(t, 0x1d, 0, true, display.MODIFIER_CONTROL)
+	expect_key(t, 0x11d, 0, true, display.MODIFIER_CONTROL)
+	expect_key(t, 0x1d, 0, false, display.MODIFIER_CONTROL)
+	expect_key(t, 0x03, 'é', true, display.MODIFIER_CONTROL)
+	expect_key(t, 0x03, 'é', false, display.MODIFIER_CONTROL)
+	expect_key(t, 0x11d, 0, false, 0)
+	choice.sticky_keys = .Off
+
+	choice.slow_keys_ms = .Short
+	now := u64(settings.slow_keys_milliseconds(.Short)) * 1_000_000
+	// A tap on the same position cannot consume the other keyboard's hold.
+	usb_key(key_event(5, .Pressed), choice, 0)
+	keyboard_byte(0x30, choice, now)
+	keyboard_byte(0xb0, choice, now + 1)
+	testing.expect(t, ring.empty(&output.commands))
+	usb_key(key_event(5, .Released, now + 2), choice, now + 2)
+	expect_key(t, 0x30, 'b', true, 0)
+	expect_key(t, 0x30, 'b', false, 0)
+
+	// A release acquired just before the threshold waits past it.
+	usb_key(key_event(5, .Pressed, 2 * now), choice, 2 * now)
+	testing.expect(t, ring.push(&usb.commands, key_event(5, .Released, 3 * now - 1)))
+	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+	testing.expect_value(t, usb_deliver(&usb, choice, 3 * now - 1), u32(2))
+	testing.expect_value(t, ring.count(&usb.commands), u32(1))
+	for _ in 0 ..< ring.CAPACITY {
+		_, got := ring.pop(&output.commands)
+		testing.expect(t, got)
+	}
+	testing.expect_value(t, usb_deliver(&usb, choice, 4 * now), u32(0))
+	testing.expect(t, ring.empty(&usb.commands) && ring.empty(&output.commands))
+
+	keyboard_byte(0x30, choice, 0)
+	controller_pause(&controller_clock, now - 1)
+	keyboard_byte(0xb0, choice, 2 * now)
+	keyboard_byte(0x30, choice, 2 * now)
+	controller_resume(&controller_clock, 3 * now)
+	keyboard_byte(0xb0, choice, 4 * now - 1)
+	testing.expect(t, ring.empty(&output.commands))
+	controller_clock = {}
+	choice.slow_keys_ms = .Off
+
+	// A slow release after a dead key needs three records in one turn.
+	usb_key(key_event(47, .Pressed), choice, 0)
+	expect_key(t, 0x1a, 0, true, 0)
+	choice.slow_keys_ms = .Short
+	usb_key(key_event(5, .Pressed), choice, 0)
+	testing.expect(t, ring.empty(&output.commands))
+	testing.expect(t, ring.push(&usb.commands, key_event(5, .Released, now)))
+	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+	for _ in 0 ..< 3 {
+		testing.expect_value(t, usb_deliver(&usb, choice, now), u32(3))
+		testing.expect_value(t, ring.count(&usb.commands), u32(1))
+		_, got := ring.pop(&output.commands)
+		testing.expect(t, got)
+	}
+	testing.expect_value(t, usb_deliver(&usb, choice, now), u32(0))
+	testing.expect(t, ring.empty(&usb.commands))
+	testing.expect(t, ring.full(&output.commands))
+	for _ in 0 ..< ring.CAPACITY - 3 {
+		record, got := ring.pop(&output.commands)
+		testing.expect(t, got && record.kind == 0)
+	}
+	expect_key(t, 0x30, '^', true, 0)
+	expect_key(t, 0x30, 'b', true, 0)
+	expect_key(t, 0x30, 'b', false, 0)
+	testing.expect(t, ring.empty(&output.commands))
+	testing.expect_value(t, key_records_refused, u64(0))
+}
+
+run_keyboard_test :: proc() -> int {
+	state: testing.T
+	keyboard_delivery(&state)
+	return state.failed
+}
