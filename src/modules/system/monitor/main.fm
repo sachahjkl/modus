@@ -7,10 +7,10 @@
 // **What it is for.** It shows what the machine does now, from the reports
 // of the kernel and not from a process that counts for itself. Three metric
 // cards at the top: the memory in use, of all and reserved; the processor
-// time of all the processes, the processes and the processors; the kernel
+// busy time, the processes and the processors; the kernel
 // entries, the interrupts and the waits of the locks of the kernel. Under
-// them, three graph cards of the last minute (the memory in use, the
-// processor time of all the processes, the kernel entries in one second),
+// them, four graphs of memory, processor time, interrupts per second
+// and kernel entries per second,
 // each with its value now and its peak. Last, the table of the processes:
 // one row for each process with its pages and its share of the processor in
 // the last half second. A gauge takes the color of its intensity step: the
@@ -123,7 +123,7 @@ FONT_METRIC :: interface.Font{size = graphics.TEXT_LARGE * interface.TEXT_SIZE_U
 // The metric cards at the top, from the left.
 Metric :: enum u8 {
 	Memory    = 0, // The memory in use, of all, and reserved.
-	Processor = 1, // The processor time of all the processes, the processes, the processors.
+	Processor = 1, // Busy time across all processors.
 	Kernel    = 2, // The kernel entries, the interrupts, the waits of the locks of the kernel.
 }
 
@@ -160,12 +160,12 @@ metric_titles := [Metric]string {
 
 // The four live telemetry graphs in a 2x2 grid: CPU Utilization (with
 // per-core bars), Memory Breakdown (with Kernel/Processes/Free stacked bar),
-// Network TX/RX & Disk I/O (dual-series sparkline), and IPC / Frame Activity.
+// Interrupts and kernel entries per second.
 Graph :: enum u8 {
 	Processor_Time = 0, // Overall + per-core CPU utilization (0..100%).
 	Memory         = 1, // Memory breakdown + live history (Kernel, Processes, Free).
-	Network_Io     = 2, // Dual-series Network TX/RX & Disk I/O throughput (KB/s).
-	Kernel_Entries = 3, // IPC / kernel entries per second + frame activity.
+	Interrupts     = 2,
+	Kernel_Entries = 3,
 }
 GRAPH_COUNT :: int(max(Graph)) + 1
 
@@ -285,7 +285,7 @@ monitor_layout :: proc "contextless" (width, height: int, tokens: layout.Element
 	graph_cards, graph_headers, graph_subbars, graph_places: [Graph]layout.Box_Index
 	graph_rows := [2][2]Graph{
 		{.Processor_Time, .Memory},
-		{.Network_Io, .Kernel_Entries},
+		{.Interrupts, .Kernel_Entries},
 	}
 	for row_graphs in graph_rows {
 		builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .X, gap = EDGE})
@@ -377,8 +377,8 @@ GRAPH_AREA_ALPHA :: 64
 graph_titles := [Graph]string {
 	.Processor_Time = "CPU UTILIZATION",
 	.Memory         = "MEMORY BREAKDOWN",
-	.Network_Io     = "NET / DISK I/O",
-	.Kernel_Entries = "IPC / FRAMES",
+	.Interrupts     = "INTERRUPTS/s",
+	.Kernel_Entries = "KERNEL ENTRIES/s",
 }
 
 // The sample history of each graph. The points of each curve are computed
@@ -397,7 +397,7 @@ graph_scale :: proc "contextless" (graph: Graph) -> sample_history.Scale {
 	switch graph {
 	case .Memory, .Processor_Time:
 		return .Fixed
-	case .Network_Io, .Kernel_Entries:
+	case .Interrupts, .Kernel_Entries:
 		return .Rounded_Up
 	}
 	return .Fixed
@@ -410,7 +410,7 @@ graph_color :: proc "contextless" (graph: Graph) -> graphics.Color {
 		return graphics.colors.memory
 	case .Processor_Time:
 		return graphics.colors.process
-	case .Network_Io:
+	case .Interrupts:
 		return graphics.colors.memory
 	case .Kernel_Entries:
 		return graphics.colors.kernel
@@ -445,7 +445,7 @@ graph_push :: proc "contextless" (graph: Graph, value, fixed_top: u64) {
 }
 
 // value_text_of writes a value of a graph in the unit of its scale: MiB
-// for the memory, percent for the processor time, KB/s for Net/Disk I/O,
+// for the memory, percent for the processor time, and
 // a compact number for a rate.
 value_text_of :: proc "contextless" (builder: ^interface.Text_Builder, graph: Graph, value: u64) {
 	switch graph {
@@ -455,10 +455,7 @@ value_text_of :: proc "contextless" (builder: ^interface.Text_Builder, graph: Gr
 	case .Processor_Time:
 		interface.text_put_number(builder, value)
 		interface.text_put(builder, "%")
-	case .Network_Io:
-		interface.text_put_number(builder, value)
-		interface.text_put(builder, " KB/s")
-	case .Kernel_Entries:
+	case .Interrupts, .Kernel_Entries:
 		buffer: [sample_history.COMPACT_TEXT_SIZE]u8
 		interface.text_put(builder, sample_history.compact_number_text(&buffer, value))
 	}
@@ -550,7 +547,7 @@ metric_card_draw :: proc "contextless" (table: ^interface.Draw_Table, metric: Me
 
 // graph_subbar_draw renders the compact diagnostic strip above each plot:
 // per-core CPU bars, Kernel/Processes/Free stacked memory bar, dual-series
-// Net/Disk I/O ratio bar, or IPC/frame activity bar.
+// interrupt rate relative to the peak, or frame time.
 graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, area: interface.Area, tokens: layout.Element_Tokens) {
 	if area.width <= 4 || area.height <= 2 {
 		return
@@ -567,7 +564,8 @@ graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Gr
 			if x + bar_w > area.x + area.width {
 				break
 			}
-			pct := has_latest ? latest.core_percent[core] : processor_percent
+			if !has_latest do continue
+			pct := latest.core_percent[core]
 			gauge_draw(table, {x, area.y + 1, bar_w, max(area.height - 2, 4)}, pct, 100, graphics.colors.process, tokens, false)
 		}
 	case .Memory:
@@ -576,34 +574,14 @@ graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Gr
 		interface.draw_rectangle(table, area.x, bar_y, area.width, bar_h, tokens.surface_track)
 		if has_latest && latest.memory_total_pages > 0 {
 			total := latest.memory_total_pages
-			kern_w := int(min(latest.kernel_pages, total) * u64(area.width) / total)
-			proc_w := int(min(latest.process_pages, total) * u64(area.width) / total)
-			if kern_w + proc_w > area.width {
-				proc_w = max(area.width - kern_w, 0)
-			}
-			if kern_w > 0 {
-				interface.draw_rectangle(table, area.x, bar_y, kern_w, bar_h, graphics.colors.kernel)
-			}
-			if proc_w > 0 {
-				interface.draw_rectangle(table, area.x + kern_w, bar_y, proc_w, bar_h, graphics.colors.memory)
+			used_width := int(min(latest.memory_used_pages, total) * u64(area.width) / total)
+			if used_width > 0 {
+				interface.draw_rectangle(table, area.x, bar_y, used_width, bar_h, graphics.colors.memory)
 			}
 		}
-	case .Network_Io:
-		bar_h := max(area.height - 2, 4)
-		bar_y := area.y + 1
-		interface.draw_rectangle(table, area.x, bar_y, area.width, bar_h, tokens.surface_track)
+	case .Interrupts:
 		if has_latest {
-			rx_io := latest.net_rx_kbps + latest.disk_io_kbps
-			tx := latest.net_tx_kbps
-			sum := max(rx_io + tx, 1)
-			rx_w := int(rx_io * u64(area.width) / sum)
-			tx_w := int(tx * u64(area.width) / sum)
-			if rx_w > 0 {
-				interface.draw_rectangle(table, area.x, bar_y, min(rx_w, area.width), bar_h, graphics.colors.memory)
-			}
-			if tx_w > 0 && rx_w < area.width {
-				interface.draw_rectangle(table, area.x + rx_w, bar_y, min(tx_w, area.width - rx_w), bar_h, graphics.colors.process)
-			}
+			gauge_draw(table, area, latest.interrupt_rate, max(graph_peaks[graph], 1), graphics.colors.memory, tokens, false)
 		}
 	case .Kernel_Entries:
 		bar_h := max(area.height - 2, 4)
@@ -615,9 +593,9 @@ graph_subbar_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Gr
 
 // graph_draw draws the content of a graph card. In its header: the name,
 // the text of its scale, its value now in the color of its concept and its
-// peak. In its subbar: per-core bars / memory breakdown / IO ratio. In its
+// peak. The strip shows the processor bars, memory, interrupt rate or frame time. In its
 // plot: the recess, a line at each quarter, the area under its curve, and its
-// curve (plus secondary TX series for Network_Io).
+// curve.
 graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, header: interface.Area, subbar: interface.Area, tokens: layout.Element_Tokens) {
 	history := &graphs[graph]
 	box := history.box
@@ -629,21 +607,14 @@ graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, he
 	switch graph {
 	case .Memory:
 		if latest, ok := live_ring_latest(&live_ring); ok {
-			interface.text_put(&scale, "K ")
-			interface.text_put_number(&scale, latest.kernel_pages * system.PAGE_SIZE >> 20)
-			interface.text_put(&scale, " / P ")
-			interface.text_put_number(&scale, latest.process_pages * system.PAGE_SIZE >> 20)
-			interface.text_put(&scale, " MiB")
+			interface.text_put_number(&scale, latest.free_pages * system.PAGE_SIZE >> 20)
+			interface.text_put(&scale, " MiB free")
 		}
 	case .Processor_Time:
 		interface.text_put(&scale, "0..100%")
-	case .Network_Io:
-		if latest, ok := live_ring_latest(&live_ring); ok {
-			interface.text_put(&scale, "TX ")
-			interface.text_put_number(&scale, latest.net_tx_kbps)
-			interface.text_put(&scale, " KB/s")
-		}
+	case .Interrupts:
 	case .Kernel_Entries:
+		interface.text_put(&scale, "draw ")
 		interface.text_put_number(&scale, (last_frame_time_us + 999) / 1000)
 		interface.text_put(&scale, "ms")
 	}
@@ -683,15 +654,6 @@ graph_draw :: proc "contextless" (table: ^interface.Draw_Table, graph: Graph, he
 	interface.draw_outline(table, box.left, box.top, box.width, box.height, 1, tokens.surface_track)
 	if history.stroke_count > 0 {
 		interface.draw_path(table, history.stroke[:history.stroke_count], 0, draw_record.opaque(color), GRAPH_STROKE_WIDTH)
-	}
-	// Dual-series overlay for Network TX on the Net/Disk I/O chart.
-	if graph == .Network_Io && live_ring.count >= 2 {
-		tx_stroke: [LIVE_STROKE_CAPACITY]draw_record.Path_Point
-		tx_area: [LIVE_AREA_CAPACITY]draw_record.Path_Point
-		sc, _, _ := live_ring_sparkline_points(&live_ring, .Net_Tx_Kbps, box, tx_stroke[:], tx_area[:])
-		if sc >= 2 {
-			interface.draw_path(table, tx_stroke[:sc], 0, draw_record.opaque(graphics.colors.process), GRAPH_STROKE_WIDTH)
-		}
 	}
 }
 
@@ -870,6 +832,9 @@ last_report: op.System_Report
 last_inspect_ok: bool
 last_process_count: u64
 previous_time: u64
+// The processor indices fit the kernel placement mask.
+processor_counters: [op.PLACEMENT_PROCESSOR_CAPACITY]u64
+resources_logged: bool
 lost_inspect: bool
 pointer_left_down: bool
 
@@ -886,17 +851,26 @@ sample_collect :: proc "contextless" () {
 		}
 		return
 	}
+	if report.time <= previous_time || report.processors == 0 || report.processors > len(processor_counters) do return
+	busy, changes: [op.PLACEMENT_PROCESSOR_CAPACITY]u64
+	for core in 0 ..< report.processors {
+		processor: op.Processor_Report
+		_, read := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Processor), core, u64(uintptr(&processor)), size_of(processor))
+		if read != .Succeeded do return
+		busy[core] = processor.busy_time
+	}
+	count := report.processors
+	run_time_total, complete := processor_deltas(processor_counters[:count], busy[:count], changes[:count])
+	if !complete do return
+	processor_counters = busy
 	last_report = report
-	elapsed := max(report.time - previous_time, 1)
+	elapsed := report.time - previous_time
 	previous_time = report.time
 	used := report.page_count - report.free_pages
 
 	process_table_reset(&process_table)
 	process_count: u64
-	run_time_total: u64
-	process_pages_total: u64
-	core_loads: [MAX_CORES]u64
-	core_count := min(max(report.processors, 1), MAX_CORES)
+	core_count := min(report.processors, MAX_CORES)
 	for slot in 1 ..< min(report.process_slots, u64(len(previous_run_time))) {
 		process: op.Process_Report
 		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
@@ -905,13 +879,12 @@ sample_collect :: proc "contextless" () {
 			continue
 		}
 		process_count += 1
-		process_pages_total += process.present_pages
+
 		run_time := process.run_time - min(previous_run_time[slot], process.run_time)
-		run_time_total += run_time
+
 		share := min(run_time * 100 / elapsed, 100)
 		previous_run_time[slot] = process.run_time
-		core_idx := int(slot % core_count)
-		core_loads[core_idx] = min(core_loads[core_idx] + share, 100)
+
 
 		row_entry := Process_Row {
 			slot               = slot,
@@ -959,9 +932,8 @@ sample_collect :: proc "contextless" () {
 	irqs := report.interrupts - min(previous_interrupts, report.interrupts)
 	previous_interrupts = report.interrupts
 
-	disk_io_kbps := faults * (system.PAGE_SIZE / 1024) * 1000 / elapsed
-	net_rx_kbps := irqs * 1000 / elapsed
-	net_tx_kbps := (irqs / 2) * 1000 / elapsed
+	interrupt_rate, _ := sample_history.rate_per_second(irqs, elapsed)
+	fault_rate, _ := sample_history.rate_per_second(faults, elapsed)
 
 	sample := live_sample_from_kernel(
 		used,
@@ -975,14 +947,14 @@ sample_collect :: proc "contextless" () {
 		report.time,
 	)
 	sample.core_count = core_count
-	sample.core_percent = core_loads
-	sample.process_pages = min(process_pages_total, used)
-	sample.kernel_pages = used - sample.process_pages
+	for core in 0 ..< core_count {
+		sample.core_percent[core], _ = sample_history.processor_time_percent(changes[core], elapsed, 1)
+	}
+
 	sample.free_pages = report.free_pages
 	sample.frame_time_us = last_frame_time_us
-	sample.disk_io_kbps = disk_io_kbps
-	sample.net_rx_kbps = net_rx_kbps
-	sample.net_tx_kbps = net_tx_kbps
+	sample.interrupt_rate = interrupt_rate
+	sample.first_use_rate = fault_rate
 	live_ring_push(&live_ring, sample)
 
 	graph_push(.Memory, used, report.page_count)
@@ -990,7 +962,7 @@ sample_collect :: proc "contextless" () {
 		processor_percent = percent
 		graph_push(.Processor_Time, percent, 100)
 	}
-	graph_push(.Network_Io, net_rx_kbps + disk_io_kbps, 0)
+	graph_push(.Interrupts, interrupt_rate, 0)
 	if rate, rate_ok := sample_history.rate_per_second(entries, elapsed); rate_ok {
 		graph_push(.Kernel_Entries, rate, 0)
 	}
@@ -1020,6 +992,12 @@ monitor_draw :: proc "contextless" (window: ^display.Window) {
 		details_modal_draw(table, window.width, window.height, tokens)
 		frame_left_clicked, frame_right_clicked, frame_wheel_delta = false, false, 0
 		interface.window_frame_end(&window_memory.drawing, &frame, window)
+		if !resources_logged && last_inspect_ok {
+			if latest, ok := live_ring_latest(&live_ring); ok {
+				system.log_fact(.Info, Processor_Samples{measured = last_report.processors, displayed = latest.core_count})
+				resources_logged = true
+			}
+		}
 		draw_elapsed_ms := system.time() - min(draw_start, system.time())
 		last_frame_time_us = draw_elapsed_ms * 1000
 		pictures += 1

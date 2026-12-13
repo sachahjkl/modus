@@ -953,7 +953,7 @@ details_modal_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 }
 
 // resources_tab_draw renders expanded per-core CPU, stacked Memory breakdown,
-// Net/Disk I/O, and Kernel lock contention cards.
+// interrupts, first-use faults and kernel lock contention.
 resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, win_h: int, tokens: layout.Element_Tokens) {
 	y := TAB_BAR_HEIGHT + EDGE
 	w := max(win_w - 2 * EDGE, 200)
@@ -989,11 +989,15 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 		if ry + 18 > cpu_card.y + cpu_card.height - 6 {
 			break
 		}
-		load := has_latest ? latest.core_percent[c] : 0
+		load := latest.core_percent[c]
 		cl: interface.Text_Builder
 		interface.text_put(&cl, "Core ")
 		interface.text_put_number(&cl, u64(c))
 		interface.draw_text(table, cx, ry, interface.text_of(&cl), tokens.text_dim, FONT_CAPTION_UI)
+		if !has_latest {
+			interface.draw_text_right(table, cx + col_w, ry, "—", tokens.text_dim, FONT_CAPTION_UI)
+			continue
+		}
 		pv: interface.Text_Builder
 		interface.text_put_number(&pv, load)
 		interface.text_put(&pv, "%")
@@ -1020,31 +1024,16 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	bar_y := mem_card.y + 32
 	bar_h := 14
 	interface.draw_rectangle(table, ix, bar_y, iw, bar_h, tokens.surface_recess)
-	k_pages := has_latest ? latest.kernel_pages : 0
-	p_pages := has_latest ? latest.process_pages : used
-	r_pages := last_report.reserved_pages
-	kw := int(k_pages * u64(iw) / total)
-	pw := int(p_pages * u64(iw) / total)
-	rw := int(r_pages * u64(iw) / total)
-	if kw > 0 {
-		interface.draw_rectangle(table, ix, bar_y, kw, bar_h, graphics.colors.kernel)
-	}
-	if pw > 0 {
-		interface.draw_rectangle(table, ix + kw, bar_y, min(pw, iw - kw), bar_h, graphics.colors.memory)
-	}
-	if rw > 0 && kw + pw < iw {
-		interface.draw_rectangle(table, ix + kw + pw, bar_y, min(rw, iw - kw - pw), bar_h, tokens.border)
+	used_width := int(used * u64(iw) / total)
+	if used_width > 0 {
+		interface.draw_rectangle(table, ix, bar_y, used_width, bar_h, graphics.colors.memory)
 	}
 	interface.draw_outline(table, ix, bar_y, iw, bar_h, 1, tokens.border)
 
 	leg_y := bar_y + bar_h + 10
 	leg: interface.Text_Builder
-	interface.text_put(&leg, "Kernel: ")
-	interface.text_put_number(&leg, k_pages * system.PAGE_SIZE >> 20)
-	interface.text_put(&leg, " MiB   ·   Processes: ")
-	interface.text_put_number(&leg, p_pages * system.PAGE_SIZE >> 20)
-	interface.text_put(&leg, " MiB   ·   Reserved: ")
-	interface.text_put_number(&leg, r_pages * system.PAGE_SIZE >> 20)
+	interface.text_put(&leg, "Reserved: ")
+	interface.text_put_number(&leg, last_report.reserved_pages * system.PAGE_SIZE >> 20)
 	interface.text_put(&leg, " MiB   ·   Free: ")
 	interface.text_put_number(&leg, last_report.free_pages * system.PAGE_SIZE >> 20)
 	interface.text_put(&leg, " MiB")
@@ -1058,19 +1047,18 @@ resources_tab_draw :: proc "contextless" (table: ^interface.Draw_Table, win_w, w
 	card_draw(table, io_card, graphics.colors.memory)
 	card_draw(table, lk_card, graphics.colors.kernel)
 
-	interface.draw_text(table, io_card.x + CARD_INSET, io_card.y + 8, "I/O & FRAME ACTIVITY", graphics.colors.memory, FONT_CARD_TITLE)
+	interface.draw_text(table, io_card.x + CARD_INSET, io_card.y + 8, "KERNEL & FRAME ACTIVITY", graphics.colors.memory, FONT_CARD_TITLE)
 	if has_latest {
 		iob: interface.Text_Builder
-		interface.text_put(&iob, "Disk/Net: ")
-		interface.text_put_number(&iob, latest.disk_io_kbps + latest.net_rx_kbps)
-		interface.text_put(&iob, " KB/s  ·  TX ")
-		interface.text_put_number(&iob, latest.net_tx_kbps)
-		interface.text_put(&iob, " KB/s")
+		interface.text_put(&iob, "Interrupts/s: ")
+		interface.text_put_number(&iob, latest.interrupt_rate)
+		interface.text_put(&iob, "  ·  First-use faults/s: ")
+		interface.text_put_number(&iob, latest.first_use_rate)
 		draw_text_clipped(table, io_card.x + CARD_INSET, io_card.y + 32, io_card.width - 2 * CARD_INSET, interface.text_of(&iob), tokens.text, FONT_CAPTION_UI)
 		fb: interface.Text_Builder
 		interface.text_put(&fb, "Frame draw: ")
 		interface.text_put_number(&fb, latest.frame_time_us / 1000)
-		interface.text_put(&fb, " ms  ·  IPC: ")
+		interface.text_put(&fb, " ms  ·  Kernel entries: ")
 		interface.text_put_number(&fb, latest.ipc_rate)
 		interface.text_put(&fb, " /s")
 		draw_text_clipped(table, io_card.x + CARD_INSET, io_card.y + 52, io_card.width - 2 * CARD_INSET, interface.text_of(&fb), tokens.text_dim, FONT_CAPTION_UI)

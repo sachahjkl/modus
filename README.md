@@ -201,7 +201,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 
 - A UEFI boot program loads the kernel module and the boot image, then leaves the firmware.
 - [Test the desktop from USB](docs/INSTALL.md#usb-rehearsal) without granting access to internal block devices.
-- Run `modustool machine windows` in the development shell to resize all 15 windows, check the manual and `inspect`, and capture each window.
+- Run `modustool machine windows` in the development shell to resize all 15 windows, check the manual, `monitor` and `inspect`, and capture each window.
 - Run `modustool lex search . collatz` to find an output by its description without building it. In the console, use `lexicons.search` on a loaded lexicon.
 - Press F3 in Notes to record frame costs for typing, scrolling and resizing. See [the machine checks](docs/TOOLS.md). The check types at both ends of a note with 40,960 line breaks.
 - The kernel has one entry point. Each kernel operation is a command record in the kernel ring.

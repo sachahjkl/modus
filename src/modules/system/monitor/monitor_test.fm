@@ -437,8 +437,25 @@ process_tree_collapse_subtree_and_guards :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+processor_samples_use_one_interval :: proc(t: ^testing.T) {
+	before := [2]u64{100, 200}
+	current := [2]u64{124, 199}
+	changes := [2]u64{7, 8}
+	_, partial := processor_deltas(before[:], current[:1], changes[:])
+	testing.expect(t, !partial && changes[0] == 7 && changes[1] == 8)
+	_, reset := processor_deltas(before[:], current[:], changes[:])
+	testing.expect(t, !reset && changes[0] == 7 && changes[1] == 8)
+	current[1] = 231
+	total, ok := processor_deltas(before[:], current[:], changes[:])
+	testing.expect(t, ok && total == 55 && changes[0] == 24 && changes[1] == 31)
+	percent, valid := sample_history.processor_time_percent(total, 100, 2)
+	testing.expect(t, valid && percent == 27)
+}
+
 run_monitor_tests :: proc() -> int {
 	t: testing.T
+	processor_samples_use_one_interval(&t)
 	monitor_layout_refuses_each_size_out_of_bounds(&t)
 	monitor_layout_at_the_start_size(&t)
 	live_ring_stores_60_samples_wraps_and_tracks_peaks(&t)

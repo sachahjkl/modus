@@ -55,15 +55,16 @@ The monitor takes one sample each 500 ms and draws its window after each sample.
 
 1. Three metric cards, each with one large number and a gauge:
    - **Memory**: the share of the memory in use, the MiB in use of all the MiB, and the reserved memory.
-   - **Processor**: the processor time of all the processes in the last sample, the processes, and the processors.
+   - **Processor**: the share of busy time across all processors. Press 3 to open Resources. It shows the first eight processor bars, free memory, reservations and first-use page faults per second.
    - **Kernel**: the kernel entries and the interrupts since the start of the machine, and the waits of the locks of the kernel of all their takes, with the kind that waited most when it fits. The gauge is the share of the takes that waited.
-2. Three graph cards of the last minute: the last 120 samples, the newest at the right edge. The header of each card gives its scale, its value now and its peak of the minute.
+2. Four graph cards of the last minute: the last 120 samples, the newest at the right edge. The header of each card gives its scale, its value now and its peak of the minute.
 3. The table of the processes: one row for each process, with its name, its resident pages, and its share of the processor in the last 500 ms, as a bar and in percent. The rows that do not fit are counted on the last line; `monitor.processes()` gives them all.
 
 | Graph | What one sample shows | Color | Scale |
 |---|---|---|---|
 | memory in use | The pages in use | Memory | From 0 to all the memory, in MiB |
-| processor time | The processor time of all the processes since the sample before, over that time on every processor | Process | From 0 to 100 % |
+| processor time | The sum of the busy times since the sample before, over that time on every processor | Process | From 0 to 100 % |
+| interrupts | Interrupts per second | Memory | Rounded up like kernel entries |
 | kernel entries | The kernel entries since the sample before, for one second | Kernel | From 0 to the largest value of the minute, rounded up to 1, 2 or 5 times a power of ten; 10 000 and more with k, M, G, T, P or E |
 
 - Each graph is a recess in its card, with a line at each quarter of its height.
@@ -1367,7 +1368,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine linux <desktop.img> <guest.img>` | Boot a desktop volume with a temporary overlay on a MODUSLNX disk. Check automatic login, the result of `uname` over hvc0 and clean shutdown. Requires nested AMD SVM. |
 | `machine usb` | Build a development GPT image. Boot it on xHCI without VirtIO entropy or storage. Repeat with a writable data disk. Check its exclusion and compare every byte after shutdown. See [the USB rehearsal](INSTALL.md#usb-rehearsal). |
 | `machine settings <desktop.img>` | Use the default development shell and its debug desktop image. Check the Display heading and description for each font. Compare the three previews and the desktop arrow with each theme. Check that an unknown keyboard layout leaves the settings intact. Select French from the console and type `shutdown()` on AZERTY. |
-| `machine windows` | Open 15 desktop windows in turn. Check the first picture at 764 × 816, 1532 × 816 and 764 × 816 for all 15 clients. Filter the manual. Freeze the console sample in `inspect`, resize it and switch views. Capture the restored window. Check the return to the console and stop each process. |
+| `machine windows` | Open 15 desktop windows in turn. Check the first picture at 764 × 816, 1532 × 816 and 764 × 816 for all 15 clients. Filter the manual. Check both processor reports in Resources. Freeze the console sample in `inspect`, resize it and switch views. Capture the restored window. Check the return to the console and stop each process. |
 | `machine response <desktop.img>` | Start Notes, enable measures with F3 and type 80 numbered lines. Check the 320-byte burst and seven samples each for typing, scrolling, expanding and restoring the tile. Double the note nine times through the clipboard. After 167,424 bytes, check seven keystrokes at the end and seven at the start. Read `build/tool/work/machine/response/com1.log`. |
 | `machine trame_resize <desktop.img>` | Open and close Clock seven times. Read `Trame resize` in `build/tool/work/machine/trame_resize/com1.log`. Each value counts nanoseconds from the last resize event to submission of the first new frame. |
 | `machine doom <desktop.img>` | Use the image from `machine desktop`. The test opens a playable Freedoom level at 1280 × 800. It checks wall perspective and the return to center. Click to capture the mouse. Look up or down by up to one eighth of a turn. Press `Super` to release the mouse. |

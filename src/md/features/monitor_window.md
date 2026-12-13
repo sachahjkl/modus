@@ -1,6 +1,6 @@
 # The window of `monitor`
 
-The window of `monitor` shows what the machine does now, from the reports of the kernel: the memory, the counts of the kernel, and one row for each process. This file records three parts of its look: the cards that hold each part, the sample graphs, which show the last minute of three measures, and the intensity steps, which color each gauge by its value. The guide is [`docs/TOOLS.md`](../../../docs/TOOLS.md), "The window of `monitor`". The colors follow [`docs/DESIGN.md`](../../../docs/DESIGN.md), "4. Color", and [appearance.md](appearance.md).
+The window of `monitor` shows what the machine does now, from the reports of the kernel: the memory, the counts of the kernel, and one row for each process. This file records three parts of its look: the cards that hold each part, the sample graphs, which show the last minute of four measures, and the intensity steps, which color each gauge by its value. The guide is [`docs/TOOLS.md`](../../../docs/TOOLS.md), "The window of `monitor`". The colors follow [`docs/DESIGN.md`](../../../docs/DESIGN.md), "4. Color", and [appearance.md](appearance.md).
 
 ## The constraints
 
@@ -12,12 +12,13 @@ The window of `monitor` shows what the machine does now, from the reports of the
 
 ## The sample graphs
 
-A sample is one read of the system report and of each process report (`docs/glossary/network.md`, "Sample"). The monitor takes one sample each 500 ms (`INTERVAL`) and draws one frame after each sample. A sample history keeps one value of each of the last 120 samples: the last minute.
+A sample is one read of the system report, each processor report and each process report (`docs/glossary/network.md`, "Sample"). The monitor takes one sample each 500 ms (`INTERVAL`) and draws one frame after each sample. A sample history keeps one value of each of the last 120 samples: the last minute.
 
 | Graph | Value of one sample | Color of the curve | Vertical scale |
 |---|---|---|---|
 | Memory in use | The pages in use: all the pages less the free pages | `memory` | Fixed: from 0 to all the pages of the machine, written in MiB |
-| Processor time | The processor time of all the processes since the sample before, over that time on every processor, in percent | `process` | Fixed: from 0 to 100 % |
+| Processor time | The sum of the busy times since the sample before, over that time on every processor, in percent | `process` | Fixed: from 0 to 100 % |
+| Interrupts | The change in the interrupt counter per second | `memory` | Rounded up like kernel entries |
 | Kernel entries | The kernel entries since the sample before, for one second | `kernel` | Rounded up: from 0 to the largest value of the sample history, rounded up to 1, 2 or 5 times a power of ten |
 
 - **The horizontal axis is the place of the sample, not the clock.** The newest sample is at the right edge; each older sample is one step to the left; the oldest of a full sample history is at the left edge. A step is 1/119 of the width. A sample history that is not full yet starts in the middle of the graph. The period is the aim of the loop: a call that the monitor runs between two samples can make one step longer, and the graph does not show it. The guide states the period as the step.
@@ -38,6 +39,20 @@ A sample is one read of the system report and of each process report (`docs/glos
 - **The arithmetic does not wrap.** A place is the value times the height over the top; when that product passes 64 bits, the value is divided by the top over the height. A rate is the count times 1000 over the milliseconds, or the count over the milliseconds times 1000 when the product passes; the result saturates at the largest value. The share of the processors saturates at 100 %, because the run times and the time of the report are read at two moments.
 
 The text table of the window grows from 8 KiB to 16 KiB: the three graphs put 2 916 bytes of points each in it, 8 748 for the three.
+
+The per-processor bars and the total use the same busy time counters.
+A process can move between processors or exit between samples. Its slot
+cannot identify a processor. If any processor report is missing, keep
+the last complete sample. Advance all counters together.
+
+The Resources tab gives the first-use page fault rate. Neither a page
+fault nor an interrupt gives a byte count. Disk and network rates need
+counters from the devices.
+
+The page counts of processes overlap when they share frames. Subtracting
+their sum from physical memory cannot give the kernel's share. The bars
+use system-wide used and free frames. Reservations have no frame yet,
+so their count stays separate.
 
 ## The intensity steps
 

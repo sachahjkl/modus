@@ -1731,6 +1731,10 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 			}
 		}
+		if item.name == "monitor" {
+			if !qmp_send_key_name(arena, sess, "3", false) do return false
+			cursor = qemu_session_wait_for(arena, sess, "[monitor] #00000000:8bd899 02m02", cursor, timeout_ms) or { return false }
+		}
 		if item.name == "manual" {
 			if !qmp_tap_keys(arena, sess, []string{"n", "o", "t", "e", "s", "esc", "down", "up"}) do return false
 			cursor = qemu_session_wait_for(arena, sess, "[manual] #00000000:99e7fe 01m05i6e6f746573", cursor, timeout_ms) or { return false }

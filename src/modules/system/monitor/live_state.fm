@@ -1,7 +1,4 @@
-// Live reactive monitor state: 60-sample ring buffer for CPU (overall + per-core),
-// Memory breakdown (kernel/processes/free), Network TX/RX & Disk I/O, and IPC /
-// compositor frame activity, plus sparkline projection and a searchable, sortable
-// process table.
+// Samples, graph points and process rows for the monitor.
 #module monitor
 
 #import "modus:contract/draw_record"
@@ -20,6 +17,19 @@ LIVE_AREA_CAPACITY :: LIVE_HISTORY_CAPACITY + 3
 // Maximum per-core bars displayed in the CPU utilization chart.
 MAX_CORES :: 8
 
+// A partial read must not advance some processors without the others.
+processor_deltas :: proc "contextless" (before, current: []u64, changes: []u64) -> (total: u64, ok: bool) {
+	if len(before) == 0 || len(before) != len(current) || len(changes) != len(current) do return 0, false
+	for busy, index in current {
+		if busy < before[index] do return 0, false
+	}
+	for busy, index in current {
+		changes[index] = busy - before[index]
+		total += changes[index]
+	}
+	return total, true
+}
+
 // Bounded capacity for the live sortable process table and search query.
 PROCESS_TABLE_CAPACITY :: 128
 SEARCH_QUERY_CAPACITY :: 32
@@ -30,9 +40,6 @@ Live_Series :: enum u8 {
 	Memory       = 1,
 	Ipc_Rate     = 2,
 	Gpu_Presents = 3,
-	Net_Rx_Kbps  = 4,
-	Net_Tx_Kbps  = 5,
-	Disk_Io_Kbps = 6,
 }
 
 // One live metrics sample captured at a periodic 2 Hz tick or from sys.metrics.v1.
@@ -43,15 +50,12 @@ Live_Metric_Sample :: struct {
 	memory_percent:     u64, // 0..100
 	memory_used_pages:  u64,
 	memory_total_pages: u64,
-	kernel_pages:       u64,
-	process_pages:      u64,
 	free_pages:         u64,
 	ipc_rate:           u64, // Kernel entries / IPC ops per second
 	gpu_presents:       u64, // GPU presents counter or rate
 	frame_time_us:      u64, // Last frame draw duration in microseconds
-	net_rx_kbps:        u64, // Network RX / I/O throughput in KB/s
-	net_tx_kbps:        u64, // Network TX throughput in KB/s
-	disk_io_kbps:       u64, // Disk / paging I/O throughput in KB/s
+	interrupt_rate:     u64,
+	first_use_rate:     u64,
 	process_count:      u64,
 	timestamp_ms:       u64,
 }
@@ -66,7 +70,6 @@ Live_Ring :: struct {
 	memory_peak:  u64,
 	ipc_peak:     u64,
 	gpu_peak:     u64,
-	net_io_peak:  u64,
 }
 
 // live_ring_push appends one sample, overwriting the oldest when full, and
@@ -80,20 +83,18 @@ live_ring_push :: proc "contextless" (ring: ^Live_Ring, sample: Live_Metric_Samp
 		ring.head = (ring.head + 1) % LIVE_HISTORY_CAPACITY
 	}
 	ring.total_pushed += 1
-	cpu_p, mem_p, ipc_p, gpu_p, net_p: u64
+	cpu_p, mem_p, ipc_p, gpu_p: u64
 	for i in 0 ..< ring.count {
 		s := ring.samples[(ring.head + i) % LIVE_HISTORY_CAPACITY]
 		cpu_p = max(cpu_p, s.cpu_percent)
 		mem_p = max(mem_p, s.memory_percent)
 		ipc_p = max(ipc_p, s.ipc_rate)
 		gpu_p = max(gpu_p, s.gpu_presents)
-		net_p = max(net_p, max(s.net_rx_kbps + s.disk_io_kbps, s.net_tx_kbps))
 	}
 	ring.cpu_peak = cpu_p
 	ring.memory_peak = mem_p
 	ring.ipc_peak = ipc_p
 	ring.gpu_peak = gpu_p
-	ring.net_io_peak = net_p
 }
 
 // live_ring_at returns the sample at age_index (0 = oldest, count-1 = newest).
@@ -123,12 +124,6 @@ live_series_value :: proc "contextless" (sample: Live_Metric_Sample, series: Liv
 		return sample.ipc_rate
 	case .Gpu_Presents:
 		return sample.gpu_presents
-	case .Net_Rx_Kbps:
-		return sample.net_rx_kbps + sample.disk_io_kbps
-	case .Net_Tx_Kbps:
-		return sample.net_tx_kbps
-	case .Disk_Io_Kbps:
-		return sample.disk_io_kbps
 	}
 	return 0
 }
@@ -229,8 +224,6 @@ live_ring_sparkline_points :: proc "contextless" (
 		top = sample_history.rounded_top(ring.ipc_peak)
 	case .Gpu_Presents:
 		top = sample_history.rounded_top(ring.gpu_peak)
-	case .Net_Rx_Kbps, .Net_Tx_Kbps, .Disk_Io_Kbps:
-		top = sample_history.rounded_top(max(ring.net_io_peak, 10))
 	}
 	if top == 0 {
 		top = 1
