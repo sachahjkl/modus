@@ -651,6 +651,7 @@ Root_Command :: enum u32 {
 	Start_Development_Console = 49,
 	// Unlock reads the public selector or supplies the session PMK.
 	Wifi_Profile = 50,
+	Download_Origin = 51,
 }
 
 // The kind of a Grants_Read query, in values[0].
@@ -1083,6 +1084,7 @@ ROOT_COMMAND_SENDERS := [Root_Command]Root_Command_Sender {
 	.Machine_Passphrase     = .Root_Ring,
 	.Machine_Key            = .Principals,
 	.Wifi_Profile           = .Principals,
+	.Download_Origin        = .Root_Ring,
 	.Disk_Grant_Persistence = .Root_Ring,
 	.Debug_Store            = .Debugger,
 	.Machine_Seal           = .Root_Ring,
@@ -1574,6 +1576,7 @@ root_command_names := [Root_Command]string {
 	.Machine_Passphrase     = "Machine_Passphrase",
 	.Machine_Key            = "Machine_Key",
 	.Wifi_Profile           = "Wifi_Profile",
+	.Download_Origin        = "Download_Origin",
 	.Disk_Grant_Persistence = "Disk_Grant_Persistence",
 	.Debug_Store            = "Debug_Store",
 	.Machine_Seal           = "Machine_Seal",
@@ -1631,6 +1634,7 @@ root_first_argument_names := [Root_Command]string {
 	.Machine_Passphrase     = "name",
 	.Machine_Key            = "name",
 	.Wifi_Profile           = "profile",
+	.Download_Origin        = "connection",
 	.Disk_Grant_Persistence = "name",
 	.Debug_Store            = "name",
 	.Machine_Seal           = "name",
@@ -1689,6 +1693,7 @@ root_second_argument_names := [Root_Command]string {
 	.Machine_Passphrase     = "",
 	.Machine_Key            = "",
 	.Wifi_Profile           = "",
+	.Download_Origin        = "call",
 	.Disk_Grant_Persistence = "setting",
 	.Debug_Store            = "",
 	.Machine_Seal           = "",

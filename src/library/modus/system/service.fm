@@ -42,6 +42,7 @@ Connection :: struct {
 	caller:        Name, // The name of the caller, as the root service names it.
 	grant:         u64, // What the root service grants to the caller here (isolated.CALLER_AMOUNT_MASK, isolated.CALLER_ERASES_VERSIONS, isolated.CALLER_READS_ONLY, isolated.CALLER_ACTS_FOR_PRINCIPAL).
 	serial:        u32, // Monotonic connection serial assigned by root on Connect to prevent handle-reuse aliasing.
+	call_tag:      u32, // The caller chooses this tag. It identifies a call only together with the connection serial.
 }
 
 // The connection of the call that runs: see service_caller.
@@ -277,8 +278,11 @@ service_control_run :: proc "contextless" (service: ^Service) {
 // a service doing group commit can hold completions until the batch is durable.
 connection_call_execute :: proc "contextless" (service: ^Service, connection: ^Connection, command: ring.Record) -> ring.Record {
 	previous := serving
+	previous_tag := connection.call_tag
 	serving = connection
+	connection.call_tag = command.tag
 	completion := export_serve(service.file, op.PROCESS_BASE, connection.region, connection.ring_memory, command, false)
+	connection.call_tag = previous_tag
 	serving = previous
 	service.calls += 1
 	return completion
@@ -381,12 +385,9 @@ connection_serve :: proc "contextless" (service: ^Service, connection: ^Connecti
 		command := receive(&connection.calls.commands) or {
 			break
 		}
-		serving = connection
-		send(&connection.calls.completions, export_serve(service.file, op.PROCESS_BASE, connection.region, connection.ring_memory, command, false))
-		serving = nil
+		send(&connection.calls.completions, connection_call_execute(service, connection, command))
 		calls += 1
 	}
-	service.calls += u64(calls)
 	return calls
 }
 

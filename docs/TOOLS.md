@@ -1455,6 +1455,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine ssh` | [Test the native SSH server](NETWORK.md#the-ssh-server) with OpenSSH, a pinned guest host key and two disposable client keys. |
 | `machine https` | Follow a redirect between two signed host names. Verify the hashes of a chunked gzip archive and its tree over HTTP/1.1 and TLS 1.3. Check the signed trust store, the date, DNS and TCP against an isolated peer. |
 | `machine fetch` | Run `recipes.fetch` from the console against the isolated HTTPS peer. Compare the returned archive and tree hashes with the host values. Collect objects and verify the same archive after an offline reboot. |
+| `machine origin` | [Check one download grant](NETWORK.md#authorize-one-download), cache hits, computed addresses and a redirect to another host. |
 | `machine fetch_file` | Refuse a wrong hash. Verify an empty file and a compressed file without unpacking it. Read both after collection and offline restart. |
 | `machine archive` | Create the first archive pin through `lexicons.update`. Check the saved pin and the recipe cache after an offline reboot. |
 | `machine archive_build` | Build on two empty disks. Refuse each wrong hash separately. Repeat from the cache without a network adapter. |

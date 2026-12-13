@@ -171,6 +171,7 @@ Key :: terminal.Key
 
 // The line that the second thread runs. The two threads share this record.
 Work :: struct {
+	typed:    bool,
 	text:     [LINE_CAPACITY]u8,
 	count:    int,
 	since:    u64, // The time when the line started.
@@ -543,7 +544,7 @@ key :: proc "contextless" (pressed: Key) {
 	}
 	switch {
 	case pressed.code == display.KEY_ENTER:
-		line_enter()
+		line_enter(typed = true)
 	case pressed.code == display.KEY_TAB:
 		completion_tab()
 	case pressed.code == display.KEY_UP:
@@ -563,7 +564,7 @@ key :: proc "contextless" (pressed: Key) {
 
 // line_enter makes the line a line of the terminal, and gives it to the
 // second thread.
-line_enter :: proc "contextless" () {
+line_enter :: proc "contextless" (typed := false) {
 	text := line_editor.line_text(&line)
 	system.lock(&output_lock)
 	echo_write(text)
@@ -579,6 +580,7 @@ line_enter :: proc "contextless" () {
 			system.unlock(&history_lock)
 		}
 		system.log_fact(.Info, Line_Entered{}, text)
+		work.typed = typed && !development_console
 		work.count = copy(work.text[:], text)
 		work.since = system.time()
 		intrinsics.atomic_store(&work.cancel, 0)

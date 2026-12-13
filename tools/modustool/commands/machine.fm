@@ -1105,6 +1105,7 @@ build_desktop_scenario_volume :: proc(
 	https_host: string = "source.test",
 	asset_redirect: bool = false,
 	fetch_test: bool = false,
+	origin_test: bool = false,
 	close_test: bool = false,
 	growth_test: bool = false,
 	install_efi, install_image: []u8 = nil,
@@ -1124,7 +1125,7 @@ build_desktop_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
-	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,assistant,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
+	desktop_modules :: "root,recipes,archive_source,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,assistant,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
 	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
 	if len(ssh_authorized) != 0 do desktop_filter = desktop_modules + ",ssh_server"
 	if len(wifi_bundle) != 0 {
@@ -1132,14 +1133,14 @@ build_desktop_scenario_volume :: proc(
 		desktop_filter = desktop_modules + ",usb_xhci,usb_hid,intel_wifi"
 	}
 	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
-	if fetch_test do desktop_filter = desktop_modules + ",archive_source"
+	if fetch_test || origin_test do desktop_filter = desktop_modules
 	if close_test do desktop_filter = desktop_modules + ",close_unanswered"
 	if growth_test do desktop_filter = desktop_modules + ",hierarchy"
 	if target_test do desktop_filter = desktop_modules + ",target_check"
 	if remote_window_test do desktop_filter = desktop_modules + ",remote"
-	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
-	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
-	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
+	if archive_test do desktop_filter = desktop_modules + ",lexicons,archive_check"
+	if archive_build do desktop_filter = desktop_modules + ",declaration_eval"
+	if mozilla do desktop_filter = desktop_modules + ",declaration_eval,nss_builder"
 	if development != nil && !mozilla do desktop_filter = desktop_modules + ",module_files,declaration_eval,lexicons,image_builder"
 	if git_test do desktop_filter = desktop_modules + ",git_check"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
@@ -1244,7 +1245,7 @@ build_desktop_scenario_volume :: proc(
 		   collections.append(&extra_res, Boot_Image_File{name = "install_efi", data = install_efi}) != .None ||
 		   collections.append(&extra_res, Boot_Image_File{name = "install_image", data = install_range[:]}) != .None do return "", 0, false
 	}
-	if name_test || len(https_roots) != 0 || close_test || growth_test {
+	if name_test || (len(https_roots) != 0 && !origin_test && !mozilla) || close_test || growth_test {
 		plan := `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`
 		// One block pays for the store root but leaves no room for a note.
 		if close_test do plan = `owners = [{owner = "notes", store_blocks = 1}]`
@@ -1252,7 +1253,7 @@ build_desktop_scenario_volume :: proc(
 		if growth_test do plan = `owners = [{owner = "hierarchy", store_blocks = 3}]`
 		if len(https_roots) != 0 {
 			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
-			owner := "archive_source" if fetch_test || archive_test || archive_build || mozilla else "https_check"
+			owner := "archive_source" if fetch_test || archive_test || archive_build else "https_check"
 			if archive_test && asset_redirect {
 				if collections.append(&extra_res, Boot_Image_File{name = "release_fixture", data = transmute([]u8)https_host}) != .None do return "", 0, false
 			}
@@ -1890,7 +1891,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	git_build := opts.subcommand == "git_build"
 	release_asset := opts.subcommand == "github_release" || (opts.subcommand == "archive" && scenario == .Redirect)
 	source_build := git_build || opts.subcommand == "archive_build" || opts.subcommand == "github_release"
-	isolated_https := opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive" || source_build || opts.subcommand == "fetch_file" || opts.subcommand == "git_wire" || opts.subcommand == "git_pin"
+	isolated_https := opts.subcommand == "origin" || opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive" || source_build || opts.subcommand == "fetch_file" || opts.subcommand == "git_wire" || opts.subcommand == "git_pin"
 	if opts.subcommand == "dns" || opts.subcommand == "remote_window" || isolated_https {
 		if !dns_peer_open(&peer) do return false
 		dns_peer = &peer
@@ -1916,7 +1917,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if len(roots) == 0 do return false
 	}
 	development: Development_Image
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, ssh_authorized = ssh.authorized, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" || opts.subcommand == "mozilla" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, ssh_authorized = ssh.authorized, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" || opts.subcommand == "mozilla" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", origin_test = opts.subcommand == "origin", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -2909,6 +2910,41 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				return source_build_guest(arena, &sess, dns_peer.https, false, timeout_ms) &&
 				       dns_peer.https_served_count == exchanges && dns_peer.https_closed_count == exchanges && dns_peer.all_questions == exchanges
 			}
+			if opts.subcommand == "origin" {
+				// A value from a binding must not open a port, before or after a literal.
+				if !qmp_type_ascii_line(arena, &sess, `url = "https://source.test/source"`) do return false
+				for pass in 0 ..< 2 {
+					if !qmp_type_ascii_line(arena, &sess, "recipes.fetch(url)") do return false
+					cursor = qemu_session_wait_for(arena, &sess, "[console]   outcome    Grant_Or_Right_Missing\r", cursor, timeout_ms) or { print_session_failure(arena, "origin", &sess); return false }
+					if dns_peer.all_questions != pass || dns_peer.https_served_count != pass do return false
+					if pass == 0 {
+						if dns_peer.https.scenario == .File {
+							// The second call hits the cache. Its unused authorization must
+							// be gone before the third call asks for the same host.
+							for _ in 0 ..< 3 {
+								if !file_fetch_guest(arena, &sess, dns_peer.https, cursor, timeout_ms) do return false
+								cursor = len(strings.to_string(&sess.com1_log))
+							}
+							continue
+						}
+						if !qmp_type_ascii_line(arena, &sess, `recipes.fetch("https://source.test/source")`) do return false
+						if dns_peer.https.scenario == .Redirect {
+							_ = qemu_session_wait_for(arena, &sess, "[console]   outcome    Callee_Unavailable\r", cursor, timeout_ms) or { print_session_failure(arena, "origin", &sess); return false }
+						} else if !archive_result(arena, &sess, dns_peer.https, cursor, timeout_ms) do return false
+						cursor = len(strings.to_string(&sess.com1_log))
+					}
+				}
+				if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+				if dns_peer.https_closed_count != 1 || dns_peer.all_questions != 1 do return false
+				if dns_peer.https.scenario == .Redirect {
+					out_str("modustool: [PASS] origin grant refused a redirect before DNS for the other host\n")
+				} else if dns_peer.https.scenario == .File {
+					out_str("modustool: [PASS] one download and two cache hits released each unused origin grant\n")
+				} else {
+					out_str("modustool: [PASS] one literal download, one DNS query and one HTTPS response; computed addresses refused before and after\n")
+				}
+				return true
+			}
 			if opts.subcommand == "archive" || opts.subcommand == "git_pin" || opts.subcommand == "fetch" || opts.subcommand == "fetch_file" {
 				if opts.subcommand == "fetch_file" {
 					if !file_fetch_guest(arena, &sess, dns_peer.https, cursor, timeout_ms) do return false
@@ -3671,6 +3707,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  https            Follow a redirect and verify the source archive\n")
 		out_str("  https_refusals   Check certificate, shutdown and redirect refusals\n")
 		out_str("  fetch            Download an archive from the console into the recipe store\n")
+		out_str("  origin           Check one console download without a signed origin grant\n")
 		out_str("  fetch_file       Verify single files by hash and read them offline\n")
 		out_str("  archive          Update an archive pin and verify it after an offline reboot\n")
 		out_str("  archive_build    Build with a pinned archive and repeat offline\n")
@@ -3816,6 +3853,13 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		defer dns_peer_close(&peer)
 		if !dns_peer_new_relay(&peer) do return EXIT_FAILURE
 		return EXIT_OK if boot_desktop_volume(arena, tc, opts, folder, volume, count, start, dns_peer = &peer) else EXIT_FAILURE
+	case "origin":
+		for scenario in ([?]Https_Case{.Redirect, .File, .Valid}) {
+			mark := memory.arena_mark(arena)
+			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
+			memory.arena_reset(arena, mark)
+		}
+		return EXIT_OK
 	case "https_refusals":
 		for scenario in ([?]Https_Case{.Wrong_San, .Expired, .Wrong_Store, .Missing_Close, .Foreign_Redirect, .Redirect_Without_Close}) {
 			mark := memory.arena_mark(arena)

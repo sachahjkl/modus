@@ -3050,7 +3050,7 @@ fault_kind_text :: proc "contextless" (kind: op.Fault_Kind) -> string {
 // continues. A call has no time limit: the input stops it with Escape,
 // and the console then stops the call host. The next call starts a new
 // call host.
-call_isolated :: proc "contextless" (item: ^Command, arguments: []Value) -> Value {
+call_isolated :: proc "contextless" (item: ^Command, arguments: []Value, download_host: string = "") -> Value {
 	// From here to the return, Escape stops this call: outside a call,
 	// Escape is a key of the next line.
 	call_stoppable_enter()
@@ -3117,6 +3117,21 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value) -> Valu
 		return fail("the arguments of ", item.name, " do not fit in the call region")
 	}
 	sandbox.calls += 1
+	select_origin := download_host != "" && sandbox.service && sandbox.name == "recipes"
+	if select_origin && sandbox.calls == 0 do sandbox.calls += 1
+	process, tag := sandbox.process, sandbox.calls
+	// A cache hit leaves the selection unused. A refused fragment can
+	// leave a partial name. Close the connection if cleanup is uncertain.
+	defer {
+		if select_origin && sandbox.process == process && !download_origin_send(process, tag, "") {
+			sandbox_end(sandbox)
+		}
+	}
+	if select_origin {
+		if !download_origin_send(process, tag, download_host) {
+			return fail(item.name, ": the root service did not authorize the download from ", download_host)
+		}
+	}
 	if !system.send(&sandbox.ring.commands, ring.Record{kind = item.export, tag = sandbox.calls, values = {0 = offset, 1 = size}}) {
 		sandbox_end(sandbox)
 		return fail("the call ring of ", sandbox.name, " is full: the console ", sandbox.service ? "closed the connection" : "stopped the process")
@@ -3691,7 +3706,7 @@ start_from_disk_run :: proc "contextless" (command_name: string, name: string, h
 	return start_from_disk_refusal_for(command_name, name, record, unified_no_hash)
 }
 
-// disk_request sends one command of the disk processes to the root service,
+// disk_request sends one command to the root service,
 // whose values are not a name of 31 bytes, and waits for its completion up to
 // time_limit (defaulting to system.ANSWER_BOUND_MILLISECONDS).
 // answered is false when the root service gave none before the limit.
@@ -3700,7 +3715,7 @@ disk_request :: proc "contextless" (kind: root_ring.Root_Command, values: [7]u64
 		return {}, false
 	}
 	request_count += 1
-	system.send(&requests.commands, ring.Record{kind = u32(kind), tag = request_count, values = values})
+	if !system.send(&requests.commands, ring.Record{kind = u32(kind), tag = request_count, values = values}) do return {}, false
 	deadline := system.time() + time_limit
 	for {
 		wait := system.wait_begin()

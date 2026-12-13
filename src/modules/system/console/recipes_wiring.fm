@@ -1405,12 +1405,11 @@ recipes_forget_file_command :: proc "contextless" (arguments: []Value) -> Value 
 	return archive_call(arguments, "forget_file", "recipes.forget_file")
 }
 
-@(private = "file")
-archive_call :: proc "contextless" (arguments: []Value, export_name, command_name: string) -> Value {
+archive_call :: proc "contextless" (arguments: []Value, export_name, command_name: string, download_host: string = "") -> Value {
 	sandbox_number, file, connected := recipes_ensure_connected_sandbox(command_name)
 	if !connected do return {}
 	cmd := recipes_export_command(sandbox_number, file, export_name, command_name) or { return {} }
-	result := call_isolated(&cmd, arguments)
+	result := call_isolated(&cmd, arguments, download_host)
 	if failed do return {}
 	if export_name == "forget_archive" || export_name == "forget_file" || export_name == "forget_git" do return result
 	return recipes_fetch_record(result, command_name)

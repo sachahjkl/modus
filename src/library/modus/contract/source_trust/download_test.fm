@@ -1,0 +1,137 @@
+#+build !freestanding
+#+build !modus
+#module source_trust
+
+#import "std:testing"
+#import "modus:contract/powerbox"
+
+download_record :: proc(host: string, offset: int) -> [7]u64 {
+	values := [7]u64{17, 1, u64(offset), u64(len(host)), 0, 0, 0}
+	for i in 0..<24 {
+		if offset+i >= len(host) do break
+		values[4+i/8] |= u64(host[offset+i]) << uint(8*(i%8))
+	}
+	return values
+}
+
+refuse_record :: proc(t: ^testing.T, d: ^Download, values: [7]u64) {
+	before := d^
+	testing.expect(t, !download_update(d, values))
+	testing.expect(t, d^ == before)
+}
+
+refuse_take :: proc(t: ^testing.T, d: ^Download, tag: u32) {
+	before := d^
+	grant, ok := download_take(d, tag)
+	testing.expect(t, !ok && grant.length == 0 && grant.port == 0)
+	testing.expect(t, d^ == before)
+}
+
+@(test)
+download_checks_words_and_names :: proc(t: ^testing.T) {
+	d: Download
+	refuse_take(t, &d, 0)
+	refuse_take(t, &d, 1)
+	for name in ([?]string{".", "-a", "a-", "a..b", "a.", "a/b", "a:443", "a\x00b", "127.0.0.1", "127.1", "2130706433", "0x7f.01", "[::1]"}) {
+		refuse_record(t, &d, download_record(name, 0))
+	}
+	first := download_record("a", 0)
+	for tag in ([?]u64{0, u64(max(u32))+1, max(u64)}) {
+		bad := first
+		bad[1] = tag
+		refuse_record(t, &d, bad)
+	}
+	for total in ([?]u64{0, powerbox.MAX_HOST_BYTES+1, max(u64)}) {
+		bad := first
+		bad[3] = total
+		refuse_record(t, &d, bad)
+	}
+	for offset in ([?]u64{1, 24, max(u64)}) {
+		bad := first
+		bad[2] = offset
+		refuse_record(t, &d, bad)
+	}
+	for i in 1..<24 {
+		bad := first
+		bad[4+i/8] |= u64(1) << uint(8*(i%8))
+		refuse_record(t, &d, bad)
+	}
+}
+
+@(test)
+download_binds_fragments_and_cancellation_to_one_call :: proc(t: ^testing.T) {
+	d: Download
+	name := "abcdefghijklmnopqrstuvwx.test"
+	first := download_record(name, 0)
+	last := download_record(name, 24)
+	cancel := download_record("", 0)
+	refuse_record(t, &d, last)
+	testing.expect(t, download_update(&d, first))
+	refuse_take(t, &d, 1)
+	refuse_record(t, &d, first)
+	for i in 1..<7 {
+		bad := cancel
+		bad[i] += 1
+		refuse_record(t, &d, bad)
+	}
+	for i in 1..<4 {
+		bad := last
+		bad[i] += 1
+		refuse_record(t, &d, bad)
+	}
+	bad := last
+	bad[2] -= 1
+	refuse_record(t, &d, bad)
+	bad = last
+	bad[6] = 1
+	refuse_record(t, &d, bad)
+	refuse_record(t, &d, download_record("abcdefghijklmnopqrstuvwx..bad", 24))
+	testing.expect(t, download_update(&d, cancel))
+	refuse_record(t, &d, last)
+	testing.expect(t, download_update(&d, first))
+	testing.expect(t, download_update(&d, last))
+	refuse_record(t, &d, last)
+	refuse_record(t, &d, first)
+	other := download_record("other.test", 0)
+	other[1] = 2
+	refuse_record(t, &d, other)
+	refuse_take(t, &d, 2)
+	testing.expect(t, download_update(&d, cancel))
+	testing.expect(t, download_update(&d, cancel) && d == (Download{}))
+	refuse_take(t, &d, 1)
+}
+
+@(test)
+download_checks_the_complete_name_and_consumes_it_once :: proc(t: ^testing.T) {
+	d: Download
+	bytes: [powerbox.MAX_HOST_BYTES]u8
+	for i in 0..<len(bytes) do bytes[i] = 'a'
+	for offset in ([?]int{0, 24}) do testing.expect(t, download_update(&d, download_record(string(bytes[:64]), offset)))
+	refuse_record(t, &d, download_record(string(bytes[:64]), 48))
+	testing.expect(t, download_update(&d, download_record("", 0)))
+	for i in 0..<len(bytes) {
+		if i%64 == 63 do bytes[i] = '.'
+	}
+	for length in ([?]int{1, 23, 24, 25, 48, 63, len(bytes)}) {
+		host := string(bytes[:length])
+		for offset := 0; offset < length; offset += 24 {
+			record := download_record(host, offset)
+			record[1] = u64(max(u32))
+			testing.expect(t, download_update(&d, record))
+		}
+		refuse_take(t, &d, 0)
+		refuse_take(t, &d, 1)
+		grant, ok := download_take(&d, max(u32))
+		testing.expect(t, ok && grant.port == 443 && !grant.inspect && grant.redirects.length == 0)
+		testing.expect(t, string(grant.host[:grant.length]) == host)
+		refuse_take(t, &d, max(u32))
+	}
+}
+
+run_download_test :: proc() -> int {
+	state: testing.T
+	download_checks_words_and_names(&state)
+	download_binds_fragments_and_cancellation_to_one_call(&state)
+	download_checks_the_complete_name_and_consumes_it_once(&state)
+	return state.failed
+}

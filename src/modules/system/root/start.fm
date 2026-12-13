@@ -11,6 +11,7 @@
 info :: #import "modus:contract/boot_info"
 #import "modus:contract/call_outcome"
 #import "modus:contract/block"
+#import "modus:contract/datagram"
 #import "modus:contract/errors"
 #import "modus:contract/fixed_addresses"
 #import "modus:contract/isolated"
@@ -72,6 +73,7 @@ Start_Work :: struct {
 	endpoint_ring:  system.Handle,
 	endpoint_region: system.Handle,
 	source_origin: system.Handle,
+	download_origin: ^datagram.Name_Grant,
 	clock_ports:    system.Handle,
 	display_ring:   system.Handle, // Extra compositor ring when display_window is set alongside Terminal.
 	shared:         [2]system.Handle, // The ring to the compositor; or the terminal ring and the text region.
@@ -103,7 +105,7 @@ Start_Work :: struct {
 // receives the error record of a refusal, which the step that refuses
 // writes with the outcome; hold keeps the process before its first
 // instruction for a debugger.
-start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, asker: ^Started = nil, premade_wiring: ^Premade_Start_Wiring = nil, place: ^^Started = nil, refusal: ^[7]u64 = nil, store_override: string = "", store_limit_override: u64 = 0, edit_target_page: system.Handle = 0, hold: Start_Hold = .None, development_console, development_start: system.Handle = 0, parent_connection: u64 = 0) -> call_outcome.Call_Outcome {
+start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, asker: ^Started = nil, premade_wiring: ^Premade_Start_Wiring = nil, place: ^^Started = nil, refusal: ^[7]u64 = nil, store_override: string = "", store_limit_override: u64 = 0, edit_target_page: system.Handle = 0, hold: Start_Hold = .None, development_console, development_start: system.Handle = 0, parent_connection: u64 = 0, download_origin: ^datagram.Name_Grant = nil) -> call_outcome.Call_Outcome {
 	own_refusal: [7]u64
 	work := Start_Work {
 		name                 = name,
@@ -116,6 +118,7 @@ start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, 
 		development_console  = development_console,
 		development_start    = development_start,
 		parent_connection    = parent_connection,
+		download_origin      = download_origin,
 		refusal              = refusal != nil ? refusal : &own_refusal,
 		hold                 = hold,
 	}

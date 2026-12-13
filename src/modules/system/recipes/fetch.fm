@@ -25,7 +25,7 @@ download_archive :: proc "contextless" (address: []u8, request: ^Source_Request,
 	defer system.ring_close(&requests)
 
 	// Only one request is outstanding on this ring at a time.
-	connection, connected := system.service_connection(&requests, 1, "archive_source")
+	connection, connected := system.service_connection(&requests, 1, "archive_source", caller = system.service_caller())
 	if connected != .Succeeded do return call_outcome.fail(error, connected, .Refused, .Connection)
 	defer system.call_connection_end(&connection)
 	defer system.service_disconnection(&requests, 2, connection.process)

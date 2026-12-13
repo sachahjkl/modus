@@ -584,9 +584,15 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 // refused: the answer of a refusal, with its error record, when the caller
 // asks for it. The outcome is that of the answer of the root service, or
 // of the kernel refusal of a step that maps the connection.
-service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: string, refused: ^ring.Record = nil) -> (connection: Call_Connection, outcome: call_outcome.Call_Outcome) {
+// A service can name the incoming call for which root must check a grant.
+service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: string, refused: ^ring.Record = nil, caller: ^Connection = nil) -> (connection: Call_Connection, outcome: call_outcome.Call_Outcome) {
 	packed := name_pack(name)
-	if !send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Connect), tag = tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}}) {
+	command := ring.Record{kind = u32(root_ring.Root_Command.Connect), tag = tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}}
+	if caller != nil {
+		command.values[5] = u64(caller.serial)
+		command.values[6] = u64(caller.call_tag)
+	}
+	if !send(&requests.commands, command) {
 		return {}, .Callee_Busy
 	}
 	// The root service can start the service first: only the hang bound

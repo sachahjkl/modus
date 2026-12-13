@@ -542,6 +542,11 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	pin := commands.mozilla_pin(arena) or { testing.expect(t, false); return }
 	roots := desk_slice[5].data
 	testing.expect(t, commands.mozilla_matches(roots, pin))
+	row, has_row := plan_values.owner_values_of(desk_slice[4].data, "archive_source")
+	digest, has_digest := chosen_values.find_text(row.defaults, "download_trust")
+	text, formatted := commands.blake3_hex(arena, pin.roots)
+	testing.expect(t, has_row && has_digest && formatted && digest == text)
+	testing.expect(t, !chosen_values.contains(row.defaults, "network_host"))
 	testing.expect(t, !commands.mozilla_matches(roots[:len(roots)-1], pin))
 	roots[len(roots)-1] ~= 1
 	testing.expect(t, !commands.mozilla_matches(roots, pin))

@@ -189,7 +189,7 @@ the waiting process.
 | Form | Local ports | Remotes | Use |
 |---|---|---|---|
 | TCP client grant | A block of 64 TCP ports (`datagram.PORT_BLOCK`) that the network service chooses | One remote address and one remote TCP port | A process that connects to one server: `fetch`, and the module file service `module_files` |
-| TCP name grant | A block of 64 TCP ports | One host in the signed plan and one TCP port | A separate DNS admission for each open connection |
+| TCP name grant | A block of 64 TCP ports | One host from the plan or an authorized download and one TCP port | A separate DNS admission for each open connection |
 | TCP listen grant | One TCP port that the root service names | Each remote that sent a SYN to that port | A server: `server`, on the port 80 |
 | UDP client grant | One UDP port that the network service gives (`Info`); the process writes it as the source port of each datagram | One remote address and one remote UDP port | A process that talks to one remote over datagrams |
 | UDP listen grant | One UDP port that the root service names | Each remote that sent a first datagram of 1200 bytes at least, and with a named address, that address only | A QUIC server: `quic_echo` on the port 4433, `remote` on the port 7100 (section "The listen grant of UDP") |
@@ -313,8 +313,10 @@ file without network access and writes one file named `mozilla.roots`.
 Signed desktop images carry the recipe output as `trust_store`.
 The build checks `src/library/modus/trust_store/mozilla.roots` against
 `catalog.mozilla.roots` before signing. It needs no network access.
-Only a plan that names a host, port and matching object hash grants
-access to the roots. A local HTTPS test uses its own test roots.
+For a fixed endpoint, the plan names a host, port and matching object
+hash. For one console download, the desktop plan pins the object in
+`download_trust`. The console supplies the host. A local HTTPS test
+uses its own test roots.
 
 With Internet access, run these checks:
 
@@ -405,6 +407,27 @@ The guest checks the 13-byte file inside the archive. The host compares
 both hashes against the compressed bytes and an independent tree encoder.
 The peer has no connection to the public Internet.
 
+### Authorize one download
+
+Start the network. In the main console, enter a direct call with the
+HTTPS address in quotes. For example, use the following form with
+your own host and archive:
+
+```lex
+start("network")
+source = recipes.fetch("https://example.org/source.tar.gz")
+```
+
+For a single file, enter both the address and the hash as quoted text.
+Use a DNS name without a port, credentials or fragment. The grant
+covers that host on TCP port 443 for this call only. A redirect to a
+different host needs a signed plan. A variable, computed address or
+palette action cannot grant access. A cache hit releases the unused
+grant. A signed endpoint takes precedence over a typed address.
+
+Run `modustool machine origin` to check the grant without a fixed
+endpoint. The test counts DNS queries and HTTPS responses.
+
 Run `modustool machine fetch` to test the console command
 `recipes.fetch("https://source.test/source")`. This image grants
 `archive_source` access to `source.test:443` and supplies its trust
@@ -419,7 +442,7 @@ to the downloaded bytes. The module name alone gives no access.
 
 To keep the bytes without unpacking them, use `recipes.fetch_file(address, hash)`.
 Give the BLAKE3 hash of the file as 64 lowercase hexadecimal digits.
-The signed plan must grant the download host to `archive_source`.
+For a computed address, the signed plan must grant the download host to `archive_source`.
 The command returns the file hash in `archive_hash` and the hash of a
 tree with one file named `source` in `tree_hash`. It checks the stored
 copy before using the network. Use `recipes.forget_file(hash)` to
@@ -434,8 +457,8 @@ Run `modustool machine archive_build` to compare two independent builds.
 The check also changes each hash separately and requires both builds to stop.
 
 Use a tar file or a tar file compressed as a single gzip member.
-The signed plan must name the origin. The test address is local to this
-machine check.
+For a pinned archive request, the plan must name the origin.
+The test address is local to this machine check.
 
 Run `modustool machine https_refusals` for six isolated boots. The
 guest must report a bad certificate for a wrong DNS name, an expired

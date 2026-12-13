@@ -303,19 +303,25 @@ address_valid :: proc "contextless" (address: string) -> bool {
 
 // A grant names a host. Credentials and fragments have no place in a pin.
 archive_address_valid :: proc "contextless" (address: string) -> bool {
+	return archive_host(address) != ""
+}
+
+archive_host :: proc "contextless" (address: string) -> string {
 	if !address_valid(address) || !text_encoding.uri_component_valid(address) {
-		return false
+		return ""
 	}
 	host_end := len(address)
 	for index in len(ADDRESS_PREFIX) ..< len(address) {
 		if address[index] == '#' {
-			return false
+			return ""
 		}
 		if host_end == len(address) && (address[index] == '/' || address[index] == '?') {
 			host_end = index
 		}
 	}
-	return powerbox.host_name_valid(transmute([]u8)address[len(ADDRESS_PREFIX):host_end])
+	host := address[len(ADDRESS_PREFIX):host_end]
+	if !powerbox.host_name_valid(transmute([]u8)host) do return ""
+	return host
 }
 
 @(private = "file")

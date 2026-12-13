@@ -110,6 +110,7 @@ info :: #import "modus:contract/boot_info"
 #import "modus:contract/isolated"
 #import "modus:contract/plans_recipes"
 #import "modus:contract/source_trust"
+#import "modus:contract/datagram"
 #import "modus:contract/remote"
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
@@ -534,6 +535,7 @@ Connection :: struct {
 	// that the completion of Connect gave. A Connected end of a wiring
 	// names the connection by it, since that handle has no Give.
 	caller_service_handle: system.Handle,
+	download: source_trust.Download,
 	// The connection to the store of the line history of the caller
 	// (Root_Command.Connect_History): its grant is the limit of that store,
 	// never the private store and never the grant to act for the principal.
@@ -2653,9 +2655,9 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 // service pays for the two memory objects and does not keep them. values is
 // the completion of Root_Command.Connect. client: the row of the client
 // table that the connection is for, or none.
-connect :: proc "contextless" (caller: ^Started, name: string, values: ^[7]u64, history := false, client: Client_Grant = {}) -> call_outcome.Call_Outcome {
+connect :: proc "contextless" (caller: ^Started, name: string, values: ^[7]u64, history := false, client: Client_Grant = {}, origin: ^datagram.Name_Grant = nil) -> call_outcome.Call_Outcome {
 	kind := u32(history ? root_ring.Root_Command.Connect_History : root_ring.Root_Command.Connect)
-	free, service, ring_memory, region_memory, opened := connection_open(caller, name, values, kind, history, client)
+	free, service, ring_memory, region_memory, opened := connection_open(caller, name, values, kind, history, client, origin = origin)
 	if opened != .Succeeded {
 		return opened
 	}
@@ -2763,7 +2765,7 @@ connection_read_only_trees :: proc "contextless" (caller: ^Started, out: ^[READ_
 // It gives the call ring and the call region: give them to the caller,
 // then close them. A refusal writes its record in refusal, with the
 // command kind as its operation.
-connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: ^[7]u64, kind: u32, history := false, client: Client_Grant = {}, fonts_only := false, store_start: ^Start_Work = nil) -> (free: ^Connection, service: ^Started, ring_memory, region_memory: system.Handle, outcome: call_outcome.Call_Outcome) {
+connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: ^[7]u64, kind: u32, history := false, client: Client_Grant = {}, fonts_only := false, store_start: ^Start_Work = nil, origin: ^datagram.Name_Grant = nil) -> (free: ^Connection, service: ^Started, ring_memory, region_memory: system.Handle, outcome: call_outcome.Call_Outcome) {
 	store_override: string
 	store_limit_override: u64
 	if store_start != nil && !caller.development_console {
@@ -2786,7 +2788,8 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 			return nil, nil, 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, kind, .No_Grant, .Connection, 1)
 		}
 		// A previous instance can still be reading its Disconnect.
-		if start(name, principal = service_principal, place = &service, refusal = refusal) != .Succeeded {
+		if outcome := start(name, principal = service_principal, place = &service, refusal = refusal, download_origin = origin); outcome != .Succeeded {
+			if outcome == .Grant_Or_Right_Missing do return nil, nil, 0, 0, outcome
 			return nil, nil, 0, 0, needed_service_failed(refusal)
 		}
 	}

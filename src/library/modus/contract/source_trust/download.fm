@@ -1,0 +1,73 @@
+#module source_trust
+
+#import "modus:contract/datagram"
+#import "modus:contract/powerbox"
+
+// Root selects this slot by the live connection handle. A zero tag is empty.
+Download :: struct {
+	tag: u32,
+	total: u8,
+	received: u8,
+	host: [powerbox.MAX_HOST_BYTES]u8,
+}
+
+// The ring leaves three words after the handle, tag and lengths.
+DOWNLOAD_FRAGMENT_BYTES :: 3 * size_of(u64)
+
+download_host_valid :: proc "contextless" (host: []u8) -> bool {
+	if !powerbox.host_name_valid(host) do return false
+	// The shared grammar also admits dotted numbers and single integers.
+	// Refuse addresses with decimal, octal or hexadecimal components.
+	start := 0
+	for start < len(host) {
+		end := start
+		for end < len(host) && host[end] != '.' do end += 1
+		hex := end - start >= 2 && host[start] == '0' && (host[start+1] == 'x' || host[start+1] == 'X')
+		if hex do start += 2
+		for value in host[start:end] {
+			if value >= '0' && value <= '9' do continue
+			if hex && ((value >= 'a' && value <= 'f') || (value >= 'A' && value <= 'F')) do continue
+			return true
+		}
+		start = end + 1
+	}
+	return false
+}
+
+download_update :: proc "contextless" (d: ^Download, values: [7]u64) -> bool {
+	if d == nil || values[1] == 0 || values[1] > u64(max(u32)) do return false
+	tag := u32(values[1])
+	if values[3] == 0 {
+		// The console cancels on every return, even after a successful claim.
+		if (d.tag != 0 && d.tag != tag) || values[2] != 0 || values[4] != 0 || values[5] != 0 || values[6] != 0 do return false
+		d^ = {}
+		return true
+	}
+	if values[3] > u64(len(d.host)) || values[2] >= values[3] do return false
+	if values[2] != u64(d.received) do return false
+	if d.tag != 0 && (d.tag != tag || u64(d.total) != values[3]) do return false
+
+	// Commit only after the entire record passes, including the final padding.
+	next := d^
+	next.tag = tag
+	next.total = u8(values[3])
+	for i in 0..<DOWNLOAD_FRAGMENT_BYTES {
+		value := u8(values[4+i/8] >> uint(8*(i%8)))
+		if next.received < next.total {
+			next.host[next.received] = value
+			next.received += 1
+		} else if value != 0 {
+			return false
+		}
+	}
+	if next.received == next.total && !download_host_valid(next.host[:next.total]) do return false
+	d^ = next
+	return true
+}
+
+download_take :: proc "contextless" (d: ^Download, tag: u32) -> (datagram.Name_Grant, bool) {
+	if d == nil || tag == 0 || d.tag != tag || d.received != d.total do return {}, false
+	grant := datagram.Name_Grant{port = 443, length = d.total, host = d.host}
+	d^ = {}
+	return grant, true
+}

@@ -1,0 +1,54 @@
+#module console
+
+#import "lex:lex_parser"
+#import "modus:contract/call_outcome"
+#import "modus:contract/lexicon_pins"
+#import "modus:contract/source_trust"
+#import "modus:system"
+
+// Only this tree has exactly one call. In particular a pipe, an
+// interpolation and a computed hash cannot run with this evaluation host.
+literal_download :: proc "contextless" (tree: ^lex_parser.Syntax_Tree) -> bool {
+	if tree.refusal.refusal != .None do return false
+	root := lex_parser.node_at(tree, tree.root)
+	if root == nil || root.kind != .Call do return false
+	name := lex_parser.node_text(tree, tree.root)
+	if !(name == "recipes.fetch" && root.aux == 1 || name == "recipes.fetch_file" && root.aux == 2) do return false
+	for index in 0 ..< int(root.aux) {
+		child := lex_parser.node_at(tree, tree.extra_children[int(root.a) + index])
+		if child == nil || child.kind != .Text do return false
+	}
+	return true
+}
+
+download_host_of :: proc "contextless" (url: string) -> string {
+	host := lexicon_pins.archive_host(url)
+	if !source_trust.download_host_valid(transmute([]u8)host) do return ""
+	return host
+}
+
+literal_download_run :: proc "contextless" (data: rawptr, name: string, arguments: []Value) -> (value: Value, ok: bool) {
+	if name != lex_parser.node_text(&line_tree, line_tree.root) || len(arguments) == 0 || arguments[0].kind != .Text {
+		return host_call_run(data, name, arguments)
+	}
+	value = call_run(name, arguments, download_host_of(arguments[0].text))
+	return value, !failed
+}
+
+
+
+download_origin_values :: proc "contextless" (process: system.Handle, tag: u32, host: string, offset: int) -> [7]u64 {
+	payload: [source_trust.DOWNLOAD_FRAGMENT_BYTES]u8
+	copy(payload[:], host[offset:])
+	words := transmute([3]u64)payload
+	return {u64(process), u64(tag), u64(offset), u64(len(host)), words[0], words[1], words[2]}
+}
+
+download_origin_send :: proc "contextless" (process: system.Handle, tag: u32, host: string) -> bool {
+	// An empty host sends one cancellation record.
+	for offset := 0; ; offset += source_trust.DOWNLOAD_FRAGMENT_BYTES {
+		reply := disk_request(.Download_Origin, download_origin_values(process, tag, host, offset)) or { return false }
+		if outcome, _ := call_outcome.completion_outcome(reply.kind, reply.values); outcome != .Succeeded do return false
+		if offset + source_trust.DOWNLOAD_FRAGMENT_BYTES >= len(host) do return true
+	}
+}

@@ -915,8 +915,44 @@ recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 	}
 }
 
+@(private = "file")
+download_origin_checks :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&ergonomics_test_lock)
+	defer sync.spin_lock_release(&ergonomics_test_lock)
+	for line in ([?]string{
+		`recipes.fetch(url)`,
+		`recipes.fetch("https://" + host)`,
+		`recipes.fetch(make_url())`,
+		`recipes.fetch_file("https://source.test/", hash)`,
+		`recipes.fetch_file("https://source.test/", compute())`,
+		`other(recipes.fetch("https://source.test/"))`,
+		`"https://source.test/" |> recipes.fetch()`,
+		`recipes.fetch_pinned("https://source.test/", "a", "b")`,
+		`recipes.fetch("https://source.test/") +`,
+	}) {
+		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
+		testing.expect(t, !literal_download(&line_tree))
+	}
+	for url in ([?]string{"http://source.test", "https://127.0.0.1", "https://user@source.test", "https://source.test:80", "https://source.test/%xx", "https://source.test:443/path", "https://source.test/path#fragment", "HTTPS://source.test/path"}) {
+		testing.expect(t, download_host_of(url) == "")
+	}
+	for line in ([?]string{`recipes.fetch("https://source.test/")`, `file = recipes.fetch_file("https://source.test/", "abc")`}) {
+		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
+		testing.expect(t, literal_download(&line_tree))
+	}
+	host := download_host_of("https://abcdefghijklmnopqrst.test/path?query")
+	testing.expect(t, host == "abcdefghijklmnopqrst.test")
+	if len(host) != 25 do return
+	first := download_origin_values(7, 9, host, 0)
+	payload := transmute([24]u8)[3]u64{first[4], first[5], first[6]}
+	testing.expect(t, string(payload[:]) == host[:24])
+	testing.expect(t, download_origin_values(7, 9, host, 24) == [7]u64{7, 9, 24, 25, 't', 0, 0})
+	testing.expect(t, download_origin_values(7, 9, "", 0) == [7]u64{7, 9, 0, 0, 0, 0, 0})
+}
+
 run_ergonomics_tests :: proc() -> int {
 	t: testing.T
+	download_origin_checks(&t)
 	help_accepts_zero_or_one_text_argument_and_refuses_bad_calls(&t)
 	unified_start_refuses_bad_second_argument_and_bad_disk_inputs(&t)
 	lexicons_install_validates_nickname_and_build_mode(&t)

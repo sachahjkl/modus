@@ -640,6 +640,30 @@ The console has no `https.get`. `recipes.fetch(address)` runs the fetcher with a
 - **Why the grant follows from the line.** The principal typed the address: the grant follows from an action, as property 20 asks ("Cost"). The read-only reach of an agent console refuses the command; a wide grant follows [wide_grants.md](wide_grants.md).
 - **No realisation.** [recipes.md](recipes.md) refuses a fetch with no hash given in advance as a realisation. `recipes.fetch` writes an object and its provenance (the address and the date), not a realisation.
 
+### Authorize one literal download
+
+A direct console line with a literal HTTPS address in `recipes.fetch`
+or `recipes.fetch_file` gives one origin to one call. Do not infer
+consent from a computed address, a palette action, a service request,
+or another caller with the same principal. An explicit signed endpoint
+still constrains its owner and supplies its own redirect list.
+
+The trusted console identifies its live Recipes connection by the
+process handle root gave it and the exact call tag it will send.
+Root keeps the host on that connection only. A complete DNS name can
+span several ring records. Start with an empty slot and accept only
+contiguous fragments. Cancel any unused grant when the call returns,
+including a cache hit, or when the connection ends.
+
+Recipes supplies its incoming connection serial and current call tag
+when connecting to archive_source. Root consumes the selection before
+starting the isolated process, including a refused start. The process
+gets only the named TCP endpoint on port 443 and the trust store named
+by the signed desktop plan. The archive_source row pins download_trust
+for these calls. This field alone grants no endpoint to any principal.
+It checks the URL against that host before opening a port. A redirect
+cannot widen this grant. No process receives a reusable download token.
+
 ### A token for a private repository
 
 A private repository needs a token. A token is a secret of the principal: an object of a store of the principal that the principal grants to `lexicons.update` through the powerbox. The source module sends it only to the host that the token record names, in the header `Authorization`. It never appears in Lex, in `pins.lex`, in a plan or on the log. The public sources need no token, because they use no API with a small count. This is a later layer.

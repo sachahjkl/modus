@@ -196,6 +196,8 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		answer.outcome = stop_command(item, name, &answer.values)
 	case .Connect:
 		answer.outcome = root_connect(item, record, name, &answer.values)
+	case .Download_Origin:
+		answer.outcome = download_authorize(item, record, &answer.values)
 	case .Disconnect:
 		// The connection of the history is not ended by the name of its
 		// service: the process keeps its history when it ends its calls to
@@ -676,6 +678,10 @@ root_connect :: proc "contextless" (item: ^Started, record: ring.Record, name: s
 			return outcome
 		}
 		return connect(item, name, values, client = client)
+	}
+	if name == "archive_source" {
+		origin, selected := download_claim(item, record.values[5], record.values[6])
+		if selected do return connect(item, name, values, origin = &origin)
 	}
 	return connect(item, name, values)
 }

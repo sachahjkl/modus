@@ -326,6 +326,8 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 	testing.expect(t, !sender_allowed(.Machine_Key, {.Root_Ring, .Debugger}))
 	testing.expect(t, !sender_allowed(.Wifi_Profile, {.Root_Ring, .Debugger, .Network}))
 	testing.expect(t, sender_allowed(.Wifi_Profile, {.Principals}))
+	testing.expect(t, !sender_allowed(.Download_Origin, {.Connect, .Serve, .Network}))
+	testing.expect(t, sender_allowed(.Download_Origin, {.Root_Ring}))
 	testing.expect(t, !sender_allowed(.Debug, {.Root_Ring, .Principals}))
 	// The roles of the machine come from the holder of Plans only: the
 	// console and a holder of Connect never name them.

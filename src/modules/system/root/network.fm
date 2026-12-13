@@ -10,6 +10,7 @@ op :: #import "modus:contract/operation"
 #import "modus:contract/remote"
 #import "modus:contract/remote_display"
 #import "modus:contract/ring"
+
 #import "modus:system"
 
 // The network. The network service is the one client of the frame service of
@@ -209,6 +210,16 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 		named, valid = endpoint_policy.lookup(plan_values_default_image[:], test_plan, slot.principal, name, &trust)
 		if plan_values_image_refused || !valid || (trust.selected && work == nil) {
 			return 0, 0, root_ring.refuse(refusal, .Data_Damaged, kind, .Damaged, .Records)
+		}
+		// A signed endpoint takes precedence, including its redirect policy.
+		if name == "archive_source" && named.length == 0 {
+			if work == nil || work.download_origin == nil {
+				return 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, kind, .No_Grant, .Connection, 1)
+			}
+			trust = endpoint_policy.download_trust(plan_values_default_image[:]) or {
+				return 0, 0, start_refuse(work, .Grant_Or_Right_Missing, .No_Grant, .Records)
+			}
+			named = work.download_origin^
 		}
 		if trust.selected {
 			if result := source_trust_give(work, named, trust.hash); result != .Succeeded do return 0, 0, result

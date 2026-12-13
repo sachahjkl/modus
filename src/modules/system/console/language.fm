@@ -688,7 +688,11 @@ line_evaluate :: proc "contextless" () -> Value {
 		return {}
 	}
 	stack_limit := uint(single_threaded ? 32 * 1024 : lex_evaluator.EVALUATION_STACK_BYTES)
-	lex_evaluator.evaluation_start(&line_evaluation, &line_tree, .Console, console_host(), &line_eval_buffers, stack_bytes = stack_limit)
+	host := console_host()
+	if work.typed && literal_download(&line_tree) {
+		host.call_run = literal_download_run
+	}
+	lex_evaluator.evaluation_start(&line_evaluation, &line_tree, .Console, host, &line_eval_buffers, stack_bytes = stack_limit)
 	value, ok := lex_evaluator.line_force(&line_evaluation)
 	// A line that the bound stopped measures the bound, not the line.
 	if line_evaluation.refusal.refusal != .Stack_Exceeded && line_evaluation.stack_deepest > deepest_line_stack {
@@ -1518,7 +1522,7 @@ argument_refusal :: proc "contextless" (name: string, found: ^Command, index: in
 // the left, against the parameters of its command, and calls the function.
 // The parser read the names of a parameter of the form Field_Names as one
 // argument, a Text.
-call_run :: proc "contextless" (name: string, arguments: []Value) -> Value {
+call_run :: proc "contextless" (name: string, arguments: []Value, download_host: string = "") -> Value {
 	found := command_find_connecting(name)
 	if found == nil {
 		return failed ? {} : command_unknown_fail(name)
@@ -1595,10 +1599,14 @@ call_run :: proc "contextless" (name: string, arguments: []Value) -> Value {
 		return record_build(found, arguments[:count])
 	}
 	if found.sandbox != 0 {
-		return call_isolated(found, arguments[:count])
+		return call_isolated(found, arguments[:count], download_host)
 	}
 	if found.address != 0 {
 		return call_export(found, arguments[:count])
+	}
+	if download_host != "" {
+		if found.run == recipes_fetch_command do return archive_call(arguments, "fetch", name, download_host)
+		if found.run == recipes_fetch_file_command do return archive_call(arguments, "fetch_file", name, download_host)
 	}
 	return found.run(arguments[:count])
 }

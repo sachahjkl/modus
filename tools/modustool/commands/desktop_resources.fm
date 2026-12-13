@@ -436,15 +436,22 @@ encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -
 	return out[:size], true
 }
 
-encode_default_plan_values_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
+encode_default_plan_values_resource :: proc(arena: ^memory.Arena, download_roots: []u8 = nil) -> (bytes: []u8, ok: bool) {
 	if arena == nil do return nil, false
 	data := read_file_bytes(arena, DEFAULT_PLAN_FILE_PATH) or { return nil, false }
 	owners := parse_default_plan_lex(arena, string(data)) or { return nil, false }
-	return encode_plan_values_v2(arena, owners)
+	if len(download_roots) == 0 do return encode_plan_values_v2(arena, owners)
+	// Sign the selected object digest even for a desktop without a fixed origin.
+	digest := blake3_hex(arena, blake3.hash(download_roots)) or { return nil, false }
+	fields := [1]chosen_values.Change{{name = "download_trust", kind = .Choose_Text, text = digest}}
+	rows := memory.arena_allocate_slice(arena, Plan_Owner_Spec, len(owners) + 1) or { return nil, false }
+	copy(rows, owners)
+	rows[len(owners)] = {owner = "archive_source", fields = fields[:]}
+	return encode_plan_values_v2(arena, rows)
 }
 
-append_default_plan :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
-	plan_bytes := encode_default_plan_values_resource(arena) or { return false }
+append_default_plan :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File), download_roots: []u8 = nil) -> bool {
+	plan_bytes := encode_default_plan_values_resource(arena, download_roots) or { return false }
 	return collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) == .None
 }
 
@@ -455,9 +462,9 @@ append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^coll
 	sess_bytes := read_sessions_resource(arena) or { return false }
 	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
-	if !append_default_plan(arena, extra_res) do return false
 	selected := roots
 	if len(selected) == 0 do selected = mozilla_roots(arena) or { return false }
+	if !append_default_plan(arena, extra_res, selected) do return false
 	return collections.append(extra_res, Boot_Image_File{name = source_trust.RESOURCE, data = selected}) == .None
 }
 

@@ -283,7 +283,7 @@ The guides below give the details. `docs/DEMONSTRATIONS.md` says what the test s
 | `docs/STORAGE.md` | The stored data: objects, trees and stores; what a process reaches, the format on the disk, and the steps that are not built |
 | `docs/FONTS.md` | The text of the system: the vector font, the grid fit, the subpixel bands and the cache of the glyphs |
 | `docs/INTERFACE.md` | The interface package of the processes: the draw records, the damage, the layout, the input and the focus |
-| `docs/NETWORK.md` | Network services, TCP name grants, DNS servers from DHCP, HTTP body streaming, HTTPS redirects, archive pins, file downloads by hash, offline reuse, the signed desktop trust store built by Lex, Git branch pins and offline verification, public HTTPS tests, link tests, certificate path checks with the Mozilla trust store and TLS 1.3 for HTTPS sources |
+| `docs/NETWORK.md` | Network services, TCP name grants, DNS servers from DHCP, HTTP body streaming, single-use HTTPS grants, redirects, archive pins, file downloads by hash, offline reuse, the signed desktop trust store built by Lex, Git branch pins and offline verification, public HTTPS tests, link tests, certificate path checks with the Mozilla trust store and TLS 1.3 for HTTPS sources |
 | `docs/QUIC.md` | QUIC version 1: packet protection, TLS 1.3, the transport of a connection, the server and the connection list in `remote` |
 | `docs/RANDOMNESS.md` | Where a process gets random bytes, and how the system measures the strength of its seed |
 | `docs/REPRODUCIBLE_BUILD.md` | One source gives one module: the build, and the threads of the compiler |
