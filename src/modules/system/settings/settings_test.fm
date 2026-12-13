@@ -4,6 +4,7 @@
 #import "std:sync"
 #import "std:testing"
 #import "modus:contract/chosen_values"
+#import "modus:contract/font_outlines"
 #import "modus:contract/isolated"
 #import "modus:contract/language_tag"
 #import "modus:contract/module"
@@ -551,7 +552,11 @@ discovered_queue_sync_and_instance_clamp :: proc(t: ^testing.T) {
 	testing.expect(t, !empty_ok)
 
 	// discovered_interface_sync copies only when discovered_dirty changes.
+	discovered_ready = false
 	discovered_set.module_count = 1
+	testing.expect_value(t, discovered_interface_sync().module_count, 0)
+	discovered_ready = true
+	discovered_dirty += 1
 	snapshot_1 := discovered_interface_sync()
 	testing.expect_value(t, snapshot_1.module_count, 1)
 	discovered_set.module_count = 2
@@ -1008,6 +1013,95 @@ settings_owner_order :: proc(t: ^testing.T) {
 	testing.expect(t, !more)
 }
 
+settings_pending_volume :: proc(t: ^testing.T) {
+	owner_queue = {}
+	defer owner_queue = {}
+	store_shared = {choice = settings.choice_default()}
+	store_shared.choice.master_volume = 50
+	records: [256]interface.Draw_Record
+	text: [1024]u8
+	table := interface.Draw_Table{records = records[:], text = text[:]}
+	state: interface.Interface_State
+	state.focus = interface.identity("master volume slider")
+	focus: interface.Area
+	volumes := [?]settings.Master_Volume{55, 60, 50}
+	for expected, step in volumes {
+		window_store_sync()
+		input: interface.Input
+		if step < 2 {
+			_ = interface.input_add(&input, {kind = .Key, code = display.KEY_RIGHT, pressed = true})
+		} else {
+			state.pressed = state.focus
+			input.button_held = true
+			input.pointer_known = true
+			input.pointer_x = 100
+		}
+		frame := interface.frame_begin(&table, &state, &input)
+		choice := store_view.choice
+		volume, edited := volume_slider_draw(&frame, {0, 0, 200, 30}, {210, 0, 60, 30}, choice, false, &focus)
+		interface.frame_end(&frame)
+		testing.expect(t, edited && volume == expected)
+		choice.master_volume = volume
+		owner_put(&owner_queue, choice, 0, {master_volume = true})
+		if step == 1 {
+			write, found := owner_take(&owner_queue)
+			testing.expect(t, found && write.volume == 60)
+		}
+	}
+	store_shared.choice.master_volume = 60
+	owner_queue.writing = {}
+	window_store_sync()
+	testing.expect(t, store_view.choice.master_volume == 50)
+	last, found := owner_take(&owner_queue)
+	testing.expect(t, found && last.volume == 50)
+	// A refused write restores the committed value.
+	owner_queue.writing = {}
+	window_store_sync()
+	testing.expect(t, store_view.choice.master_volume == 60)
+}
+
+settings_startup_handoff :: proc(t: ^testing.T) {
+	store_shared = {choice = settings.choice_default(), reading = true}
+	window_store_sync()
+	testing.expect(t, store_view.reading && !startup_loaded)
+	choice := store_view.choice
+	choice.master_volume = 42
+	owner_put(&owner_queue, choice, 0, {master_volume = true})
+
+	// Both wakes can arrive before the next frame.
+	picture := [?]u8{1}
+	resources: Startup_Resources
+	resources.fonts.scripts.bytes = picture[:]
+	startup_fonts_check(&resources)
+	testing.expect(t, resources.outline_problem.kind == .Not_Mapped && len(resources.fonts.scripts.bytes) == 0)
+	resources.fonts.outlines.bytes = picture[:]
+	startup_fonts_check(&resources)
+	testing.expect(t, resources.outline_problem.kind == .Too_Short && len(resources.fonts.outlines.bytes) == 0)
+	buffer: [128]u64
+	bytes := ([^]u8)(&buffer[0])[:size_of(buffer)]
+	fonts := [?]font_outlines.Font_Input{{name = "test", bytes = picture[:]}}
+	size, ok := font_outlines.resource_write(fonts[:], bytes)
+	testing.expect(t, ok)
+	resources.fonts.outlines.bytes = bytes[:size]
+	resources.fonts.scripts.bytes = picture[:]
+	startup_fonts_check(&resources)
+	testing.expect(t, resources.outline_problem.kind == .None && len(resources.fonts.outlines.bytes) == size)
+	testing.expect(t, len(resources.fonts.scripts.bytes) == 0)
+	resources = {}
+	startup_fonts_check(&resources)
+	resources.pictures[.Of_The_System] = picture[:]
+	startup_publish(resources)
+	testing.expect(t, !startup_loaded && len(preview_files[.Of_The_System]) == 0)
+	store_shared = {choice = settings.choice_default(), text = "Saved"}
+	window_store_sync()
+	testing.expect(t, startup_loaded && !startup_pending && !store_view.reading)
+	testing.expect(t, len(preview_files[.Of_The_System]) == 1)
+	action, found := owner_take(&owner_queue)
+	testing.expect(t, found && action.given.master_volume && action.volume == 42)
+	preview_files = {}
+	startup_resources = {}
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -1029,5 +1123,7 @@ run_settings_tests :: proc() -> int {
 	settings_nine_categories_keyboard_and_volume(&t)
 	settings_phase2b_overhaul_tests(&t)
 	settings_picker_focus(&t)
+	settings_pending_volume(&t)
+	settings_startup_handoff(&t)
 	return t.failed
 }

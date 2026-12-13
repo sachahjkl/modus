@@ -42,25 +42,32 @@ mapped_script_fonts_bytes :: proc "contextless" () -> []u8 {
 	return mapped_script_fonts.bytes
 }
 
-// fonts_map_from_storage maps "fonts/font_outlines" and optionally
-// "fonts/script_fonts" through an already-open storage client once at startup,
-// before text_settings_open runs. Processes that open their storage connection
-// before display.open (compositor, settings, pointers, unlock) call this to
-// reuse that connection without opening it twice.
-fonts_map_from_storage :: proc "contextless" (client: ^storage.Client) {
-	if mapped_fonts_ready {
-		return
-	}
-	mapped_fonts_ready = true
-	if client == nil {
-		return
-	}
+Font_Mappings :: struct {
+	outlines: storage.Mapped_Object,
+	scripts: storage.Mapped_Object,
+}
+
+// A storage worker can prepare this result without touching the renderer.
+font_mappings_read :: proc "contextless" (client: ^storage.Client) -> (fonts: Font_Mappings) {
+	if client == nil do return {}
 	if mapped, _, status, _ := storage.map_object(client, font_outlines.FONT_OUTLINES_OBJECT_PATH); status == .Ok {
-		mapped_font_outlines = mapped
+		fonts.outlines = mapped
 	}
 	if mapped, _, status, _ := storage.map_object(client, font_outlines.SCRIPT_FONTS_OBJECT_PATH); status == .Ok {
-		mapped_script_fonts = mapped
+		fonts.scripts = mapped
 	}
+	return
+}
+
+// Only the drawing thread publishes these slices to the drawing module.
+font_mappings_install :: proc "contextless" (fonts: Font_Mappings) {
+	mapped_font_outlines = fonts.outlines
+	mapped_script_fonts = fonts.scripts
+	mapped_fonts_ready = true
+}
+
+fonts_map_from_storage :: proc "contextless" (client: ^storage.Client) {
+	if !mapped_fonts_ready do font_mappings_install(font_mappings_read(client))
 }
 
 // fallback_load_from_bytes validates and opens already-mapped read-only font

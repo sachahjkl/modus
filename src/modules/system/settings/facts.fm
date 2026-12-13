@@ -390,3 +390,8 @@ store_field :: proc "contextless" (result: Keep_Result) -> [STORE_WORDS_FIELD_BY
 Owner_Start_Refused :: struct {
 	status: call_outcome.Call_Outcome_Word,
 }
+
+@(log_fact = "settings: cannot start the discovery worker: {status}")
+Discovery_Start_Refused :: struct {
+	status: call_outcome.Call_Outcome_Word,
+}

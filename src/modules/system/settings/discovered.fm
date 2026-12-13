@@ -11,6 +11,7 @@
 // blocks.
 
 #import "base:intrinsics"
+#import "modus:contract/call_outcome"
 #import "modus:contract/chosen_values"
 #import "modus:contract/enum_word"
 #import "modus:contract/errors"
@@ -628,6 +629,7 @@ Discovered_Request :: struct {
 }
 
 discovered_set: Discovered_Set
+discovered_ready: bool
 // Module-static interface snapshot refreshed only when discovered_dirty
 // advances (avoids allocating and copying Discovered_Set on the interface
 // stack each frame).
@@ -657,7 +659,7 @@ discovered_interface_sync :: proc "contextless" () -> ^Discovered_Set {
 	dirty := intrinsics.atomic_load_explicit(&discovered_dirty, .Acquire)
 	if dirty != discovered_interface_seen {
 		system.lock(&discovered_lock)
-		discovered_interface_snapshot = discovered_set
+		if discovered_ready do discovered_interface_snapshot = discovered_set
 		system.unlock(&discovered_lock)
 		discovered_interface_seen = dirty
 	}
@@ -779,7 +781,13 @@ discovered_refresh_module :: proc "contextless" (index: int) {
 }
 
 @(private = "file")
-discovered_worker_entry :: proc "c" (_: rawptr) -> ! {
+discovered_worker_entry :: proc "c" (argument: rawptr) -> ! {
+	discovered_prepare((^system.Context)(argument))
+	system.lock(&discovered_lock)
+	discovered_ready = true
+	system.unlock(&discovered_lock)
+	intrinsics.atomic_add(&discovered_dirty, 1)
+	system.word_wake(&discovered_dirty)
 	// Connect on startup only to the compositor (already running whenever the
 	// settings window is open), never starting on-demand services like monitor
 	// until the principal clicks a setting on their card.
@@ -836,9 +844,8 @@ discovered_worker_entry :: proc "c" (_: rawptr) -> ! {
 	}
 }
 
-// discovered_start discovers module settings from the boot image and launches
-// the background worker thread when the window opens.
-discovered_start :: proc "contextless" (ctx: ^system.Context) {
+// Until publication only the worker can read or write discovered_set.
+discovered_prepare :: proc "contextless" (ctx: ^system.Context) {
 	if ctx.handles[system.GRANT_IMAGE] != 0 && ctx.values[system.GRANT_VALUE_IMAGE_SIZE] > 0 {
 		if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
 			image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
@@ -852,8 +859,12 @@ discovered_start :: proc "contextless" (ctx: ^system.Context) {
 			discovered_has_root = true
 		}
 	}
-	if discovered_has_root {
-		_, _ = system.thread_start(discovered_worker_entry, nil, stack_pages = SETTINGS_WORKER_STACK_PAGES)
+}
+
+discovered_start :: proc "contextless" (ctx: ^system.Context) {
+	if _, status := system.thread_start(discovered_worker_entry, ctx, stack_pages = SETTINGS_WORKER_STACK_PAGES); status != .Succeeded {
+		system.log_fact(.Error, Discovery_Start_Refused{status = call_outcome.Call_Outcome_Word(status)})
+		system.stop(.Failed)
 	}
 }
 

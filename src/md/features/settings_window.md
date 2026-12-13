@@ -33,6 +33,28 @@ its cached length. Otherwise the next edit can restore deleted choices
 from the read buffer. A malformed record and a malformed language list
 have separate states. Replacing one cannot repair the other.
 
+## Window startup
+
+The window opens with the settings page and the built-in font. It draws
+before starting the store owner. The owner maps the fonts and pointer
+pictures into a private result. The mappings stay read-only for the life
+of the process. The owner publishes the result under the queue lock and
+wakes the window. Only the window installs fonts and picture memories,
+between frames. A full redraw replaces text even in unchanged records.
+
+The result has its own pending flag. A later choice publication cannot
+replace it. The owner drains edits queued during startup after reading
+saved choices. Until the owner publishes the result of a write, the
+window uses the latest edit of each field for the next input. Taking a
+write from the queue is not an acknowledgement. Only the owner merges
+edits into the committed page. A refused thread start stops the process.
+
+The discovery worker scans the boot image after the first frame. The
+window sees an empty list until the worker publishes the complete scan.
+The store owner validates both font objects before publication. Layout
+and drawing receive the same accepted bytes. Missing or refused outlines
+leave the built-in font in use. Only the final result warrants a warning.
+
 ## Live services
 
 The bar can request a tab while the settings window is idle. After

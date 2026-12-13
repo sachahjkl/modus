@@ -2132,6 +2132,10 @@ text_settings_open :: proc "contextless" (ctx: ^system.Context) {
 	problems := text_settings_load(ctx) or {
 		return
 	}
+	text_settings_report(problems)
+}
+
+text_settings_report :: proc "contextless" (problems: Text_Settings_Problems) {
 	switch {
 	case problems.outlines.kind == .None:
 	case problems.outlines.kind == .Not_Mapped:

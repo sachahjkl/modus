@@ -1,7 +1,10 @@
 #module settings_process
 
 #import "base:intrinsics"
+#import "modus:contract/font_outlines"
 #import "modus:contract/settings"
+#import "modus:display"
+#import "modus:storage"
 #import "modus:system"
 
 // The three choices outside Setting have their own fields on the page.
@@ -21,6 +24,7 @@ Pending_Fields :: struct {
 Owner_Queue :: struct {
 	groups: [2]Pending_Fields, // Before and after a reload.
 	first: int,
+	writing: [FIELD_COUNT]bool,
 	reload: bool,
 	serial: u64,
 	languages_pending: bool,
@@ -96,6 +100,7 @@ owner_take :: proc "contextless" (queue: ^Owner_Queue) -> (action: Owner_Action,
 		return {reload = true}, true
 	}
 	fields.order[index] = 0
+	queue.writing[index] = true
 	if index == ZONE_FIELD {
 		action.given.time_zone = true
 		action.zone = fields.zone
@@ -171,6 +176,7 @@ owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool =
 	note := store_write_refused ? STORE_NOTE : ""
 	if stale do note = "The language list changed. Check the list and try again."
 	system.lock(&owner_lock)
+	owner_queue.writing = {}
 	if languages_done do owner_queue.languages_pending = false
 	store_shared = {choice = choice, text = text, healthy = healthy, note = note}
 	system.unlock(&owner_lock)
@@ -178,7 +184,87 @@ owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool =
 	system.word_wake(&discovered_dirty)
 }
 
-owner_entry :: proc "c" (_: rawptr) -> ! {
+store_open :: proc "contextless" (ctx: ^system.Context) {
+	store, has_store = storage.open(ctx)
+	if !has_store {
+		system.log_fact(.Warning, No_Store{})
+	}
+}
+
+// The renderer has its own record room. The worker must not borrow it.
+startup_room: font_outlines.Record_Room
+
+startup_fonts_check :: proc "contextless" (resources: ^Startup_Resources) {
+	fonts := &resources.fonts
+	if len(fonts.outlines.bytes) == 0 {
+		resources.outline_problem = {kind = .Not_Mapped}
+	} else {
+		_, resources.outline_problem = font_outlines.validate(fonts.outlines.bytes, startup_room[:])
+	}
+	if resources.outline_problem.kind != .None {
+		fonts^ = {}
+		return
+	}
+	if len(fonts.scripts.bytes) > 0 {
+		if _, problem := font_outlines.validate(fonts.scripts.bytes, startup_room[:]); problem.kind != .None {
+			fonts.scripts = {}
+		}
+	}
+}
+
+startup_publish :: proc "contextless" (resources: Startup_Resources) {
+	system.lock(&owner_lock)
+	startup_resources = resources
+	startup_pending = true
+	system.unlock(&owner_lock)
+}
+
+// Taking an action leaves its value in the first group. A newer edit
+// replaces that value even while the owner writes the earlier one.
+window_choices :: proc "contextless" (queue: ^Owner_Queue, committed: settings.Choice) -> settings.Choice {
+	choice := committed
+	for offset in 0 ..< len(queue.groups) {
+		if offset != 0 && !queue.reload do break
+		fields := &queue.groups[queue.first if offset == 0 else 1 - queue.first]
+		pending := queue.writing if offset == 0 else [FIELD_COUNT]bool{}
+		for serial, index in fields.order {
+			if serial != 0 do pending[index] = true
+		}
+		if pending[ZONE_FIELD] do choice.zone_offset_minutes = fields.zone
+		if pending[VOLUME_FIELD] do choice.master_volume = fields.volume
+		if pending[LANGUAGES_FIELD] do choice.languages = fields.languages
+		action := Owner_Action{values = fields.values}
+		for setting in settings.Setting {
+			action.given.values[setting] = pending[int(setting)]
+		}
+		if action.given != {} do choice, _ = owner_merge(choice, action)
+	}
+	return choice
+}
+
+window_store_sync :: proc "contextless" () {
+	system.lock(&owner_lock)
+	store_view = store_shared
+	store_view.choice = window_choices(&owner_queue, store_shared.choice)
+	store_view.languages_pending = owner_queue.languages_pending
+	install := startup_pending
+	startup_pending = false
+	system.unlock(&owner_lock)
+	// The owner publishes once and never changes the mappings again.
+	if install do startup_install(startup_resources)
+}
+
+owner_entry :: proc "c" (argument: rawptr) -> ! {
+	store_open((^system.Context)(argument))
+	resources: Startup_Resources
+	if has_store {
+		resources.fonts = display.font_mappings_read(&store)
+		preview_load(&resources)
+	}
+	startup_fonts_check(&resources)
+	startup_publish(resources)
+	intrinsics.atomic_add(&discovered_dirty, 1)
+	system.word_wake(&discovered_dirty)
 	_ = kept_load()
 	owner_publish()
 	for {

@@ -253,6 +253,12 @@ The titles of the cards (the card of `src/library/modus/interface`) are drawn in
 
 ## 7. The setting
 
+Settings opens with the built-in font. You can switch sections and change
+settings while fonts, pointer previews and saved choices load. Settings
+applies queued changes after it reads your saved choices.
+If the storage or discovery worker cannot start, settings stops.
+The log names the worker that did not start.
+
 In Settings, open Display to choose a font. Open Pointer to choose a pointer theme. Type in the search field to filter the list. Use the arrow keys to preview a result. Press Enter to apply it. You can also click a row.
 
 The principal chooses the font, the order of the stripes, the pointer theme, the grid fit, the layout of the keyboard, the appearance, the scale factor, the time zone and the language list in the process `settings`. The choice is one shared page whose values only `settings` writes; every window reads it and draws again when it changes, and the choice survives a stop of the machine.

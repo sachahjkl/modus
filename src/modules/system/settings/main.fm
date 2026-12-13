@@ -76,6 +76,7 @@
 #import "modus:contract/call_outcome"
 #import "modus:contract/enum_word"
 #import "modus:contract/errors"
+#import "modus:contract/font_outlines"
 #import "modus:contract/isolated"
 #import "modus:contract/language_tag"
 #import "modus:contract/module"
@@ -2557,7 +2558,7 @@ setting_toggle :: proc "contextless" (frame: ^interface.Frame, area: interface.A
 // volume_slider_draw draws the interactive Master Volume slider using
 // `interface.draw_slider`, `interface.slider_value_at_x`, and a bordered
 // percentage readout, supporting click, drag, and Left/Right keys.
-volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, readout_area: interface.Area, choice: settings.Choice, locked: bool, focus_area: ^interface.Area) {
+volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, readout_area: interface.Area, choice: settings.Choice, locked: bool, focus_area: ^interface.Area) -> (volume: settings.Master_Volume, changed: bool) {
 	element := interface.identity("master volume slider")
 	result: interface.Element_Result
 	if !locked {
@@ -2582,10 +2583,10 @@ volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, 
 			step := (key.modifiers & display.MODIFIER_SHIFT) != 0 ? 1 : 5
 			switch key.code {
 			case display.KEY_LEFT:
-				new_vol = max(vol - step, 0)
+				new_vol = max(new_vol - step, 0)
 				key.taken = true
 			case display.KEY_RIGHT:
-				new_vol = min(vol + step, int(settings.MASTER_VOLUME_MAX))
+				new_vol = min(new_vol + step, int(settings.MASTER_VOLUME_MAX))
 				key.taken = true
 			case display.KEY_HOME:
 				new_vol = 0
@@ -2634,11 +2635,7 @@ volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, 
 	py := readout_area.y + (readout_area.height - interface.LINE) / 2
 	interface.draw_text(frame.table, px, py, pct_str, graphics.colors.text_strong, interface.FONT_INTERFACE_BOLD)
 
-	if new_vol != vol {
-		changed := choice
-		changed.master_volume = settings.Master_Volume(new_vol)
-		window_change(changed, choice.zone_offset_minutes, {master_volume = true})
-	}
+	return settings.Master_Volume(new_vol), new_vol != vol
 }
 
 // System font catalog for the reusable Display Font Picker & Specimen Viewer.
@@ -2717,7 +2714,17 @@ scratch_preview: [PREVIEW_SIDE*PREVIEW_SIDE]graphics.Color
 preview_pixels: [len(preview_shapes)*PREVIEW_SIDE*PREVIEW_SIDE]graphics.Color
 preview_memory: [1][]graphics.Color
 
-preview_load :: proc "contextless" () {
+Startup_Resources :: struct {
+	fonts: display.Font_Mappings,
+	outline_problem: font_outlines.Problem,
+	pictures: [settings.Pointer_Theme][]u8,
+}
+
+startup_resources: Startup_Resources
+startup_pending: bool
+startup_loaded: bool
+
+preview_load :: proc "contextless" (resources: ^Startup_Resources) {
 	paths := [settings.Pointer_Theme]string{.Of_The_Owner = "pointer_themes/posy", .Of_The_System = "pointer_themes/system"}
 	for path, theme in paths {
 		mapped, _, status, _ := storage.map_object(&store, path)
@@ -2726,14 +2733,30 @@ preview_load :: proc "contextless" () {
 			continue
 		}
 		// The read-only mapping lives until the window closes.
-		preview_files[theme] = mapped.bytes
+		resources.pictures[theme] = mapped.bytes
 	}
+}
+
+startup_install :: proc "contextless" (resources: Startup_Resources) {
+	startup_loaded = true
+	preview_files = resources.pictures
+	ctx := system.context_record()
+	display.font_mappings_install(resources.fonts)
+	problems, _ := display.text_settings_load_bytes(ctx, resources.fonts.outlines.bytes, resources.fonts.scripts.bytes)
+	if resources.outline_problem.kind != .None do problems.outlines = resources.outline_problem
+	display.text_settings_report(problems)
+	display.interface_font_load(ctx)
+	interface.draw_whole_window_next(&window_memory.drawing)
 	preview_memory[0] = preview_pixels[:]
 	window_memory.drawing.now.picture_memories = preview_memory[:]
 	window_memory.drawing.before.picture_memories = preview_memory[:]
 }
 
 preview_draw :: proc "contextless" (table: ^interface.Draw_Table, stage: interface.Area, theme: settings.Pointer_Theme, choice: settings.Choice, size: int) {
+	if !startup_loaded {
+		interface.draw_text(table, stage.x+4, stage.y+4, "Loading previews", graphics.colors.dim, interface.FONT_CAPTION)
+		return
+	}
 	file := preview_files[theme]
 	if len(file) == 0 {
 		interface.draw_text(table, stage.x+4, stage.y+4, "Theme unavailable", graphics.colors.dim, interface.FONT_CAPTION)
@@ -3640,10 +3663,7 @@ Draw_Outcome :: struct {
 // now: 9-category Lucide sidebar (or compact icon strip < 620 px), section
 // cards, scroll bar, right-click context menu, and Ctrl+K command palette.
 draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
-	system.lock(&owner_lock)
-	store_view = store_shared
-	store_view.languages_pending = owner_queue.languages_pending
-	system.unlock(&owner_lock)
+	window_store_sync()
 	choice := store_view.choice
 	values := settings.values_of(choice)
 	focus_before := window_memory.drawing.state.focus
@@ -3862,7 +3882,11 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 				if boxes.volume_slider != layout.NO_BOX {
 					vol_locked := settings.master_volume_locked(kept_plan)
 					setting_header_draw(&frame, area_of(tree, boxes.volume_title), area_of(tree, boxes.volume_explanation), VOLUME_TITLE, VOLUME_EXPLANATION, tokens, vol_locked)
-					volume_slider_draw(&frame, area_of(tree, boxes.volume_slider), area_of(tree, boxes.volume_readout), choice, vol_locked, &focus_area)
+					if volume, edited := volume_slider_draw(&frame, area_of(tree, boxes.volume_slider), area_of(tree, boxes.volume_readout), choice, vol_locked, &focus_area); edited {
+						changed := choice
+						changed.master_volume = volume
+						window_change(changed, choice.zone_offset_minutes, {master_volume = true})
+					}
 				}
 				wanted.sound = true
 				sound_tab_draw(&frame, &boxes, &focus_area)
@@ -4126,19 +4150,16 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	page = (^settings.Page)(address)
 	date_page = date.page_of(ctx)
-	store, has_store = storage.open(ctx)
-	if !has_store {
-		system.log_fact(.Warning, No_Store{})
-	}
 	kept_plan, _ = system.plan_values_of_process(&ctx.values, &kept_plan_copy)
 	pass, pass_ok := settings.pass_of_word(ctx.values[settings.VALUE_PASS])
 	if !pass_ok {
 		system.log_fact(.Warning, Pass_Refused{word = ctx.values[settings.VALUE_PASS]})
 		system.stop(.Refused)
 	}
+	if pass != .Window do store_open(ctx)
 	switch pass {
 	case .Window:
-		// The owner thread reads the store after the preview mappings are ready.
+		// The worker opens the store after the first frame.
 	case .Boot:
 		boot_pass()
 	case .Appearance_Next:
@@ -4151,10 +4172,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		_ = kept_load()
 		keyboard_layout_pass(.French)
 	}
-	if has_store {
-		display.fonts_map_from_storage(&store)
-		preview_load()
-	}
+	// Load the page before open so it never opens a second storage client.
+	_, _ = display.text_settings_load_bytes(ctx, nil)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "settings")
 	if !ok {
 		system.stop(.Failed)
@@ -4171,13 +4190,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	initial, _ := page_choice()
 	store_shared = {choice = initial, reading = true, text = "Reading saved choices"}
 	discovered_seen := intrinsics.atomic_load_explicit(&discovered_dirty, .Acquire)
-	if _, status := system.thread_start(owner_entry, nil, stack_pages = SETTINGS_WORKER_STACK_PAGES); status != .Succeeded {
+	_ = apply_requested_category()
+	draw_with_bar(&window)
+	discovered_start(ctx)
+	if _, status := system.thread_start(owner_entry, ctx, stack_pages = SETTINGS_WORKER_STACK_PAGES); status != .Succeeded {
 		system.log_fact(.Error, Owner_Start_Refused{status = call_outcome.Call_Outcome_Word(status)})
 		system.stop(.Failed)
 	}
-	discovered_start(ctx)
-	_ = apply_requested_category()
-	draw_with_bar(&window)
 	started := store_view.choice
 	system.log_fact(.Info, Window_Ready{font = value_field(started, .Font), subpixel_order = value_field(started, .Subpixel_Order), pointer_theme = value_field(started, .Pointer_Theme), grid_fit = value_field(started, .Grid_Fit), keyboard_layout = value_field(started, .Keyboard_Layout), appearance = value_field(started, .Appearance), scale = value_field(started, .Scale), tiling_modifier = value_field(started, .Tiling_Modifier)})
 	for {
