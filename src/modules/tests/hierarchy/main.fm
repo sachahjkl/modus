@@ -568,6 +568,32 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_fact(.Error, Wrong_No_Usage{})
 		system.stop(.Failed)
 	}
+	// The quota fixture fits the store root and two tree nodes exactly.
+	if counts.limit == 3 {
+		if status, _ := add_names(storage.ROOT, "tree_", 2, .Tree); status != .Ok do system.stop(.Failed)
+		child, opened := storage.open_tree(&client, storage.ROOT, "tree_000")
+		if opened != .Ok do system.stop(.Failed)
+		if status, _ := add_names(child, "object_", 1, .Object); status != .Ok do system.stop(.Failed)
+		storage.close_tree(&client, child)
+		full, measured := storage.usage(&client)
+		if measured != .Ok || full.blocks != full.limit do system.stop(.Failed)
+		error: errors.Error_Record
+		_, written := storage.write(&client, storage.ROOT, "extra", transmute([]u8)string("x"), &error)
+		if !refused_with(written, &error, .Over_Limit) || error.limit != full.limit || error.value != full.limit + 1 do system.stop(.Failed)
+		unchanged, checked := storage.usage(&client)
+		if checked != .Ok || unchanged.blocks != full.blocks || unchanged.objects != full.objects do system.stop(.Failed)
+		if _, removed := storage.remove(&client, storage.ROOT, "tree_000"); removed != .Ok do system.stop(.Failed)
+		start := system.time()
+		for system.time() - start < system.TEST_HANG_BOUND_MILLISECONDS {
+			after, read := storage.usage(&client)
+			if read != .Ok do system.stop(.Failed)
+			if after.removing == 0 && after.blocks == 2 && after.trees == 1 && after.objects == 0 {
+				system.log(.Info, "removed a nonempty tree at quota")
+				system.stop(.Done)
+			}
+		}
+		system.stop(.Failed)
+	}
 	if counts.objects == 0 {
 		system.log_fact(.Info, First_Run{})
 		first_run()

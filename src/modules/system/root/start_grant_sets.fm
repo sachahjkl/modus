@@ -47,7 +47,7 @@ READ_ONLY_TREE_LIMIT :: 4
 Start_Grant_Set_Terms :: struct {
 	callable:         [CALLABLE_LIMIT]string, // With the grant Connect: the services that it can connect to.
 	read_only_trees:  [READ_ONLY_TREE_LIMIT]string, // With the grant Read_Only_Trees: read-only image-tree subtrees granted on its storage connection.
-	store_blocks:      u64, // With the grant Store: the blocks of its private store. 0: STORE_BLOCKS_DEFAULT.
+	store_blocks:      u64, // With the grant Store: the blocks of its private store. 0: grow on demand within the storage budget.
 	store_unversioned: bool, // With the grant Store: its private store defaults to Store_Flag.Unversioned (immediate block release on overwrite, no version history).
 	log_gives:         bool, // The log with the right Give: it gives the log to the processes that it starts.
 	store_gives:      bool, // With the grant Store: the storage service with the right Give: it gives it to the processes that it starts with a share of its store.
@@ -62,7 +62,6 @@ Start_Grant_Set_Terms :: struct {
 	optional_network: bool, // A local service can start without its remote cache.
 }
 
-STORE_BLOCKS_DEFAULT :: 64
 TERMINAL_COLUMNS_DEFAULT :: 96
 TERMINAL_ROWS_DEFAULT :: 26
 // The terminal of flood: the size of its measures since they started.
@@ -107,15 +106,14 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// - **Replacements** and **Replace**: `replacements` reads the
 	//   replacement table, `replace` changes it.
 	// - **Terminal**: the console has no surface of its own.
-	// - **Store**: `connect storage` opens its private store, with a
-	//   small limit of blocks that a test reaches.
+	// - **Store**: the console keeps its own objects apart from line history.
 	// - **History_Store**: the line history, apart from that store.
 	// - **Acts_For_Principal**: a service that it connects to shows what
 	//   it holds for all callers.
 	// - **Palette**: its commands show in the palette of the desktop,
 	//   and the palette names the one that the input chose.
 	// It gives the log to the processes that it starts, which write on it.
-	{name = "console", scope = .Session, grants = {.Root_Ring, .Inspect, .Stop, .Image, .Terminal, .Store, .Acts_For_Principal, .Replacements, .Replace, .History_Store, .Debug_Image, .Palette}, terms = {store_blocks = 3, log_gives = true}},
+	{name = "console", scope = .Session, grants = {.Root_Ring, .Inspect, .Stop, .Image, .Terminal, .Store, .Acts_For_Principal, .Replacements, .Replace, .History_Store, .Debug_Image, .Palette}, terms = {log_gives = true}},
 	// It writes its lines to a terminal and reads the key Space from it:
 	// it has no surface and needs nothing else. It shows the rates of the
 	// process in a terminal of a fixed size, so that its measures compare
@@ -126,9 +124,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "hostile_terminal", scope = .Session, grants = {.Terminal}},
 	// A shell of Linux in a guest (src/md/features/linux_shell.md):
 	// - **Terminal**: the serial console of the guest, both ways.
-	// - **Store**: its private store holds the guest image: a kernel of
-	//   13 MB and an initial archive. The blocks hold both, with room for a
-	//   newer kernel beside them.
+	// - **Store**: the guest kernel and its initial archive.
 	// - **display_window**: compositor display ring for on-demand VirtIO-GPU
 	//   graphical windows tiled alongside the terminal.
 	// - **guest_disk**: optional Scratch_Disk block ring for booting and
@@ -137,12 +133,12 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	//   slot 13) for bridging VirtIO-Net L2 Ethernet frames to Modus's frame service.
 	// - **Image** and **Connect** (`compositor`): screen-capture portal device
 	//   (`/dev/modus/capture`) with Powerbox consent and revocation.
-	{name = "linux", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {store_blocks = 8192, callable = {0 = "compositor"}, display_window = true, guest_disk = true, guest_net = true}},
+	{name = "linux", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {callable = {0 = "compositor"}, display_window = true, guest_disk = true, guest_net = true}},
 	// Runs unmodified static/dynamic x86-64 Linux ELF64 binaries inside a Modus
 	// process without a virtual machine, translating Linux syscalls onto its
 	// terminal, private mutable storage workspace, and compositor capture portal
 	// (src/md/features/linuxulator.md).
-	{name = "linuxulator", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {store_blocks = 24576, callable = {0 = "compositor"}}},
+	{name = "linuxulator", scope = .Session, grants = {.Terminal, .Store, .Image, .Connect}, terms = {callable = {0 = "compositor"}}},
 	// A developer tool: it reads the reports of the machine and the names
 	// of the modules, and serves the same facts (docs/TOOLS.md).
 	{name = "inspect", scope = .Session, grants = {.Inspect, .Image, .Serve, .Debug_Image}},
@@ -253,7 +249,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// A service: the console calls its exports through a connection. Its
 	// private store keeps the pictures that the principal saves
 	// (src/md/features/paint_application.md).
-	{name = "paint", scope = .Session, grants = {.Serve, .Store}, terms = {store_blocks = 12000}},
+	{name = "paint", scope = .Session, grants = {.Serve, .Store}},
 	// A window and a service: the agent runner on the host calls its
 	// exports through remote, it asks the trusted display for the act
 	// dialog with the term asks_acts, and it keeps its conversation in its
@@ -262,7 +258,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// the principal (src/md/features/assistant.md, "The right to ask an
 	// act"). The boot image checks that the holder of Display has the act
 	// dialog.
-	{name = "assistant", scope = .Session, grants = {.Serve, .Image, .Connect, .Store}, terms = {callable = {0 = "display"}, asks_acts = true, store_blocks = 12000}},
+	{name = "assistant", scope = .Session, grants = {.Serve, .Image, .Connect, .Store}, terms = {callable = {0 = "display"}, asks_acts = true}},
 	// The desktop Grants window (src/md/features/grants_window.md): holds only
 	// Grants_Manage, which gives a root ring restricted to reading and revoking
 	// grants of the caller's own principal session (never Allow, Start, Stop,
@@ -275,7 +271,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// - **Open_Editor**: a root ring restricted to Root_Command.Start_Edit so
 	//   Ctrl+E launches `edit` directly on a selected object without holding
 	//   Root_Ring.
-	{name = "files", scope = .Session, grants = {.Store, .Acts_For_Principal, .Open_Editor}, terms = {store_blocks = 4500}},
+	{name = "files", scope = .Session, grants = {.Store, .Acts_For_Principal, .Open_Editor}},
 	// Native Doom (`doomgeneric`, src/md/features/doom.md):
 	// - **Store**: its private store holds the savegames, and a WAD that the
 	//   principal puts there (up to ~29 MiB for Freedoom Phase 1).
@@ -283,7 +279,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	//   effects; the process runs silent on machines without a sound device.
 	// - **Read_Only_Trees**: the tree freedoom of the image, the WAD that
 	//   ships, so a principal plays with no setup.
-	{name = "doom", scope = .Session, grants = {.Store, .Sound_Device, .Read_Only_Trees}, terms = {store_blocks = 12000, read_only_trees = {0 = "freedoom"}}},
+	{name = "doom", scope = .Session, grants = {.Store, .Sound_Device, .Read_Only_Trees}, terms = {read_only_trees = {0 = "freedoom"}}},
 	// A service: the console calls its exports through a connection.
 	{name = "life", scope = .Session, grants = {.Serve}},
 	// A service: the console calls its exports through a connection.
@@ -346,7 +342,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// pays. Network gives one scoped UDP client endpoint to the object cache
 	// (port 5010), used only by recipes itself and never passed to a builder
 	// or a guest.
-	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network, .Connect}, terms = {callable = {0 = "archive_source"}, optional_network = true, store_blocks = 16384, store_unversioned = true, on_demand = true, log_gives = true, store_gives = true}},
+	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network, .Connect}, terms = {callable = {0 = "archive_source"}, optional_network = true, store_unversioned = true, on_demand = true, log_gives = true, store_gives = true}},
 	// Only a signed origin supplies a usable endpoint to the archive reader.
 	{name = "archive_source", scope = .Session, grants = {.Serve, .Network}, terms = {on_demand = true}},
 	// The holder of the role Lexicons: the pins of each lexicon in its
@@ -362,21 +358,21 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// The notes and their versions live in its private store: a version
 	// of a note of 32 KiB holds 8 blocks of data and their nodes, and the
 	// store keeps each version for 10 minutes before the thinning.
-	{name = "notes", scope = .Session, grants = {.Store}, terms = {store_blocks = 4500}},
+	{name = "notes", scope = .Session, grants = {.Store}},
 	// The content-addressed binary AST codebase (`codebase.ast`) and its
 	// versions live in its private store.
-	{name = "code", scope = .Session, grants = {.Store}, terms = {store_blocks = 4500}},
+	{name = "code", scope = .Session, grants = {.Store}},
 	// Guided GPT disk installer wizard: a window is all that it needs.
 	{name = "installer", scope = .Session},
 	// The test of persistence: its note, its count and their versions live
 	// in its private store: the versions of a run of 1000 commits of the
 	// count (4 blocks each), then thinning at the limit.
-	{name = "persistence_check", scope = .Session, grants = {.Store}, terms = {store_blocks = 4500}},
+	{name = "persistence_check", scope = .Session, grants = {.Store}},
 	// The text that it edits and the versions of the text live in its
 	// private store: a commit of a text of 32 KiB holds 8 blocks of data
 	// and their nodes, and the store keeps each version for 10 minutes
 	// before the thinning.
-	{name = "edit", scope = .Session, grants = {.Store}, terms = {store_blocks = 4500}},
+	{name = "edit", scope = .Session, grants = {.Store}},
 	// The records of the named principals in its private store, the
 	// passphrase in its window, the commands of the principals, and the
 	// ring of the TPM service, which seals the machine key to the measure
@@ -389,11 +385,11 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// 19 leaves + 3 branches = 22 blocks per part -> 22000 blocks across 1000
 	// parts, plus 200 top-tree blocks, ~900 scrambled-tree blocks, and commit
 	// headroom).
-	{name = "hierarchy", scope = .Session, grants = {.Store}, terms = {store_blocks = 26000}},
+	{name = "hierarchy", scope = .Session, grants = {.Store}},
 	// The test of the large objects of a store, written by ranges: a commit
 	// of 1000 blocks spread over an object of 8 GiB holds about 2000
 	// blocks, with its version; the loop of range commits about 4000.
-	{name = "ranges", scope = .Session, grants = {.Store}, terms = {store_blocks = 12000}},
+	{name = "ranges", scope = .Session, grants = {.Store}},
 	// It makes errors in its store, loads modules and starts fault from
 	// the boot image, counts the locks, and asks for connections that this
 	// service refuses (its start grant set names no service). One object is over the
@@ -423,7 +419,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// console. It starts nothing: this service checks the hash of each file
 	// that a principal starts (docs/MODULE_CONTRACT.md, "A module from a
 	// disk"). It starts when a principal connects to it.
-	{name = "module_files", scope = .Session, grants = {.Store, .Network, .Serve}, terms = {store_blocks = disk_process.STORE_BLOCKS_LIMIT, on_demand = true}},
+	{name = "module_files", scope = .Session, grants = {.Store, .Network, .Serve}, terms = {on_demand = true}},
 	// A listen grant of UDP: QUIC in the process, the module cryptography
 	// through its imports.
 	{name = "quic_echo", scope = .Session, grants = {.Network}},
@@ -680,7 +676,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// The probe of the live QEMU bootstrap test: runs chibicc self-hosting
 	// through c_compiler and assemble from the boot image and validates
 	// freestanding sqlite, lua, and zstd modules from its private store.
-	{name = "bootstrap_probe", scope = .Session, grants = {.Store, .Image}, terms = {store_blocks = 4096}},
+	{name = "bootstrap_probe", scope = .Session, grants = {.Store, .Image}},
 	{name = "bootstrap_chain", scope = .Session, grants = {.Scratch_Disk, .Connect, .Image, .Acts_For_Principal}, terms = {callable = {0 = "recipes"}}},
 	// The writer of the test of the record output log: its end comes in
 	// its context before its first instruction, and it needs no grant. Its
@@ -927,7 +923,7 @@ start_grant_set_names_the_process :: proc "contextless" (name: string) -> bool {
 
 // start_grant_set_store_blocks gives the blocks of the private store of a start grant set.
 start_grant_set_store_blocks :: proc "contextless" (start_grant_set: ^Start_Grant_Set) -> u64 {
-	return start_grant_set.store_blocks == 0 ? STORE_BLOCKS_DEFAULT : start_grant_set.store_blocks
+	return start_grant_set.store_blocks == 0 ? disk_process.STORE_BLOCKS_LIMIT : start_grant_set.store_blocks
 }
 
 // start_grant_set_may_connect says if a process with a start grant set can ask this service for a

@@ -230,6 +230,7 @@ State :: struct {
 	store_page_damaged: [format.STORE_PAGE_CAPACITY]bool,
 	// The head of each store.
 	store_heads:        [format.STORE_CAPACITY]Store_Head,
+	store_owners:       [format.STORE_CAPACITY][format.OWNER_FIELD_SIZE]u8,
 	store_versions:     [format.STORE_CAPACITY]u64, // The versions of the objects of each store.
 	store_shared:       [format.STORE_CAPACITY]u64, // The blocks of each store with a reference count of 2 or more.
 	store_recount:      [format.STORE_CAPACITY]u64, // Distinct blocks of each store (updated by offline repair or store cell).
@@ -805,6 +806,7 @@ walk :: proc "contextless" (state: ^State, reader: ^Block_Reader, candidate: ^fo
 	state.store_damaged = {}
 	state.store_damaged_objects = {}
 	state.store_heads = {}
+	state.store_owners = {}
 	result.stores, result.objects, result.trees, result.removing = 0, 0, 0, 0
 	result.checked, result.wrong = 0, 0
 	result.damaged_objects, result.damaged_stores, result.named_twice, result.stores_with_wrong_count = 0, 0, 0, 0
@@ -1006,6 +1008,22 @@ store_page_read :: proc "contextless" (state: ^State, reader: ^Block_Reader, poi
 	return true
 }
 
+// Rebuild the total at unlock from the selected root, after any repair.
+// No store key or disk read is needed to identify the public owner.
+owner_blocks :: proc "contextless" (state: ^State, stores: int, owner: [format.OWNER_FIELD_SIZE]u8) -> u64 {
+	total: u64
+	for index in 0 ..< stores {
+		cell := store_cell(state, index)
+		if cell.name[0] == format.OWNED_CELL_MARK && state.store_owners[index] == owner {
+			if cell.used > state.disk_size - total {
+				return state.disk_size
+			}
+			total += cell.used
+		}
+	}
+	return total
+}
+
 // walk_store walks one store's Store_Block, B+ tree nodes, and version index/leaves.
 walk_store :: proc "contextless" (state: ^State, reader: ^Block_Reader, store: ^format.Store_Entry, index: int, candidate_gen: u64, result: ^Mount) -> bool {
 	if node_visited(state, store.store.block) {
@@ -1023,6 +1041,7 @@ walk_store :: proc "contextless" (state: ^State, reader: ^Block_Reader, store: ^
 	case .Good:
 	}
 	block_bytes := (^format.Store_Block)(raw_data(scratch_block(state, 0)))
+	state.store_owners[index] = block_bytes.owner
 	if _, flags_ok := format.store_flags_of_word(block_bytes.flags); !flags_ok {
 		result.wrong += 1
 		wrong_block_set(state, store.store.block)

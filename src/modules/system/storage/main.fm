@@ -134,13 +134,20 @@ share_of :: proc "contextless" (connection: ^system.Connection) -> ^Share {
 // connection_store gives the store and the limit that a connection
 // reaches: the grant of the root service, or the store of the maker of a
 // share, while the maker has its grant.
+// A grant authorizes growth. Only committed blocks consume space.
+// Before mount the grant still distinguishes a store from no store.
+store_grant_limit :: proc "contextless" (grant: u64) -> u64 {
+	amount := grant & isolated.CALLER_AMOUNT_MASK
+	return min(amount, disk_size) if disk_opened else amount
+}
+
 connection_store :: proc "contextless" (ring_memory: system.Handle, steps: int) -> (store: Store_Of, root_service: bool, found: bool) {
 	if steps > SHARE_CAPACITY || ring_memory == 0 {
 		return {}, false, false
 	}
 	for &connection in service.connections {
 		if connection.calls.head != nil && connection.ring_memory == ring_memory {
-			return {name = system.name_of(connection.caller[:]), limit = connection.grant & isolated.CALLER_AMOUNT_MASK}, true, true
+			return {name = system.name_of(connection.caller[:]), limit = store_grant_limit(connection.grant)}, true, true
 		}
 	}
 	for &item in shares {
@@ -172,7 +179,7 @@ caller_of :: proc "contextless" (caller: ^Caller) {
 	item := share_of(connection)
 	if item == nil {
 		unversioned := connection.grant & isolated.CALLER_UNVERSIONED != 0
-		caller.store = {name = system.name_of(connection.caller[:]), limit = connection.grant & isolated.CALLER_AMOUNT_MASK, unversioned = unversioned}
+		caller.store = {name = system.name_of(connection.caller[:]), limit = store_grant_limit(connection.grant), unversioned = unversioned}
 		caller.acts_for_principal = connection.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0
 		caller.principal = isolated.caller_principal(connection.grant)
 		// The root service gives a connection that reads only, for the
@@ -906,6 +913,10 @@ usage :: proc "c" (result: ^[]Usage) -> i64 {
 			row.versions = i64(opened.store_versions[index])
 			row.blocks = i64(store_cell(index).used)
 			row.removing = i64(store_blocks[index].removing)
+		}
+		// A share must not disclose how much space the owner's other stores use.
+		if caller.principal != 0 && share_of(caller.connection) == nil && owned_slot(caller.store.name) == caller.principal {
+			row.limit = min(row.limit, row.blocks + i64(principal_blocks_available(caller.principal)))
 		}
 	}
 	if len(result) > 0 {

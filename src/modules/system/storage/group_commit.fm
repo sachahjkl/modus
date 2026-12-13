@@ -199,6 +199,7 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 
 	store_name := plan_store_name()
 	input := gc_batch.Store_Input {
+		used_change      = plan.used_change,
 		store_index      = plan.store_index,
 		cell             = plan_cell()^,
 		store_block      = plan.store_block,
@@ -402,6 +403,11 @@ group_flush :: proc "contextless" () {
 	}
 
 	// Commit succeeded on disk and passed read-back: install new state atomically.
+	for change, slot in group_batch.principal_changes {
+		if change != 0 {
+			principal_blocks_apply(u64(slot), change)
+		}
+	}
 	root = plan.next
 	root_place = place
 	commits += 1
@@ -412,6 +418,7 @@ group_flush :: proc "contextless" () {
 	for i in 0 ..< group_batch.store_count {
 		s := &group_batch.stores[i]
 		store_blocks[s.store_index] = storage_mount.store_head_of(&s.store_block)
+		opened.store_owners[s.store_index] = s.store_block.owner
 		opened.store_versions[s.store_index] = u64(max(i64(opened.store_versions[s.store_index]) + s.versions_change, 0))
 		if s.dropped_versions != 0 {
 			system.log_fact(.Warning, Versions_Dropped_At_Commit{generation = root.generation, dropped = s.dropped_versions, store = store_field(store_name_of(s.store_index))})

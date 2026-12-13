@@ -280,6 +280,16 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 	testing.expect_value(t, res.stores_with_wrong_count, u64(0))
 	_ = test_offline_repair(t, state, &disk, &res)
 	testing.expect_value(t, state.store_recount[0], u64(10))
+	testing.expect_value(t, owner_blocks(state, 1, sb.owner), u64(10))
+	// Another store of the owner, another principal, and a marked store.
+	for index in 1 ..< 4 {
+		store_cell(state, index)^ = cell
+		state.store_owners[index] = sb.owner
+	}
+	state.store_owners[2][0] = 2
+	store_cell(state, 3).name[0] = format.RECLAIMING_CELL_MARK
+	testing.expect_value(t, owner_blocks(state, 4, sb.owner), u64(20))
+	testing.expect_value(t, owner_blocks(state, 4, state.store_owners[2]), u64(10))
 	testing.expect_value(t, block_count(state, d0_block), u32(3)) // current + version + release list
 	testing.expect_value(t, state.hash_index.record_count, u64(0)) // encrypted hashes not indexed at keyless mount
 

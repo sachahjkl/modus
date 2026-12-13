@@ -15,6 +15,7 @@ format :: #import "modus:contract/store"
 
 Principal_Storage :: struct {
 	identity_set: bool,
+	used_blocks:  u64,
 	key_set:      bool,
 	identifier:   principals.Principal_Identifier,
 	storage_key:  store_encryption.Key,
@@ -24,6 +25,25 @@ Principal_Storage :: struct {
 // By the slot of the principal in this run; slot 0, the machine, has no
 // keys: its stores stay in clear.
 Table :: [principals.PRINCIPAL_CAPACITY]Principal_Storage
+
+// Slot zero reserves one equal share for the machine. Rounding also
+// leaves the tail of the disk to the machine.
+block_limit :: proc "contextless" (disk_blocks: u64) -> u64 {
+	return disk_blocks / principals.PRINCIPAL_CAPACITY
+}
+
+// Staged changes belong to the batch until its root passes read-back.
+available_blocks :: proc "contextless" (held: ^Principal_Storage, disk_blocks: u64, staged: i64) -> u64 {
+	if held == nil || !held.key_set {
+		return 0
+	}
+	used := i64(held.used_blocks) + staged
+	limit := block_limit(disk_blocks)
+	if used < 0 || u64(used) >= limit {
+		return 0
+	}
+	return limit - u64(used)
+}
 
 // What a command did.
 Outcome :: enum u8 {

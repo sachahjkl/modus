@@ -529,7 +529,6 @@ Connection :: struct {
 	// ends (remote_clients.odin). place 0: none.
 	client:                 Client_Grant,
 	role_generation:        u64, // Supervision generation of service role at Connect time.
-	storage_blocks_charged: u64, // Blocks reserved in session_block_ledgers for this storage connection.
 	serial:                 u32, // Monotonic non-zero serial echoed on Disconnect and Client_Closed.
 }
 
@@ -2904,23 +2903,8 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		grant_for(caller, service)
 	}
 	is_storage := is_storage_service
-	is_root_proxy := caller == &disk_reader || caller == &disk_script_fonts_writer || persisted_table_keeper_is(caller) || caller == &debug_store_reader || caller == &picker_store_lister
-	charged_blocks: u64
-	if is_storage && !fonts_only && !is_root_proxy && caller.principal != principals.MACHINE {
-		requested_blocks := grant & isolated.CALLER_AMOUNT_MASK
-		if requested_blocks != 0 {
-			granted_blocks := session_storage_blocks_charge(caller.principal, requested_blocks) or {
-				system.close(ring_memory)
-				system.close(region_memory)
-				return nil, nil, 0, 0, root_ring.refuse(refusal, .Budget_Or_Capacity_Exhausted, kind, .Budget, .Blocks)
-			}
-			charged_blocks = granted_blocks
-			grant = (grant & ~isolated.CALLER_AMOUNT_MASK) | granted_blocks
-		}
-	}
 	serial := connection_serial_next()
 	if !system.send(&service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Connect), tag = serial, values = {0 = u64(in_service_ring), 1 = u64(in_service_region), 2 = caller_name[0], 3 = caller_name[1], 4 = caller_name[2], 5 = caller_name[3], 6 = grant}}) {
-		session_storage_blocks_release(caller.principal, charged_blocks)
 		system.close(ring_memory)
 		system.close(region_memory)
 		return nil, nil, 0, 0, root_ring.refuse(refusal, .Callee_Busy, kind, .Busy, .Requests)
@@ -2944,7 +2928,6 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		region                 = in_service_region,
 		history                = history,
 		client                 = client,
-		storage_blocks_charged = charged_blocks,
 		serial                 = serial,
 	}
 	pending_source = nil
@@ -3033,9 +3016,6 @@ connection_closed_by_service :: proc "contextless" (service: ^Started, ring_hand
 		if debug_store.connection == &connection {
 			debug_store = {}
 		}
-		if connection.storage_blocks_charged != 0 && connection.caller != nil {
-			session_storage_blocks_release(connection.caller.principal, connection.storage_blocks_charged)
-		}
 		connection = {}
 		return
 	}
@@ -3068,9 +3048,6 @@ disconnect :: proc "contextless" (connection: ^Connection) {
 	picker_listing_connection_ended(connection)
 	if debug_store.connection == connection {
 		debug_store = {}
-	}
-	if connection.storage_blocks_charged != 0 && connection.caller != nil {
-		session_storage_blocks_release(connection.caller.principal, connection.storage_blocks_charged)
 	}
 	connection^ = {}
 }

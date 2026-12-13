@@ -2,12 +2,12 @@
 
 op :: #import "modus:contract/operation"
 
-// Per-session reserved budget calculation and storage block accounting
+// Per-session kernel budget calculation
 // (src/md/features/several_principals.md, "The rest").
 //
 // Each unlocked named principal session receives a reserved child budget from
 // the root service covering pages, process slots, thread slots, processor
-// time, log records, and storage blocks. A fixed machine reserve is always
+// time and log records. A fixed machine reserve is always
 // held back so a named session reaches its own limit and never exhausts the
 // machine budget.
 
@@ -18,12 +18,8 @@ Session_Budget_Amounts :: struct {
 	threads:        u64,
 	processor:      u64,
 	log_records:    u64,
-	storage_blocks: u64,
 }
 
-// Default storage block pool for dividing named session quotas when disk
-// capacity is not queried directly (1 GiB of 4 KiB blocks).
-DEFAULT_MACHINE_STORAGE_BLOCKS :: u64(262_144)
 
 // Machine reserve floors held back for principal 0 and joint processes so no
 // named session can starve the root service, display holder, unlock, the
@@ -43,7 +39,6 @@ DEFAULT_MACHINE_RESERVE :: Session_Budget_Amounts {
 	threads        = 48,
 	processor      = 4_000_000,
 	log_records    = (DEFAULT_MACHINE_RESERVE_PROCESSES + 1) * op.LOG_RECORDS_OF_A_PROCESS,
-	storage_blocks = 4096,
 }
 
 // machine_reserve_for adapts DEFAULT_MACHINE_RESERVE to `machine_available`:
@@ -65,7 +60,6 @@ machine_reserve_for :: proc "contextless" (machine_available: Session_Budget_Amo
 		threads        = cap_part(machine_available.threads, DEFAULT_MACHINE_RESERVE.threads),
 		processor      = cap_part(machine_available.processor, DEFAULT_MACHINE_RESERVE.processor),
 		log_records    = cap_part(machine_available.log_records, DEFAULT_MACHINE_RESERVE.log_records),
-		storage_blocks = cap_part(machine_available.storage_blocks, DEFAULT_MACHINE_RESERVE.storage_blocks),
 	}
 }
 
@@ -94,8 +88,7 @@ compute_session_budget :: proc "contextless" (
 	threads, thr_ok := share(machine_available.threads, reserve.threads, session_slots)
 	processor, cpu_ok := share(machine_available.processor, reserve.processor, session_slots)
 	log_records, log_ok := share(machine_available.log_records, reserve.log_records, session_slots)
-	storage_blocks, blk_ok := share(machine_available.storage_blocks, reserve.storage_blocks, session_slots)
-	if !pages_ok || !proc_ok || !thr_ok || !cpu_ok || !log_ok || !blk_ok {
+	if !pages_ok || !proc_ok || !thr_ok || !cpu_ok || !log_ok {
 		return {}, false
 	}
 	return {
@@ -104,51 +97,5 @@ compute_session_budget :: proc "contextless" (
 		threads        = threads,
 		processor      = processor,
 		log_records    = log_records,
-		storage_blocks = storage_blocks,
 	}, true
-}
-
-// Per-session storage block ledger enforcing that a session's stores never
-// exceed its reserved block budget and total reserved blocks never exceed the
-// disk capacity.
-Session_Block_Ledger :: struct {
-	limit: u64,
-	used:  u64,
-}
-
-// ledger_init sets the block ceiling of one session. Refuses 0.
-ledger_init :: proc "contextless" (ledger: ^Session_Block_Ledger, limit: u64) -> bool {
-	if ledger == nil || limit == 0 {
-		return false
-	}
-	ledger^ = {limit = limit, used = 0}
-	return true
-}
-
-// ledger_reserve charges `blocks` to the session ledger. Refuses 0, overflow,
-// or any amount past `ledger.limit` without mutating `ledger.used`.
-ledger_reserve :: proc "contextless" (ledger: ^Session_Block_Ledger, blocks: u64) -> bool {
-	if ledger == nil || blocks == 0 || blocks > ledger.limit || ledger.used > ledger.limit - blocks {
-		return false
-	}
-	ledger.used += blocks
-	return true
-}
-
-// ledger_release returns `blocks` to the session ledger. Refuses 0 or more
-// than currently used without mutating `ledger.used`.
-ledger_release :: proc "contextless" (ledger: ^Session_Block_Ledger, blocks: u64) -> bool {
-	if ledger == nil || blocks == 0 || blocks > ledger.used {
-		return false
-	}
-	ledger.used -= blocks
-	return true
-}
-
-// ledger_remaining returns unused blocks remaining in the session's quota.
-ledger_remaining :: proc "contextless" (ledger: ^Session_Block_Ledger) -> u64 {
-	if ledger == nil || ledger.used > ledger.limit {
-		return 0
-	}
-	return ledger.limit - ledger.used
 }

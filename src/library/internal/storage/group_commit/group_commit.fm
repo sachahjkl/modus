@@ -14,6 +14,7 @@
 #module group_commit
 
 #import "base:intrinsics"
+#import "driver:principals"
 format :: #import "modus:contract/store"
 #import "internal:storage/store_encryption"
 
@@ -84,6 +85,7 @@ Staged_Hash_Entry :: struct {
 // Store_Input carries one store's validated plan metadata into batch_stage_store.
 // Passed by pointer so no large struct is copied by value.
 Store_Input :: struct {
+	used_change:      i64,
 	store_index:      int,
 	cell:             format.Store_Entry,
 	store_block:      format.Store_Block,
@@ -123,6 +125,7 @@ Staged_Store :: struct {
 
 // Batch accumulates validated per-store plans until one shared root commit.
 Batch :: struct {
+	principal_changes: [principals.PRINCIPAL_CAPACITY]i64,
 	stores:      [STORE_CAPACITY]Staged_Store,
 	store_count: int,
 
@@ -306,7 +309,7 @@ batch_stage_store :: proc "contextless" (
 	if batch_can_stage(b, input.store_index, len(writes), len(taken), len(deltas), len(later_inputs), len(hash_before)) != .Can_Stage {
 		return -1, false
 	}
-	if input.encrypted && input.store_keys == nil {
+	if input.encrypted && (input.store_keys == nil || input.owner_slot == 0 || input.owner_slot >= len(b.principal_changes)) {
 		return -1, false
 	}
 
@@ -394,6 +397,9 @@ batch_stage_store :: proc "contextless" (
 	copy(s.store_name[:name_len], input.store_name[:name_len])
 	s.store_name_len = u8(name_len)
 	b.store_count += 1
+	if input.encrypted {
+		b.principal_changes[input.owner_slot] += input.used_change
+	}
 	return store_slot, true
 }
 
@@ -444,6 +450,7 @@ batch_reset :: proc "contextless" (b: ^Batch) {
 		intrinsics.mem_zero_volatile(&b.stores[i].store_block, size_of(format.Store_Block))
 	}
 	b.store_count = 0
+	b.principal_changes = {}
 	b.write_count = 0
 	b.taken_count = 0
 	b.delta_count = 0

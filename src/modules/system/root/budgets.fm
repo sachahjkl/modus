@@ -60,14 +60,13 @@ apps_budget_limit: u64
 apps_pressure_memory: system.Handle
 apps_pressure_page: ^op.Budget_Pressure_Page
 apps_pressure_level: u32
-// Elastic child kernel budgets and storage block ledgers for unlocked named
+// Elastic child kernel budgets for unlocked named
 // principal sessions (src/md/features/several_principals.md, "The rest").
 // Index 0 (machine) is never a child budget.
 session_budget_handles: [principals.PRINCIPAL_CAPACITY]system.Handle
-session_block_ledgers: [principals.PRINCIPAL_CAPACITY]session_budgets.Session_Block_Ledger
 
 // session_budget_open opens an elastic child kernel budget (reserved = 0,
-// bounded limit) under apps_budget and a storage block ledger for a named
+// bounded limit) under apps_budget for a named
 // principal when its session unlocks, locking zero pages while idle.
 session_budget_open :: proc "contextless" (principal: u64) {
 	if principal == principals.MACHINE || principal >= principals.PRINCIPAL_CAPACITY {
@@ -88,23 +87,17 @@ session_budget_open :: proc "contextless" (principal: u64) {
 		return
 	}
 	OPEN_SESSION_CAPACITY :: u64(1)
-	named_slots := u64(max(principals.PRINCIPAL_CAPACITY - 1, 1))
 	avail := session_budgets.Session_Budget_Amounts {
 		pages          = parent_bounds.limit,
 		processes      = parent_holds.processes,
 		threads        = parent_holds.threads,
 		processor      = parent_holds.processor,
 		log_records    = parent_holds.log_records,
-		storage_blocks = session_budgets.DEFAULT_MACHINE_STORAGE_BLOCKS,
 	}
 	reserve := session_budgets.machine_reserve_for(avail)
 	per_session := session_budgets.compute_session_budget(avail, reserve, OPEN_SESSION_CAPACITY) or {
 		system.log_fact(.Warning, Session_Budget_Open_Failed{principal = principal, status = .Budget_Or_Capacity_Exhausted})
 		return
-	}
-	storage_quota := per_session.storage_blocks / named_slots
-	if storage_quota == 0 {
-		storage_quota = 1
 	}
 	child, create_status := system.budget_create({
 		pages       = 0,
@@ -119,43 +112,8 @@ session_budget_open :: proc "contextless" (principal: u64) {
 		return
 	}
 	session_budget_handles[principal] = child
-	_ = session_budgets.ledger_init(&session_block_ledgers[principal], storage_quota)
 }
 
-// session_storage_blocks_charge accounts a storage connection's block quota
-// against the named principal's session storage ledger. Unbounded store limits
-// (disk_process.STORE_BLOCKS_LIMIT) are capped to half of the remaining ledger
-// so one store cannot starve other stores in the same session.
-session_storage_blocks_charge :: proc "contextless" (principal: u64, requested: u64) -> (granted: u64, ok: bool) {
-	if principal == principals.MACHINE || principal >= principals.PRINCIPAL_CAPACITY || requested == 0 {
-		return requested, true
-	}
-	ledger := &session_block_ledgers[principal]
-	if ledger.limit == 0 {
-		return requested, true
-	}
-	charge := requested
-	if requested == disk_process.STORE_BLOCKS_LIMIT {
-		remaining := session_budgets.ledger_remaining(ledger)
-		if remaining == 0 {
-			return 0, false
-		}
-		charge = max(u64(1), remaining / 2)
-	}
-	if !session_budgets.ledger_reserve(ledger, charge) {
-		return 0, false
-	}
-	return charge, true
-}
-
-// session_storage_blocks_release returns a disconnected storage connection's
-// charged blocks to the named principal's session storage ledger.
-session_storage_blocks_release :: proc "contextless" (principal: u64, charged: u64) {
-	if principal == principals.MACHINE || principal >= principals.PRINCIPAL_CAPACITY || charged == 0 {
-		return
-	}
-	_ = session_budgets.ledger_release(&session_block_ledgers[principal], charged)
-}
 
 // session_budget_close releases the reserved child budget of a named principal
 // on lock or removal, returning all unused resources to the machine budget.
@@ -167,7 +125,6 @@ session_budget_close :: proc "contextless" (principal: u64) {
 		system.close(session_budget_handles[principal])
 		session_budget_handles[principal] = 0
 	}
-	session_block_ledgers[principal] = {}
 }
 
 // session_budget_of returns the paying budget handle for a process of

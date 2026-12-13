@@ -1,0 +1,28 @@
+#module commands
+
+#import "std:memory"
+#import "std:strings"
+#import "modus:contract/store"
+
+store_growth_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, bytes: int, timeout_ms: i64) -> bool {
+	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `connect("storage")`) do return false
+	for command, index in ([4]string{`storage.write(0,"first","one")`, `storage.write(0,"second","two")`, `storage.remove(0,"second")`, `storage.write(0,"third","three")`}) {
+		if !qmp_type_ascii_line(arena, sess, command) || !qmp_type_ascii_line(arena, sess, "storage.stores()") do return false
+		// The store root and the tree node each cost one block.
+		// Each small object uses one more block. Removal releases it.
+		objects := 1 + index % 2
+		marker := fmt_arena(arena, "[console] console: {} objects, 0 trees, 0 versions, {} of {} blocks,", objects, 2 + objects, bytes / int(store.BLOCK_SIZE)) or { return false }
+		end := qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms, max(int)) or { return false }
+		if strings.contains(strings.to_string(&sess.com1_log)[cursor:end], "[console] error:") {
+			sess.failure_reason = "a store operation was refused"
+			return false
+		}
+		out_fmt(arena, "modustool: [PASS] {}: {}\n", command, marker)
+		cursor = end
+	}
+	if !qmp_type_ascii_line(arena, sess, `start("hierarchy")`) do return false
+	_ = qemu_session_wait_for(arena, sess, "[hierarchy] removed a nonempty tree at quota", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) do return false
+	return qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+}

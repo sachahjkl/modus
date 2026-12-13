@@ -1,6 +1,7 @@
 #module storage_service
 
 keys :: #import "internal:storage/principal_keys"
+#import "internal:storage/storage_mount"
 #import "modus:contract/isolated"
 #import "modus:system"
 
@@ -23,6 +24,8 @@ storage_principal_keys :: proc "contextless" (_: ^system.Service, command: isola
 			owned_checks_clear(slot) // owned_stores.odin
 		}
 	case .Key_Taken:
+		held := &principal_storage[slot]
+		held.used_blocks = storage_mount.owner_blocks(&opened, store_numbers(), held.identifier)
 		// The stores checked under no key or a key of before are checked
 		// again under this one.
 		owned_checks_clear(slot)
@@ -37,4 +40,20 @@ storage_principal_keys :: proc "contextless" (_: ^system.Service, command: isola
 // principal_keys_held gives the keys of a slot whose session runs, or nil.
 principal_keys_held :: proc "contextless" (slot: u64) -> ^Principal_Storage {
 	return keys.held(&principal_storage, slot)
+}
+
+principal_blocks_available :: proc "contextless" (slot: u64) -> u64 {
+	if slot == 0 {
+		return disk_size
+	}
+	held := principal_keys_held(slot)
+	if held == nil {
+		return 0
+	}
+	return keys.available_blocks(held, disk_size, group_batch.principal_changes[slot])
+}
+
+principal_blocks_apply :: proc "contextless" (slot: u64, change: i64) {
+	held := &principal_storage[slot]
+	held.used_blocks = u64(i64(held.used_blocks) + change)
 }

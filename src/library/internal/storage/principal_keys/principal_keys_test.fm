@@ -232,8 +232,23 @@ multiple_principal_slots_are_strictly_isolated :: proc(t: ^testing.T) {
 	testing.expect(t, held(&table, 2) != nil)
 }
 
+@(test)
+principal_growth_counts_staged_changes :: proc(t: ^testing.T) {
+	disk := u64(principals.PRINCIPAL_CAPACITY * 10 + 1)
+	session := Principal_Storage{used_blocks = 9}
+	testing.expect_value(t, available_blocks(&session, disk, 0), u64(0))
+	session.key_set = true
+	testing.expect_value(t, available_blocks(&session, disk, 1), u64(0))
+	testing.expect_value(t, available_blocks(&session, disk, 2), u64(0))
+	testing.expect_value(t, available_blocks(&session, disk, -1), u64(2))
+	testing.expect_value(t, available_blocks(&session, disk, 0), u64(1))
+	testing.expect_value(t, available_blocks(&session, disk * 2, 0), u64(11))
+	testing.expect_value(t, session.used_blocks, u64(9))
+}
+
 run_principal_keys_test :: proc() -> int {
 	state: testing.T
+	principal_growth_counts_staged_changes(&state)
 	the_keys_of_a_principal_cross_their_border(&state)
 	a_cell_opens_its_own_store_block_only(&state)
 	reclaim_identifier_check_refuses_bad_and_unlocked_targets(&state)

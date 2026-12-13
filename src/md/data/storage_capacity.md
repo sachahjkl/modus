@@ -15,6 +15,16 @@ The format `STORAGE4` had four fixed caps that a person meets on the first day: 
 
 ## The chosen form
 
+**A named principal pays for blocks, not connections.** Reserve one equal share of the device for machine work, including shared metadata and copy-on-write space. Divide the rest equally among all named slots. Round each named share down and leave the remainder to the machine. A closed connection releases no space. A second connection reserves none.
+
+Use the block count of the mounted root. A larger backing device gives no extra space until the allocator can address it.
+
+**Removal needs working space.** A deletion can add a queue node before it frees the first child. Only removal and its background steps can borrow that space. The removed entries bound this work. Charge all queue blocks until release. An ordinary write cannot use this exception.
+
+At mount, keep each store's public owner identifier beside its head. At unlock, sum the cells of that identifier after count repair. This includes closed stores, their metadata and versions, and counts each distinct block once. Lock discards the total. Reclaim runs after lock and clears the owner when it marks the cell. Reusing the cell cannot charge its former owner.
+
+Check net growth after the plan includes all store metadata. A lower store or share limit still applies. A smaller or unchanged footprint remains possible above a limit. A group counts earlier staged changes of the same owner. Only a verified root publishes the changes. A refusal, abort or solo replay needs no refund. No commit walks the store table to compute the total.
+
 **The disk is the device.** The service reads the count of blocks of its device and opens every disk through its on-disk count tree (below), backed by a bounded LRU cache in memory of the service budget (`storage_mount.state_layout`, `state_bind`): the primary cache holds up to 4096 pages in `Uncommitted` memory marked `Reclaimable` while idle, halved down to 64 pages when the budget refuses, with a 16-page always-committed fallback cache if the kernel reclaims the primary cache under memory pressure. A budget that cannot hold the open state and cache refuses the open whole (`No_Table_Memory`). Service memory stays bounded regardless of disk size.
 
 **The stores are a paged table.** The root holds the pointers of up to 250 pages of the store table; a page holds 63 cells of 64 bytes, each one store: 15 750 stores on a disk. A store keeps its cell for the life of the disk, so its number (page and cell) is stable: the owner of each block, the counts and the flags of the open and of the service are indexed by it. A commit changes one store, so it writes one page again to a free block, after the last change of the cell's count, and the root names the new page. A page is named by the root only, not by a store: its block is outside the counts of the stores (`STORE_TABLE_OWNER`), so a limit of a store never pays for it. A page with a wrong check damages its 63 stores only; the service makes no new store in it.

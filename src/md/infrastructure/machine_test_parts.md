@@ -59,6 +59,13 @@ The pool is the path of `modustool test` on a host. The full check does not use 
 
 **The times.** Each part keeps its own times. The report joins them in the order of the table, writes `build/test_times.txt` with the part of each machine, and prints the time of each part, the longest first, as a measure.
 
+## Growth of the console store
+
+Run the same writes on two fresh disks of different sizes. Observe the
+blocks used before and after removing an object. The store must grow
+past the old three-block fixture without a plan override. Changing the
+disk size changes the available capacity, not the cost of the same data.
+
 ## The local unlock machine
 
 The first desktop session starts with a named principal created through the boot console on a new disk.

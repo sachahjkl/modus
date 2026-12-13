@@ -499,6 +499,7 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 			_, refusal := plan_refusal(error)
 			return -1, refusal
 		}
+		plan.share_limit = store.share_limit
 		plan.share_blocks_before = share_blocks_before
 		plan.share_counted = share_counted
 		plan_cell().limit = store.limit
@@ -544,6 +545,7 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 		return -1, refuse(error, .Budget_Or_Capacity_Exhausted, .Full, .Stores, 0, 0, format.STORE_CAPACITY)
 	}
 	plan_reset(store_index)
+	plan.share_limit = store.share_limit
 	plan.share_blocks_before = 0
 	plan.share_counted = true
 	plan_cell()^ = {limit = store.limit}
@@ -618,30 +620,31 @@ plan_commit_refused :: proc "contextless" (error: ^errors.Error_Record) -> (valu
 	return call_outcome.fail_with_value_first(error, .Data_Damaged, .Damaged, .Counts)
 }
 
-// share_quota_refusal checks a finished plan against a share's own block
-// quota and the parent store's limit without ever thinning versions of the
-// parent store. Reports only the share's own projected usage and cap so the
-// share holder learns nothing about the rest of the store.
-@(private = "file")
-share_quota_refusal :: proc "contextless" (store: Store_Of, error: ^errors.Error_Record, limit_argument: i64) -> (refused: bool, outcome: call_outcome.Call_Outcome) {
-	if store.share_limit == 0 || plan_refused() {
-		return false, .Succeeded
-	}
+// Check the finished plan once, including metadata-only changes. Never
+// disclose another store's usage to the caller or a share holder.
+quota_refusal :: proc "contextless" (error: ^errors.Error_Record, argument: i64) -> (refused: bool, outcome: call_outcome.Call_Outcome) {
 	entry := plan_cell()
-	decision, projected_share, _ := share_quota.check_commit(
-		store.share_limit,
-		plan.share_blocks_before,
-		plan.used_change,
-		entry.used,
-		store.limit,
-		plan.share_counted,
-	)
-	switch decision {
-	case .Allow:
-		return false, .Succeeded
-	case .Over_Share_Limit, .Over_Store_Limit, .Uncounted:
+	if plan.encrypted && u64(plan.used_change) > principal_blocks_available(plan.owner_slot) {
+		retry := group_call_allowed && group_batch.principal_changes[plan.owner_slot] > 0
 		plan_drop()
-		return true, refuse(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, limit_argument, projected_share, i64(store.share_limit))
+		if retry {
+			group_call_retry_solo = true
+			return true, .Callee_Busy
+		}
+		return true, refuse(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, argument)
+	}
+	if plan.share_limit > 0 {
+		decision, projected_share, _ := share_quota.check_commit(
+			plan.share_limit, plan.share_blocks_before, plan.used_change,
+			entry.used, entry.limit, plan.share_counted,
+		)
+		if decision != .Allow {
+			plan_drop()
+			return true, refuse(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, argument, projected_share, i64(plan.share_limit))
+		}
+	} else if entry.used > entry.limit || u64(plan.used_change) > entry.limit - entry.used {
+		plan_drop()
+		return true, refuse(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, argument, i64(entry.used) + plan.used_change, i64(entry.limit))
 	}
 	return false, .Succeeded
 }
@@ -653,13 +656,14 @@ share_quota_refusal :: proc "contextless" (store: Store_Of, error: ^errors.Error
 commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Record, limit_argument: i64) -> (value: i64, outcome: call_outcome.Call_Outcome) {
 	if store.share_limit > 0 {
 		plan_finish()
-		if refused, refusal := share_quota_refusal(store, error, limit_argument); refused {
-			return 0, refusal
-		}
-		return plan_commit(error)
+		return plan_commit(error, limit_argument)
 	}
 	thinned_before := plan.thinned
-	for !plan_refused() && projected() > i64(store.limit) {
+	limit := store.limit
+	if plan.encrypted {
+		limit = min(limit, plan_cell().used + principal_blocks_available(plan.owner_slot))
+	}
+	for !plan_refused() && projected() > i64(max(limit, plan_cell().used)) {
 		item := oldest_version_entry() or {
 			break
 		}
@@ -667,19 +671,14 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 	}
 	at_limit := plan.thinned - thinned_before
 	plan_finish()
-	entry := plan_cell()
-	if !plan_refused() && i64(entry.used) + plan.used_change > i64(store.limit) {
-		plan_drop()
-		return call_outcome.fail_with_value_first(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, limit_argument, i64(entry.used) + plan.used_change, i64(store.limit))
-	}
-	generation, committed := plan_commit(error)
+	generation, committed := plan_commit(error, limit_argument)
 	if committed != .Succeeded {
 		return 0, committed
 	}
 	if group_call_staged {
 		if generation > 0 && at_limit != 0 && group_last_staged_slot >= 0 {
 			group_batch.stores[group_last_staged_slot].at_limit_thinned = at_limit
-			group_batch.stores[group_last_staged_slot].store_limit = store.limit
+			group_batch.stores[group_last_staged_slot].store_limit = limit
 		}
 		return generation, .Succeeded
 	}
@@ -688,29 +687,15 @@ commit_at_limit :: proc "contextless" (store: Store_Of, error: ^errors.Error_Rec
 		// commits at the limit thin the same way.
 		limit_reached[plan.store_index] = true
 		if at_limit == 1 {
-			system.log_fact(.Info, Store_At_Limit_Thinned_One_Version{limit = blocks_field(store.limit), generation = u64(generation), store = store_field(store.name)})
+			system.log_fact(.Info, Store_At_Limit_Thinned_One_Version{limit = blocks_field(limit), generation = u64(generation), store = store_field(store.name)})
 		} else {
-			system.log_fact(.Info, Store_At_Limit_Thinned_Versions{limit = blocks_field(store.limit), generation = u64(generation), thinned = at_limit, store = store_field(store.name)})
+			system.log_fact(.Info, Store_At_Limit_Thinned_Versions{limit = blocks_field(limit), generation = u64(generation), thinned = at_limit, store = store_field(store.name)})
 		}
 	}
 	return generation, .Succeeded
 }
 
 limit_reached: [STORE_CAPACITY]bool
-
-// minimum_refusal refuses a change whose current objects alone do not fit
-// in the limit: no version is thinned for it.
-minimum_refusal :: proc "contextless" (store: Store_Of, error: ^errors.Error_Record, argument: i64) -> (refused: bool, result: call_outcome.Call_Outcome) {
-	if store.share_limit > 0 {
-		return false, .Succeeded
-	}
-	needed := 1 + plan.store_block.node_blocks + plan.store_block.current_blocks
-	if needed > store.limit {
-		plan_drop()
-		return true, refuse(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, argument, i64(needed), i64(store.limit))
-	}
-	return false, .Succeeded
-}
 
 // ---------------------------------------------------------------------
 // The changes.
@@ -1002,9 +987,6 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 	if !existed {
 		plan.store_block.objects += 1
 	}
-	if too_large, result := minimum_refusal(store, error, name_argument + 1); too_large {
-		return 0, result
-	}
 	item.entry = next
 	// The state before becomes a version unless it is damaged or the store
 	// carries Store_Flag.Unversioned: under Unversioned, overwritten blocks
@@ -1046,7 +1028,7 @@ entry_remove :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: K
 	}
 	entry_free(index)
 	plan_finish()
-	return plan_commit(error)
+	return plan_commit(error, removal_only = true)
 }
 
 // versions_erase ends each version of an object in one commit, writes the
@@ -1274,18 +1256,7 @@ entries_add :: proc "contextless" (store: Store_Of, path: []Entry_Name, rows: []
 	opened_tree.count_change += i64(count)
 	opened_tree.changed = true
 	plan_finish()
-	if store.share_limit > 0 {
-		if refused, refusal := share_quota_refusal(store, error, 2); refused {
-			return 0, refusal
-		}
-	} else {
-		entry := plan_cell()
-		if !plan_refused() && i64(entry.used) + plan.used_change > i64(store.limit) {
-			plan_drop()
-			return call_outcome.fail_with_value_first(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, 2, i64(entry.used) + plan.used_change, i64(store.limit))
-		}
-	}
-	return plan_commit(error)
+	return plan_commit(error, 2)
 }
 
 // path_under says if `path` is `tree_path` and `name`, or a path inside it.
@@ -1349,17 +1320,6 @@ entry_rename :: proc "contextless" (store: Store_Of, from_path: []Entry_Name, fr
 	plan.trees[to_tree].count_change += 1
 	plan.trees[to_tree].changed = true
 	plan_finish()
-	if store.share_limit > 0 {
-		if refused, refusal := share_quota_refusal(store, error, 0); refused {
-			return 0, refusal
-		}
-	} else {
-		entry := plan_cell()
-		if !plan_refused() && i64(entry.used) + plan.used_change > i64(store.limit) {
-			plan_drop()
-			return call_outcome.fail_with_value_first(error, .Budget_Or_Capacity_Exhausted, .Over_Limit, .Blocks, 0, i64(entry.used) + plan.used_change, i64(store.limit))
-		}
-	}
 	return plan_commit(error)
 }
 
@@ -1504,7 +1464,7 @@ removal_step :: proc "contextless" () -> bool {
 		return true
 	}
 	plan_finish()
-	if _, committed := plan_commit(&error); committed != .Succeeded {
+	if _, committed := plan_commit(&error, removal_only = true); committed != .Succeeded {
 		removal_failed(store_index, .Commit_Failed)
 	}
 	return true

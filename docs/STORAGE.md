@@ -384,7 +384,14 @@ offset  size  field   type
 
 Built. A process reaches its data only through the exports of the storage service, over the connection that the root service gave it. Each export names an entry by a place and a name, never by a path: a process can reach what is under its connection and nothing above it. Each change is one commit, so it is on the disk when the call returns, and the state before it is kept as a version.
 
-An example, in the console of the machine test, whose store has a limit of 3 blocks:
+By default, the storage service allocates blocks as a store grows.
+A store pays for its current data, metadata and retained versions.
+A connection does not reserve the space that the store can use.
+The available disk space and the account budget constrain each commit.
+For a named account, `usage()` reports the lower of the store limit and the space it can use within that account.
+Opening the same store twice does not charge it twice. Retained versions still count after disconnection.
+
+For example, set `store_blocks = 3` for the console in the plan:
 
 ```
 > connect("storage")
@@ -445,7 +452,7 @@ A connection to the storage service is a handle on a store or on a part of it. A
 - A share of a tree sees the counts of its tree only. `usage()` through it gives the objects, the trees and the versions under the tree, and its blocks: the nodes of its trees, the blocks of the current state of each object (a block that two states share counted once for each), and the index and the leaves of the versions of each object. It gives the limit of the store, and no removal. The count is a walk of the tree: one read of each node, of the root of each object and of each version index, at most 4096 reads for one call; a larger tree, or a tree with a wrong block, gives `USAGE_NOT_COUNTED` (-1). A count of the whole store would tell the holder what the rest of the store holds (section 4.7).
 - `unshare` revokes the two handles of the connection: the kernel ends each holding that came from them, in each process (`Handle_Revoke`), and the service frees the connection and its places. A call on it gives Gone.
 - When the grant of the store of a connection ends (the root service revokes it, or the connection closes), each connection that it shared ends too, at its next call.
-- A share has the limit of blocks of the store of its maker: a share that can change can fill that store. A limit of its own for each share is left (`ROADMAP.md`).
+- A writable share can use the space available to its store. A positive `block_limit` further restricts the share.
 
 ### 4.4 The removal of a tree
 

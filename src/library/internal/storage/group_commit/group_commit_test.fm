@@ -93,8 +93,8 @@ group_commit_multi_principal_key_isolation :: proc(t: ^testing.T) {
 
 	// Stage clear store (principal 0), encrypted store P1, and encrypted store P2 into ONE batch.
 	in_clear := Store_Input{store_index = 1, store_name = "clear_store"}
-	in_p1 := Store_Input{store_index = 5, encrypted = true, owner_slot = 0, store_keys = &k1, store_name = "p1_store"}
-	in_p2 := Store_Input{store_index = 9, encrypted = true, owner_slot = 1, store_keys = &k2, store_name = "p2_store"}
+	in_p1 := Store_Input{store_index = 5, encrypted = true, owner_slot = 1, used_change = 3, store_keys = &k1, store_name = "p1_store"}
+	in_p2 := Store_Input{store_index = 9, encrypted = true, owner_slot = 2, used_change = 1, store_keys = &k2, store_name = "p2_store"}
 
 	w_clear := [1]Write_Input{{number = 100, bytes = &plain_clear}}
 	w_p1 := [1]Write_Input{{number = 101, bytes = &plain_p1, encrypted_data = true, data_check = dc_p1}}
@@ -150,8 +150,22 @@ group_commit_multi_principal_key_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, o1, u16(6))
 	testing.expect_value(t, o2, u16(10))
 
+	other := in_p1
+	other.store_index = 10
+	other.used_change = -2
+	other.owner_slot = u64(len(b.principal_changes))
+	_, past := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
+	testing.expect(t, !past && b.store_count == 3)
+	other.owner_slot = 0
+	_, machine := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
+	testing.expect(t, !machine && b.store_count == 3)
+	other.owner_slot = 1
+	_, added := batch_stage_store(b, &other, nil, nil, nil, nil, nil, nil, nil)
+	testing.expect(t, added && b.principal_changes[1] == 1 && b.principal_changes[2] == 1)
+
 	// Reset volatile-zeroes staged blocks and store keys.
 	batch_reset(b)
+	testing.expect(t, b.principal_changes == {})
 	zero_block: Block
 	zero_keys: store_encryption.Store_Keys
 	testing.expect_value(t, b.blocks[0], zero_block)
@@ -219,7 +233,8 @@ group_commit_dropped_write_abort_rolls_back_all_stores :: proc(t: ^testing.T) {
 		in_s := Store_Input {
 			store_index = s_idx + 1,
 			encrypted   = s_idx == 1,
-			owner_slot  = 0,
+			owner_slot  = 1,
+			used_change = 1,
 			store_keys  = s_idx == 1 ? &k1 : nil,
 		}
 		base := u64(500 + s_idx * 10)
@@ -248,6 +263,7 @@ group_commit_dropped_write_abort_rolls_back_all_stores :: proc(t: ^testing.T) {
 	}
 
 	batch_abort(b, free_cb, &freed)
+	testing.expect(t, b.principal_changes == {})
 	testing.expect_value(t, freed.count, 6)
 	expected := [6]u64{500, 501, 510, 511, 520, 521}
 	for i in 0 ..< 6 {

@@ -910,6 +910,7 @@ mount :: proc "contextless" (disk_blocks: u64) -> (result: Mount) {
 		return result
 	}
 	root = opened.root
+	disk_size = root.disk_blocks
 	root_place = opened.root_place
 	store_blocks = opened.store_heads
 	store_damaged = opened.store_damaged
@@ -1090,6 +1091,7 @@ Plan :: struct {
 	leaf_count:   int,
 	versions_change:     i64,
 	thinned:             u64, // Versions that the plan removes.
+	share_limit:         u64,
 	share_blocks_before: u64, // Blocks of the active limited share before this commit.
 	share_counted:       bool, // True when share_blocks_before was counted within SHARE_USAGE_READ_LIMIT.
 	// Staging of the blocks that the plan writes, other than leaves and
@@ -1340,6 +1342,7 @@ plan_reset :: proc "contextless" (store_index: int) {
 	plan.leaf_count = 0
 	plan.versions_change = 0
 	plan.thinned = 0
+	plan.share_limit = 0
 	plan.share_blocks_before = 0
 	plan.share_counted = false
 	plan.reclaiming = false
@@ -1412,6 +1415,7 @@ plan_reset_reclaim :: proc "contextless" (store_index: int, sb: Store_Block) {
 	plan.leaf_count = 0
 	plan.versions_change = 0
 	plan.thinned = 0
+	plan.share_limit = 0
 	plan.share_blocks_before = 0
 	plan.share_counted = false
 	plan.reclaiming = true
@@ -2647,7 +2651,7 @@ plan_write_with_root :: proc "contextless" (error: ^errors.Error_Record) -> (pla
 // plan_commit writes the blocks of the plan, then the root, and gives the
 // new state to the service. It gives the generation and Succeeded, or 0 and
 // the call outcome with the error record.
-plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, outcome: call_outcome.Call_Outcome) {
+plan_commit :: proc "contextless" (error: ^errors.Error_Record, limit_argument: i64 = 0, removal_only: bool = false) -> (value: i64, outcome: call_outcome.Call_Outcome) {
 	plan_trees_failure_take()
 	if plan.tree_damaged {
 		plan_drop()
@@ -2698,6 +2702,11 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, 
 		return call_outcome.fail_with_value_first(error, .Budget_Or_Capacity_Exhausted, .Full) // The disk: no number, because the free blocks are a fact of all the stores.
 	}
 	entry := plan_cell()
+	if !plan.reclaiming && !removal_only && plan.used_change > 0 {
+		if refused, refusal := quota_refusal(error, limit_argument); refused {
+			return 0, refusal
+		}
+	}
 	if plan.cell_freed {
 		entry^ = {}
 	} else {
@@ -2773,6 +2782,10 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, 
 	// The page of the store table: the root names the new block; the counts
 	// of the new block and of the page before are in the plan.
 	opened.store_pages[plan.page_index] = plan.page
+	opened.store_owners[plan.store_index] = plan.cell_freed ? {} : plan.store_block.owner
+	if plan.encrypted {
+		principal_blocks_apply(plan.owner_slot, plan.used_change)
+	}
 	_ = page_before
 	commits += 1
 	if plan.cell_freed {
