@@ -174,6 +174,31 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 	}
 	_, refusal := update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:10], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Buffer_Too_Small)
+	address :: "https://example.org/kernel.tar"
+	Archive_Case :: struct {
+		input, address: string,
+		bytes, tree:    blake3.Hash,
+		refusal:        pr.Lexicon_Refusal,
+	}
+	archive_cases := [?]Archive_Case{
+		{"kernel", address, {}, loaded_hash(9), .Zero_Hash},
+		{"kernel", address, loaded_hash(8), {}, .Zero_Hash},
+		{"kernel", "", loaded_hash(8), loaded_hash(9), .Pins_Refused},
+		{"kernel", "https://example.org/other.tar", loaded_hash(8), loaded_hash(9), .Pins_Refused},
+		{"odin", "https://github.com/sachahjkl/odin", loaded_hash(8), loaded_hash(9), .Pins_Refused},
+	}
+	writes := store.writes
+	for item in archive_cases {
+		_, refusal = update_archive_pin(table, state, 1, kernel, transmute([]u8)item.input, item.address, item.bytes, item.tree, old_text[:], new_text[:])
+		testing.expect_value(t, refusal, item.refusal)
+	}
+	_, refusal = update_archive_pin(table, state, 1, kernel, kernel, address, loaded_hash(8), loaded_hash(9), old_text[:], new_text[:10])
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Buffer_Too_Small)
+	write_limit := store.writes_allowed
+	store.writes_allowed = writes
+	_, refusal = update_archive_pin(table, state, 1, kernel, kernel, address, loaded_hash(8), loaded_hash(9), old_text[:], new_text[:])
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Store_Failed)
+	testing.expect_value(t, store.writes, writes)
 	testing.expect(t, find_loaded(table, 1, kernel).pins == before, "a refused update moves no pin")
 	testing.expect(t, table.updates == 0 && state.counters.total_updates == 0)
 	loaded_lexicons_init(table, pr.memory_private_store_port(store))
@@ -181,6 +206,49 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 	restored, read_refusal := lexicon_of(table, state, 1, kernel)
 	testing.expect_value(t, read_refusal, pr.Lexicon_Refusal.None)
 	testing.expect(t, restored != nil && restored.pin_count == 2 && restored.pins == before, "the stored archive hash and tree stay together")
+
+	same, same_refusal := update_archive_pin(table, state, 1, kernel, kernel, address, loaded_hash(1), loaded_hash(2), old_text[:], new_text[:])
+	testing.expect_value(t, same_refusal, pr.Lexicon_Refusal.None)
+	testing.expect(t, same.changed_lines == 0 && same.line_number == 0 && same.old_line == nil && same.new_line == nil)
+	testing.expect_value(t, store.writes, writes)
+	store.writes_allowed = write_limit
+	check_archive_updates(t, table, state, store, kernel, address, old_text[:], new_text[:])
+}
+
+@(private = "file")
+check_archive_updates :: proc(t: ^testing.T, table: ^Loaded_Lexicons, state: ^Lexicons_State, store: ^pr.Memory_Private_Store, kernel: []u8, address: string, old_text, new_text: []u8) {
+	expected := find_loaded(table, 1, kernel).pins
+	Change :: struct {
+		bytes, tree: blake3.Hash,
+		count, line: int,
+	}
+	changes := [?]Change{
+		{loaded_hash(8), loaded_hash(2), 1, 4},
+		{loaded_hash(8), loaded_hash(9), 1, 5},
+		{loaded_hash(3), loaded_hash(6), 2, 0},
+	}
+	for change in changes {
+		writes := store.writes
+		result, refusal := update_archive_pin(table, state, 1, kernel, kernel, address, change.bytes, change.tree, old_text, new_text)
+		testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
+		testing.expect_value(t, result.changed_lines, change.count)
+		testing.expect_value(t, result.line_number, change.line)
+		testing.expect(t, result.old_tree_hash == expected[0].tree && result.new_tree_hash == change.tree)
+		if change.count == 1 {
+			testing.expect(t, len(result.old_line) > 0 && string(result.old_line) != string(result.new_line))
+		} else {
+			testing.expect(t, result.old_line == nil && result.new_line == nil)
+		}
+		expected[0].bytes = change.bytes
+		expected[0].tree = change.tree
+		testing.expect(t, find_loaded(table, 1, kernel).pins == expected, "only the selected archive moves")
+		testing.expect_value(t, store.writes, writes + 1)
+		loaded_lexicons_init(table, pr.memory_private_store_port(store))
+		state_init(state)
+		restored, read_refusal := lexicon_of(table, state, 1, kernel)
+		testing.expect_value(t, read_refusal, pr.Lexicon_Refusal.None)
+		testing.expect(t, restored != nil && restored.pin_count == 2 && restored.pins == expected, "both hashes survive a restart")
+	}
 }
 
 @(test)

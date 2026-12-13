@@ -280,6 +280,8 @@ lexicon {
 
 `lexicons.pins` and `lexicons.inputs` expose the source kind with the git commit or the archive hash. A tree alone cannot establish which archive produced it. The tree-only update therefore refuses an archive pin before it writes to the store.
 
+Only the service can move an archive pin after `source_archive` verifies the archive. The selected pin must still name the resolved address. The service stages both nonzero hashes together and publishes them only after the store accepts the whole lexicon. A repack changes only the bytes line. The diff names a line only when exactly one line changes. Identical pins need no write.
+
 An archive address must also pass the request reader's character and
 percent-escape checks. A pin cannot authorize an unusable request.
 

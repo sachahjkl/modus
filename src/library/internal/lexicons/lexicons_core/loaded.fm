@@ -112,7 +112,7 @@ lexicon_of :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_Stat
 	return find_loaded(table, principal, name), .None
 }
 
-// The outcome of one update of a pin: the line of pins.lex that changed.
+// Only a single changed line has a line number and two text ranges.
 // old_line and new_line are ranges in the two texts that the caller gave.
 Pin_Update_Outcome :: struct {
 	changed_lines: int,
@@ -234,6 +234,33 @@ update_pin :: proc "contextless" (
 	old_text: []u8,
 	new_text: []u8,
 ) -> (outcome: Pin_Update_Outcome, refusal: pr.Lexicon_Refusal) {
+	return apply_pin_update(table, state, principal, name, input_name, "", nil, new_tree_hash, old_text, new_text)
+}
+
+// Only the resolver has both hashes from the same verified archive.
+update_archive_pin :: proc "contextless" (
+	table: ^Loaded_Lexicons,
+	state: ^Lexicons_State,
+	principal: u64,
+	name, input_name: []u8,
+	address: string,
+	bytes_hash, tree_hash: blake3.Hash,
+	old_text, new_text: []u8,
+) -> (outcome: Pin_Update_Outcome, refusal: pr.Lexicon_Refusal) {
+	return apply_pin_update(table, state, principal, name, input_name, address, bytes_hash, tree_hash, old_text, new_text)
+}
+
+@(private = "file")
+apply_pin_update :: proc "contextless" (
+	table: ^Loaded_Lexicons,
+	state: ^Lexicons_State,
+	principal: u64,
+	name, input_name: []u8,
+	address: string,
+	new_bytes_hash: Maybe(blake3.Hash),
+	new_tree_hash: blake3.Hash,
+	old_text, new_text: []u8,
+) -> (outcome: Pin_Update_Outcome, refusal: pr.Lexicon_Refusal) {
 	lexicon := lexicon_of(table, state, principal, name) or lexicon_refusal {
 		state.counters.total_refusals += 1
 		return {}, lexicon_refusal
@@ -242,7 +269,8 @@ update_pin :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .Invalid_Pin_Name
 	}
-	if new_tree_hash == {} {
+	bytes_hash, resolved_archive := new_bytes_hash.?
+	if new_tree_hash == {} || (resolved_archive && bytes_hash == {}) {
 		state.counters.total_refusals += 1
 		return {}, .Zero_Hash
 	}
@@ -257,8 +285,9 @@ update_pin :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .Pin_Not_Found
 	}
-	// A tree alone cannot identify the archive that produced it.
-	if _, archive := lexicon.pins[found].bytes.?; archive {
+	pin := &lexicon.pins[found]
+	_, archive := pin.bytes.?
+	if archive != resolved_archive || (archive && lexicon_pins.pin_address(pin) != address) {
 		state.counters.total_refusals += 1
 		return {}, .Pins_Refused
 	}
@@ -269,6 +298,7 @@ update_pin :: proc "contextless" (
 	}
 	table.staging_pins = lexicon.pins
 	outcome.old_tree_hash = table.staging_pins[found].tree
+	table.staging_pins[found].bytes = new_bytes_hash
 	table.staging_pins[found].tree = new_tree_hash
 	outcome.new_tree_hash = new_tree_hash
 	new_length, new_problem := lexicon_pins.pins_write_text(table.staging_pins[:lexicon.pin_count], new_text)
