@@ -430,9 +430,9 @@ response_report :: proc "contextless" () {
 		" submit ", drawing.submit_time, " row ", u64(top_row), " bytes ", u64(text_model.text_length(&text)))
 }
 
-layout_refresh :: proc "contextless" () {
+layout_refresh :: proc "contextless" (unchanged: int = 0) {
 	start := system.nanoseconds() if response.enabled else u64(0)
-	text_model.layout_compute(&layout, shown_text(), columns, .Word)
+	text_model.layout_compute(&layout, shown_text(), columns, .Word, unchanged)
 	if response.enabled do response.layout += system.nanoseconds() - start
 	scroll_to_caret()
 }
@@ -502,13 +502,13 @@ commit :: proc "contextless" () {
 }
 
 // change_end records a change of the text: it waits for the pause.
-change_end :: proc "contextless" () {
+change_end :: proc "contextless" (unchanged: int) {
 	note_list.change_wait_mark(&change_wait, system.time())
 	if problem_shown == .Full || problem_shown == .Selection || problem_shown == .Busy {
 		problem_shown = .None
 	}
 	title_refresh()
-	layout_refresh()
+	layout_refresh(unchanged)
 }
 
 // text_take writes bytes from the store into a text: each invalid sequence
@@ -872,9 +872,10 @@ text_title :: proc "contextless" (source: ^text_model.Text) -> string {
 }
 
 insert_typed :: proc "contextless" (character: rune) {
+	first, _ := text_model.selection(&text)
 	switch text_model.text_insert_character(&text, character) {
 	case .None:
-		change_end()
+		change_end(first)
 	case .Too_Long:
 		problem_shown = .Full
 	case .Empty, .Not_Text:
@@ -992,11 +993,11 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 		move(.Page_Down, shift)
 	case display.KEY_BACKSPACE:
 		if text_model.text_delete_before(&text) {
-			change_end()
+			change_end(text.caret)
 		}
 	case display.KEY_DELETE:
 		if text_model.text_delete_after(&text) {
-			change_end()
+			change_end(text.caret)
 		}
 	case display.KEY_ENTER:
 		insert_typed(text_model.LINE_END)
@@ -1044,8 +1045,9 @@ copy_event :: proc "contextless" (window: ^display.Window, action: display.Copy_
 	if send_problem, _ := display.copy_send(window, copied[:count]); send_problem != .None {
 		return
 	}
+	if response.enabled do system.log(.Info, "Response copied ", u64(count))
 	if action == .Cut && text_model.selection_delete(&text) {
-		change_end()
+		change_end(text.caret)
 	}
 }
 
@@ -1062,9 +1064,11 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 	if paste_problem != .None || !note_session.text_keys_act(&session) {
 		return
 	}
+	first, _ := text_model.selection(&text)
 	switch text_model.text_insert(&text, room[:pasted]) {
 	case .None:
-		change_end()
+		change_end(first)
+		if response.enabled do system.log(.Info, "Response pasted total ", u64(text_model.text_length(&text)))
 	case .Too_Long:
 		problem_shown = .Full
 	case .Empty, .Not_Text:

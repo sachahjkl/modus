@@ -32,6 +32,18 @@ It checks the byte count before it starts seven samples per action.
 A key must add text and a wheel event must move the viewport. The test
 checks those changes and the sizes of the new frames, never their speed.
 
+The long case doubles the same note through the clipboard until both
+the text and its row table exceed inline storage. Wait for the copy
+before changing the selection. Wait for the paste before copying again.
+Measure individual keys separately from the work of growing the note.
+
+An edit preserves the prefix before its first changed byte. Keep the
+display rows of that prefix, except the row of the edit and the previous
+row of the same line. Word wrap can pull the first word back to that
+previous row. An explicit line break stops this dependency. The old
+row index gives the restart point by binary search. A new text or width
+has no reusable prefix.
+
 - **One object for each note** in the private store. A new note gets the name `note_` and a serial of six digits, the next after the largest of the store, so the order of the names is the order of creation and the list needs no object of its own. The store holds a new note from its first commit: an empty new note that the principal leaves is not written. Each other object of the store is a note too, under its own name (a `storage.clone` from the console shows as a note).
 - **The title is the first line.** The list shows each note by its first line, cut after a whole character in 255 bytes (matching the object name limit of the data disk); a change of the first line renames the note, with no rename of its object. The start reads the first 259 bytes of each object with `read_range`, not the whole note.
 - **A commit after a pause, or after 5 seconds.** A change waits until the keys pause for one second, or until 5 seconds have passed since the first change that waits, or until another note is shown, the versions open or the note is deleted; then the whole text is one commit. A sentence typed in one go is one version, not one version for each key. A principal who types with no pause of a second gets a version each 5 seconds: without that bound, the change would wait as long as the keys go on. The loop of the window waits for its events with the nearer of the two ends as its deadline.

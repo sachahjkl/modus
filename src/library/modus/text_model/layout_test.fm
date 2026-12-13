@@ -28,6 +28,42 @@ row_starts :: proc(layout: ^Layout, into: []i32) -> []i32 {
 }
 
 @(test)
+edited_rows_match_a_fresh_layout_at_every_character_boundary :: proc(t: ^testing.T) {
+	text := text_with("")
+	defer _rt.heap_free(text)
+	updated := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(updated)
+	fresh := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(fresh)
+	source := "first\n1234\tA\nab cd éfg\txy longword\n\nend\n"
+	for wrap in ([2]Wrap{.Character, .Word}) {
+		for width in COLUMNS_LEAST ..= 10 {
+			for at in 0 ..= len(source) {
+				if at < len(source) && source[at] & 0xc0 == 0x80 do continue
+				for replacement in ([?]string{"", "Z", "\n", "é\tab xyz"}) {
+					testing.expect_value(t, text_replace_whole(text, transmute([]u8)source), Edit_Problem.None)
+					testing.expect_value(t, layout_compute(updated, text, width, wrap), Layout_Problem.None)
+					selection_set(text, at, at)
+					if replacement == "" {
+						_ = text_delete_after(text)
+					} else {
+						testing.expect_value(t, text_insert(text, transmute([]u8)replacement), Edit_Problem.None)
+					}
+					testing.expect_value(t, layout_compute(updated, text, width, wrap, at), Layout_Problem.None)
+					testing.expect_value(t, layout_compute(fresh, text, width, wrap), Layout_Problem.None)
+					testing.expect_value(t, updated.row_count, fresh.row_count)
+					testing.expect_value(t, updated.line_count, fresh.line_count)
+					for i in 0 ..< min(updated.row_count, fresh.row_count) {
+						testing.expect_value(t, updated.rows[i].start, fresh.rows[i].start)
+						testing.expect_value(t, updated.rows[i].line, fresh.rows[i].line)
+					}
+				}
+			}
+		}
+	}
+}
+
+@(test)
 a_width_out_of_range_and_an_unknown_wrap_are_refused_and_keep_the_rows :: proc(t: ^testing.T) {
 	text := text_with("one two three")
 	defer _rt.heap_free(text)
@@ -155,6 +191,7 @@ the_rows_of_a_full_text_of_words_stay_in_their_capacity :: proc(t: ^testing.T) {
 run_layout_test :: proc() -> int {
 	state: _ft.T
 	a_width_out_of_range_and_an_unknown_wrap_are_refused_and_keep_the_rows(&state)
+	edited_rows_match_a_fresh_layout_at_every_character_boundary(&state)
 	the_least_and_the_largest_widths_are_taken(&state)
 	a_word_that_does_not_fit_goes_whole_to_the_next_row(&state)
 	a_space_that_does_not_fit_starts_the_next_row(&state)

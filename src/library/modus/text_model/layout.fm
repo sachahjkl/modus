@@ -127,7 +127,9 @@ cell_width :: proc "contextless" (value: u8, column: int) -> int {
 
 // layout_compute makes the rows of the whole text, columns cells wide. A
 // width or a wrap out of its range is refused, and the rows stay.
-layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int, wrap: Wrap) -> Layout_Problem {
+// If unchanged is positive, the caller guarantees that the prefix of
+// that many bytes still matches the previous layout.
+layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int, wrap: Wrap, unchanged: int = 0) -> Layout_Problem {
 	if columns < COLUMNS_LEAST || columns > COLUMNS_LIMIT {
 		return .Columns_Out_Of_Range
 	}
@@ -137,16 +139,22 @@ layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int
 	if !layout_ensure_capacity(layout, 1, 0) {
 		return .Rows_Full
 	}
+	first := 0
+	if unchanged > 0 && unchanged <= text_length(text) && layout.row_count > 0 && layout.columns == columns && layout.wrap == wrap {
+		first = row_of(layout, unchanged)
+		// A shorter word or a character replacing a tab can fit one row earlier.
+		if !row_first_of_line(layout, first) do first -= 1
+	}
 	layout.columns, layout.wrap = columns, wrap
 	layout.rows[0] = {start = 0, line = 0}
-	layout.row_count = 1
-	column, line := 0, 0
-	row_start := 0
+	layout.row_count = first + 1
+	column, line := 0, int(layout.rows[first].line)
+	row_start := int(layout.rows[first].start)
 	// The place after the last space or tab of the row: a row that wraps
 	// by word goes on from there. -1: the row has none.
 	word_start := -1
 	length := text_length(text)
-	for place in 0 ..< length {
+	for place in row_start ..< length {
 		value := byte_at(text, place)
 		if value == LINE_END {
 			if !layout_ensure_capacity(layout, layout.row_count + 1, layout.row_count) {
