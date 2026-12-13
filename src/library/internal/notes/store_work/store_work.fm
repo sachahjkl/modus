@@ -14,9 +14,8 @@
 // the size that the budget pays (src/md/features/notes.md, "The store
 // thread"):
 //
-// - the write memory: the window thread writes the text of a Write in it,
-//   and puts the request; it writes nothing more in it until the result of
-//   that Write came back (Write_Gate). One Write is in flight at a time.
+// - the window hands off the edits of a Write. The store thread builds
+//   the image and returns a spare buffer with the result (Write_Gate).
 // - the read memory: the store thread writes the bytes of a Load or a
 //   Version, or the rows of Versions, in it, and holds it (Read_Hold) until
 //   the window thread took the result that names them and released it.
@@ -55,7 +54,7 @@ Request :: struct {
 	name:       [NAME_BYTES]u8,
 	name_count: int,
 	generation: i64, // Version, Restore: the version.
-	byte_count: int, // Write: the bytes of the text in the write memory. Version: the bytes of the version, from its row.
+	byte_count: int, // Version: the bytes of the version, from its row.
 }
 
 Result :: struct {
@@ -74,8 +73,7 @@ Write_Gate :: struct {
 	in_flight: bool,
 }
 
-// write_gate_take says if the window can write the write memory and put a
-// Write: no Write is in flight. It then marks one in flight.
+// Only the result of the previous Write returns the spare buffer.
 write_gate_take :: proc "contextless" (gate: ^Write_Gate) -> bool {
 	if gate.in_flight {
 		return false

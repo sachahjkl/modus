@@ -36,19 +36,12 @@ store_listed: note_list.Note_List
 LIST_PAGE_ROWS :: 64
 list_rows: [LIST_PAGE_ROWS]storage.Listed
 list_names: [LIST_PAGE_ROWS * note_list.NAME_BYTES]u8
-// The read memory and the write memory of the bytes of the notes
-// (store_work): static inline tier for notes up to STORE_INLINE_BYTES so
-// saves and loads never fail under arena/budget pressure, plus two arenas
-// that grow in place for larger notes.
+// One storage piece fits even when the arena is unavailable.
 STORE_INLINE_BYTES :: storage.WHOLE_PIECE_BYTES
 read_inline: [STORE_INLINE_BYTES]u8
-write_inline: [STORE_INLINE_BYTES]u8
 read_uses_inline: bool
 read_inline_used: int
-write_uses_inline: bool
-write_inline_used: int
 read_arena: system.Arena
-write_arena: system.Arena
 read_hold: store_work.Read_Hold
 read_released_event: system.Event // The window thread released the read memory.
 
@@ -67,7 +60,7 @@ prepare_read :: proc "contextless" (result: ^store_work.Result, bytes: []u8, wid
 	read_wait_free()
 	result.byte_count = len(bytes)
 	replaced, ok := text_model.text_load(spare_text, bytes)
-	if !ok || text_model.layout_compute(spare_layout, spare_text, width, .Word) != .None {
+	if !ok || text_model.layout_compute(spare_layout, spare_text, width, .Word) != .None || (result.kind == .Load && !save_load(spare_text)) {
 		result.status = .Too_Long
 		return
 	}
@@ -100,23 +93,6 @@ read_memory :: proc "contextless" () -> []u8 {
 		return read_inline[:read_inline_used]
 	}
 	return read_arena.base[:read_arena.used_bytes]
-}
-
-// write_memory gives the write memory, at least `count` bytes: the window
-// thread alone calls it, with no Write in flight.
-write_memory :: proc "contextless" (count: int) -> (bytes: []u8, ok: bool) {
-	if count <= STORE_INLINE_BYTES {
-		write_uses_inline = true
-		write_inline_used = max(count, 0)
-		return write_inline[:write_inline_used], true
-	}
-	write_uses_inline = false
-	write_inline_used = 0
-	whole, status := system.arena_extend_to(&write_arena, u64(count))
-	if status != .Succeeded {
-		return nil, false
-	}
-	return whole[:count], true
 }
 
 // store_thread_entry runs the requests one after the other, in the order
@@ -225,14 +201,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 			prepare_read(result, bytes, request.columns)
 		}
 	case .Write:
-		// The window writes nothing in the write memory until this result
-		// (store_work.Write_Gate).
-		text: []u8
-		if write_uses_inline {
-			text = write_inline[:min(max(request.byte_count, 0), write_inline_used)]
-		} else {
-			text = write_arena.base[:min(u64(request.byte_count), write_arena.used_bytes)]
-		}
+		text := save_snapshot()
 		generation, status := storage.write_whole(&store_client, storage.ROOT, name, text, &error)
 		if status != .Ok || generation < 0 {
 			result.status = store_failed(.Write, status, &error)
@@ -241,7 +210,7 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 		result.generation = generation
 		// The fact of the commit, with the title of the text that it holds.
 		title, title_count := note_list.title_of(text[:min(len(text), note_list.TITLE_BYTES + 4)])
-		system.log_fact(.Info, Note_Kept{generation = generation, bytes = u64(request.byte_count), title = title_field(string(title[:title_count]))})
+		system.log_fact(.Info, Note_Kept{generation = generation, bytes = u64(len(text)), title = title_field(string(title[:title_count]))})
 	case .Versions:
 		room := read_room(nil, VERSION_ROWS_CAPACITY * size_of(storage.Version)) or {
 			result.status = .Too_Long

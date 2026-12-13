@@ -2010,7 +2010,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	wait_for_keyboard := disks == .Usb_Only || opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
+	wait_for_keyboard := disks == .Usb_Only || opts.command == .Screenshots || opts.subcommand == "response" || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
 	                     opts.subcommand == "windows" || opts.subcommand == "session" || opts.subcommand == "link" || power != nil || image_pass != .Normal
 	listener: socket.Tcp_Listener
 	download_port: u16

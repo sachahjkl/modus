@@ -49,6 +49,7 @@
 #import "base:intrinsics"
 #import "modus:calendar"
 #import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 #import "modus:contract/value_kinds"
 #import "internal:notes/note_list"
 #import "internal:notes/note_session"
@@ -263,7 +264,7 @@ tokens: box_layout.Element_Tokens
 // back from it (store_thread.odin).
 window_request: store_work.Request
 window_result: store_work.Result
-write_gate: store_work.Write_Gate // The one Write in flight, which owns the write memory.
+write_gate: store_work.Write_Gate // One Write owns the handoff buffer until its result.
 // The principal closed the window: the change that waits is due with no
 // pause, and the close is answered when the store holds it
 // (src/md/features/window_close.md).
@@ -278,7 +279,7 @@ TEXT_RESERVE_PAGES :: 4096 // The bytes of a note: 16 MiB.
 ROWS_RESERVE_PAGES :: 4096 // The display rows: 2 Mi rows of 8 bytes.
 // A text from the store and its clean copy, a selection to copy, a paste.
 TRANSFER_RESERVE_PAGES :: 8192
-// The read memory and the write memory of the store thread: one note each.
+// Each read or save buffer holds one note.
 STORE_RESERVE_PAGES :: TEXT_RESERVE_PAGES
 // Plan value: reservation for the overflow tier of the note list (4 MiB, ~8000 notes).
 NOTES_LIST_RESERVE_PAGES :: 1024
@@ -329,7 +330,9 @@ arenas_start :: proc "contextless" () {
 	text_model.layout_init_buffer(spare_layout, nil, system.arena_grow, &spare_rows_arena)
 	transfer_arena, _ = system.arena_create(TRANSFER_RESERVE_PAGES)
 	read_arena, _ = system.arena_create(STORE_RESERVE_PAGES)
-	write_arena, _ = system.arena_create(STORE_RESERVE_PAGES)
+	changes.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
+	handoff.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
+	image.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
 	notes_arena, _ = system.arena_create(NOTES_LIST_RESERVE_PAGES)
 	store_listed_arena, _ = system.arena_create(NOTES_LIST_RESERVE_PAGES)
 	text_model.text_init_buffer(text, nil, system.arena_grow, &text_arena)
@@ -371,8 +374,7 @@ shown_title :: proc "contextless" () -> string {
 // request_of_note puts a request about a note in the queue of the store
 // thread. false: the queue is full, or the note has no object.
 //
-// byte_count: Write, the bytes of the text in the write memory; Version,
-// the bytes of the version, from its row.
+// byte_count: the bytes of a version, from its row.
 request_of_note :: proc "contextless" (kind: store_work.Request_Kind, note: ^note_list.Note, generation: i64 = 0, byte_count: int = 0) -> (serial: u64, put: bool) {
 	request := &window_request
 	request.kind, request.generation, request.byte_count = kind, generation, byte_count
@@ -483,6 +485,10 @@ commit :: proc "contextless" () -> bool {
 	if !change_wait.waiting do return true
 	note := note_list.note_at(&notes, shown)
 	if !note_session.commit_allowed(&session) || note == nil {
+		if retry_paused || changes.change.retry_image || note_list.note_is_write_refused(&notes, shown) {
+			retry_paused = true
+			return false
+		}
 		change_wait.waiting = false
 		return true
 	}
@@ -493,33 +499,66 @@ commit :: proc "contextless" () -> bool {
 	if note_list.note_name_take(&notes, shown) != .None {
 		store_work.write_gate_done(&write_gate)
 		note.write_refused = true
-		problem_shown, change_wait.waiting = .Not_Kept, false
+		problem_shown, retry_paused = .Not_Kept, true
 		return false
 	}
-	bytes := text_model.text_bytes(text)
-	snapshot := write_memory(len(bytes)) or {
-		store_work.write_gate_done(&write_gate)
-		problem_shown, change_wait.waiting = .Not_Kept, false
-		return false
-	}
-	copy(snapshot, bytes)
-	if _, put := request_of_note(.Write, note, 0, len(bytes)); !put {
+	changes, handoff = handoff, changes
+	if _, put := request_of_note(.Write, note); !put {
+		changes, handoff = handoff, changes
 		store_work.write_gate_done(&write_gate)
 		problem_shown = .Busy
 		return false
 	}
+	changes.change = {}
+	retry_paused = false
 	change_wait.waiting = false
 	if problem_shown == .Busy do problem_shown = .None
 	return true
 }
 
-// A pending edit belongs to the current text until the queue owns its copy.
-commit_before_navigation :: proc "contextless" (needed: int) -> bool {
-	return room_for(needed) && commit()
+Navigation :: enum {None, Show, New, Versions, Delete}
+pending_navigation: Navigation
+pending_index: int
+retry_paused: bool
+
+// A request only hands off bytes. Navigation needs the store's answer.
+commit_before_navigation :: proc "contextless" (needed: int, action: Navigation, index: int = 0) -> bool {
+	pending_navigation = .None
+	if !room_for(needed) do return false
+	if !write_gate.in_flight && !commit() do return false
+	if !write_gate.in_flight do return true
+	pending_navigation, pending_index = action, index
+	return false
+}
+
+navigation_resume :: proc "contextless" () {
+	action := pending_navigation
+	pending_navigation = .None
+	if closing || session.mode != .Notes do return
+	switch action {
+	case .None:
+	case .Show: note_show(pending_index)
+	case .New: note_new()
+	case .Versions: versions_open()
+	case .Delete: note_delete()
+	}
+}
+
+close_requested :: proc "contextless" () {
+	closing = true
+	pending_navigation = .None
+	retry_paused = false
+}
+
+save_due :: proc "contextless" (now: u64) -> bool {
+	return change_wait.waiting && !retry_paused && !write_gate.in_flight && (closing || note_list.change_wait_due(&change_wait, now))
 }
 
 // change_end records a change of the text: it waits for the pause.
 change_end :: proc "contextless" (unchanged: int) {
+	pending_navigation = .None
+	retry_paused = false
+	save_edit(changes, text, unchanged)
 	note_list.change_wait_mark(&change_wait, system.time())
 	if problem_shown == .Full || problem_shown == .Selection || problem_shown == .Busy {
 		problem_shown = .None
@@ -552,6 +591,7 @@ room_for :: proc "contextless" (needed: int) -> bool {
 // note_load_ask asks for the bytes of the note shown. The room was counted
 // before the act started.
 note_load_ask :: proc "contextless" () {
+	changes.change = {}
 	_, _ = text_model.text_load(text, nil)
 	note := note_list.note_at(&notes, shown)
 	if note == nil || note.name_count == 0 || !session.keeping {
@@ -574,10 +614,11 @@ note_load_ask :: proc "contextless" () {
 // commit and the load, the note shown stays.
 note_show :: proc "contextless" (index: int) {
 	target := note_list.note_at(&notes, index)
+	if index == shown do pending_navigation = .None
 	if target == nil || index == shown {
 		return
 	}
-	if !commit_before_navigation(note_session.show_room(&session, change_wait.waiting, target.name_count > 0)) {
+	if !commit_before_navigation(note_session.show_room(&session, change_wait.waiting, target.name_count > 0), .Show, index) {
 		return
 	}
 	wanted := index
@@ -598,7 +639,7 @@ note_show :: proc "contextless" (index: int) {
 
 // note_new makes an empty note at the end of the list and shows it.
 note_new :: proc "contextless" () {
-	if !commit_before_navigation(note_session.show_room(&session, change_wait.waiting, false)) {
+	if !commit_before_navigation(note_session.show_room(&session, change_wait.waiting, false), .New) {
 		return
 	}
 	current := note_list.note_at(&notes, shown)
@@ -612,6 +653,7 @@ note_new :: proc "contextless" () {
 	}
 	shown = index
 	note_session.note_shown_new(&session)
+	changes.change = {}
 	problem_shown = shown_note_problem()
 	_, _ = text_model.text_load(text, nil)
 	top_row = 0
@@ -624,6 +666,10 @@ note_new :: proc "contextless" () {
 // queue takes the removal and the load of the note shown after it.
 note_delete :: proc "contextless" () {
 	note_session.delete_closed(&session)
+	if write_gate.in_flight {
+		pending_navigation = .Delete
+		return
+	}
 	note := note_list.note_at(&notes, shown)
 	if note == nil {
 		return
@@ -643,6 +689,8 @@ note_delete :: proc "contextless" () {
 	}
 	title_buffer: [TITLE_BYTES]u8
 	title := string(title_buffer[:copy(title_buffer[:], note_list.note_title(note))])
+	pending_navigation = .None
+	retry_paused = false
 	change_wait.waiting = false
 	after, _ := note_list.list_remove(&notes, shown)
 	shown = -1
@@ -662,7 +710,7 @@ versions_open :: proc "contextless" () {
 		return
 	}
 	commit_room := change_wait.waiting && note_session.commit_allowed(&session) ? 1 : 0
-	if !commit_before_navigation(commit_room + 1) {
+	if !commit_before_navigation(commit_room + 1, .Versions) {
 		return
 	}
 	note := note_list.note_at(&notes, shown)
@@ -814,12 +862,21 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 			}
 		}
 		if !kept {
+			pending_navigation = .None
+			if current := note_list.note_at(&notes, shown); current != nil && note_list.note_name(current) == name {
+				// Later edits already refer to the image the worker retained.
+				if !change_wait.waiting do changes.change = {retry_image = true}
+				change_wait.waiting = true
+				retry_paused = true
+				closing = false
+			}
 			problem_shown = .Not_Kept
 			return
 		}
 		if problem_shown == .Not_Kept && session.keeping && !note_list.note_is_write_refused(&notes, shown) {
 			problem_shown = .None
 		}
+		navigation_resume()
 	case .Versions:
 		count := result.status == .Done ? min(result.byte_count / size_of(storage.Version), VERSION_ROWS_CAPACITY) : 0
 		if !note_session.versions_done(&session, result.status, count) {
@@ -894,8 +951,14 @@ text_title :: proc "contextless" (source: ^text_model.Text) -> string {
 }
 
 insert_typed :: proc "contextless" (character: rune) {
+	encoded: [text_encoding.CHARACTER_BYTES_LIMIT]u8
+	count := text_encoding.character_encode(character, encoded[:])
+	if character == text_model.LINE_END || character == text_model.TAB {
+		encoded[0], count = u8(character), 1
+	}
+	if count == 0 || !edit_room(count) do return
 	first, _ := text_model.selection(text)
-	switch text_model.text_insert_character(text, character) {
+	switch text_model.text_insert(text, encoded[:count]) {
 	case .None:
 		change_end(first)
 	case .Too_Long:
@@ -983,6 +1046,7 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			}
 		case 'd', 'D':
 			if shown >= 0 && note_session.delete_asked(&session) {
+				pending_navigation = .None
 				system.log_fact(.Info, Delete_Asked{title = title_field(shown_title())})
 			}
 		case 'h', 'H':
@@ -1014,11 +1078,11 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	case display.KEY_PAGE_DOWN:
 		move(.Page_Down, shift)
 	case display.KEY_BACKSPACE:
-		if text_model.text_delete_before(text) {
+		if edit_room(0) && text_model.text_delete_before(text) {
 			change_end(text.caret)
 		}
 	case display.KEY_DELETE:
-		if text_model.text_delete_after(text) {
+		if edit_room(0) && text_model.text_delete_after(text) {
 			change_end(text.caret)
 		}
 	case display.KEY_ENTER:
@@ -1060,7 +1124,7 @@ copy_event :: proc "contextless" (window: ^display.Window, action: display.Copy_
 	}
 	// A cut changes the text: it waits as a typed key does
 	// (note_session.cut_allowed). A copy changes nothing.
-	if action == .Cut && !note_session.cut_allowed(&session) {
+	if action == .Cut && (!note_session.cut_allowed(&session) || !edit_room(0)) {
 		display.copy_decline(window)
 		return
 	}
@@ -1086,6 +1150,7 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 	if paste_problem != .None || !note_session.text_keys_act(&session) {
 		return
 	}
+	if !edit_room(pasted) do return
 	first, _ := text_model.selection(text)
 	switch text_model.text_insert(text, room[:pasted]) {
 	case .None:
@@ -1281,7 +1346,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 			state = "loading"
 		case !session.keeping, note_list.note_is_write_refused(&notes, shown):
 			state = "not kept"
-		case change_wait.waiting:
+		case change_wait.waiting, write_gate.in_flight:
 			state = "a change waits"
 		}
 		// A note that could not be read has its problem at the left, which
@@ -1406,7 +1471,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		// At a close, the change is due as soon as no Write runs: a Write in
 		// flight wakes this loop with its result.
-		if note_list.change_wait_due(&change_wait, system.time()) || closing && !write_gate.in_flight {
+		if save_due(system.time()) {
 			if !commit() && change_wait.waiting {
 				note_list.change_wait_again(&change_wait, system.time())
 			}
@@ -1424,7 +1489,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		display.wait_events(&wait, &window)
 		system.wait_event(&wait, &results_event, results_seen)
 		deadline, has_deadline := note_list.change_wait_deadline(&change_wait)
-		wait_until := has_deadline ? deadline : system.WAIT_FOREVER
+		wait_until := has_deadline && !retry_paused && !write_gate.in_flight ? deadline : system.WAIT_FOREVER
 		if repeat_at := window_memory.drawing.state.scroll_bar_repeat_at; repeat_at != 0 {
 			wait_until = min(wait_until, repeat_at)
 		}
@@ -1530,7 +1595,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					layout_refresh()
 				}
 			case .Close_Asked:
-				closing = true
+				close_requested()
 			case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
 			// next_event never gives None, and this window does nothing for the other events.
 			}

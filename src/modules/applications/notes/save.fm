@@ -1,0 +1,91 @@
+#module notes
+
+#import "modus:system"
+#import "modus:text_model"
+
+// The two counts at the ends refer to the previous image. Only the
+// changed bytes between them occupy the two sides of the gap.
+Save_Change :: struct {
+	prefix, suffix: int,
+	before, after: int,
+	retry_image: bool,
+}
+
+Save_Buffer :: struct {
+	inline_bytes: [text_model.TEXT_CAPACITY]u8,
+	arena: system.Arena,
+	bytes: []u8,
+	change: Save_Change,
+}
+
+initial_changes, initial_handoff, initial_image: Save_Buffer
+changes := &initial_changes
+handoff := &initial_handoff
+image := &initial_image
+
+// A growth must preserve the edits that already wait for a write.
+save_reserve :: proc "contextless" (buffer: ^Save_Buffer, count: int) -> bool {
+	if len(buffer.bytes) == 0 do buffer.bytes = buffer.inline_bytes[:]
+	if count <= len(buffer.bytes) do return true
+	room, status := system.arena_extend_to(&buffer.arena, u64(count))
+	if status != .Succeeded do return false
+	c := buffer.change
+	if raw_data(room) != raw_data(buffer.bytes) {
+		copy(room[c.prefix:c.before], buffer.bytes[c.prefix:c.before])
+	}
+	copy(room[len(room)-c.after:len(room)-c.suffix], buffer.bytes[len(buffer.bytes)-c.after:len(buffer.bytes)-c.suffix])
+	buffer.bytes = room
+	return true
+}
+
+edit_room :: proc "contextless" (inserted: int) -> bool {
+	needed := text_model.text_length(text) - text_model.selection_count(text) + inserted
+	if save_reserve(changes, needed) do return true
+	problem_shown = .Full
+	return false
+}
+
+// The editor leaves the gap at the end of the inserted bytes. Both
+// sides still line up with the previous edit at their outer ends.
+save_edit :: proc "contextless" (buffer: ^Save_Buffer, source: ^text_model.Text, first: int) {
+	c := &buffer.change
+	c.retry_image = false
+	before, after := source.before_count, source.after_count
+	if c.before + c.after == 0 {
+		c.prefix, c.suffix = first, after
+		c.before, c.after = first, after
+	}
+	start := min(first, c.before)
+	c.prefix, c.suffix = min(c.prefix, first), min(c.suffix, after)
+	storage := source.bytes[:]
+	if len(source.external_bytes) > 0 do storage = source.external_bytes
+	copy(buffer.bytes[start:before], storage[start:before])
+	if after > c.after {
+		copy(buffer.bytes[len(buffer.bytes)-after:len(buffer.bytes)-c.after], storage[len(storage)-after:len(storage)-c.after])
+	}
+	c.before, c.after = before, after
+}
+
+// Only the store thread uses the image. Preview reads must leave it alone.
+save_load :: proc "contextless" (source: ^text_model.Text) -> bool {
+	image.change = {}
+	if !save_reserve(image, text_model.text_length(source)) do return false
+	image.change.before = copy(image.bytes, text_model.text_bytes(source))
+	return true
+}
+
+// The request publishes handoff. Its result publishes the retired image.
+// Keep the new image even on a storage refusal: the next edit uses it.
+save_snapshot :: proc "contextless" () -> []u8 {
+	c := handoff.change
+	if c.retry_image do return image.bytes[:image.change.before]
+	room := handoff.bytes
+	old := image.bytes[:image.change.before]
+	copy(room[:c.prefix], old[:c.prefix])
+	end := c.before + c.after
+	copy(room[c.before:end-c.suffix], room[len(room)-c.after:len(room)-c.suffix])
+	copy(room[end-c.suffix:end], old[len(old)-c.suffix:])
+	handoff.change = {before = end}
+	image, handoff = handoff, image
+	return room[:end]
+}

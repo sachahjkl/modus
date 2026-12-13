@@ -75,9 +75,34 @@ The window thread makes no call of the storage service: no read, no write, no li
 - **Only a connection that ended stops the keeping.** A refusal, a damaged object or a buffer that is too small is the answer of one call: the refusal is tracked per note in `internal:notes/note_list`, so only the note whose write failed shows "not kept" until a write of that note succeeds, and the next change writes again. A version that cannot be read says so, is not restored, and clears when the pane of the versions closes (Escape) or another version is chosen.
 - **A cut is a change.** It waits with the typed keys; a copy changes nothing and needs no gate.
 - **The rules are pure** in `internal:notes/note_session`: the gates of the keys, the room of each act, and which result the window takes; a host test gives each order of the acts and the results.
-- **The bytes of a note are never in a record.** A request and a result name bytes in one of two arenas (`store_work`): the write memory, which the window fills with the text of a Write, and the read memory, which the store thread fills with a note, a version or the rows of the versions. One Write is in flight at a time: the window writes the write memory again only after the result of that Write, and a change while it runs waits for one more pause. A result that names the read memory holds it until the window took or dropped that result and released it; the store thread waits for that release, never the window. So a note costs its bytes in each arena, not a copy in each place of the two queues.
+- **The bytes of a note are never in a record.** A read result holds its memory until the window takes or drops it. The store thread waits for that release. A write transfers a pointer to the changes, never the editable text.
 - **The store thread reads and writes a note in pieces.** It reads the size, then `read_range` in pieces of 32 KiB, into the read memory grown to that size; it writes a note larger than one call with `set_size`, `write_range` in pieces and one `commit`, so a note is one version whatever its size (`storage.read_whole`, `storage.write_whole`, which `edit` uses too). A version is read into the read memory sized by the bytes of its row.
 - **The window thread still enters the kernel for the queues**: the wake of the store thread, and a lock that it takes only for the copy of one record. These are the hand over of the work, not a call of a service.
+
+## Preparing a save
+
+Keep three buffers: the last image on the store thread, the changes on
+the window thread and one buffer for the handoff. Each has the same
+reservation as a note. Reserve space before an edit. A refusal leaves
+the text, selection and pending changes intact.
+
+The changes follow the gap of the editor. Keep the unchanged prefix
+and suffix as counts. Copy only inserted bytes and bytes that cross
+the gap. A deletion can shorten either side without copying it. This
+bounds the space by the note size even with continuous edits. A log
+of every key has no such bound.
+
+At commit, exchange the changes with the handoff buffer. A full queue
+reverses the exchange. The store thread fills the unchanged ends from
+its last image and closes the gap. It retains this image even if the
+store refuses the write: later edits refer to that image. The old image
+returns as the next handoff buffer only through the write result.
+The window can edit the next change immediately.
+
+Only a note load seeds the image with cleaned bytes. A preview never
+replaces it. A new or damaged note starts with no unchanged bytes.
+Requests run in order, so a later load cannot replace the image before
+an earlier write uses it.
 
 ## Preparing a load
 
@@ -114,11 +139,16 @@ A restore changes the note itself, so it still loads the committed text.
 
 ## Subtle points and hazards
 
-- **A queue slot does not imply a free snapshot.** While one write owns
-  the snapshot, the next edit exists only in the current text. A switch,
-  a new note or the versions pane must leave that text and its pending
-  change together until the next write can take a snapshot. Report a busy
-  store and let the user retry. A clean note needs no snapshot.
+- **A queued write is not a kept note.** Defer a switch, a new note or
+  the versions pane until the store accepts the last edit. A later edit
+  cancels the destination. A confirmed deletion also waits for an
+  outstanding write. Removing the row first leaves an editable text
+  with no owner if the write is refused. A refusal cancels the
+  destination and the deletion. Keep the text and
+  the pending edits. With no newer edits, retry the worker's image.
+  Suspend automatic retries until an edit, navigation or a close request.
+  Never answer a close with unkept text. The compositor still enforces
+  its stop deadline and accepts no cancellation ([window_close.md](window_close.md)).
 
 - **A stop loses at most 5 seconds.** A change waits for its commit up to one second after the last key, and never more than 5 seconds after the first change that waits; a stop of the process in that wait loses it, except a close of its window, which commits it first ([window_close.md](window_close.md)). A full queue starts the wait again from the time of the refusal. The status band says "a change waits" while it waits.
 - **A note that cannot be read is never written.** A note larger than the budget of `notes` holds, or that the store cannot give, is not shown and keeps its bytes; a damaged note shows empty, and its next change writes a new text with the damaged one kept as a version.

@@ -12,27 +12,20 @@
 @(test)
 notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T) {
 	// Reset arenas to zero to simulate budget-refused arena_create.
-	write_arena = {}
 	read_arena = {}
 	transfer_arena = {}
-	write_uses_inline = false
-	write_inline_used = 0
 	read_uses_inline = false
 	read_inline_used = 0
 	read_hold = {}
 
 	payload := "First line title\nSecond line body with UTF-8: café"
-
-	// 1. Save path: write_memory allocates from inline buffer and keeps exact bytes.
-	dst, write_ok := write_memory(len(payload))
-	testing.expect(t, write_ok)
-	testing.expect(t, write_uses_inline)
-	testing.expect_value(t, len(dst), len(payload))
-	copy(dst, payload)
-
-	// Simulate store persistence into an independent backing slice.
-	stored: [128]u8
-	stored_len := copy(stored[:], write_inline[:write_inline_used])
+	loaded: text_model.Text
+	_, ok := text_model.text_load(&loaded, transmute([]u8)payload)
+	testing.expect(t, ok && save_reserve(handoff, len(payload)))
+	handoff.change = {}
+	save_edit(handoff, &loaded, 0)
+	stored := save_snapshot()
+	stored_len := len(stored)
 	testing.expect_value(t, string(stored[:stored_len]), payload)
 
 	// Reload into a fresh text without the clipboard arena.
@@ -45,16 +38,14 @@ notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T)
 	reloaded_bytes := read_memory()
 	testing.expect_value(t, string(reloaded_bytes), payload)
 
-	loaded: text_model.Text
 	replaced, take_ok := text_model.text_load(&loaded, reloaded_bytes)
 	testing.expect(t, take_ok)
 	testing.expect_value(t, replaced, 0)
 	testing.expect_value(t, string(text_model.text_bytes(&loaded)), payload)
 	testing.expect_value(t, text_title(&loaded), "First line title")
 
-	// 3. Inline tier covers up to STORE_INLINE_BYTES (32 KiB) without arenas.
-	big, big_ok := write_memory(STORE_INLINE_BYTES)
-	testing.expect(t, big_ok && len(big) == STORE_INLINE_BYTES && write_uses_inline)
+	testing.expect(t, save_reserve(handoff, text_model.TEXT_CAPACITY))
+	testing.expect(t, !save_reserve(handoff, text_model.TEXT_CAPACITY + 1))
 	big_read, big_read_ok := read_room(nil, STORE_INLINE_BYTES)
 	testing.expect(t, big_read_ok && len(big_read) == STORE_INLINE_BYTES && read_uses_inline)
 	big_xfer := transfer_bytes(0, TRANSFER_INLINE_BYTES)
@@ -89,14 +80,15 @@ notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
 		case 1: note_new()
 		case 2: versions_open()
 		}
-		testing.expect(t, problem_shown == .Busy)
+		testing.expect(t, pending_navigation != .None)
 		testing.expect(t, shown == 0 && notes.count == 2)
 		testing.expect_value(t, string(text_model.text_bytes(text)), payload)
 		testing.expect(t, change_wait.waiting && write_gate.in_flight && !session.versions_asked)
 		testing.expect(t, requests.count == 0 && note_list.note_at(&notes, shown).name_count == 0)
 	}
 	change_wait.waiting = false
-	testing.expect(t, commit_before_navigation(0) && write_gate.in_flight)
+	testing.expect(t, !commit_before_navigation(0, .New) && write_gate.in_flight)
+	pending_navigation = .None
 }
 
 @(test)
@@ -129,10 +121,175 @@ notes_prepared_load_ownership :: proc(t: ^testing.T) {
 	testing.expect(t, layout.row_count == 2 && spare_layout.row_count == 1)
 }
 
+@(test)
+notes_snapshot_keeps_both_sides_when_growing :: proc(t: ^testing.T) {
+	buffer: Save_Buffer
+	prior := handoff
+	prior_image := image
+	handoff = &buffer
+	defer {
+		handoff = prior
+		image = prior_image
+	}
+	source: text_model.Text
+	_, loaded := text_model.text_load(&source, transmute([]u8)"abcde")
+	testing.expect(t, loaded && save_load(&source))
+	testing.expect(t, save_reserve(handoff, text_model.TEXT_CAPACITY))
+	text_model.selection_set(&source, 4, 4)
+	testing.expect(t, text_model.text_insert_character(&source, 'Y') == .None)
+	save_edit(handoff, &source, 4)
+	text_model.selection_set(&source, 1, 1)
+	testing.expect(t, text_model.text_insert_character(&source, 'X') == .None)
+	save_edit(handoff, &source, 1)
+	testing.expect(t, !save_reserve(handoff, text_model.TEXT_CAPACITY + 1))
+	// Committed host memory makes growth independent of kernel calls.
+	backing: [2 * text_model.TEXT_CAPACITY]u8
+	handoff.arena = {base = raw_data(backing[:]), used_bytes = u64(len(backing))}
+	testing.expect(t, save_reserve(handoff, text_model.TEXT_CAPACITY + 1))
+	preview_result := store_work.Result{kind = .Version, status = .Done}
+	prepare_read(&preview_result, transmute([]u8)"preview", 32)
+	testing.expect_value(t, string(save_snapshot()), "aXbcdYe")
+}
+
+@(test)
+notes_snapshot_preserves_edits_across_writes :: proc(t: ^testing.T) {
+	notes = {}
+	note_list.list_reset(&notes)
+	_, _ = note_list.list_add_new(&notes)
+	session = {listed = true, keeping = true}
+	shown = 0
+	changes.change = {}
+	defer {
+		notes = {}
+		session = {}
+		shown = -1
+		text^ = {}
+		change_wait = {}
+		write_gate = {}
+		requests = {}
+		problem_shown = .None
+		changes.change = {}
+	}
+	_, loaded := text_model.text_load(text, transmute([]u8)"0123456789")
+	testing.expect(t, loaded && save_load(text))
+	testing.expect(t, edit_room(1))
+	text_model.selection_set(text, 4, 6)
+	testing.expect(t, text_model.text_insert_character(text, 'X') == .None)
+	save_edit(changes, text, 4)
+	change_wait = {waiting = true}
+	requests.count = store_work.QUEUE_CAPACITY
+	original := changes
+	testing.expect(t, !commit() && changes == original && change_wait.waiting && !write_gate.in_flight)
+	requests.count = 0
+	testing.expect(t, commit() && handoff == original && write_gate.in_flight && !change_wait.waiting)
+	testing.expect(t, text.before_count == 5 && text.after_count == 4)
+
+	// Move across both sides of the gap before the worker takes the request.
+	testing.expect(t, edit_room(2))
+	text_model.selection_set(text, 1, 1)
+	testing.expect(t, text_model.text_insert_character(text, 'é') == .None)
+	save_edit(changes, text, 1)
+	text_model.selection_set(text, 8, 10)
+	testing.expect(t, text_model.selection_delete(text))
+	save_edit(changes, text, 8)
+	change_wait = {waiting = true}
+	testing.expect(t, !commit_before_navigation(1, .New) && change_wait.waiting)
+	testing.expect_value(t, string(save_snapshot()), "0123X6789")
+	// A refused write still supplies the image for the following edit.
+	refused := store_work.Result{kind = .Write, status = .Refused}
+	refused.name, refused.name_count = requests.items[0].name, requests.items[0].name_count
+	result_apply(&refused)
+	testing.expect(t, change_wait.waiting && !write_gate.in_flight)
+	testing.expect(t, retry_paused && pending_navigation == .None)
+	close_requested()
+	testing.expect(t, save_due(0) && commit())
+	_, _ = text_model.text_load(text, nil)
+	testing.expect_value(t, string(save_snapshot()), "0é123X69")
+	refused.status = .Done
+	result_apply(&refused)
+	testing.expect(t, closing && !write_gate.in_flight && !change_wait.waiting)
+	closing = false
+}
+
+@(test)
+notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
+	notes = {}
+	note_list.list_reset(&notes)
+	_, _ = note_list.list_add_new(&notes)
+	_, _ = note_list.list_add_new(&notes)
+	session = {listed = true, keeping = true}
+	shown = 0
+	changes.change = {}
+	defer {
+		notes = {}
+		session = {}
+		shown = -1
+		text^ = {}
+		change_wait = {}
+		write_gate = {}
+		requests = {}
+		problem_shown = .None
+		changes.change = {}
+		closing = false
+		retry_paused = false
+		pending_navigation = .None
+	}
+	_, loaded := text_model.text_load(text, transmute([]u8)"draft")
+	testing.expect(t, loaded && save_reserve(changes, 5))
+	text_model.selection_set(text, 5, 5)
+	save_edit(changes, text, 0)
+	change_wait = {waiting = true}
+	note_show(1)
+	testing.expect(t, shown == 0 && pending_navigation == .Show && requests.count == 1)
+	session.mode = .Delete
+	note_delete()
+	testing.expect(t, shown == 0 && notes.count == 2 && requests.count == 1 && pending_navigation == .Delete)
+	testing.expect_value(t, string(save_snapshot()), "draft")
+	refused := store_work.Result{kind = .Write, status = .Refused}
+	refused.name, refused.name_count = requests.items[0].name, requests.items[0].name_count
+	requests = {}
+	result_apply(&refused)
+	testing.expect(t, shown == 0 && notes.count == 2 && pending_navigation == .None && change_wait.waiting)
+	testing.expect(t, !save_due(max(u64)) && requests.count == 0 && !write_gate.in_flight)
+	testing.expect_value(t, string(text_model.text_bytes(text)), "draft")
+
+	close_requested()
+	testing.expect(t, save_due(0) && commit())
+	testing.expect_value(t, string(save_snapshot()), "draft")
+	requests = {}
+	result_apply(&refused)
+	testing.expect(t, !closing && change_wait.waiting && retry_paused && !save_due(max(u64)))
+	testing.expect_value(t, string(text_model.text_bytes(text)), "draft")
+
+	note_show(1)
+	testing.expect(t, shown == 0 && write_gate.in_flight)
+	testing.expect_value(t, string(save_snapshot()), "draft")
+	requests = {}
+	accepted := refused
+	accepted.status = .Done
+	testing.expect(t, edit_room(1))
+	text_model.selection_set(text, 5, 5)
+	testing.expect(t, text_model.text_insert_character(text, '!') == .None)
+	change_end(5)
+	result_apply(&accepted)
+	testing.expect(t, shown == 0 && change_wait.waiting && pending_navigation == .None)
+	testing.expect_value(t, string(text_model.text_bytes(text)), "draft!")
+	note_show(1)
+	testing.expect(t, shown == 0 && write_gate.in_flight)
+	testing.expect_value(t, string(save_snapshot()), "draft!")
+	requests = {}
+	result_apply(&accepted)
+	testing.expect(t, shown == 1 && !change_wait.waiting && !write_gate.in_flight)
+	testing.expect(t, pending_navigation == .None && !retry_paused)
+}
+
 run_store_buffer_test :: proc() -> int {
 	state: testing.T
 	notes_inline_store_buffers_save_and_reload_without_arenas(&state)
 	notes_pending_edit_stays_with_its_note(&state)
 	notes_prepared_load_ownership(&state)
+	notes_snapshot_keeps_both_sides_when_growing(&state)
+	notes_snapshot_preserves_edits_across_writes(&state)
+	notes_navigation_and_close_wait_for_success(&state)
 	return state.failed
 }
