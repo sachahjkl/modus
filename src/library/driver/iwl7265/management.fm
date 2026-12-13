@@ -1,17 +1,20 @@
 #module iwl7265
 
+#import "modus:wpa2"
+
 #import "modus:contract/byte_order"
 
 Management_Step :: enum { Authenticate, Associate }
 
 // The longest request has a 24-byte header, four fixed bytes, a full
-// SSID and eight supported rates. Each element adds two header bytes.
-MANAGEMENT_BYTES :: 24 + 4 + 2 + 32 + 2 + 8
+// SSID, eight supported rates and the 22-byte RSN element.
+MANAGEMENT_BYTES :: 24 + 4 + 2 + 32 + 2 + 8 + 22
 
 @(private)
 management_peer :: proc "contextless" (station: [6]u8, network: Network) -> bool {
 	if station == ([6]u8{}) || station[0] & 1 != 0 || station == network.bssid ||
-	   network.bssid == ([6]u8{}) || network.bssid[0] & 1 != 0 || !network.infrastructure || network.privacy ||
+	   network.bssid == ([6]u8{}) || network.bssid[0] & 1 != 0 || !network.infrastructure ||
+	   network.privacy != network.wpa2 ||
 	   network.length <= 0 || network.length > len(network.ssid) ||
 	   network.channel == 0 || network.channel > u16(max(u8)) do return false
 	// A hidden name can also be padded with zeroes.
@@ -25,10 +28,12 @@ management_request :: proc "contextless" (buffer: []u8, step: Management_Step, s
 	if !management_peer(station, network) do return nil, false
 	rates := [?]u8{0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c}
 	size := 30
+	rsn := wpa2.wpa2_element()
 	switch step {
 	case .Authenticate:
 	case .Associate:
 		size += network.length + 2 + len(rates)
+		if network.wpa2 do size += len(rsn)
 	}
 	if len(buffer) < size do return nil, false
 	frame = buffer[:size]
@@ -52,6 +57,10 @@ management_request :: proc "contextless" (buffer: []u8, step: Management_Step, s
 		frame[offset] = 1
 		frame[offset + 1] = u8(len(rates))
 		for value, index in rates do frame[offset + 2 + index] = value
+		if network.wpa2 {
+			frame[24] |= 0x10
+			copy(frame[offset + 2 + len(rates):], rsn[:])
+		}
 	}
 	return frame, true
 }
@@ -66,10 +75,15 @@ management_reply :: proc "contextless" (frame: []u8, step: Management_Step, stat
 	}
 	elements := frame[30:]
 	rates := false
+	found_rsn := false
 	for len(elements) > 0 {
 		if len(elements) < 2 || int(elements[1]) > len(elements) - 2 do return 0, false
 		value := elements[2:2 + int(elements[1])]
-		if protected_element(elements[0], value) do return 0, false
+		if protected_element(elements[0], value) {
+			if step != .Associate || !network.wpa2 || found_rsn ||
+			   !wpa2.matches_wpa2(elements[:2 + len(value)]) do return 0, false
+			found_rsn = true
+		}
 		if elements[0] == 1 {
 			// Supported Rates contains one to eight nonzero half-Mbit units.
 			if rates || len(value) == 0 || len(value) > 8 do return 0, false
@@ -86,9 +100,9 @@ management_reply :: proc "contextless" (frame: []u8, step: Management_Step, stat
 		   byte_order.read_u16_little_endian(frame, 26) != 2 ||
 		   byte_order.read_u16_little_endian(frame, 28) != 0 do return 0, false
 	case .Associate:
-		// Require ESS with neither IBSS nor privacy. The two high AID
-		// bits are set on the wire. Infrastructure AIDs run from 1 to 2007.
-		if !rates || frame[0] != 0x10 || frame[24] & 0x13 != 1 ||
+		// Infrastructure AIDs run from 1 to 2007 with both high bits set.
+		if !rates || frame[0] != 0x10 || frame[24] & 3 != 1 ||
+		   (frame[24] & 0x10 != 0) != network.wpa2 ||
 		   byte_order.read_u16_little_endian(frame, 26) != 0 do return 0, false
 		word := byte_order.read_u16_little_endian(frame, 28)
 		if word < 0xc001 || word > 0xc000 + 2007 do return 0, false

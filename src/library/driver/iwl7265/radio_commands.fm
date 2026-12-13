@@ -1,5 +1,7 @@
 #module iwl7265
 
+#import "modus:wpa2"
+
 #import "driver:driver_harness"
 #import "modus:contract/byte_order"
 #import "modus:contract/iwl_firmware"
@@ -21,12 +23,13 @@ Radio_Command :: enum u8 {
 	Antennas = 0x98,
 }
 
-Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Associated, Blocked }
+Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Keying, Associated, Blocked }
 
 Radio_Session :: struct {
 	state: Radio_State,
 	selected: Network,
 	association_id: u16,
+	keys: wpa2.Session_Keys,
 	io: driver_harness.Register_IO,
 	clock: Power_Clock,
 	tx: Command_Queue,

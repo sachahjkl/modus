@@ -33,6 +33,7 @@ management_doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	if m.fault == .Tx_Missing && m.report.management_descriptors == 2 do m.completions_pending = 0
 	if m.fault == .Tx_Duplicate do m.completions_pending = 2
 	if m.fault == .Send_Refused do return true
+	if frame[0] == 8 do return key_response(m, frame)
 	return access_point_receive(m, frame)
 }
 
@@ -47,6 +48,11 @@ transmit_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 	byte_order.write_u16_little_endian(p, 42, 0x500 | u16(p[2]))
 	byte_order.write_u32_little_endian(p, 44, u32(m.report.management_descriptors))
 	if m.fault == .Send_Refused do p[40] = 0x83
+	if m.access_point.wpa2 && m.access_point.associated {
+		if m.report.management_descriptors == 2 do offer_key(m, false)
+		if m.report.management_descriptors == 3 && m.report.key_messages == 2 && m.fault != .Silent_Key do offer_key(m, true)
+		if m.report.management_descriptors == 4 && m.fault == .Final_Tx_Refused do p[40] = 0x83
+	}
 	if m.fault == .Tx_Index do p[2] += 1
 	if m.fault == .Tx_Queue do p[3] = 0
 	if m.fault == .Tx_Sequence do p[44] += 1

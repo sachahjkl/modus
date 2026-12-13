@@ -37,6 +37,7 @@ Init_Refusal :: enum {
 	Authentication,
 	Transmit,
 	Association,
+	Key_Exchange,
 	Stop,
 }
 

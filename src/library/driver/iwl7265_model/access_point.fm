@@ -1,6 +1,7 @@
 #module iwl7265_model
 
 Access_Point :: struct {
+	wpa2: bool,
 	authenticated: bool,
 	associated: bool,
 }
@@ -22,6 +23,13 @@ access_point_reply :: proc "contextless" (ap: ^Access_Point, channel: u16, reque
 			1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,
 		}
 		// The two high bits of the association identifier are set on the wire.
+		if ap.wpa2 {
+			body = []u8{
+				0x11,0, 10,0, 0,3,'l','a','b',
+				1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,
+				48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0,
+			}
+		}
 		reply = []u8{
 			1,0, 0,0, 42,0xc0,
 			1,8,0x8c,0x12,0x98,0x24,0xb0,0x48,0x60,0x6c,
@@ -40,6 +48,7 @@ access_point_reply :: proc "contextless" (ap: ^Access_Point, channel: u16, reque
 	if ap.authenticated do header[0] = 0x10
 	copy(buffer, header)
 	copy(buffer[len(header):], reply)
+	if ap.authenticated && ap.wpa2 do buffer[24] |= 0x10
 	ap.associated = ap.authenticated
 	ap.authenticated = true
 	return buffer[:len(header) + len(reply)], true

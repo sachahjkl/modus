@@ -67,6 +67,12 @@ scan_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 	copy(frame[36:], []u8{0,3,'l','a','b',3,1,channel})
 	p[4] = 45 if m.fault == .Scan_Length else 44
 	frame[44] = 2 if step == 8 else 3
+	if step == 6 && m.access_point.wpa2 {
+		frame[34] |= 0x10
+		copy(frame[44:], []u8{48,20,1,0,0,15,172,4,1,0,0,15,172,4,1,0,0,15,172,2,0,0})
+		p[4], frame[66] = 66, 3
+		return p[:78]
+	}
 	return p[:56]
 }
 
@@ -85,7 +91,7 @@ exercise_discovery :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session
 	if len(found) != 2 || found[0].channel != 6 || found[1].channel != 36 ||
 	   found[0].bssid == found[1].bssid do return .Scan
 	for network in found {
-		if network.privacy != (network.channel == 6) || network.length != 3 || !same(network.ssid[:3], []u8{'l','a','b'}) do return .Scan
+		if network.privacy != (network.channel == 6 || m.access_point.wpa2) || network.length != 3 || !same(network.ssid[:3], []u8{'l','a','b'}) do return .Scan
 	}
 	m.report.networks = len(found)
 

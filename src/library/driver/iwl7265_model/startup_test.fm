@@ -139,6 +139,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	short := simulate(&image, dma, storage[:STORAGE_BYTES-1])
 	testing.expect(t, short.refusal == .Calibration && short.starts == 1 && short.stops == 1)
 	result := simulate(&image, dma, storage[:])
+	test_protected(t, &image, dma, storage[:])
 	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, result.starts == 2 && result.stops == 2 && !result.bad_transfer)
 	testing.expect(t, result.active_after_scan && result.scans == 3 && result.networks == 2)
@@ -155,9 +156,27 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	image.runtime.sections[2] = {0x40000, data[:]}
 	image.radio.runtime = {0x8c15fb, 0x9133}
 	revision := simulate(&image, dma, storage[:])
+	test_protected(t, &image, dma, storage[:])
 	testing.expect_value(t, revision.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !revision.bad_transfer && revision.transfers == 8 && revision.bytes == 8216)
 	testing.expect(t, revision.commands == 22 && revision.replayed == 7 && revision.stops == 2)
+}
+
+test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
+	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal}
+	for item in ([?]Case{
+		{.Wrong_Pmk, .Command_Timeout}, {.Bad_Mic, .Key_Exchange}, {.Stale_Key, .Key_Exchange},
+		{.Wrong_Key_Peer, .Key_Exchange}, {.Silent_Key, .Command_Timeout}, {.Final_Tx_Refused, .Transmit},
+	}) {
+		result := simulate(image, dma, storage, item.fault, true)
+		testing.expect_value(t, result.refusal, item.refusal)
+		testing.expect(t, !result.bad_transfer && result.stops == 2 && !result.keys_verified)
+		testing.expect(t, !result.active_association && result.association_id == 0)
+	}
+	result := simulate(image, dma, storage, .None, true)
+	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
+	testing.expect(t, result.active_association && result.association_id == 42 && result.keys_verified)
+	testing.expect(t, !result.bad_transfer && result.stops == 2 && result.key_messages == 4 && result.tx_completions == 4)
 }
 
 run_startup_test :: proc() -> int {

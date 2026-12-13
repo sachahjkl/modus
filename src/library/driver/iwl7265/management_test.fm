@@ -1,6 +1,8 @@
 #+build !freestanding
 #module iwl7265
 
+#import "modus:wpa2"
+
 _ft :: #import "std:testing"
 _rt :: #import "base:runtime"
 
@@ -14,7 +16,7 @@ management_requests :: proc(t: ^testing.T) {
 	buffer: [MANAGEMENT_BYTES + 1]u8
 	for &value in buffer do value = 0xaa
 	before := buffer
-	for end in 0 ..< MANAGEMENT_BYTES {
+	for end in 0 ..< 72 {
 		frame, ok := management_request(buffer[:end], .Associate, station, network)
 		testing.expect(t, !ok && len(frame) == 0 && buffer == before)
 	}
@@ -62,6 +64,19 @@ management_requests :: proc(t: ^testing.T) {
 	for value, index in network.ssid do testing.expect(t, buffer[30 + index] == value)
 	rates := [?]u8{1, 8, 0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c}
 	for value, index in rates do testing.expect(t, buffer[62 + index] == value)
+	network.wpa2 = true
+	before = buffer
+	_, inconsistent := management_request(buffer[:], .Associate, station, network)
+	testing.expect(t, !inconsistent && buffer == before)
+	network.privacy = true
+	for end in 0 ..< 94 {
+		frame, ok := management_request(buffer[:end], .Associate, station, network)
+		testing.expect(t, !ok && len(frame) == 0 && buffer == before)
+	}
+	request, ok := management_request(buffer[:94], .Associate, station, network)
+	testing.expect(t, ok && len(request) == 94 && buffer[24] == 0x11 && buffer[94] == 0xaa)
+	rsn := [?]u8{48, 20, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 4, 1, 0, 0, 15, 172, 2, 0, 0}
+	for value, index in rsn do testing.expect(t, buffer[72 + index] == value)
 }
 
 @(test)
@@ -124,6 +139,25 @@ management_replies :: proc(t: ^testing.T) {
 	frame[28] = 1
 	first, joined := management_reply(frame[:], .Associate, station, network)
 	testing.expect(t, joined && first == 1)
+	network.privacy, network.wpa2 = true, true
+	response: [77]u8
+	copy(response[:], frame[:])
+	rsn := wpa2.wpa2_element()
+	copy(response[33:], rsn[:])
+	copy(response[55:], rsn[:])
+	id, unprotected := management_reply(response[:55], .Associate, station, network)
+	testing.expect(t, !unprotected && id == 0)
+	response[24] = 0x11
+	duplicate, repeated := management_reply(response[:], .Associate, station, network)
+	testing.expect(t, !repeated && duplicate == 0)
+	response[52] = 1
+	conflict, changed := management_reply(response[:55], .Associate, station, network)
+	testing.expect(t, !changed && conflict == 0)
+	response[52] = 2
+	for end in ([?]int{33, 55}) {
+		aid, ok := management_reply(response[:end], .Associate, station, network)
+		testing.expect(t, ok && aid == 1)
+	}
 }
 
 run_management_test :: proc() -> int {

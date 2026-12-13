@@ -43,7 +43,18 @@ management_exchange :: proc "contextless" (s: ^Radio_Session, step: Management_S
 }
 
 associate_open :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8) -> Init_Refusal {
+	return associate(s, bssid, nil)
+}
+
+associate_wpa2 :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8, material: ^Wpa2_Input) -> Init_Refusal {
+	if material == nil || material.nonce == ([32]u8{}) do return .Configuration
+	return associate(s, bssid, material)
+}
+
+@(private = "file")
+associate :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8, material: ^Wpa2_Input) -> Init_Refusal {
 	if s == nil || s.state != .Ready || s.selected.bssid != bssid do return .Configuration
+	if s.selected.privacy != (material != nil) || s.selected.wpa2 != (material != nil) do return .Configuration
 	cmd := station_commands(s.radio.address, s.selected, s.radio.sku, s.config.phy) or { return .Configuration }
 	s.state = .Authenticating
 	issue := configure_station(s, &cmd)
@@ -53,6 +64,10 @@ associate_open :: proc "contextless" (s: ^Radio_Session, bssid: [6]u8) -> Init_R
 	if issue == .None {
 		s.state = .Associating
 		identifier, problem := management_exchange(s, .Associate)
+		if problem == .None && material != nil {
+			s.state = .Keying
+			problem = exchange_keys(s, material)
+		}
 		if problem == .None {
 			s.association_id = identifier
 			s.state = .Associated

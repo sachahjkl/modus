@@ -1,0 +1,88 @@
+#module iwl7265
+
+#import "modus:wpa2"
+
+// A caller supplies the PMK and a fresh station nonce, never a passphrase.
+Wpa2_Input :: struct {
+	pmk: [32]u8,
+	nonce: [32]u8,
+}
+
+
+
+// Non-QoS data header and RFC 1042 SNAP with the EAPOL EtherType.
+@(private)
+KEY_HEADER :: 24 + 8
+
+@(private = "file")
+key_receive :: proc "contextless" (s: ^Radio_Session, start: u64, output: []u8) -> Init_Refusal {
+	channel: u16
+	received := len(output) == 0
+	for !received || s.management.outstanding {
+		// One firmware command budget for the complete four-way exchange.
+		if s.clock.now(s.clock.user) - start >= 2_000_000_000 do return .Command_Timeout
+		if !radio_enabled(s) do return .Radio_Disabled
+		packet, ok := receive_poll(&s.rx)
+		if !ok do return .Receive
+		if len(packet) == 0 {
+			s.clock.yield_cpu(s.clock.user)
+			continue
+		}
+		if len(packet) < 4 || packet[1] != 0 do return .Receive
+		if packet[0] == 0x1c {
+			if !management_complete(&s.management, packet) do return .Transmit
+			continue
+		}
+		if packet[3] & 0x80 == 0 do return .Receive
+		frame, valid := receive_frame(&channel, packet[0], packet[4:])
+		if !valid || channel != 0 && channel != s.selected.channel do return .Receive
+		if len(frame) == 0 || frame[0] == 0x80 do continue
+		if received || len(frame) != KEY_HEADER + len(output) || frame[0] != 8 || frame[1] != 2 ||
+		   frame[22] & 15 != 0 do return .Key_Exchange
+		for value, i in s.selected.bssid {
+			if frame[4+i] != s.radio.address[i] || frame[10+i] != value || frame[16+i] != value do return .Key_Exchange
+		}
+		for value, i in ([]u8{0xaa,0xaa,3,0,0,0,0x88,0x8e}) {
+			if frame[24+i] != value do return .Key_Exchange
+		}
+		copy(output, frame[KEY_HEADER:])
+		received = true
+	}
+	return .None
+}
+
+@(private = "file")
+key_send :: proc "contextless" (s: ^Radio_Session, payload: []u8) -> bool {
+	// Message two is the longer response: EAPOL-Key plus the RSN element.
+	frame: [KEY_HEADER + 99 + 22]u8
+	frame[0], frame[1] = 8, 1
+	copy(frame[4:10], s.selected.bssid[:])
+	copy(frame[10:16], s.radio.address[:])
+	copy(frame[16:22], s.selected.bssid[:])
+	frame[22] = u8(s.management.next << 4)
+	copy(frame[24:], []u8{0xaa,0xaa,3,0,0,0,0x88,0x8e})
+	copy(frame[KEY_HEADER:], payload)
+	return management_submit(s, frame[:KEY_HEADER + len(payload)])
+}
+
+@(private)
+exchange_keys :: proc "contextless" (s: ^Radio_Session, material: ^Wpa2_Input) -> Init_Refusal {
+	start := s.clock.now(s.clock.user)
+	// Fixed EAPOL-Key descriptor, RSN element and wrapped RSN/GTK payload.
+	first, fourth: [99]u8
+	second: [99 + 22]u8
+	third: [99 + 56]u8
+	if issue := key_receive(s, start, first[:]); issue != .None do return issue
+	state, valid := wpa2.wpa2_second(material.pmk, material.nonce, s.radio.address, s.selected.bssid, first[:], second[:])
+	if !valid do return .Key_Exchange
+	defer { #secure state = {} }
+	if !key_send(s, second[:]) do return .Transmit
+	if issue := key_receive(s, start, third[:]); issue != .None do return issue
+	keys, accepted := wpa2.wpa2_fourth(&state, third[:], fourth[:])
+	if !accepted do return .Key_Exchange
+	defer { #secure keys = {} }
+	if !key_send(s, fourth[:]) do return .Transmit
+	if issue := key_receive(s, start, nil); issue != .None do return issue
+	s.keys = keys
+	return .None
+}

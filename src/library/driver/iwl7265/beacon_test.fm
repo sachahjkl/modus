@@ -1,6 +1,8 @@
 #+build !freestanding
 #module iwl7265
 
+#import "modus:wpa2"
+
 _ft :: #import "std:testing"
 _rt :: #import "base:runtime"
 
@@ -89,8 +91,34 @@ beacon_accepts_hidden_and_full_names :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+beacon_requires_one_supported_profile :: proc(t: ^testing.T) {
+	frame: [83]u8
+	frame[0], frame[16], frame[21], frame[34] = 0x80, 2, 2, 1
+	frame[37], frame[38] = 1, 'a'
+	rsn := wpa2.wpa2_element()
+	copy(frame[39:], rsn[:])
+	copy(frame[61:], rsn[:])
+	missing, parsed := parse_beacon(frame[:61], 36)
+	testing.expect(t, parsed && missing.privacy && !missing.wpa2)
+	frame[34] = 0x11
+	expect_beacon_refusal(t, frame[:], 36)
+	wpa := [?]u8{221, 4, 0, 0x50, 0xf2, 1}
+	copy(frame[61:], wpa[:])
+	expect_beacon_refusal(t, frame[:67], 36)
+	for index in 41 ..< 61 {
+		frame[index] ~= 1
+		bad, visible := parse_beacon(frame[:61], 36)
+		testing.expect(t, visible && bad.privacy && !bad.wpa2)
+		frame[index] ~= 1
+	}
+	network, ok := parse_beacon(frame[:61], 36)
+	testing.expect(t, ok && network.privacy && network.wpa2)
+}
+
 run_beacon_test :: proc() -> int {
 	state: _ft.T
+	beacon_requires_one_supported_profile(&state)
 	beacon_checks_header_and_elements(&state)
 	beacon_accepts_hidden_and_full_names(&state)
 	return state.failed

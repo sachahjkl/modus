@@ -410,10 +410,21 @@ Publish results only after completion. Never log nearby network names.
 An explicit selection after a completed scan starts association. The scan
 itself never joins. Select by BSSID from the most recent results, not by
 name. A later scan replaces those results. Keep the same runtime and DMA
-grant through authentication and association. Only an open infrastructure
-network with a visible SSID qualifies. Refuse protected networks without
-sending a request. Do not infer a key exchange or IP connectivity from
-an association identifier.
+grant through authentication and association. Require an infrastructure
+network with a visible SSID. Select open or WPA2-Personal explicitly.
+The initial WPA2 profile uses one CCMP suite for group and pairwise
+traffic, PSK authentication and no optional RSN features. Never treat
+an unsupported protected network as open.
+
+An association identifier establishes neither key agreement nor IP access.
+For WPA2 keep it private until all four EAPOL-Key messages succeed.
+Use a caller-supplied PMK and fresh station nonce. Check the peer, replay
+counter, nonce, MIC and encrypted key data before accepting message three.
+The simulated peer uses public test inputs only. The key exchange tests
+agreement, not hardware key installation or encrypted data traffic.
+Discard candidate keys on failure and clear session keys at shutdown.
+The device-independent package `modus:wpa2` validates RSN and EAPOL-Key
+bytes. The driver owns the 802.11 envelope, deadlines and DMA lifetime.
 
 The driver sends management frames through legacy PCI queue five, separate
 from host commands on queue zero. Enable dynamic queue allocation in

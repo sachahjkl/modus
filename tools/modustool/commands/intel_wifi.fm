@@ -61,6 +61,15 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 			return EXIT_FAILURE
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: INIT ALIVE, NVM, calibration, runtime ALIVE, {} records restored, {} DMA transfers ({} bytes), {} PCI commands, {} RX replies, {} RX reposts, {} passive scans, {} access points, channel {}, station {}, {} management TX descriptors, {} TX completions, open association AID {}, runtime active until explicit stop\n", api, result.replayed, result.transfers, result.bytes, result.descriptors, result.responses, result.reposts, result.scans, result.networks, result.configured_channel, result.configured_station, result.management_descriptors, result.tx_completions, result.association_id)
+		protected := iwl7265_model.simulate(&image, dma, storage[:], .None, true)
+		if protected.refusal != .None || protected.bad_transfer || protected.starts != 2 || protected.stops != 2 ||
+		   !protected.active_association || protected.association_id != 42 || !protected.keys_verified ||
+		   protected.key_messages != 4 || protected.tx_completions != 4 || protected.management_descriptors != 4 ||
+		   protected.responses != 61 || protected.descriptors != protected.commands {
+			err_fmt(arena, "modustool: Intel 7265 WPA2 refused API {} at stage {} after {} EAPOL-Key messages, {} RX replies\n", api, int(protected.refusal), protected.key_messages, protected.responses)
+			return EXIT_FAILURE
+		}
+		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: WPA2-PSK CCMP, {} EAPOL-Key messages, pairwise and group keys verified, {} TX completions, {} RX replies, AID {}, runtime active until explicit stop\n", api, protected.key_messages, protected.tx_completions, protected.responses, protected.association_id)
 	}
 	return EXIT_OK
 }

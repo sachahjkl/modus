@@ -60,6 +60,8 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 	switch page[60] {
 	case 0xb0: expected[56] = 2
 	case 0: expected[56] = 3
+	case 8:
+		if page[61] != 1 || length != 153 && length != 131 do return nil, false
 	case: return nil, false
 	}
 	if !same(page[:60], expected[:]) do return nil, false

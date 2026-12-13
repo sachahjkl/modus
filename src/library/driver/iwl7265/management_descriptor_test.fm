@@ -50,8 +50,17 @@ management_descriptor_checks_before_writing :: proc(t: ^testing.T) {
 		frame[offset] -= 1
 	}
 	testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:31], 0, 3))
+	network.privacy, network.wpa2 = true, true
 	request, associated := management_request(buffer[:], .Associate, station, network)
 	testing.expect(t, associated && len(request) == MANAGEMENT_BYTES)
+	for offset in 72 ..< MANAGEMENT_BYTES {
+		request[offset] ~= 1
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, request, 0, 3))
+		request[offset] ~= 1
+	}
+	request[24] = 1
+	testing.expect(t, !management_descriptor(dma, table[:640], 0, request, 0, 3))
+	request[24] = 0x11
 	for end in 0 ..< MANAGEMENT_BYTES {
 		testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:end], 0, 3))
 	}
@@ -91,8 +100,9 @@ management_descriptor_encodes_legacy_buffers :: proc(t: ^testing.T) {
 			timeout = 3
 			count = 20
 			if index == 255 {
+				network.privacy, network.wpa2 = true, true
 				network.length = 1
-				count = 13
+				count = 18
 			}
 		}
 		frame, ok := management_request(buffer[:], step, station, network)

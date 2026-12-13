@@ -1,5 +1,7 @@
 #module iwl7265_model
 
+#import "modus:wpa2"
+
 #import "driver:driver_harness"
 #import "driver:iwl7265"
 #import "modus:contract/byte_order"
@@ -12,6 +14,7 @@ Fault :: enum {
 	No_Complete, No_Response, Replay, Silent_Runtime, Stale_Init, Runtime_Phy,
 	Bad_Scheduler, Short_Frame, Wrong_Command, Bad_Completion, Lost_Tx,
 	Short_Uart,
+	Wrong_Pmk, Bad_Mic, Stale_Key, Wrong_Key_Peer, Silent_Key, Final_Tx_Refused,
 	Queue_Group, Channel_Refused, Mac_Refused, Binding_Refused, Station_Refused, Short_Station,
 	Scan_Aborted, Scan_Timeout, Scan_Bad_Tag, Scan_Orphan, Scan_Length,
 	Scan_Channel, Scan_No_Reply, Scan_Full,
@@ -33,6 +36,8 @@ Report :: struct {
 	configured_channel: u8,
 	configured_station: u8,
 	management_frames: int,
+	key_messages: int,
+	keys_verified: bool,
 	management_descriptors: int,
 	tx_completions: int,
 	association_id: u16,
@@ -61,8 +66,8 @@ Adapter :: struct {
 	management_enabled: bool,
 	management_index: u8,
 	completions_pending: int,
-	// The longer fixture reply is a 24-byte header, six fixed bytes and ten rate bytes.
-	management_reply: [40]u8,
+	// Message three carries 56 wrapped bytes after the EAPOL-Key header.
+	management_reply: [32 + 99 + 56]u8,
 	reply_length: int,
 	phy_pending: bool,
 	stop_during_scan: ^iwl7265.Radio_Session,
@@ -80,8 +85,8 @@ Adapter :: struct {
 	responding: bool,
 	sequence: u16,
 	notification: int,
-	// Four bytes of command header plus the legacy PHY notification.
-	packet: [4 + 68]u8,
+	// RX envelope, non-QoS header and largest wrapped EAPOL-Key message.
+	packet: [12 + 32 + 99 + 56]u8,
 }
 
 @(private)
@@ -249,8 +254,9 @@ STORAGE_BYTES :: 5 + 5 + 4 * 6 + 10
 RECORDS :: 2 + 4 + 1
 COMMANDS :: 2 + 2 * 2 + RECORDS + 1 // NVM, antennas and PHY per stage, replay and queue allocation.
 
-simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault = .None) -> Report {
+simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault = .None, wpa2: bool = false) -> Report {
 	m := Adapter{dma = dma, image = image, fault = fault}
+	m.access_point.wpa2 = wpa2
 	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
 	clock := iwl7265.Power_Clock{user = &m, now = radio_time, yield_cpu = radio_step}
 
@@ -260,6 +266,7 @@ simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.
 		m.report.refusal = exercise_discovery(&m, &session)
 		if m.report.refusal == .None do m.report.refusal = exercise_association(&m, &session)
 		if iwl7265.stop_radio(&session) != .None do m.report.refusal = .Stop
+		if session.keys != (wpa2.Session_Keys{}) do m.report.bad_transfer = true
 		if m.report.refusal == .None do m.report.radio = session.radio
 	}
 	return m.report

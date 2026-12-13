@@ -13,7 +13,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/fbf62321e04a776246d2129f0c5be518471004b0";
+      url = "github:sachahjkl/formula/3e8fdff039f59300a029ef83fbb6c5c9385de9b3";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         git-hooks.follows = "git-hooks";

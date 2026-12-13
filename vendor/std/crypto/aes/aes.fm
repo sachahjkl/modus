@@ -27,6 +27,7 @@
 
 byte_codec :: #import "std:bytes"
 #import "std:crypto"
+#import "std:memory"
 
 // Key size in bytes for AES-128 and AES-128-GCM.
 KEY_128_SIZE :: 16
@@ -188,23 +189,95 @@ encrypt_block_rounds :: proc "contextless" (round_keys: []u32, rounds: int, bloc
 
 		// MixColumns (omitted on final round)
 		if round < rounds {
-			for col in 0 ..< 4 {
-				offset := col * 4
-				s0 := state[offset]
-				s1 := state[offset + 1]
-				s2 := state[offset + 2]
-				s3 := state[offset + 3]
-				xor_all := s0 ~ s1 ~ s2 ~ s3
-				state[offset] = s0 ~ xor_all ~ xtime(s0 ~ s1)
-				state[offset + 1] = s1 ~ xor_all ~ xtime(s1 ~ s2)
-				state[offset + 2] = s2 ~ xor_all ~ xtime(s2 ~ s3)
-				state[offset + 3] = s3 ~ xor_all ~ xtime(s3 ~ s0)
-			}
+			mix_columns(&state)
 		}
 
 		add_round_key_words(&state, round_keys, round)
 	}
 	return state
+}
+
+@(private)
+mix_columns :: proc "contextless" (state: ^Block) {
+	for col in 0 ..< 4 {
+		offset := col * 4
+		s0 := state[offset]
+		s1 := state[offset + 1]
+		s2 := state[offset + 2]
+		s3 := state[offset + 3]
+		xor_all := s0 ~ s1 ~ s2 ~ s3
+		state[offset] = s0 ~ xor_all ~ xtime(s0 ~ s1)
+		state[offset + 1] = s1 ~ xor_all ~ xtime(s1 ~ s2)
+		state[offset + 2] = s2 ~ xor_all ~ xtime(s2 ~ s3)
+		state[offset + 3] = s3 ~ xor_all ~ xtime(s3 ~ s0)
+	}
+}
+
+@(private)
+decrypt_block_128 :: proc "contextless" (state: ^Block, schedule: ^Key_Schedule_128, inverse: ^[256]u8) {
+	add_round_key_words(state, schedule.round_keys[:], 10)
+	previous: Block
+	for round := 9; round >= 0; round -= 1 {
+		previous = state^
+		for index in 0 ..< 16 {
+			row := index % 4
+			state[index] = inverse[previous[(index + 16 - 4 * row) % 16]]
+		}
+		add_round_key_words(state, schedule.round_keys[:], round)
+		if round == 0 do break
+
+		// The square of MixColumns followed by MixColumns gives its inverse.
+		for offset := 0; offset < 16; offset += 4 {
+			even := xtime(xtime(state[offset] ~ state[offset + 2]))
+			odd := xtime(xtime(state[offset + 1] ~ state[offset + 3]))
+			state[offset] ~= even
+			state[offset + 2] ~= even
+			state[offset + 1] ~= odd
+			state[offset + 3] ~= odd
+		}
+		mix_columns(state)
+	}
+	#secure previous = {}
+}
+
+// Unwraps RFC 3394 key data with the default integrity value. The wrapped length
+// must be a multiple of eight, at least 24 bytes. Output must be eight bytes
+// shorter and can overlap wrapped. A length error leaves output untouched.
+// An integrity error wipes output. Both errors return false.
+@(require_results)
+unwrap_128 :: proc "contextless" (output: []u8, key: Key_128, wrapped: []u8) -> bool {
+	if len(wrapped) < 24 || len(wrapped) % 8 != 0 || len(output) != len(wrapped) - 8 do return false
+
+	schedule := expand_key_128(key)
+	inverse: [256]u8
+	sbox := SBOX
+	for index in 0 ..< 256 {
+		inverse[sbox[index]] = u8(index)
+	}
+	block: Block
+	integrity := byte_codec.unchecked_get_u64_be(wrapped)
+	defer {
+		#secure schedule = {}
+		#secure block = {}
+		#secure integrity = 0
+	}
+	memory.bytes_copy(output, wrapped[8:])
+	counter := u64(len(output) / 8) * 6
+	for pass in 0 ..< 6 {
+		for offset := len(output) - 8; offset >= 0; offset -= 8 {
+			byte_codec.unchecked_put_u64_be(block[:], integrity ~ counter)
+			memory.bytes_copy(block[8:], output[offset:])
+			decrypt_block_128(&block, &schedule, &inverse)
+			integrity = byte_codec.unchecked_get_u64_be(block[:])
+			memory.bytes_copy(output[offset:], block[8:])
+			counter -= 1
+		}
+	}
+	if integrity != 0xA6A6A6A6A6A6A6A6 {
+		crypto.wipe(output)
+		return false
+	}
+	return true
 }
 
 // Encrypts a single 16-byte block with AES-128 using an expanded `Key_Schedule_128`.

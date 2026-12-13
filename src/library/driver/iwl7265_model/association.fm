@@ -45,7 +45,7 @@ management_packet :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 @(private)
 exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
 	// Refresh the selection after the empty scan. Only the second access
-	// point with this name offers an open infrastructure network.
+	// point with this name offers the requested profile.
 	target := [6]u8{2,0,0,0,0,2}
 
 	if iwl7265.associate_open(s, target) != .Configuration do return .Association
@@ -55,11 +55,27 @@ exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Sessi
 	if len(found) != 2 || s.selected.bssid != target do return .Association
 	m.report.scans += 1
 	results = {}
-	if issue := iwl7265.associate_open(s, target); issue != .None {
+	input: iwl7265.Wpa2_Input
+	for &value, i in input.pmk do value = u8(i)
+	for &value, i in input.nonce do value = u8(i + 32)
+	if m.fault == .Wrong_Pmk do input.pmk[0] ~= 1
+	issue: iwl7265.Init_Refusal
+	if m.access_point.wpa2 {
+		if iwl7265.associate_open(s, target) != .Configuration do return .Association
+		issue = iwl7265.associate_wpa2(s, target, &input)
+	} else {
+		if iwl7265.associate_wpa2(s, target, &input) != .Configuration do return .Association
+		issue = iwl7265.associate_open(s, target)
+	}
+	if issue != .None {
 		if m.running || s.association_id != 0 || s.state != .Idle do m.report.bad_transfer = true
 		return issue
 	}
 	m.report.association_id = s.association_id
+	if m.access_point.wpa2 {
+		m.report.keys_verified = session_keys_match(s) && m.report.key_messages == 4
+		if !m.report.keys_verified do return .Key_Exchange
+	}
 	m.report.active_association = m.running && m.report.stops == 1 && s.state == .Associated &&
 	                              m.access_point.associated && s.selected.bssid == target
 	if !m.report.active_association || s.association_id != 42 || m.report.management_frames != 2 do return .Association

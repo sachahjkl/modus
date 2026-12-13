@@ -9,8 +9,11 @@ Network :: struct {
 	channel: u16,
 	beacon_interval: u16,
 	privacy: bool,
+	wpa2: bool,
 	infrastructure: bool,
 }
+
+#import "modus:wpa2"
 
 // RSN and the WPA vendor element rule out an open link even if the
 // capability field omits the privacy bit.
@@ -44,6 +47,7 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 	found_name := false
 	found_ds := false
 	found_ht := false
+	found_protection := false
 	elements := frame[36:]
 	for len(elements) > 0 {
 		if len(elements) < 2 || int(elements[1]) > len(elements) - 2 {
@@ -51,7 +55,13 @@ parse_beacon :: proc "contextless" (frame: []u8, channel: u16) -> (network: Netw
 		}
 		size := int(elements[1])
 		value := elements[2:2 + size]
-		if protected_element(elements[0], value) do network.privacy = true
+		if protected_element(elements[0], value) {
+			if found_protection do return {}, false
+			found_protection = true
+			// Keep unsupported networks visible but never eligible as open.
+			network.wpa2 = network.privacy && wpa2.matches_wpa2(elements[:2 + size])
+			network.privacy = true
+		}
 		switch elements[0] {
 		case 0: // SSID
 			if found_name || size > len(network.ssid) {

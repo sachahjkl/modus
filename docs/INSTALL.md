@@ -251,7 +251,9 @@ two simulated access points with the same name on channels 6 and 36.
 The driver refuses the protected access point on channel 6. The second
 scan finds nothing on channel 11 and clears the previous selection.
 
-The third scan selects the open access point on channel 36 by BSSID.
+The third scan selects the access point on channel 36 by BSSID.
+Each firmware variant runs twice. The first run uses an open network.
+The second uses WPA2-Personal with CCMP.
 The adapter starts with no channel or station. The driver uses the beacon
 interval, channel and BSSID from the scan and the local address from NVM.
 It binds the managed interface to the channel and adds the access point
@@ -263,8 +265,17 @@ frame to the access point. The driver must receive both a successful
 transmit completion and a reply from the access point. The simulator
 reverses their order for the second frame.
 
-Look for `2 management TX descriptors`, `2 TX completions`,
-`open association AID 42` and `runtime active until explicit stop`.
+For each firmware variant, check both results:
+
+- Open: look for `2 management TX descriptors` and `open association AID 42`.
+- WPA2: look for `4 EAPOL-Key messages` and `pairwise and group keys verified`.
+
+The WPA2 test uses a public test key and fixed test nonces. The simulated
+access point compares both station messages with independent reference
+bytes. The driver reports association only after the fourth transmission
+completes. Both runs keep the runtime active until explicit stop.
+
+This test ends before key installation or encrypted data transfer.
 On the Acer, the startup diagnostic stops before discovery or transmission.
 
 

@@ -106,7 +106,7 @@ start_radio :: proc "contextless" (s: ^Radio_Session, io: driver_harness.Registe
 stop_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
 	if s == nil do return .Stop
 	switch s.state {
-	case .Starting, .Scanning, .Authenticating, .Associating, .Blocked: return .Stop
+	case .Starting, .Scanning, .Authenticating, .Associating, .Keying, .Blocked: return .Stop
 	case .Idle: return .None
 	case .Ready, .Associated: return shutdown_radio(s)
 	}
@@ -118,6 +118,7 @@ shutdown_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
 	s.state = .Blocked
 	s.selected = {}
 	s.association_id = 0
+	#secure s.keys = {}
 	drained := command_stop(&s.tx, s.clock)
 	if power_off(s.io, s.clock) != .None || !drained do return .Stop
 	s.management = {}
