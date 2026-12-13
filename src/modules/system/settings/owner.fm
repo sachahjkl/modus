@@ -1,0 +1,212 @@
+#module settings_process
+
+#import "base:intrinsics"
+#import "modus:contract/settings"
+#import "modus:system"
+
+// The three choices outside Setting have their own fields on the page.
+ZONE_FIELD :: len(settings.Setting)
+VOLUME_FIELD :: ZONE_FIELD + 1
+LANGUAGES_FIELD :: VOLUME_FIELD + 1
+FIELD_COUNT :: LANGUAGES_FIELD + 1
+
+Pending_Fields :: struct {
+	order: [FIELD_COUNT]u64,
+	values: [settings.Setting]u32,
+	zone: i32,
+	volume: settings.Master_Volume,
+	languages: settings.Language_List,
+}
+
+Owner_Queue :: struct {
+	groups: [2]Pending_Fields, // Before and after a reload.
+	first: int,
+	reload: bool,
+	serial: u64,
+	languages_pending: bool,
+	languages_before: settings.Language_List,
+}
+
+Owner_Action :: struct {
+	reload: bool,
+	languages_before: settings.Language_List,
+	given: settings.Given,
+	values: [settings.Setting]u32,
+	zone: i32,
+	volume: settings.Master_Volume,
+	languages: settings.Language_List,
+}
+
+Store_View :: struct {
+	choice: settings.Choice,
+	reading: bool,
+	text: string,
+	healthy: bool,
+	languages_pending: bool,
+	note: string,
+}
+
+owner_queue: Owner_Queue
+owner_lock: system.Lock
+owner_wake: u32
+store_shared: Store_View
+store_view: Store_View
+
+owner_put :: proc "contextless" (queue: ^Owner_Queue, choice: settings.Choice, zone: i32, given: settings.Given, languages_before: settings.Language_List = {}) -> bool {
+	if given == {} {
+		if queue.languages_pending do return false
+		queue.languages_pending = true
+		queue.languages_before = languages_before
+	}
+	fields := &queue.groups[1 - queue.first if queue.reload else queue.first]
+	queue.serial += 1
+	if given.time_zone {
+		fields.zone = zone
+		fields.order[ZONE_FIELD] = queue.serial
+	} else if given.master_volume {
+		fields.volume = choice.master_volume
+		fields.order[VOLUME_FIELD] = queue.serial
+	} else if given == {} {
+		fields.languages = choice.languages
+		fields.order[LANGUAGES_FIELD] = queue.serial
+	} else {
+		values := settings.values_of(choice)
+		for setting in settings.Setting {
+			if !given.values[setting] do continue
+			fields.values[setting] = values[setting]
+			fields.order[int(setting)] = queue.serial
+		}
+	}
+	return true
+}
+
+owner_take :: proc "contextless" (queue: ^Owner_Queue) -> (action: Owner_Action, ok: bool) {
+	fields := &queue.groups[queue.first]
+	oldest: u64
+	index := -1
+	for serial, i in fields.order {
+		if serial != 0 && (oldest == 0 || serial < oldest) {
+			oldest, index = serial, i
+		}
+	}
+	if index < 0 {
+		if !queue.reload do return {}, false
+		queue.first = 1 - queue.first
+		queue.reload = false
+		return {reload = true}, true
+	}
+	fields.order[index] = 0
+	if index == ZONE_FIELD {
+		action.given.time_zone = true
+		action.zone = fields.zone
+	} else if index == VOLUME_FIELD {
+		action.given.master_volume = true
+		action.volume = fields.volume
+	} else if index == LANGUAGES_FIELD {
+		action.languages_before = queue.languages_before
+		action.languages = fields.languages
+	} else {
+		for setting in settings.Setting {
+			if int(setting) != index do continue
+			action.given.values[setting] = true
+			action.values[setting] = fields.values[setting]
+		}
+	}
+	return action, true
+}
+
+// Read the other fields from the committed page, never from a queued frame.
+owner_merge :: proc "contextless" (current: settings.Choice, action: Owner_Action) -> (choice: settings.Choice, ok: bool) {
+	if action.reload do return current, false
+	choice = current
+	if action.given.time_zone {
+		choice.zone_offset_minutes = action.zone
+	} else if action.given.master_volume {
+		choice.master_volume = action.volume
+	} else if action.given == {} {
+		if current.languages != action.languages_before do return current, false
+		choice.languages = action.languages
+	} else {
+		values := settings.values_of(current)
+		for setting in settings.Setting {
+			if action.given.values[setting] do values[setting] = action.values[setting]
+		}
+		choice, _, ok = settings.choice_of_values(values)
+		if !ok do return current, false
+		choice.zone_offset_minutes = current.zone_offset_minutes
+		choice.master_volume = current.master_volume
+		choice.languages = current.languages
+		choice.change_count = current.change_count
+		choice.appearance_in_force = current.appearance_in_force
+	}
+	return choice, true
+}
+
+window_change :: proc "contextless" (choice: settings.Choice, zone: i32, given: settings.Given = {}) {
+	system.lock(&owner_lock)
+	queued := owner_put(&owner_queue, choice, zone, given, store_view.choice.languages)
+	store_view.languages_pending = owner_queue.languages_pending
+	system.unlock(&owner_lock)
+	if !queued do return
+	intrinsics.atomic_add(&owner_wake, 1)
+	system.word_wake(&owner_wake)
+}
+
+window_reload :: proc "contextless" () {
+	system.lock(&owner_lock)
+	pending := owner_queue.reload
+	owner_queue.reload = true
+	system.unlock(&owner_lock)
+	if pending {
+		live_status_set("A reload is already pending.")
+		return
+	}
+	intrinsics.atomic_add(&owner_wake, 1)
+	system.word_wake(&owner_wake)
+}
+
+owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool = false) {
+	text, healthy := persistence_of()
+	choice, _ := page_choice()
+	note := store_write_refused ? STORE_NOTE : ""
+	if stale do note = "The language list changed. Check the list and try again."
+	system.lock(&owner_lock)
+	if languages_done do owner_queue.languages_pending = false
+	store_shared = {choice = choice, text = text, healthy = healthy, note = note}
+	system.unlock(&owner_lock)
+	intrinsics.atomic_add(&discovered_dirty, 1)
+	system.word_wake(&discovered_dirty)
+}
+
+owner_entry :: proc "c" (_: rawptr) -> ! {
+	_ = kept_load()
+	owner_publish()
+	for {
+		seen := intrinsics.atomic_load_explicit(&owner_wake, .Acquire)
+		before := intrinsics.atomic_load_explicit(&page.change_count, .Acquire)
+		calls := system.service_run(&service)
+		system.lock(&owner_lock)
+		action, found := owner_take(&owner_queue)
+		system.unlock(&owner_lock)
+		languages_done := found && !action.reload && action.given == {}
+		stale := false
+		if found {
+			if action.reload {
+				settings_reload()
+			} else {
+				current, _ := page_choice()
+				if choice, valid := owner_merge(current, action); valid {
+					_ = change(choice, choice.zone_offset_minutes, action.given)
+				} else {
+					stale = languages_done
+				}
+			}
+		}
+		wait := system.wait_begin()
+		system.service_wait(&wait, &service)
+		system.wait_word(&wait, &owner_wake, seen)
+		deadline := appearance_edge_step(&wait)
+		if found || calls > 0 || before != intrinsics.atomic_load_explicit(&page.change_count, .Acquire) do owner_publish(languages_done, stale)
+		if !found do system.wait_end(&wait, deadline)
+	}
+}

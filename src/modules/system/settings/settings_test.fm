@@ -5,6 +5,7 @@
 #import "std:testing"
 #import "modus:contract/chosen_values"
 #import "modus:contract/isolated"
+#import "modus:contract/language_tag"
 #import "modus:contract/module"
 module_file_writer :: #import "std:binary/modus"
 #import "modus:contract/network_mgmt"
@@ -951,6 +952,62 @@ settings_poll_while_visible :: proc(t: ^testing.T) {
 	testing.expect_value(t, live_deadline(), system.WAIT_FOREVER)
 }
 
+@(private = "file")
+settings_owner_order :: proc(t: ^testing.T) {
+	queue: Owner_Queue
+	_, empty := owner_take(&queue)
+	testing.expect(t, !empty)
+	frame := settings.choice_default()
+	frame.master_volume = 25
+	owner_put(&queue, frame, 0, {master_volume = true})
+	owner_put(&queue, frame, 60, {time_zone = true})
+	frame.master_volume = 42
+	owner_put(&queue, frame, 0, {master_volume = true})
+	queue.reload = true
+	frame.master_volume = 17
+	owner_put(&queue, frame, 0, {master_volume = true})
+	given: settings.Given
+	given.values[.Keyboard_Layout] = true
+	frame.keyboard_layout = .French
+	owner_put(&queue, frame, 0, given)
+
+	zone, zone_ok := owner_take(&queue)
+	testing.expect(t, zone_ok && zone.given.time_zone && zone.zone == 60)
+	volume, volume_ok := owner_take(&queue)
+	testing.expect(t, volume_ok && volume.given.master_volume && volume.volume == 42)
+	reload, reload_ok := owner_take(&queue)
+	testing.expect(t, reload_ok && reload.reload)
+	later, later_ok := owner_take(&queue)
+	testing.expect(t, later_ok && later.given.master_volume && later.volume == 17)
+
+	// A refused volume and an earlier time zone must not return with the keyboard change.
+	current := settings.choice_default()
+	current.master_volume = 80
+	current.zone_offset_minutes = -120
+	keyboard, keyboard_ok := owner_take(&queue)
+	merged, accepted := owner_merge(current, keyboard)
+	testing.expect(t, keyboard_ok && accepted && merged.keyboard_layout == .French)
+	testing.expect(t, merged.master_volume == 80 && merged.zone_offset_minutes == -120)
+	keyboard.values[.Keyboard_Layout] = max(u32)
+	unchanged, bad := owner_merge(current, keyboard)
+	testing.expect(t, !bad && unchanged == current)
+
+	locale, _, _ := language_tag.tag_read("fr")
+	frame.languages, _ = settings.language_list_add({}, locale)
+	accepted_list := owner_put(&queue, frame, 0, {}, {})
+	language, found := owner_take(&queue)
+	duplicate := owner_put(&queue, current, 0, {}, {})
+	other := current
+	other.languages = frame.languages
+	refused, valid := owner_merge(other, language)
+	updated, applied := owner_merge(current, language)
+	testing.expect(t, accepted_list && found && !duplicate)
+	testing.expect(t, !valid && refused == other)
+	testing.expect(t, applied && updated.languages.count == 1 && updated.languages == frame.languages)
+	_, more := owner_take(&queue)
+	testing.expect(t, !more)
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -961,6 +1018,7 @@ run_settings_tests :: proc() -> int {
 	settings_stop_labels_are_the_percents(&t)
 	settings_change_goes_to_the_page_only_when_kept(&t)
 	settings_reload_checks_both_objects(&t)
+	settings_owner_order(&t)
 	settings_poll_while_visible(&t)
 	settings_keep_without_store_updates_session_state(&t)
 	settings_declined_notice(&t)

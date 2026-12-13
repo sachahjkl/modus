@@ -385,3 +385,8 @@ store_field :: proc "contextless" (result: Keep_Result) -> [STORE_WORDS_FIELD_BY
 	}
 	return value_kinds.text_field(STORE_REFUSED_WORDS, STORE_WORDS_FIELD_BYTES)
 }
+
+@(log_fact = "settings: cannot start the settings worker: {status}")
+Owner_Start_Refused :: struct {
+	status: call_outcome.Call_Outcome_Word,
+}

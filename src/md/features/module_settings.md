@@ -99,6 +99,30 @@ The store of a role belongs to the role in its scope, not to the module that hol
 - The grants of a role follow its holder: a holder that the plan names gets the start grant set of the role, its store too.
 - The store of a role goes to its holder only. A module that has the name of a role and does not hold it, as `settings` once a plan gave Settings to another module, gets no store: its connection to the holder of Storage is refused (`Role_Store_Refused`). Refused: a store of the module under its own name, which is the name of the store of the role.
 
+## Changes from the settings window
+
+In the window pass, one owner thread handles the service calls, the
+appearance clock and the private store. It alone writes the settings
+page. It never waits for the worker that talks to other modules: a
+setter on one of those modules can itself call settings.
+
+A local action names only the field that the principal changed. Apply
+it to the latest committed page. If a slider sends several values for
+the same field before the owner takes one, keep the last value in its
+last position. A reload separates two groups: never merge edits across
+it. A second pending reload reports that the first is still pending.
+The queue needs one slot per field on each side of the reload.
+
+A language action names a row in the displayed list. Disable the list
+until the owner publishes the result. If a call or reload changed that
+list first, refuse the stale edit. A row number can now name another
+language.
+
+The window reads one snapshot of the committed choice and store status. No lock
+covers a storage call. If the store refuses a write, later actions must
+not copy the refused value from an old frame. A reload that cannot read
+both objects leaves the page alone.
+
 ## The presentation record
 
 The settings page ends for windows. The holder of the display gives each window a **presentation record** on its window ring: the scale of its surface, the appearance in force, the font and its grid fit, the order of the stripes, the contrast, the motion, one resolved locale, and the time zone. The holder writes it at the start of the window and at each change.

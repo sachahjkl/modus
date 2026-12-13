@@ -58,6 +58,12 @@ While the tab stays open, the worker refreshes it without keyboard or pointer in
 ## Saved settings
 
 In `settings`, press Ctrl+9 to open System.
+Select **Reload Saved Settings** to read the saved choices again.
+You can use the window while the store reads or saves a choice.
+The window shows the last accepted values.
+While the language list is saving, its buttons are disabled.
+If another call changes that list first, check the new list before you try again.
+
 **No saved choices** means that the store contains neither settings nor a language list.
 **Session only** means that the process has no store.
 If the store refuses a read, the window shows **Read refused**.
