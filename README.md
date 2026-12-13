@@ -201,7 +201,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 
 - A UEFI boot program loads the kernel module and the boot image, then leaves the firmware.
 - [Test the desktop from USB](docs/INSTALL.md#usb-rehearsal) without granting access to internal block devices.
-- Run `modustool machine windows` in the development shell to resize all 15 windows, check the manual, Resources and Grants in `monitor`, and `inspect`, and capture each window.
+- Run `modustool machine windows` in the development shell to resize all 15 windows, check the manual, System in `settings`, Resources and Grants in `monitor`, and `inspect`, and capture each window.
 - Run `modustool machine session` to compare resource counts across 150 window launches without rebooting.
 - Run `modustool machine power` to check recovery after an interrupted storage commit.
 - Run `modustool lex search . collatz` to find an output by its description without building it. In the console, use `lexicons.search` on a loaded lexicon.

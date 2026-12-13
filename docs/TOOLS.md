@@ -47,6 +47,15 @@ A tool with no grant to inspect the machine reads nothing. It says so in its win
 | `debugger` | machine, Inspect; boot image; debug image; the commands `Debug`, `Debuggable`, `Debug_Store` and `Debug_Start` of the root ring | `Process_Report`, `Module_Report` and `Thread_Table_Report` of the process that it debugs; the registers and the memory of that process through its handle with `Debug` ("The debugger"). It serves the exports of the debugger |
 | `inspect` | machine, Inspect; boot image; debug image | `Process_Report`, `Module_Report`, and the four reports below, of the process that the principal chooses. It serves `mappings()`, `threads()` and `modules()` |
 
+## Saved settings
+
+In `settings`, press Ctrl+9 to open System.
+**No saved choices** means that the store contains neither settings nor a language list.
+**Session only** means that the process has no store.
+If the store refuses a read, the window shows **Read refused**.
+It retries the read before it writes a change.
+If either object has an unreadable format, the window shows **Unreadable settings**.
+
 ## The window of `monitor`
 
 ![The window of monitor in the light appearance: three metric cards for the memory, the processor and the kernel, three graph cards of the last minute, and the table of the processes](screenshots/monitor_light.png)
@@ -1378,7 +1387,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `hardware` | List firmware, PCI, USB, ACPI and input devices on the Linux host. See [the USB rehearsal](INSTALL.md#usb-rehearsal). |
 | `machine usb` | Build a development GPT image. Boot it on xHCI without VirtIO entropy or storage. Repeat with a writable data disk. Check its exclusion and compare every byte after shutdown. See [the USB rehearsal](INSTALL.md#usb-rehearsal). |
 | `machine settings <desktop.img>` | Use the default development shell and its debug desktop image. Check the Display heading and description for each font. Compare the three previews and the desktop arrow with each theme. Check that an unknown keyboard layout leaves the settings intact. Select French from the console and type `shutdown()` on AZERTY. |
-| `machine windows` | Open 15 desktop windows in turn. Check the first picture at 764 × 816, 1532 × 816 and 764 × 816 for all 15 clients. Filter the manual. Check both processor reports in Resources. Wait for the grant replies in Grants. Freeze the console sample in `inspect`, resize it and switch views. Capture the restored window. Check the return to the console and stop each process. |
+| `machine windows` | Open 15 desktop windows in turn. Check the first picture at 764 × 816, 1532 × 816 and 764 × 816 for all 15 clients. Filter the manual. Open System in `settings` and check for an empty store. Check both processor reports in Resources. Wait for the grant replies in Grants. Freeze the console sample in `inspect`, resize it and switch views. Capture the restored window. Check the return to the console and stop each process. |
 | `machine session` | Repeat the 15 window workflows ten times in one VM. After a warmup pass, compare each sample with the second pass. Stop on any change in process, handle, memory object or budget page counts. |
 | `machine power` | Record a storage commit. Restart after each data block, root sector and flush. Check both objects and compare the final disk with the recording. |
 | `machine response <desktop.img>` | Start Notes, enable measures with F3 and type 80 numbered lines. Check the 320-byte burst and seven samples each for typing, scrolling, expanding and restoring the tile. Double the note nine times through the clipboard. After 167,424 bytes, check seven keystrokes at the end and seven at the start. Read `build/tool/work/machine/response/com1.log`. |

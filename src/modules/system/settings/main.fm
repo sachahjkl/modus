@@ -197,7 +197,7 @@ navigation_category_subtitles := [Navigation_Category]string {
 	.Sound               = "Output devices, input sources, and per-application streams",
 	.Network             = "Network adapters, live traffic, and IPv4 configuration",
 	.Region_And_Language = "Time zone and preferred interface languages",
-	.System              = "Operating system, hardware, storage persistence, and session",
+	.System              = "Session, display, keyboard, sound and saved settings",
 }
 
 // Closed set of actions in the settings right-click menu and Ctrl+K palette.
@@ -289,6 +289,7 @@ store_write_refused: bool
 // truncate mid-frame.
 window_memory: interface.Window_Memory(4096, 262144)
 table_full_logged: bool
+system_shown: bool
 drawn_change: u32 = 1 // The change count of the last frame; odd: none yet.
 drawn_scroll: int // The view scroll of the last drawn frame.
 
@@ -328,6 +329,7 @@ kept_record_readable: bool = true
 kept_record_unread: bool
 kept_languages_bytes: [size_of(settings.Language_List)]u8
 kept_languages_found: bool
+kept_languages_unreadable: bool
 kept_choice: settings.Choice
 kept_zone_offset_minutes: i32
 kept_layers: settings.Kept_Layers
@@ -377,28 +379,34 @@ kept_load :: proc "contextless" () -> Kept_Load {
 		kept_record_unread = true
 		return .Read_Refused
 	}
-	kept_record_unread = false
+	languages, languages_found, languages_status := storage.read(&store, storage.ROOT, settings.KEPT_LANGUAGES_OBJECT_NAME, kept_languages_bytes[:], &error)
+	return kept_decode(bytes, found, languages, languages_found, languages_status == .Ok)
+}
+
+// The two slices borrow the read buffers. Never use a previous length
+// after a reload: an absent object leaves its buffer untouched.
+kept_decode :: proc "contextless" (bytes: []u8, found: bool, languages: []u8, languages_found, languages_read: bool) -> Kept_Load {
+	kept_record_unread = !languages_read
+	kept_record_length = 0
 	kept_record_readable = true
-	load := Kept_Load.Nothing_Kept
 	record: chosen_values.Record
 	if found {
 		problem: chosen_values.Record_Problem
-		if record, problem = chosen_values.read_record(bytes); problem != .None {
-			kept_record_readable = false
-			record = {}
-			load = .Unreadable
-		} else {
+		record, problem = chosen_values.read_record(bytes)
+		kept_record_readable = problem == .None
+		if kept_record_readable {
 			kept_record_length = len(bytes)
-			load = .Kept
+		} else {
+			record = {}
 		}
 	}
-	languages, languages_found, languages_status := storage.read(&store, storage.ROOT, settings.KEPT_LANGUAGES_OBJECT_NAME, kept_languages_bytes[:], &error)
-	kept_languages_found = languages_status == .Ok && languages_found && len(languages) == len(kept_languages_bytes)
-	if kept_languages_found && load == .Nothing_Kept {
-		load = .Kept
-	}
-	kept_choice, kept_zone_offset_minutes, kept_layers = settings.choice_of_kept(record, kept_languages_bytes[:], kept_languages_found, kept_plan)
-	return load
+	kept_choice, kept_zone_offset_minutes, kept_layers = settings.choice_of_kept(record, languages, languages_read && languages_found, kept_plan)
+	kept_languages_found = kept_layers.languages == .Chosen
+	kept_languages_unreadable = languages_read && languages_found && !kept_languages_found
+	if kept_record_unread do return .Read_Refused
+	if !kept_record_readable || kept_languages_unreadable do return .Unreadable
+	if found || kept_languages_found do return .Kept
+	return .Nothing_Kept
 }
 
 // keep writes what changed from the kept settings to the private store when
@@ -462,6 +470,7 @@ kept_write :: proc "contextless" (changes: []chosen_values.Change, write_languag
 		}
 		kept_languages_bytes = list_bytes
 		kept_languages_found = true
+		kept_languages_unreadable = false
 	}
 	record, _ := chosen_values.read_record(kept_record_bytes[:kept_record_length])
 	kept_choice, kept_zone_offset_minutes, kept_layers = settings.choice_of_kept(record, kept_languages_bytes[:], kept_languages_found, kept_plan)
@@ -1031,6 +1040,7 @@ reset_and_write :: proc "contextless" (changes: []chosen_values.Change, language
 			}
 		}
 		kept_languages_found = false
+		kept_languages_unreadable = false
 		record, _ := chosen_values.read_record(kept_record_bytes[:kept_record_length])
 		kept_choice, kept_zone_offset_minutes, kept_layers = settings.choice_of_kept(record, nil, false, kept_plan)
 	}
@@ -3095,12 +3105,18 @@ scale_put :: proc "contextless" (builder: ^interface.Text_Builder, scale: scale_
 // persistence_of says where the settings of this session are kept.
 persistence_of :: proc "contextless" () -> (text: string, healthy: bool) {
 	switch {
+	case !has_store:
+		return "Session only", false
+	case kept_record_unread:
+		return "Read refused", false
+	case !kept_record_readable || kept_languages_unreadable:
+		return "Unreadable settings", false
 	case store_write_refused:
-		return "Store write refused", false
-	case has_store:
-		return "Persisted on disk (MODUS_STORE)", true
+		return "Write refused", false
+	case kept_record_length == 0 && !kept_languages_found:
+		return "No saved choices", true
 	}
-	return "Session only (no persistent store)", false
+	return "Saved", true
 }
 
 // info_row_status_draw draws a label and a value in a badge: green when the
@@ -3128,6 +3144,7 @@ settings_reload :: proc "contextless" () {
 		current, _ := page_choice()
 		choice.change_count = current.change_count
 		page_write(choice, kept_zone_offset_minutes)
+		store_write_refused = false
 		live_status_set("Saved settings reloaded.")
 	case .No_Store:
 		live_status_set("No persistent store: the settings of this session stay.")
@@ -3157,7 +3174,7 @@ system_tab_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings
 	persistence, healthy := persistence_of()
 
 	labels := [SYS_INFO_COUNT]string{"Operating System", "Settings Persistence", "Session Uptime", "Display & Appearance", "Active Keyboard Layout", "Audio Output"}
-	values := [SYS_INFO_COUNT]string{"Modus OS", persistence, interface.text_of(&uptime), interface.text_of(&display_text), keyboard_layout.info_of(choice.keyboard_layout).label, interface.text_of(&audio)}
+	values := [SYS_INFO_COUNT]string{"modus", persistence, interface.text_of(&uptime), interface.text_of(&display_text), keyboard_layout.info_of(choice.keyboard_layout).label, interface.text_of(&audio)}
 	for idx in 0 ..< SYS_INFO_COUNT {
 		row := area_of(tree, boxes.sys_rows[idx])
 		if idx == 1 {
@@ -3698,6 +3715,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	frame_texts_of(&texts, choice, display.windows_that_declined_the_scale())
 	query := string(search_buffer[:search_length])
 	kb_query := string(kb_filter_buffer[:kb_filter_length])
+	system_drawn := false
 	boxes, laid_out := settings_layout(frame.table, &texts, width, height, view_scroll, tokens, discovered_snapshot, navigation_category, query, kb_query)
 	tree := &layout_tree
 	if laid_out {
@@ -3843,6 +3861,7 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 				region_draw(&frame, &boxes, choice, &texts, tokens, &focus_area)
 			case .System:
 				system_tab_draw(&frame, &boxes, choice, &focus_area)
+				system_drawn = true
 			case .Display, .Pointer_And_Input, .Accessibility:
 			}
 		}
@@ -3893,6 +3912,11 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	if frame.table.full && !table_full_logged {
 		table_full_logged = true
 		system.log_fact(.Warning, Frame_Table_Full{records = u64(len(window_memory.records_now)), text_bytes = u64(len(window_memory.text_now))})
+	}
+	if system_drawn && !frame.table.full && !system_shown {
+		persistence, _ := persistence_of()
+		system.log_fact(.Info, System_Shown{persistence = value_kinds.text_field(persistence, STORE_WORDS_FIELD_BYTES)})
+		system_shown = true
 	}
 	if choice.change_count != drawn_change && drawn_change != 1 {
 		system.log_fact(.Info, Values_Drawn{font = value_field(choice, .Font), subpixel_order = value_field(choice, .Subpixel_Order), pointer_theme = value_field(choice, .Pointer_Theme), grid_fit = value_field(choice, .Grid_Fit), keyboard_layout = value_field(choice, .Keyboard_Layout), appearance = value_field(choice, .Appearance), scale = value_field(choice, .Scale), tiling_modifier = value_field(choice, .Tiling_Modifier)})

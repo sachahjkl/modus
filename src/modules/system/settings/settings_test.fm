@@ -682,7 +682,7 @@ settings_nine_categories_keyboard_and_volume :: proc(t: ^testing.T) {
 	testing.expect_value(t, keyboard_row_at(&rows, rows.count).label, "")
 
 	// The System tab shows no shortcut rows, and its texts are exact.
-	testing.expect_value(t, navigation_category_subtitles[.System], "Operating system, hardware, storage persistence, and session")
+	testing.expect_value(t, navigation_category_subtitles[.System], "Session, display, keyboard, sound and saved settings")
 	testing.expect_value(t, navigation_category_subtitles[.Sound], "Output devices, input sources, and per-application streams")
 	uptime: interface.Text_Builder
 	uptime_put(&uptime, 3_723_000)
@@ -906,6 +906,31 @@ settings_picker_focus :: proc(t: ^testing.T) {
 	}
 }
 
+@(private = "file")
+settings_reload_checks_both_objects :: proc(t: ^testing.T) {
+	has_store = true
+	defer has_store = false
+	kept_plan = {}
+	bad := [1]u8{255}
+	kept_record_length = 1
+	testing.expect_value(t, kept_decode(nil, false, nil, false, false), Kept_Load.Read_Refused)
+	text, healthy := persistence_of()
+	testing.expect(t, kept_record_unread && !healthy && text == "Read refused")
+	testing.expect_value(t, kept_decode(bad[:], true, nil, false, true), Kept_Load.Unreadable)
+	testing.expect(t, !kept_record_readable && !kept_record_unread)
+	testing.expect_value(t, kept_decode(nil, false, bad[:], true, true), Kept_Load.Unreadable)
+	text, healthy = persistence_of()
+	testing.expect(t, !healthy && kept_languages_unreadable && text == "Unreadable settings")
+	kept_languages_bytes = {}
+	testing.expect_value(t, kept_decode(nil, false, kept_languages_bytes[:], true, true), Kept_Load.Kept)
+	text, healthy = persistence_of()
+	testing.expect(t, healthy && text == "Saved")
+	kept_record_length = 1
+	testing.expect_value(t, kept_decode(nil, false, nil, false, true), Kept_Load.Nothing_Kept)
+	text, healthy = persistence_of()
+	testing.expect(t, healthy && text == "No saved choices" && kept_record_length == 0 && !kept_languages_found)
+}
+
 run_settings_tests :: proc() -> int {
 	t: testing.T
 	settings_layout_refuses_each_size_out_of_range(&t)
@@ -915,6 +940,7 @@ run_settings_tests :: proc() -> int {
 	settings_zone_list(&t)
 	settings_stop_labels_are_the_percents(&t)
 	settings_change_goes_to_the_page_only_when_kept(&t)
+	settings_reload_checks_both_objects(&t)
 	settings_keep_without_store_updates_session_state(&t)
 	settings_declined_notice(&t)
 	discovered_module_settings_and_layout(&t)

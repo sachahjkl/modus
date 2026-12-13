@@ -349,6 +349,11 @@ Frame_Table_Full :: struct {
 	text_bytes: u64,
 }
 
+@(log_fact = "settings: System shows {persistence} for saved settings")
+System_Shown :: struct {
+	persistence: [32]u8,
+}
+
 // value_field gives the Text field of the name of the value of one setting
 // of a choice.
 value_field :: proc "contextless" (choice: settings.Choice, setting: settings.Setting) -> [VALUE_NAME_FIELD_BYTES]u8 {

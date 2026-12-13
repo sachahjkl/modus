@@ -25,6 +25,14 @@ A principal who opens the window must see each choice, what it does, the value i
 - **Slim status footer.** A 24 px footer bar replaces the static keyboard action bar: a status badge on the left (`Kept in store` or `Session only`), and an interactive `Ctrl+K` pill on the right cleared by 22 px from the bottom-right resize grip.
 - **The window is resizable** from 400 × 320 to 1024 × 800 logical pixels, opening at 784 × 624 logical pixels so the sidebar and content split shows immediately on the desktop.
 
+## Saved settings in System
+
+An open store says nothing about the last read. A refused read of either
+object blocks writes until both reads succeed. A missing object clears
+its cached length. Otherwise the next edit can restore deleted choices
+from the read buffer. A malformed record and a malformed language list
+have separate states. Replacing one cannot repair the other.
+
 ## Live services
 
 Settings keeps service calls on the discovery worker. The sound, network
