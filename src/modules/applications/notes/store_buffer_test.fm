@@ -299,6 +299,132 @@ notes_navigation_and_close_wait_for_success :: proc(t: ^testing.T) {
 	testing.expect(t, pending_navigation == .None && !retry_paused)
 }
 
+@(test)
+notes_width_during_load_edit_and_close :: proc(t: ^testing.T) {
+	requests = {}
+	notes = {}
+	note_list.list_reset(&notes)
+	_, _ = note_list.list_add_new(&notes)
+	shown = 0
+	session = {listed = true, keeping = true, loading = true, load_serial = 1}
+	changes.change = {}
+	change_wait = {}
+	write_gate = {}
+	closing = false
+	wrap_state = {}
+	visible_rows = 8
+	columns = 8
+	defer {
+		requests = {}
+		session = {}
+		shown = -1
+		notes = {}
+		changes.change = {}
+		change_wait = {}
+		write_gate = {}
+		closing = false
+		wrap_state = {}
+	}
+	load := store_work.Result{kind = .Load, serial = 1}
+	prepare_read(&load, transmute([]u8)"abcdefghijklmno\nb\nc\nd\ne\nf", 32)
+	result_apply(&load)
+	original := layout
+	wrap_request()
+	columns = 12
+	wrap_request()
+	testing.expect(t, requests.count == 1 && layout.columns == 32)
+	testing.expect(t, store_work.queue_pop(&requests, &store_request))
+	store_request_run(nil)
+	result_apply(&store_result)
+	testing.expect(t, layout == original && layout.row_count == 6)
+
+	text_model.selection_set(text, 1, 2)
+	insert_typed('X')
+	wait := change_wait
+	before := changes
+	requests.count = store_work.QUEUE_CAPACITY
+	wrap_request()
+	testing.expect(t, changes == before && wrap_state.requested_columns == 0)
+	requests = {}
+	wrap_request()
+	testing.expect(t, changes != before && change_wait == wait && !write_gate.in_flight)
+	testing.expect(t, store_work.queue_pop(&requests, &store_request))
+	testing.expect(t, store_request.wrap_source == .Changes && store_request.columns == 12)
+	text_model.selection_set(text, 2, 3)
+	insert_typed('Y')
+	store_request_run(nil)
+	testing.expect_value(t, string(image.bytes[:image.change.before]), "aXcdefghijklmno\nb\nc\nd\ne\nf")
+	result_apply(&store_result)
+	testing.expect(t, layout == original && layout.columns == 32)
+	wrap_request()
+	testing.expect(t, store_work.queue_pop(&requests, &store_request))
+	text_model.selection_set(text, 5, 7)
+	store_request_run(nil)
+	testing.expect(t, store_request.wrap_source == .Changes && spare_layout.tail_count == 5)
+	visible_rows = 2
+	scroll_to_row(3)
+	first := text_model.layout_row(layout, top_row).start
+	result_apply(&store_result)
+	testing.expect(t, layout != original && layout.columns == 12 && layout.row_count == 7)
+	testing.expect(t, top_row == 4 && text_model.layout_row(layout, top_row).start == first)
+	testing.expect(t, text.anchor == 5 && text.caret == 7 && change_wait.waiting)
+
+	insert_typed('Z')
+	testing.expect(t, layout.tail_count == 5 && top_row == 0 && !note_scrolled)
+	columns = 8
+	wrap_request()
+	close_requested()
+	testing.expect(t, save_due(0) && commit() && requests.count == 2)
+	testing.expect(t, store_work.queue_pop(&requests, &store_request))
+	store_request_run(nil)
+	testing.expect_value(t, string(save_snapshot()), "aXYdeZhijklmno\nb\nc\nd\ne\nf")
+	result_apply(&store_result)
+	testing.expect(t, layout.columns == 12 && write_gate.in_flight)
+}
+
+@(test)
+notes_width_during_preview_and_escape :: proc(t: ^testing.T) {
+	session = {listed = true, keeping = true, mode = .Versions, version_ready = true}
+	requests = {}
+	wrap_state = {}
+	changes.change = {}
+	closing = false
+	visible_rows = 8
+	columns = 8
+	_, loaded := text_model.text_load(text, transmute([]u8)"abcdefghijklmnop")
+	testing.expect(t, loaded && save_load(text))
+	testing.expect(t, text_model.layout_compute(hidden_layout, text, 32, .Word) == .None)
+	note_rows := hidden_layout
+	version := store_work.Result{kind = .Version}
+	visible_rows = 2
+	prepare_read(&version, transmute([]u8)"abcdefghijklmno\nb\nc\nd\ne", 32)
+	prepared_take(&preview)
+	wrap_request()
+	testing.expect(t, store_work.queue_pop(&requests, &store_request))
+	testing.expect(t, store_request.wrap_source == .Preview)
+	store_request_run(nil)
+	scroll_to_row(2)
+	first := text_model.layout_row(layout, top_row).start
+	result_apply(&store_result)
+	testing.expect(t, layout.columns == 8 && top_row == 3)
+	testing.expect(t, text_model.layout_row(layout, top_row).start == first)
+	columns = 12
+	wrap_request()
+	versions_close()
+	testing.expect(t, layout == note_rows && layout.columns == 32)
+	testing.expect(t, store_work.queue_pop(&requests, &store_request))
+	store_request_run(nil)
+	result_apply(&store_result)
+	testing.expect(t, layout == note_rows && session.mode == .Notes)
+	wrap_request()
+	testing.expect(t, store_work.queue_pop(&requests, &store_request))
+	store_request_run(nil)
+	result_apply(&store_result)
+	testing.expect(t, layout.columns == 12 && layout.byte_count == 16)
+	testing.expect_value(t, string(image.bytes[:image.change.before]), "abcdefghijklmnop")
+	session = {}
+}
+
 run_store_buffer_test :: proc() -> int {
 	state: testing.T
 	notes_inline_store_buffers_save_and_reload_without_arenas(&state)
@@ -307,5 +433,7 @@ run_store_buffer_test :: proc() -> int {
 	notes_snapshot_keeps_both_sides_when_growing(&state)
 	notes_snapshot_preserves_edits_across_writes(&state)
 	notes_navigation_and_close_wait_for_success(&state)
+	notes_width_during_load_edit_and_close(&state)
+	notes_width_during_preview_and_escape(&state)
 	return state.failed
 }

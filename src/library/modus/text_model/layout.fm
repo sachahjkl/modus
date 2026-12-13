@@ -154,6 +154,20 @@ layout_move_gap :: proc "contextless" (layout: ^Layout, keep: int) {
 	}
 }
 
+// Keep complete lines after the edit in the suffix. A worker can pay
+// the cost of moving these rows before it hands the layout to the editor.
+layout_prepare_edit :: proc "contextless" (layout: ^Layout, place: int) -> (bytes_after, lines_after: int) {
+	if layout.row_count == 0 do return 0, 0
+	last := row_of(layout, place)
+	next := int(layout_row(layout, last).line) + 1
+	if start, ok := place_of_line(layout, next); ok {
+		layout_move_gap(layout, layout.row_count - row_of(layout, start))
+		return layout.byte_count - start, layout.line_count - next
+	}
+	layout_move_gap(layout, 0)
+	return 0, 0
+}
+
 // A caller that supplies a prefix or suffix guarantees that those bytes
 // still match the previous layout. A change of width discards both.
 layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int, wrap: Wrap, unchanged: int = 0, suffix: int = 0) -> Layout_Problem {
@@ -173,16 +187,10 @@ layout_compute :: proc "contextless" (layout: ^Layout, text: ^Text, columns: int
 		first = row_of(layout, unchanged)
 		// A shorter word or a character replacing a tab can fit one row earlier.
 		if !row_first_of_line(layout, first) do first -= 1
-		if suffix > 0 {
-			last := row_of(layout, layout.byte_count - suffix)
-			next := int(layout_row(layout, last).line) + 1
-			if start, ok := place_of_line(layout, next); ok {
-				keep = layout.row_count - row_of(layout, start)
-				stop = length - (layout.byte_count - start)
-				lines_after = layout.line_count - next
-			}
-		}
-		layout_move_gap(layout, keep)
+		bytes_after: int
+		bytes_after, lines_after = layout_prepare_edit(layout, layout.byte_count - suffix)
+		keep = layout.tail_count
+		stop = length - bytes_after
 	} else {
 		layout.tail_count = 0
 	}

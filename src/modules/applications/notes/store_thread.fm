@@ -43,6 +43,8 @@ read_uses_inline: bool
 read_inline_used: int
 read_arena: system.Arena
 read_hold: store_work.Read_Hold
+version_bytes: []u8 // Borrowed from read memory until the next read.
+image_view: text_model.Text
 read_released_event: system.Event // The window thread released the read memory.
 
 read_wait_free :: proc "contextless" () {
@@ -65,6 +67,30 @@ prepare_read :: proc "contextless" (result: ^store_work.Result, bytes: []u8, wid
 		return
 	}
 	spare_replaced = replaced
+	if result.kind == .Version do version_bytes = bytes
+	result.holds_read = true
+}
+
+prepare_wrap :: proc "contextless" (result: ^store_work.Result, source: store_work.Wrap_Source, width, caret: int) {
+	read_wait_free()
+	view := &image_view
+	switch source {
+	case .Preview:
+		if _, ok := text_model.text_load(spare_text, version_bytes); !ok {
+			result.status = .Too_Long
+			return
+		}
+		view = spare_text
+	case .Image, .Changes:
+		if source == .Changes do assemble_snapshot(&wrap_handoff)
+		view.external_bytes = image.bytes
+		view.before_count = image.change.before
+	}
+	if text_model.layout_compute(spare_layout, view, width, .Word) != .None {
+		result.status = .Too_Long
+		return
+	}
+	if source != .Preview do _, _ = text_model.layout_prepare_edit(spare_layout, caret)
 	result.holds_read = true
 }
 
@@ -157,7 +183,7 @@ store_failed :: proc "contextless" (kind: store_work.Request_Kind, status: stora
 		system.log_fact(.Info, Note_Write_Refused(fields))
 	case .Load, .Version:
 		system.log_fact(.Info, Note_Read_Refused(fields))
-	case .List, .Versions:
+	case .List, .Versions, .Wrap:
 		system.log_fact(.Info, List_Refused(fields))
 	case .Remove:
 		system.log_fact(.Info, Note_Remove_Refused(fields))
@@ -175,12 +201,14 @@ store_request_run :: proc "contextless" (ctx: ^system.Context) {
 	result.name, result.name_count = request.name, request.name_count
 	result.generation, result.byte_count, result.holds_read = 0, 0, false
 	name := string(request.name[:request.name_count])
-	if request.kind != .List && !store_opened {
+	if request.kind != .List && request.kind != .Wrap && !store_opened {
 		result.status = .No_Store
 		return
 	}
 	error: errors.Error_Record
 	switch request.kind {
+	case .Wrap:
+		prepare_wrap(result, request.wrap_source, request.columns, request.caret)
 	case .List:
 		store_list(ctx)
 	case .Load:

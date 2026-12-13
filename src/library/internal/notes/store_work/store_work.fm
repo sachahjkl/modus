@@ -34,7 +34,10 @@ Request_Kind :: enum u8 {
 	Version  = 4, // Read a version of a note.
 	Restore  = 5, // Make a version the current note, in one commit.
 	Remove   = 6, // Remove a note and its versions.
+	Wrap     = 7, // Prepare rows without changing the store.
 }
+
+Wrap_Source :: enum {Image, Changes, Preview}
 
 // What came of a request.
 Result_Status :: enum u8 {
@@ -49,7 +52,9 @@ Result_Status :: enum u8 {
 
 Request :: struct {
 	kind:       Request_Kind,
-	columns:    int, // The width at the time of a load or version request.
+	columns:    int,
+	wrap_source: Wrap_Source,
+	caret:      int, // A hint for the row gap, not a selection to restore.
 	serial:     u64, // Given by the window: a result names its request.
 	name:       [NAME_BYTES]u8,
 	name_count: int,

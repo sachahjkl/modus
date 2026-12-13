@@ -227,6 +227,7 @@ preview := &initial_preview
 layout := &initial_layout
 hidden_layout := &initial_preview_layout
 note_top_row: int
+note_scrolled: bool
 spare_text := &initial_spare_text
 spare_layout := &initial_spare_layout
 spare_replaced: int
@@ -333,6 +334,7 @@ arenas_start :: proc "contextless" () {
 	changes.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
 	handoff.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
 	image.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
+	wrap_handoff.arena, _ = system.arena_create(STORE_RESERVE_PAGES)
 	notes_arena, _ = system.arena_create(NOTES_LIST_RESERVE_PAGES)
 	store_listed_arena, _ = system.arena_create(NOTES_LIST_RESERVE_PAGES)
 	text_model.text_init_buffer(text, nil, system.arena_grow, &text_arena)
@@ -417,9 +419,6 @@ columns_of_width :: proc "contextless" (window_width: int) -> int {
 	return clamp(room / graphics.CELL_WIDTH, text_model.COLUMNS_LEAST, text_model.COLUMNS_LIMIT)
 }
 
-// layout_refresh computes the rows of the text shown, after a change of
-// the text or of the width. Its cost is one pass over the text: at a key or
-// a resize, never in a frame.
 Response_Sample :: struct {
 	enabled: bool,
 	start, input, layout: u64,
@@ -445,14 +444,74 @@ response_report :: proc "contextless" () {
 		" submit ", drawing.submit_time, " row ", u64(top_row), " bytes ", u64(text_model.text_length(text)))
 }
 
+Wrap_State :: struct {
+	stale: bool,
+	requested_columns, refused_columns: int,
+}
+
+wrap_state: Wrap_State
+
+wrap_invalidate :: proc "contextless" () {
+	wrap_state.stale = wrap_state.requested_columns != 0
+	wrap_state.refused_columns = 0
+}
+
+// Only the window changes the target width. A full queue wakes it again
+// through the next result. A resize never advances the save deadline.
+wrap_request :: proc "contextless" () {
+	if closing || layout.columns == columns || wrap_state.refused_columns == columns do return
+	if text_model.text_length(shown_text()) == 0 {
+		layout_refresh()
+		return
+	}
+	if wrap_state.requested_columns != 0 do return
+	request := store_work.Request{kind = .Wrap, columns = columns, caret = shown_text().caret}
+	if session.mode == .Versions {
+		request.wrap_source = .Preview
+	} else if changes.change.before + changes.change.after > 0 {
+		request.wrap_source = .Changes
+		changes, wrap_handoff = wrap_handoff, changes
+	}
+	if !request_put(&request) {
+		if request.wrap_source == .Changes do changes, wrap_handoff = wrap_handoff, changes
+		return
+	}
+	if request.wrap_source == .Changes do changes.change = {retry_image = session.keeping}
+	wrap_state = {requested_columns = columns}
+}
+
+wrap_take :: proc "contextless" (result: ^store_work.Result) {
+	stale := wrap_state.stale || wrap_state.requested_columns != columns
+	wrap_state = {}
+	if stale || closing do return
+	if result.status != .Done {
+		wrap_state.refused_columns = columns
+		return
+	}
+	first := int(text_model.layout_row(layout, top_row).start)
+	layout, spare_layout = spare_layout, layout
+	top_row = min(text_model.row_of(layout, first), max(layout.row_count - visible_rows, 0))
+	if session.mode != .Versions && !note_scrolled do scroll_to_caret()
+	if response.enabled do system.log(.Info, "Response wrapped ", u64(layout.byte_count), " lines ", u64(layout.line_count))
+}
+
 layout_refresh :: proc "contextless" (unchanged: int = 0, suffix: int = 0) {
+	wrap_invalidate()
 	start := system.nanoseconds() if response.enabled else u64(0)
-	text_model.layout_compute(layout, shown_text(), columns, .Word, unchanged, suffix)
+	width := layout.columns
+	if width == 0 || text_model.text_length(shown_text()) == 0 do width = columns
+	text_model.layout_compute(layout, shown_text(), width, .Word, unchanged, suffix)
 	if response.enabled do response.layout += system.nanoseconds() - start
 	scroll_to_caret()
 }
 
+scroll_to_row :: proc "contextless" (row: int) {
+	top_row = row
+	if session.mode != .Versions do note_scrolled = true
+}
+
 scroll_to_caret :: proc "contextless" () {
+	if session.mode != .Versions do note_scrolled = false
 	row := text_model.row_of(layout, shown_text().caret)
 	if row < top_row {
 		top_row = row
@@ -577,13 +636,10 @@ change_end :: proc "contextless" (unchanged: int) {
 
 // The read hold protects the exchanged objects until result_apply returns.
 prepared_take :: proc "contextless" (target: ^^text_model.Text) {
+	wrap_invalidate()
 	target^, spare_text = spare_text, target^
 	layout, spare_layout = spare_layout, layout
-	if layout.columns != columns {
-		layout_refresh()
-	} else {
-		scroll_to_caret()
-	}
+	scroll_to_caret()
 }
 
 // room_for says if the queue takes the requests of an act; else the status
@@ -761,10 +817,9 @@ versions_close :: proc "contextless" () {
 		problem_shown = shown_note_problem()
 	}
 	layout, hidden_layout = hidden_layout, layout
+	wrap_invalidate()
 	top_row = clamp(note_top_row, 0, max(layout.row_count - visible_rows, 0))
-	if layout.columns != columns {
-		layout_refresh()
-	} else if response.enabled {
+	if layout.columns == columns && response.enabled {
 		system.log(.Info, "Response resumed ", u64(layout.byte_count), " row ", u64(top_row))
 	}
 }
@@ -811,6 +866,8 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 	}
 	name := string(result.name[:result.name_count])
 	switch result.kind {
+	case .Wrap:
+		wrap_take(result)
 	case .List:
 		note_session.listed_now(&session, result.status)
 		if result.status == .No_Store {
@@ -1377,13 +1434,11 @@ draw :: proc "contextless" (window: ^display.Window) {
 	rows_now := max((text_area.height - 2 * TEXT_PADDING) / graphics.CELL_HEIGHT, 1)
 	if rows_now != visible_rows {
 		visible_rows = rows_now
-		scroll_to_caret()
+		if session.mode != .Versions && !note_scrolled do scroll_to_caret()
 	}
 	top_row = clamp(top_row, 0, max(layout.row_count - visible_rows, 0))
 	scrolled := interface.scroll_bar(&frame, area_of(boxes.scroll_bar), interface.identity("notes scroll bar"), .Vertical, {total = layout.row_count, visible = visible_rows, first = top_row}, {}, "", text_area)
-	if scrolled.changed {
-		top_row = scrolled.first
-	}
+	if scrolled.changed do scroll_to_row(scrolled.first)
 	interface.draw_clip_push(table, text_area.x, text_area.y, text_area.width, text_area.height)
 	first, last := text_model.selection(source)
 	end_row := min(top_row + visible_rows, layout.row_count)
@@ -1401,6 +1456,9 @@ draw :: proc "contextless" (window: ^display.Window) {
 	interface.draw_rectangle(table, status.x, status.y, status.width, 1, tokens.divider)
 	status_left := area_of(boxes.status_left)
 	left_words := window_problem_texts[problem_shown]
+	if left_words == "" && wrap_state.refused_columns == columns {
+		left_words = "Not enough memory to fit the text to this width."
+	}
 	if session.mode == .Versions && session.version_unreadable && problem_shown == .None {
 		left_words = window_problem_texts[.Version_Unreadable]
 	}
@@ -1483,6 +1541,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				note_list.change_wait_again(&change_wait, system.time())
 			}
 		}
+		wrap_request()
 		draw(&window)
 		response_report()
 		if first_picture {
@@ -1595,10 +1654,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			case .Presentation, .Surface_Answer:
 				if event.kind == .Surface_Answer do response.resized = true
 				interface.draw_whole_window_next(&window_memory.drawing)
-				if width_columns := columns_of_width(window.width); width_columns != columns {
-					columns = width_columns
-					layout_refresh()
-				}
+				columns = columns_of_width(window.width)
 			case .Close_Asked:
 				close_requested()
 			case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:

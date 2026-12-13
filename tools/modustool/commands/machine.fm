@@ -1770,7 +1770,16 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 	}
 	for position in ([2]string{"end", "home"}) {
 		if position == "home" && !qmp_send_key_combo(arena, sess, "ctrl", "home") do return false
-		for _ in 0 ..< 7 {
+		for sample in 0 ..< 7 {
+			if position == "home" && sample == 1 {
+				wrapped := fmt_arena(arena, "[notes] Response wrapped {} lines 40961\r", bytes) or { return false }
+				for size in ([2]string{"1532x816", "764x816"}) {
+					if !qmp_send_key_combo(arena, sess, "alt", "f") do return false
+					frame := fmt_arena(arena, "[notes] display: notes: the first picture of {} after a resize", size) or { return false }
+					cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
+					cursor = qemu_session_wait_for(arena, sess, wrapped, cursor, timeout_ms) or { return false }
+				}
+			}
 			if !qmp_send_key_name(arena, sess, "x", false) do return false
 			bytes += 1
 			marker := fmt_arena(arena, " bytes {}\r", bytes) or { return false }

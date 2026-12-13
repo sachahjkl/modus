@@ -36,6 +36,9 @@ The long case doubles the same note through the clipboard until both
 the text and its row table exceed inline storage. Wait for the copy
 before changing the selection. Wait for the paste before copying again.
 Measure individual keys separately from the work of growing the note.
+After the first key at the start, expand and restore the long note.
+Wait for the store thread's layout at each width before the next action.
+This separates the edit after a long move from the edit after a resize.
 
 An edit preserves the prefix before its first changed byte. Keep the
 display rows of that prefix, except the row of the edit and the previous
@@ -81,8 +84,8 @@ The window thread makes no call of the storage service: no read, no write, no li
 
 ## Preparing a save
 
-Keep three buffers: the last image on the store thread, the changes on
-the window thread and one buffer for the handoff. Each has the same
+Keep four buffers: the last image on the store thread, the changes on
+the window thread and one handoff each for saves and width changes. Each has the same
 reservation as a note. Reserve space before an edit. A refusal leaves
 the text, selection and pending changes intact.
 
@@ -113,8 +116,8 @@ file. Only an accepted serial can exchange the spare pointers with the
 window's pointers. Each object keeps its own arena. A stale result releases
 the hold without changing either visible pane.
 
-If the width changed during the read, the window needs the new width
-before it can use the rows. If cleaning or wrapping runs out of space,
+If the width changed during the read, show the prepared rows while the
+store thread wraps them again. If cleaning or wrapping a load runs out of space,
 report the note as too large and keep it locked. An empty editable note
 in place of unread bytes can overwrite the original.
 
@@ -123,15 +126,45 @@ in place of unread bytes can overwrite the original.
 The note keeps its rows and the first visible row while a saved version
 is open. The preview has its own layout. Escape restores the note by
 exchanging the layouts. At the same width, even a long note needs no
-new wrapping. At a different width, recompute the rows around the caret.
+new wrapping. At a different width, request new rows for the restored view.
 A restore changes the note itself, so it still loads the committed text.
+
+## Changing width
+
+Keep the requested width separate from the width of the visible rows.
+While a request runs, edit and hit-test at the visible width. Keep one
+request in flight. After its result, request only the latest missing width.
+An edit or a change of text invalidates the result, even at equal lengths.
+Only exchange the spare layout under the read hold. Never exchange the
+caret or selection. If the rows do not fit, retain the previous layout.
+
+When the reader scrolls, keep the first visible byte in the first row
+that fits. Read that byte position at the exchange, since the reader can
+scroll while the store thread works. Follow the caret only in an editor
+that still tracks it. A preview has no visible caret.
+
+Send the caret position with the width. Before publishing the rows,
+the store thread puts the row gap after that line. Otherwise the first
+edit near the start moves nearly every row on the window thread.
+Later caret moves do not invalidate the rows.
+
+The store thread reads its own image, never the moving gap. Give a resize
+its own handoff buffer for pending edits. As with a write, assemble those
+edits into the image in queue order. Leave the save deadline intact.
+A subsequent write can use that image or add newer edits, even during
+close. Sharing the write handoff would delay navigation and close.
+
+The last version read stays in read memory until another read. A new
+version choice clears the preview before queuing that read. Queue order
+therefore lets a resize reuse the version bytes without touching the note
+image. Escape invalidates the preview result before resuming the note.
 
 ## The refused forms
 
 - **A commit for each key.** It made a version of each key, 35 for one sentence, and a store that grew at each key. It stays the form of `persistence_check`, whose test needs it.
 - **The end of a group of changes as in `edit`** (a space, a line end, a move to another line). In a note that is a version for each word. The editor keeps it, as it walks back version by version with Ctrl+Z; `notes` lists its versions by date.
 - **A pause in a machine test as a known count of versions.** A test that types waits for the fact of the commit that has its text; it never counts the versions that a pause made, as a slow host can split a word.
-- **Rows of 80 cells, as in `edit`.** A note is prose: its lines follow the window. The cost of the layout at each step of a resize is one pass over the note, at the resize, never in a frame.
+- **Rows of 80 cells, as in `edit`.** A note is prose: its lines follow the window. The store thread wraps the text outside the frame.
 - **An index object with the order and the titles of the notes.** A second source of the titles, which a stop between two commits would make wrong; the names give the order, and the first bytes give the titles.
 - **A pane of the versions beside the list.** At the least width the text then had no room for a row.
 - **The calls of the store on the window thread.** A slow disk or a busy storage service stopped the frames and the keys; the window thread hands each call to the store thread.

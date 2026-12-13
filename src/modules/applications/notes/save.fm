@@ -18,7 +18,8 @@ Save_Buffer :: struct {
 	change: Save_Change,
 }
 
-initial_changes, initial_handoff, initial_image: Save_Buffer
+initial_changes, initial_handoff, initial_image, initial_wrap: Save_Buffer
+wrap_handoff := &initial_wrap
 changes := &initial_changes
 handoff := &initial_handoff
 image := &initial_image
@@ -77,15 +78,20 @@ save_load :: proc "contextless" (source: ^text_model.Text) -> bool {
 // The request publishes handoff. Its result publishes the retired image.
 // Keep the new image even on a storage refusal: the next edit uses it.
 save_snapshot :: proc "contextless" () -> []u8 {
-	c := handoff.change
+	return assemble_snapshot(&handoff)
+}
+
+assemble_snapshot :: proc "contextless" (slot: ^^Save_Buffer) -> []u8 {
+	buffer := slot^
+	c := buffer.change
 	if c.retry_image do return image.bytes[:image.change.before]
-	room := handoff.bytes
+	room := buffer.bytes
 	old := image.bytes[:image.change.before]
 	copy(room[:c.prefix], old[:c.prefix])
 	end := c.before + c.after
 	copy(room[c.before:end-c.suffix], room[len(room)-c.after:len(room)-c.suffix])
 	copy(room[end-c.suffix:end], old[len(old)-c.suffix:])
-	handoff.change = {before = end}
-	image, handoff = handoff, image
+	buffer.change = {before = end}
+	image, slot^ = buffer, image
 	return room[:end]
 }

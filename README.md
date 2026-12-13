@@ -210,6 +210,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - Run `modustool lex search . collatz` to find an output by its description without building it. In the console, use `lexicons.search` on a loaded lexicon.
 - Press F3 in Notes to record frame costs for typing, scrolling and resizing. See [the machine checks](docs/TOOLS.md). The check edits both ends of a note with 40,960 line breaks, reloads it and checks the scroll position after a version preview.
 - If Notes reports a busy store, retry the note switch after the pending edit is saved.
+- Keep typing while Notes wraps the text to a new window width. Resizing does not save a version.
 - The kernel has one entry point. Each kernel operation is a command record in the kernel ring.
 - Each process has its own address space and its own handle table. A process reaches only the objects of its handles.
 - The root service loads all other processes in user space and grants their handles.

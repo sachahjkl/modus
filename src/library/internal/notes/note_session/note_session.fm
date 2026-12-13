@@ -102,7 +102,7 @@ result_taken :: proc "contextless" (session: ^Session, kind: store_work.Request_
 		return session.mode == .Versions && serial == session.version_serial
 	case .Restore:
 		return session.restore_asked && serial == session.restore_serial
-	case .Write, .Remove:
+	case .Write, .Remove, .Wrap:
 		return true
 	}
 	return false

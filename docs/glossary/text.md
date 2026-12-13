@@ -552,6 +552,14 @@ The design: `src/md/features/manual_links.md`.
 
 Do not use: document page.
 
+### Word wrap
+
+Word wrap divides a line into display rows at word boundaries without adding line breaks to the text.
+
+If a word exceeds the row width, Notes splits it between characters. During a resize, Notes keeps the previous rows until the new rows are ready. See [Notes](../../src/md/features/notes.md).
+
+Do not use: hard line break, text cut.
+
 ### Text box
 
 A text box is the place and the width that a window gives to one text: the text is drawn inside it, on one line or on more lines.
