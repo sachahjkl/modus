@@ -176,7 +176,12 @@ It ignores the event. Its next `present` sends `Resize_Declined` before the pict
 - The drag moves an edge by one logical pixel for each logical pixel of the pointer: the edge follows the pointer, and the size is the one that the principal drags, cut only by a limit or the screen ([`docs/DESIGN.md`](../../../docs/DESIGN.md), "6. Spacing"; [spacing_tokens.md](spacing_tokens.md)). The drag first moved by steps of 8, which the spacing tokens replaced.
 - The budget of `clock` counts its window at its largest size, and its working memory holds a second surface at the largest size, for a resize between two large sizes, when both exist; its budget states its least size, 480 × 420, which fits the logical screen at 2, so both are cut to the screen by the same rule, which a compile-time check of its source writes from the same constants. A process whose budget counts its window at its first size gets `No_Budget` for a larger one: the designed refusal.
 - The compositor maps the new surface beside the old one for the time between `Surface_Resize` and `Present`. Its budget counts the page tables of one such second mapping of the largest surface for each client (34 pages for 2816 × 2816 pixels of the screen, 1088 for 32 clients); the arithmetic is beside `MODULE_BUDGET` in `src/modules/system/compositor/main.fm`.
-- The machine test reads the size from the compositor: `compositor: surface <title> <width>x<height> at <x>,<y>` is written again when the window takes the new surface.
+- The desktop window check waits for each resizable client to submit
+  a picture at the tile size, expand to the work area and return to the
+  original size. The compositor can open a tile before a client draws it.
+  A title alone does not prove that the client handled a resize. The test
+  uses the first picture after each resize as the synchronization point.
+  Fixed windows have a separate check for opening and focus.
 
 ## State
 

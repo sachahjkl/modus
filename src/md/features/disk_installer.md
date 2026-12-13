@@ -22,6 +22,14 @@ This feature adds a freestanding GPT layout and validation contract in `src/libr
 
 ## Chosen form
 
+### Disk access in the desktop window
+
+A disk can appear in the installer only if the system grants it to the
+process. A PCI address or a name gives no such right. The current desktop
+grants no target disks. The window says so and offers no installation
+action. The three example disks and the in-memory partition exercise
+belong to the host tests. They cannot establish that a disk was written.
+
 ### Freestanding contract (`src/library/modus/contract/gpt_disk/gpt.fm`)
 
 - **Mixed-endian UEFI GUIDs.** `Gpt_Guid` is `[16]u8`. `gpt_guid_make` packs `(data1: u32, data2: u16, data3: u16, data4: [8]u8)` in UEFI mixed-endian order. Standard type constants are `GUID_EFI_SYSTEM` (`C12A7328-F81F-11D2-BA4B-00A0C93EB93B`), `GUID_MODUS_STORE` (`4D4F4455-5353-544F-5245-4449534B0001`), and `GUID_LINUX_FILESYSTEM` (`0FC63DAF-8483-4772-8E79-3D69D8477DE4`).

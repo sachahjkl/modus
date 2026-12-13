@@ -7,6 +7,46 @@
 #import "modus:display"
 #import "std:testing"
 
+wizard_init :: proc "contextless" (s: ^Wizard_State) {
+	wizard_start(s)
+	s.disk_count = 3
+	s.disks[0] = Candidate_Disk{
+		name          = "Modus Live USB / Boot Volume",
+		device_path   = "virtio-blk0",
+		iface         = .VirtIO_Blk,
+		total_sectors = 4096 * SECTORS_PER_MIB, // 4 GiB
+		is_live_media = true,
+	}
+	s.disks[1] = Candidate_Disk{
+		name          = "VirtIO-Blk System Disk",
+		device_path   = "virtio-blk1",
+		iface         = .VirtIO_Blk,
+		total_sectors = 16384 * SECTORS_PER_MIB, // 16 GiB
+		is_live_media = false,
+	}
+	s.disks[2] = Candidate_Disk{
+		name          = "NVMe Workstation SSD",
+		device_path   = "nvme0n1",
+		iface         = .NVMe,
+		total_sectors = 65536 * SECTORS_PER_MIB, // 64 GiB
+		is_live_media = false,
+	}
+	_ = wizard_select_disk(s, 1)
+}
+
+@(test)
+installer_without_a_disk :: proc(t: ^testing.T) {
+	s: Wizard_State
+	wizard_init(&s)
+	wizard_start(&s)
+	testing.expect(t, s.disk_count == 0 && s.selected_disk == -1 && s.cursor_disk == -1)
+	for key in ([?]u32{display.KEY_TAB, display.KEY_DOWN, display.KEY_ENTER, display.KEY_SPACE}) {
+		testing.expect(t, !wizard_handle_key(&s, key, 0))
+	}
+	testing.expect(t, !wizard_select_disk(&s, 0) && !wizard_next(&s))
+	testing.expect(t, s.step == .Target_Disk && s.planned_layout.partition_count == 0 && !s.confirm_erase)
+}
+
 @(test)
 installer_live_media_protection_refuses_selection :: proc(t: ^testing.T) {
 	s: Wizard_State
@@ -325,6 +365,7 @@ installer_keyboard_dropdown_filter_and_select :: proc(t: ^testing.T) {
 
 run_installer_test :: proc() -> int {
 	state: testing.T
+	installer_without_a_disk(&state)
 	installer_live_media_protection_refuses_selection(&state)
 	installer_confirmation_gate_and_four_step_state_machine(&state)
 	installer_gpt_plan_write_and_validate_roundtrip(&state)

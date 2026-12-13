@@ -22,6 +22,7 @@
 #import "base:intrinsics"
 #import "boot_image"
 #import "std:collections"
+encoding :: #import "std:encoding/base"
 #import "std:hash/blake3"
 #import "std:sys/linux"
 #import "std:memory"
@@ -971,7 +972,7 @@ build_desktop_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
-	desktop_filter :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
+	desktop_filter :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1640,6 +1641,46 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	out_str("modustool: [PASS] machine linux: automatic login, uname on hvc0, clean shutdown\n")
 	return true
 }
+window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	folder := screenshot_folder(arena) or { return false }
+	Window_Case :: struct {name, title: string, fixed: bool}
+	cases := [?]Window_Case{
+		{name = "clock"}, {name = "notes"}, {name = "files"}, {name = "code"},
+		{name = "edit"}, {name = "grants"}, {name = "manual"}, {name = "monitor"},
+		{name = "settings"}, {name = "browser"}, {name = "installer"},
+		{name = "gears", title = "3D Gears"}, {name = "kino", title = "Kino"},
+		{name = "trame_demo", title = "Trame on Modus"},
+		{name = "inspect", fixed = true},
+	}
+	cursor := len(strings.to_string(&sess.com1_log))
+	for item in cases {
+		title := item.title if item.title != "" else item.name
+		command := fmt_arena(arena, "start(\"{}\")", item.name) or { return false }
+		name_hex := encoding.hex_encode(transmute([]u8)item.name, false, memory.arena_allocator(arena)) or { return false }
+		title_hex := encoding.hex_encode(transmute([]u8)title, false, memory.arena_allocator(arena)) or { return false }
+		opened := fmt_arena(arena, "[compositor] #00000000:087d70 {}", title_hex) or { return false }
+		if !qmp_type_ascii_line(arena, sess, command) do return false
+		shown := qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or { return false }
+		if !item.fixed {
+			for size, index in ([3]string{"764x816", "1532x816", "764x816"}) {
+				if index > 0 && !qmp_send_key_combo(arena, sess, "alt", "f") do return false
+				frame := fmt_arena(arena, "[{}] display: {}: the first picture of {} after a resize", item.name, title, size) or { return false }
+				cursor = qemu_session_wait_for(arena, sess, frame, cursor, timeout_ms) or { return false }
+			}
+		}
+		cursor = max(cursor, shown)
+		if !capture_application(arena, sess, folder, item.name) do return false
+		if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+		cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+		stop := fmt_arena(arena, "stop(\"{}\")", item.name) or { return false }
+		stopped := fmt_arena(arena, "[root] #00000000:41956a 02i{}", name_hex) or { return false }
+		if !qmp_type_ascii_line(arena, sess, stop) do return false
+		cursor = qemu_session_wait_for(arena, sess, stopped, cursor, timeout_ms) or { return false }
+		out_fmt(arena, "modustool: [PASS] window {}\n", item.name)
+	}
+	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+}
+
 boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
@@ -1694,6 +1735,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		case: return false
 		}
 		return run_linux_shell(arena, &sess, timeout_ms, check)
+	}
+	if opts.subcommand == "windows" {
+		if window_check(arena, &sess, timeout_ms) do return true
+		print_session_failure(arena, "windows", &sess)
+		return false
 	}
 	if opts.subcommand == "usb" {
 		// Block_Device_Excluded at the test disk's PCI address 00:10.0.
@@ -2147,6 +2193,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
+		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
 		out_str("  usb              Build and boot a GPT USB desktop with and without a test disk\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
@@ -2219,7 +2266,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		}
 		out_str("modustool: [PASS] USB desktop left the test disk unchanged\n")
 		return EXIT_OK
-	case "desktop":
+	case "desktop", "windows":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

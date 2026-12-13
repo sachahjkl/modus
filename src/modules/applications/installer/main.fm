@@ -1,13 +1,5 @@
-// Guided GPT disk installer wizard for Modus.
-//
-// Presents a 4-step wizard (Target Disk -> Partition & Options -> Review &
-// Confirm -> Install & Verify) backed by `modus:contract/gpt_disk` for live
-// partition planning, Protective MBR + Primary/Backup GPT encoding, and
-// fail-closed CRC32 verification.
-//
-// **Start**: `start("installer")` in the console, or `Alt+D` -> `Install Modus`.
-// **Keys**: Tab / Shift+Tab cycles controls, Up/Down selects rows, Left/Right
-// adjusts options, Enter/Space activates or advances, Esc goes Back.
+// Only a disk grant can supply an installation target. The in-memory GPT
+// exercise in the tests gives no evidence that a device accepted a write.
 #module installer
 
 #import "modus:contract/gpt_disk"
@@ -372,48 +364,14 @@ installer_part_guid :: proc "contextless" (disk_idx: int, slot: u8) -> gpt_disk.
 	return gpt_disk.gpt_guid_make(d1, 0x5400 | u16(disk_idx & 0xFF), 0x4200, {0x92, slot, 0x4D, 0x4F, 0x44, 0x55, 0x53, slot})
 }
 
-wizard_init :: proc "contextless" (s: ^Wizard_State) {
+wizard_start :: proc "contextless" (s: ^Wizard_State) {
 	s^ = {}
 	s.step = .Target_Disk
-	s.disk_count = 3
-	s.disks[0] = Candidate_Disk{
-		name          = "Modus Live USB / Boot Volume",
-		device_path   = "virtio-blk0",
-		iface         = .VirtIO_Blk,
-		total_sectors = 4096 * SECTORS_PER_MIB, // 4 GiB
-		is_live_media = true,
-	}
-	s.disks[1] = Candidate_Disk{
-		name          = "VirtIO-Blk System Disk",
-		device_path   = "virtio-blk1",
-		iface         = .VirtIO_Blk,
-		total_sectors = 16384 * SECTORS_PER_MIB, // 16 GiB
-		is_live_media = false,
-	}
-	s.disks[2] = Candidate_Disk{
-		name          = "NVMe Workstation SSD",
-		device_path   = "nvme0n1",
-		iface         = .NVMe,
-		total_sectors = 65536 * SECTORS_PER_MIB, // 64 GiB
-		is_live_media = false,
-	}
 	s.selected_disk = -1
-	s.cursor_disk = 0
-	for i in 0 ..< s.disk_count {
-		if !s.disks[i].is_live_media {
-			s.selected_disk = i
-			s.cursor_disk = i
-			break
-		}
-	}
-	s.include_linuxator = false
+	s.cursor_disk = -1
 	s.esp_size_mib = ESP_DEFAULT_MIB
 	s.linux_size_mib = LINUXATOR_DEFAULT_MIB
 	s.keyboard_layout_index = int(settings.Keyboard_Layout.United_States)
-	s.timezone_index = 0
-	s.confirm_erase = false
-	s.focus_index = 0
-	wizard_replan_gpt(s)
 }
 
 wizard_selected_disk :: proc "contextless" (s: ^Wizard_State) -> (disk: Candidate_Disk, ok: bool) {
@@ -893,6 +851,7 @@ wizard_focus_move :: proc "contextless" (s: ^Wizard_State, delta: int) {
 
 // Pure keyboard handler covering Tab, Up/Down, Left/Right, Enter/Space, and Esc.
 wizard_handle_key :: proc "contextless" (s: ^Wizard_State, code: u32, modifiers: u32) -> bool {
+	if s.disk_count == 0 do return false
 	if s.step == .Partition_Options && s.keyboard_open {
 		return wizard_keyboard_handle_key(s, code)
 	}
@@ -1844,6 +1803,12 @@ draw_wizard :: proc "contextless" (window: ^display.Window, s: ^Wizard_State) {
 	hit_rects = {}
 	interface.draw_rectangle(table, 0, 0, width, height, graphics.colors.background)
 
+	if s.disk_count == 0 {
+		interface.draw_section_card(table, CONTENT_PAD, CONTENT_PAD, width - 2 * CONTENT_PAD, CARD_HEADER_HEIGHT,
+			lucide.HARD_DRIVE, "No installation disk available", "The system has not granted the installer access to a disk.")
+		interface.window_frame_end(&window_memory.drawing, &frame, window)
+		return
+	}
 	draw_step_indicator(table, s, width)
 
 	content := interface.Area{
@@ -1881,6 +1846,7 @@ wizard_drag_slider :: proc "contextless" (s: ^Wizard_State, x: int) {
 }
 
 handle_pointer_click :: proc "contextless" (s: ^Wizard_State, x, y: int) {
+	if s.disk_count == 0 do return
 	if s.step == .Partition_Options && s.keyboard_open {
 		// The open dropdown owns the pointer: a row chooses, the panel keeps it open, anything else closes it.
 		for r in 0 ..< KEYBOARD_DROPDOWN_ROWS {
@@ -1976,7 +1942,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		largest_height = LARGEST_HEIGHT,
 	})
 
-	wizard_init(&wizard)
+	wizard_start(&wizard)
 	first_frame := true
 	logged_install_done := false
 	next_stage_at: u64 = 0

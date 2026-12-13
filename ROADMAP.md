@@ -9,6 +9,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
+- **Install from the desktop onto a granted disk.** Choose a real destination, exclude the boot medium and verify the data read back from disk. [Design](src/md/features/disk_installer.md)
 - **Desktop response under load.** Measure input, layout, drawing and presentation separately during typing, scrolling and resizing. Keep work that grows with the data off the interface thread. [Design](src/md/features/desktop_to_browser.md)
 - **External sources in native builds.** Build a mixed Formula and C module from pinned sources through the same recipe service as a Formula module. [Design](src/md/features/module_descriptions.md)
 - **A development cycle inside modus.** Edit, build, test and restart a module from the desktop without a host tool. [Design](src/md/features/bootstrap.md)

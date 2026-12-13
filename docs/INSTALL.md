@@ -119,6 +119,12 @@ What that loses:
 - **The check of the boot program.** Anyone who can write the USB key can replace the boot program, its public key and its checks. The boot display says "verified by the boot program, which the firmware did not verify".
 - **The seal of the machine key.** The root service refuses `machine_seal()` with Secure Boot off: a replaced boot program could extend PCR 11 with the hash of a correct system description, and a seal would trust it. The disk grants of principal 0 then last across a restart only with a machine passphrase, typed at each start; with none, they last until the machine stops (`PRINCIPALS.md`, "Principal 0 and its machine passphrase").
 
+### Desktop installer
+
+Run `start("installer")` to check whether the installer has a destination disk.
+The current desktop grants it no disk. The window explains why installation cannot start.
+Use the host tool to prepare a disk image.
+
 ### USB rehearsal
 
 Build the development image with `nix develop -c modustool machine usb --debug --jobs=2`.
