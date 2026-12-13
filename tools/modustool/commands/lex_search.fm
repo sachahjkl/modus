@@ -27,6 +27,48 @@ search_path :: proc "contextless" (data: rawptr, path: string) -> (string, bool)
 	return source, entry.lookup == .Found
 }
 
+catalog_evaluate :: proc(arena: ^memory.Arena, tree: ^Search_Tree, source, path: string, descriptions_only: bool) -> ([]u8, bool) {
+	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or { return nil, false }
+	config := lex_evaluator.Declaration_Config{
+		descriptions_only = descriptions_only, has_here = true, here_hash = tree.root,
+		loader = {data = tree, load_object = search_object, load_path = search_path},
+	}
+	scale := lex_evaluator.declaration_scale_of_text(u64(len(source)))
+	size := max(len(source), declaration_eval.OUTPUT_HEADER_BYTES)
+	evaluation: []u8
+	mark := memory.arena_mark(arena)
+	for {
+		memory.arena_reset(arena, mark)
+		pools := lex_evaluator.declaration_pools_of_scale(scale)
+		storage := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or {
+			err_fmt(arena, "modustool: no space for the declaration workspace of {}\n", path)
+			return nil, false
+		}
+		if !lex_evaluator.declaration_workspace_carve(ws, storage, pools) do return nil, false
+		evaluation = memory.arena_allocate_bytes(arena, size, 8) or {
+			err_str("modustool: no space for the Lex output\n")
+			return nil, false
+		}
+		written, ok := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "", config, evaluation)
+		if next, grow := lex_evaluator.declaration_scale_after(ws, scale); grow {
+			scale = next
+			continue
+		}
+		if ok {
+			evaluation = evaluation[:written]
+			break
+		}
+		size *= 2
+	}
+	header, reader, issue := declaration_eval.output_read_header(evaluation)
+	if issue != .None || header.status != .Ok {
+		detail, _ := declaration_eval.output_read_string(&reader)
+		err_fmt(arena, "modustool: cannot evaluate {} at {}:{}: {} {}\n", path, header.line, header.column, header.failure_kind, detail)
+		return nil, false
+	}
+	return evaluation, true
+}
+
 cmd_lex :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if opts.subcommand == "archive" do return lex_archive(arena, opts)
 	if opts.subcommand != "search" || len(opts.positional) < 3 {
@@ -58,44 +100,7 @@ cmd_lex :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	for word in opts.positional[3:] {
 		words = fmt_arena(arena, "{} {}", words, word) or { return 1 }
 	}
-	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or { return 1 }
-	config := lex_evaluator.Declaration_Config{
-		descriptions_only = true, has_here = true, here_hash = tree.root,
-		loader = {data = &tree, load_object = search_object, load_path = search_path},
-	}
-	scale := lex_evaluator.declaration_scale_of_text(u64(len(source)))
-	size := max(len(source), declaration_eval.OUTPUT_HEADER_BYTES)
-	evaluation: []u8
-	mark := memory.arena_mark(arena)
-	for {
-		memory.arena_reset(arena, mark)
-		pools := lex_evaluator.declaration_pools_of_scale(scale)
-		storage := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or {
-			err_fmt(arena, "modustool: no space for the declaration workspace of {}\n", path)
-			return 1
-		}
-		if !lex_evaluator.declaration_workspace_carve(ws, storage, pools) do return 1
-		evaluation = memory.arena_allocate_bytes(arena, size, 8) or {
-			err_str("modustool: no space for the Lex descriptions\n")
-			return 1
-		}
-		written, ok := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "", config, evaluation)
-		if next, grow := lex_evaluator.declaration_scale_after(ws, scale); grow {
-			scale = next
-			continue
-		}
-		if ok {
-			evaluation = evaluation[:written]
-			break
-		}
-		size *= 2
-	}
-	header, reader, issue := declaration_eval.output_read_header(evaluation)
-	if issue != .None || header.status != .Ok {
-		detail, _ := declaration_eval.output_read_string(&reader)
-		err_fmt(arena, "modustool: cannot read descriptions in {} at {}:{}: {} {}\n", path, header.line, header.column, header.failure_kind, detail)
-		return 1
-	}
+	evaluation := catalog_evaluate(arena, &tree, source, path, true) or { return 1 }
 	index: lexicon_search.Search_Index
 	// Every described value and lexicon contains at least a tag and a record header.
 	capacity := len(evaluation) / 6

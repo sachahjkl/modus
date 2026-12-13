@@ -258,6 +258,10 @@ Each layer adds one capability to a system that works:
 1. **`module.lex` replaces the table and `module.txt`.** The 188 descriptions and the 4 outside descriptions move into `module.lex` files; the tool reads them through the evaluator; the about sentence moves from the package comment; `Module_Tag` becomes `Subject`; the order of the build is computed. The move keeps the hash of each module file, and each boot image holds the same entries in the computed order. The rename of the type changes no name in a module file, but the compiler places the code of a package by the hashes of its type names: 99 module files that compile the package `module` in keep their sizes and get new hashes.
 2. **Module recipes and the catalog of recipes.** `subtree`, `entries` and `field`; the lexicon of modus with `module_recipe`, `modules` and the C tools; the boot images as recipes over module recipes, and `images.lex` in place of `boot_volumes.odin`. It needs the layers 2 and 3 of [lexicon_inputs.md](lexicon_inputs.md).
 3. **Realisations for each module at a release.** The job `cache` signs and puts one realisation for each module recipe of the release, and the resource `modus_source` holds the realisation of each module of the boot image.
+
+The development desktop evaluates the module entries of its own catalog together. The build mode selects the catalog field. The order of the input list pairs each recipe with the bytes of its module in this image. Sorting follows this pairing. Missing, duplicate or unrecognised entries stop the build. The image signature covers the table; it is not a cache publication.
+
+An outside source in this table means the prepared files that the build read. The catalog substitutes those files for the packaging folder. The compiler source additionally carries the seed, separate from the compilation units.
 4. **Module derivations in the flake**, for the continuous integration.
 
 ## State

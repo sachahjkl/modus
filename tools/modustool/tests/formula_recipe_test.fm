@@ -11,6 +11,7 @@
 #import "modus:contract/modus_source"
 pr :: #import "modus:contract/plans_recipes"
 #import "std:collections"
+#import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
 #import "std:testing"
@@ -52,6 +53,7 @@ editable_module :: proc(t: ^testing.T) {
 	names: pr.Entry_Name_Table
 	spec: pr.Recipe_Spec
 	before: [32]u8
+	agenda: [32]u8
 	for field in ([?]string{"absent", "before", "after", "original"}) {
 		length := lex_evaluator.declaration_evaluate_to_buffer(ws, program, field, config, evaluation[:]) or { testing.expect(t, false, "evaluate Formula recipe"); return }
 		header, reader, issue := declaration_eval.output_read_header(evaluation[:length])
@@ -65,6 +67,7 @@ editable_module :: proc(t: ^testing.T) {
 		hash := pr.recipe_spec_of_output(evaluation[:length], &spec) or { testing.expect(t, false, "read Formula recipe"); return }
 		testing.expect(t, spec.builder_hash == pr.module_builder_hash() && spec.output_kind == .Tree, "use the native builder")
 		if field == "original" {
+			agenda = hash
 			testing.expect(t, spec.input_count == 7, "the catalog recipe also takes the calendar dependency")
 			continue
 		}
@@ -72,4 +75,21 @@ editable_module :: proc(t: ^testing.T) {
 		if field == "before" do before = hash
 		if field == "after" do testing.expect(t, hash != before, "an edit changes the recipe identity")
 	}
+	first := [1]u8{1}
+	second := [1]u8{2}
+	modules := [2]commands.Boot_Image_File{{name = "math", data = first[:]}, {name = "agenda", data = second[:]}}
+	rows: [2]modus_source.Realisation_Entry
+	if !testing.expect(t, commands.catalog_realisations(&arena, &tree, modules[:], false, rows[:]), "resolve both module entries") do return
+	for item in rows {
+		if item.recipe_hash == agenda {
+			testing.expect(t, item.module_hash == blake3.hash(second[:]), "keep the file paired with its recipe after sorting")
+		} else {
+			testing.expect(t, item.module_hash == blake3.hash(first[:]), "keep the other file separate")
+		}
+	}
+	testing.expect(t, rows[0].recipe_hash == agenda || rows[1].recipe_hash == agenda, "match the recipe of the catalog")
+	if !testing.expect(t, commands.catalog_realisations(&arena, &tree, modules[:], true, rows[:]), "read release entries") do return
+	for item in rows do testing.expect(t, item.recipe_hash != agenda, "a release cannot substitute the debug recipe")
+	modules[0].name = "absent"
+	testing.expect(t, !commands.catalog_realisations(&arena, &tree, modules[:], false, rows[:]), "refuse an absent module")
 }

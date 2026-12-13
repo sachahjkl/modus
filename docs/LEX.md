@@ -333,6 +333,7 @@ On an image with the matching Formula builder, catalog inputs, declaration evalu
 ### Build and run a process offline
 
 Boot the desktop image from `modustool machine development` with a fresh data disk.
+The image pairs the recipe of each installed module with its file hash. Use `catalog.modules` for debug images and `catalog.release_modules` for release images. The two sets of recipes have different hashes.
 Replace `HASH` with the catalog hash that the command prints.
 In the desktop console, enter each line separately:
 

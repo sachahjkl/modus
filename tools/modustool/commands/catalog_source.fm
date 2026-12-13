@@ -7,6 +7,7 @@
 #import "std:strings"
 #import "std:sort"
 #import "modus:contract/modus_source"
+#import "modus:contract/declaration_eval"
 #import "modus:contract/tree_hash"
 
 // Package raw repository inputs. Lex selects the recipes and their dependencies on modus.
@@ -26,6 +27,7 @@ catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool
 	for item in items {
 		path := join_path(arena, folder, item.name) or { return {}, false }
 		if len(folder) == 0 do path = item.name
+		if folder == "src/outside" && !source.declarations_only && !outside_source_supported(arena, item.name) do continue
 		keep := source.declarations_only
 		if source.declarations_only {
 			if item.type == .Symlink || item.type == .Other do continue
@@ -46,6 +48,15 @@ catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool
 			kind = .Tree
 			if path == "src/outside/chibicc" && source.compiler_tree != {} {
 				hash = source.compiler_tree
+			} else if folder == "src/outside" && !source.declarations_only {
+				variable, _, known := outside_source_variable(arena, item.name)
+				if !known do return {}, false
+				prepared := os.lookup_env(variable, memory.arena_allocator(arena)) or { return {}, false }
+				roots := source.roots
+				paths := [1]string{prepared}
+				source.roots = paths[:]
+				hash = catalog_folder(source, prepared) or { return {}, false }
+				source.roots = roots
 			} else {
 				hash = catalog_folder(source, path) or { return {}, false }
 			}
@@ -73,9 +84,9 @@ catalog_node :: proc(source: ^Catalog_Source, entries: []tree_hash.Tree_Entry) -
 	return hash, true
 }
 
-catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain) -> (Boot_Image_File, bool) {
+catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain, modules: []Boot_Image_File = nil, release: bool = false) -> (Boot_Image_File, bool) {
 	alloc := memory.arena_allocator(arena)
-	roots := [?]string{"lexicon.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0", "src/outside/chibicc"}
+	roots := [?]string{"lexicon.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0", "src/outside"}
 	source := Catalog_Source{arena = arena, roots = roots[:], objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
 	// Keep the seed separate from the files that the compiler can include.
 	variable, _, known := outside_source_variable(arena, "chibicc")
@@ -93,10 +104,52 @@ catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain) -> (Boot_Image_File,
 	inputs[1] = tree_hash.tree_entry_make(.Tree, "source", units) or { return {}, false }
 	source.compiler_tree = catalog_node(&source, inputs[:]) or { return {}, false }
 	root := catalog_folder(&source, "") or { return {}, false }
-	return catalog_encode(&source, root)
+	return catalog_encode(&source, root, modules, release)
 }
 
-catalog_encode :: proc(source: ^Catalog_Source, root: [32]u8) -> (Boot_Image_File, bool) {
+// Resolve the selected module entries together so that Lex shares their imports.
+catalog_realisations :: proc(arena: ^memory.Arena, tree: ^Search_Tree, modules: []Boot_Image_File, release: bool, rows: []modus_source.Realisation_Entry) -> bool {
+	if len(rows) != len(modules) || len(rows) == 0 do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	program := strings.builder_make(0, memory.arena_allocator(arena))
+	mode := "release_modules" if release else "modules"
+	_ = sb_append_str(&program, "let catalog = declaration(here()).catalog.")
+	_ = sb_append_str(&program, mode)
+	_ = sb_append_str(&program, " in [")
+	for item in modules {
+		if len(item.name) == 0 || len(item.data) == 0 do return false
+		for ch in transmute([]u8)item.name {
+			if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '_') do return false
+		}
+		_ = sb_append_str(&program, `field(catalog, "`)
+		_ = sb_append_str(&program, item.name)
+		_ = sb_append_str(&program, `").module,`)
+	}
+	_ = sb_append_str(&program, "]")
+	result := catalog_evaluate(arena, tree, strings.to_string(&program), mode, false) or { return false }
+	_, reader, issue := declaration_eval.output_read_header(result)
+	if issue != .None do return false
+	tag := declaration_eval.output_read_tag(&reader) or { return false }
+	count := declaration_eval.output_read_u32(&reader) or { return false }
+	if tag != .List || int(count) != len(modules) do return false
+	for item, index in modules {
+		entry := declaration_eval.output_read_tag(&reader) or { return false }
+		if entry != .Entry_Ref do return false
+		hash := declaration_eval.output_read_hash(&reader) or { return false }
+		name := declaration_eval.output_read_string(&reader) or { return false }
+		if name != "module" do return false
+		rows[index] = {recipe_hash = hash, module_hash = blake3.hash(item.data)}
+	}
+	if reader.offset != len(result) do return false
+	less :: proc(a, b: modus_source.Realisation_Entry) -> bool {
+		return string(a.recipe_hash[:]) < string(b.recipe_hash[:])
+	}
+	sort.sort_slice(rows, less)
+	return true
+}
+
+catalog_encode :: proc(source: ^Catalog_Source, root: [32]u8, modules: []Boot_Image_File = nil, release: bool = false) -> (Boot_Image_File, bool) {
 	arena := source.arena
 	objects := collections.to_slice(&source.objects)
 	less :: proc(a, b: modus_source.Object_Entry) -> bool {
@@ -110,9 +163,20 @@ catalog_encode :: proc(source: ^Catalog_Source, root: [32]u8) -> (Boot_Image_Fil
 		objects[count] = item
 		count += 1
 	}
-	size := modus_source.encoded_size(nil, objects[:count]) or { return {}, false }
+	rows := memory.arena_allocate_slice(arena, modus_source.Realisation_Entry, len(modules)) or { return {}, false }
+	size := modus_source.encoded_size(rows, objects[:count]) or { return {}, false }
 	data := memory.arena_allocate_bytes(arena, size) or { return {}, false }
-	_ = modus_source.encode(data, root, nil, objects[:count]) or issue {
+	if len(modules) != 0 {
+		// Lex reads the source objects before any result is known.
+		written := modus_source.encode(data, root, nil, objects[:count]) or { return {}, false }
+		tree := Search_Tree{root = root, bytes = data[:written]}
+		if !catalog_realisations(arena, &tree, modules, release, rows) {
+			err_str("modustool: cannot resolve the module recipes of the desktop\n")
+			return {}, false
+		}
+		out_fmt(arena, "modustool: {} module realisations in the development image\n", len(rows))
+	}
+	_ = modus_source.encode(data, root, rows, objects[:count]) or issue {
 		err_fmt(arena, "modustool: cannot encode catalog: {}\n", u32(issue))
 		return {}, false
 	}

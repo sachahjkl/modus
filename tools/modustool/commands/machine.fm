@@ -1189,7 +1189,7 @@ build_desktop_scenario_volume :: proc(
 	if !ok1 || !ok2 do return "", 0, false
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	if development != nil {
-		catalog := catalog_source(arena, tc) or { return "", 0, false }
+		catalog := catalog_source(arena, tc, collections.to_slice(&bmods), release) or { return "", 0, false }
 		header := modus_source.header_read(catalog.data) or { return "", 0, false }
 		development^ = blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
 		out_fmt(arena, "modustool: development catalog hash: {}\n", development^)
