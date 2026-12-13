@@ -159,6 +159,16 @@ Each fact that the two runs proved is proved by the one run of the flake: the bu
 - **A rule of order, `nix flake check` first.** With the pictures in the source, `screenshots` after the check changes the source, and the next check runs every machine again; a rule that a developer must keep is weaker than a source that does not change.
 - **Empty pictures in the repository.** The checks need the names only in the sandbox; the documents need the bytes.
 
+## Repeated desktop workflows
+
+A single boot cannot expose a leak across launches. The session check
+repeats the same window workflows in one desktop. It measures the same
+state each time: only the monitor remains open beside the console.
+Its sample follows a complete round of grant replies. Compare live
+processes, open handles, memory objects and available budget pages.
+The first pass fills the loader caches. Later passes must not accumulate
+resources. The test counts completed workflows, never elapsed seconds.
+
 ## Keyboard input in the window check
 
 A QMP reply acknowledges injection, not consumption. A burst can reach

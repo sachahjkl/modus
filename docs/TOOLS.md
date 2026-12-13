@@ -53,6 +53,10 @@ A tool with no grant to inspect the machine reads nothing. It says so in its win
 
 The monitor takes one sample each 500 ms and draws its window after each sample. From the top:
 
+Press F3 to log the next complete sample. It counts live processes, open handles,
+memory objects and available budget pages. The sample includes the monitor.
+The session test takes this sample after the grant replies in each pass.
+
 Press 5 to open Grants. Each row follows one process slot and serial.
 A dash in the Principal column means that the name is unknown.
 If the root service refuses the query, the row shows “not available”.
@@ -1375,6 +1379,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine usb` | Build a development GPT image. Boot it on xHCI without VirtIO entropy or storage. Repeat with a writable data disk. Check its exclusion and compare every byte after shutdown. See [the USB rehearsal](INSTALL.md#usb-rehearsal). |
 | `machine settings <desktop.img>` | Use the default development shell and its debug desktop image. Check the Display heading and description for each font. Compare the three previews and the desktop arrow with each theme. Check that an unknown keyboard layout leaves the settings intact. Select French from the console and type `shutdown()` on AZERTY. |
 | `machine windows` | Open 15 desktop windows in turn. Check the first picture at 764 × 816, 1532 × 816 and 764 × 816 for all 15 clients. Filter the manual. Check both processor reports in Resources. Wait for the grant replies in Grants. Freeze the console sample in `inspect`, resize it and switch views. Capture the restored window. Check the return to the console and stop each process. |
+| `machine session` | Repeat the 15 window workflows ten times in one VM. After a warmup pass, compare each sample with the second pass. Stop on any change in process, handle, memory object or budget page counts. |
 | `machine response <desktop.img>` | Start Notes, enable measures with F3 and type 80 numbered lines. Check the 320-byte burst and seven samples each for typing, scrolling, expanding and restoring the tile. Double the note nine times through the clipboard. After 167,424 bytes, check seven keystrokes at the end and seven at the start. Read `build/tool/work/machine/response/com1.log`. |
 | `machine trame_resize <desktop.img>` | Open and close Clock seven times. Read `Trame resize` in `build/tool/work/machine/trame_resize/com1.log`. Each value counts nanoseconds from the last resize event to submission of the first new frame. |
 | `machine doom <desktop.img>` | Use the image from `machine desktop`. The test opens a playable Freedoom level at 1280 × 800. It checks wall perspective and the return to center. Click to capture the mouse. Look up or down by up to one eighth of a turn. Press `Super` to release the mouse. |

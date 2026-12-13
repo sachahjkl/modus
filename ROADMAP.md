@@ -31,7 +31,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **A download from the console by its hash.** `recipes.fetch("https://…")` writes a file or an archive into the store and gives its hash, which a declaration or a recipe then names. [Design](src/md/features/sources_over_https.md)
 - **Recovery after an interrupted write.** Restart after each storage commit boundary and check that every object has a complete version. [Design](src/md/features/dropped_write.md)
 - **A round trip between release images.** Boot a newer image with existing stores, then return to the previous image and check records whose format has not changed. [Design](src/md/features/data_evolution.md)
-- **A long desktop session.** Repeat application workflows and check that closing windows releases their memory, handles and processes.
 - **Network reconnection.** Disconnect a running session and restore the link. Verify that downloads resume or report where they stopped.
 - **The browser under daily use.** Check navigation, forms, history and recovery from an unreachable page. [Design](src/md/features/desktop_to_browser.md)
 - **A physical boot on the Acer Swift 3 SF314-54.** Start the release image from USB without writing to the internal disk. Check the firmware display, desktop and keyboard separately. [Design](src/md/features/device_services.md)

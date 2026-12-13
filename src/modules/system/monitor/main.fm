@@ -831,6 +831,7 @@ process_table: Process_Table
 last_report: op.System_Report
 last_inspect_ok: bool
 last_process_count: u64
+session_sample_requested: bool
 previous_time: u64
 // The processor indices fit the kernel placement mask.
 processor_counters: [op.PLACEMENT_PROCESSOR_CAPACITY]u64
@@ -870,7 +871,7 @@ sample_collect :: proc "contextless" () {
 	used := report.page_count - report.free_pages
 
 	process_table_reset(&process_table)
-	process_count: u64
+	process_count, handle_count: u64
 	core_count := min(report.processors, MAX_CORES)
 	for slot in 1 ..< min(report.process_slots, u64(len(previous_run_time))) {
 		process: op.Process_Report
@@ -880,6 +881,7 @@ sample_collect :: proc "contextless" () {
 			continue
 		}
 		process_count += 1
+		handle_count += process.handle_count
 
 		run_time := process.run_time - min(previous_run_time[slot], process.run_time)
 
@@ -925,6 +927,10 @@ sample_collect :: proc "contextless" () {
 	process_table_sort(&process_table)
 	process_table_rebuild_view(&process_table)
 	last_process_count = process_count
+	if session_sample_requested {
+		system.log(.Info, "Session processes ", process_count, " handles ", handle_count, " objects ", report.region_count, " budget pages ", report.budget_pages)
+		session_sample_requested = false
+	}
 
 	entries := report.entries - min(previous_entries, report.entries)
 	previous_entries = report.entries
@@ -1385,6 +1391,10 @@ monitor_handle_event :: proc "contextless" (event: display.Event) -> bool {
 		return false
 	}
 	if event.kind == .Key && event.pressed {
+		if event.code == display.KEY_F3 && event.modifiers == 0 {
+			session_sample_requested = true
+			return true
+		}
 		if details_modal.open {
 			if event.code == display.KEY_ESCAPE || event.character == 0x1B {
 				details_modal.open = false

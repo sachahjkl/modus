@@ -1733,16 +1733,15 @@ notes_response_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_
 	return true
 }
 
-window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
-	folder := screenshot_folder(arena) or { return false }
+window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, folder: string, sample: ^string) -> bool {
 	Window_Case :: struct {name, title: string}
 	cases := [?]Window_Case{
 		{name = "clock"}, {name = "notes"}, {name = "files"}, {name = "code"},
-		{name = "edit"}, {name = "grants"}, {name = "manual"}, {name = "monitor"},
+		{name = "edit"}, {name = "grants"}, {name = "manual"},
 		{name = "settings"}, {name = "browser"}, {name = "installer"},
 		{name = "gears", title = "3D Gears"}, {name = "kino", title = "Kino"},
 		{name = "trame_demo", title = "Trame on Modus"},
-		{name = "inspect"},
+		{name = "inspect"}, {name = "monitor"},
 	}
 	cursor := len(strings.to_string(&sess.com1_log))
 	for item in cases {
@@ -1778,6 +1777,12 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 			cursor = qemu_session_wait_for(arena, sess, "[monitor] #00000000:8bd899 02m02", cursor, timeout_ms) or { return false }
 			if !qmp_send_key_name(arena, sess, "5", false) do return false
 			cursor = qemu_session_wait_for(arena, sess, "[monitor] #00000000:8aa449", cursor, timeout_ms) or { return false }
+			if sample != nil {
+				if !qmp_send_key_name(arena, sess, "f3", false) do return false
+				first := qemu_session_wait_for(arena, sess, "[monitor] Session ", cursor, timeout_ms) or { return false }
+				cursor = qemu_session_wait_for(arena, sess, "\r", first, timeout_ms, max(int)) or { return false }
+				sample^ = memory.arena_clone_string(arena, strings.to_string(&sess.com1_log)[first:cursor - 1]) or { return false }
+			}
 		}
 		if item.name == "manual" {
 			if !qmp_tap_keys(arena, sess, []string{"n", "o", "t", "e", "s", "esc", "down", "up"}) do return false
@@ -1786,14 +1791,35 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 				cursor = qemu_session_wait_for(arena, sess, "[manual] #00000000:0e49d5 ", cursor, timeout_ms) or { return false }
 			}
 		}
-		if !capture_application(arena, sess, folder, item.name) do return false
+		if folder != "" && !capture_application(arena, sess, folder, item.name) do return false
 		if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
 		cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
 		stop := fmt_arena(arena, "stop(\"{}\")", item.name) or { return false }
 		stopped := fmt_arena(arena, "[root] #00000000:41956a 02i{}", name_hex) or { return false }
 		if !qmp_type_ascii_line(arena, sess, stop) do return false
 		cursor = qemu_session_wait_for(arena, sess, stopped, cursor, timeout_ms) or { return false }
-		out_fmt(arena, "modustool: [PASS] window {}\n", item.name)
+		if sample == nil do out_fmt(arena, "modustool: [PASS] window {}\n", item.name)
+	}
+	return true
+}
+
+window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, repeat: bool) -> bool {
+	if repeat {
+		// Ten passes cover 150 launches in a single desktop, including cache warmup.
+		baseline: string
+		for pass in 1 ..= 10 {
+			sample: string
+			if !window_cycle(arena, sess, timeout_ms, "", &sample) || sample == "" do return false
+			out_fmt(arena, "modustool: session {}: {}\n", pass, sample)
+			if pass == 2 do baseline = sample
+			if pass > 2 && sample != baseline {
+				sess.failure_reason = "desktop resources changed after warmup"
+				return false
+			}
+		}
+	} else {
+		folder := screenshot_folder(arena) or { return false }
+		if !window_cycle(arena, sess, timeout_ms, folder, nil) do return false
 	}
 	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
@@ -1816,7 +1842,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if opts.subcommand == "windows" else 0)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if (opts.subcommand == "windows" || opts.subcommand == "session") else 0)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -1858,9 +1884,9 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		print_session_failure(arena, "response", &sess)
 		return false
 	}
-	if opts.subcommand == "windows" {
-		if window_check(arena, &sess, timeout_ms) do return true
-		print_session_failure(arena, "windows", &sess)
+	if opts.subcommand == "windows" || opts.subcommand == "session" {
+		if window_check(arena, &sess, timeout_ms, opts.subcommand == "session") do return true
+		print_session_failure(arena, opts.subcommand, &sess)
 		return false
 	}
 	if opts.subcommand == "usb" {
@@ -2316,6 +2342,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
+		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  usb              Build and boot a GPT USB desktop with and without a test disk\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
@@ -2389,7 +2416,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		}
 		out_str("modustool: [PASS] USB desktop left the test disk unchanged\n")
 		return EXIT_OK
-	case "desktop", "windows":
+	case "desktop", "windows", "session":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

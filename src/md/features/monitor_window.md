@@ -90,6 +90,13 @@ Each place comes from a layout tree of `modus:layout` ([box_layout.md](box_layou
 - **A graph card** is a header of 20 pixels and the plot, 40 pixels high, at the width of the card less its insets. A wider window gives a wider graph: the sample history places its curve again in the new box, once for the change (`sample_history_box_set`), never at a frame with the same box.
 - **The table card** takes the height left: its title, the band of the column titles in `recess`, then the rows, every second one on a band of `recess` at alpha 150. `table_columns` gives its columns: the name (184 pixels and a gap), the resident pages under the title `resident`, the name of the field of the record `Process` of `monitor.processes()` that it shows, so that the window and the export name one value with one word (68 pixels, or the title and a gap when the title is wider; the number at the right), the bar of the processor share, which takes the width left, never under 100 pixels, and the share (`100%`, 32 pixels, at the right) at the edge of the content. At the start size the table holds ten rows of one line; the last line counts the rows that do not fit, as before.
 
+## Session measurements
+
+F3 requests the next complete sample, after the current event. The
+monitor counts handles during the process scan it already performs.
+Budget pages exclude reservations. Unlike free frames, this count does
+not change when a process first touches a page it already paid for.
+
 ## Process grants
 
 A grant reply belongs to one slot and serial. A refused query clears
