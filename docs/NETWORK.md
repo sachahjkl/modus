@@ -258,6 +258,13 @@ RFC 6528 needs a secret that an attacker cannot guess: with it, a remote cannot 
 
 ## The tests
 
+The pinned Formula library checks X.509 server paths with `std:net/tls`.
+It matches DNS names and IP addresses against subject alternative names.
+It applies each issuer's name constraints to the names below it.
+If a certificate restricts extended key usage, it must allow server authentication.
+A root's distrust date applies to the leaf's start of validity.
+The TLS connections between modus machines still use pinned keys.
+
 Run `modustool machine link` to interrupt a download after DHCP.
 QEMU forwards only the test server at 10.0.2.100:80 to a local listener.
 The listener sends half of a 128 KiB response. After `module_files` stages

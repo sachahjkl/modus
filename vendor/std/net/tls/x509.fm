@@ -51,6 +51,8 @@ X509_Certificate :: struct {
 	san_dns_names:         [8]string,
 	san_dns_count:         int,
 	san_extension_der:     []u8,
+	permitted_subtrees:    []u8,
+	excluded_subtrees:     []u8,
 	not_before:            string,
 	not_after:             string,
 	not_before_unix:       i64,
@@ -69,6 +71,10 @@ X509_Certificate :: struct {
 	path_len_constraint:   int,
 	key_usage:             u16,
 	has_key_usage:         bool,
+	has_extended_key_usage: bool,
+	server_auth:            bool,
+	// Local trust policy. Zero means no cutoff. DER never supplies it.
+	server_distrust_after_unix: i64,
 	tbs_certificate:       []u8,
 	signature_value:       []u8,
 }
@@ -122,6 +128,12 @@ OID_SUBJECT_ALT_NAME :: [3]u8{0x55, 0x1D, 0x11}  // 2.5.29.17
 OID_BASIC_CONSTRAINTS :: [3]u8{0x55, 0x1D, 0x13} // 2.5.29.19
 @(private = "file")
 OID_KEY_USAGE :: [3]u8{0x55, 0x1D, 0x0F}         // 2.5.29.15
+@(private = "file")
+OID_EXTENDED_KEY_USAGE :: [3]u8{0x55, 0x1D, 0x25} // 2.5.29.37
+@(private = "file")
+OID_SERVER_AUTH :: [8]u8{0x2B, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01} // 1.3.6.1.5.5.7.3.1
+@(private = "file")
+OID_NAME_CONSTRAINTS :: [3]u8{0x55, 0x1D, 0x1E} // 2.5.29.30
 
 // Public key algorithm OIDs.
 @(private = "file")
@@ -299,40 +311,160 @@ x509_parse_subject_cn :: proc "contextless" (name_body: []u8) -> string {
 }
 
 @(private)
-x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrapper: []u8) {
-	ext_seq, _, seq_ok := der_read_tlv(ext_wrapper)
-	if !seq_ok || ext_seq.tag != 0x30 do return
+x509_subtree :: proc "contextless" (input: []u8) -> (base: Der_Element, rest: []u8, ok: bool) {
+	tree, tail, found := der_read_tlv(input)
+	if !found || tree.tag != 0x30 do return {}, nil, false
+	name, distance, parsed := der_read_tlv(tree.value)
+	// RFC 5280 omits the default minimum and requires an absent maximum.
+	if !parsed || len(distance) != 0 do return {}, nil, false
+	switch name.tag {
+	case 0x82:
+		dns := transmute(string)name.value
+		if strings.has_prefix(dns, ".") do dns = dns[1:]
+		if len(dns) == 0 || dns[0] == '.' || dns[len(dns)-1] == '.' || strings.contains(dns, "..") do return {}, nil, false
+		for byte in transmute([]u8)dns {
+			if !(byte >= 'a' && byte <= 'z' || byte >= 'A' && byte <= 'Z' || byte >= '0' && byte <= '9' || byte == '-' || byte == '.') do return {}, nil, false
+		}
+	case 0x87:
+		if len(name.value) != 8 && len(name.value) != 32 do return {}, nil, false
+	case:
+		return {}, nil, false
+	}
+	return name, tail, true
+}
+
+@(private)
+x509_parse_constraints :: proc "contextless" (cert: ^X509_Certificate, der: []u8) -> bool {
+	if len(cert.permitted_subtrees) != 0 || len(cert.excluded_subtrees) != 0 do return false
+	sequence, tail, ok := der_read_tlv(der)
+	if !ok || sequence.tag != 0x30 || len(tail) != 0 || len(sequence.value) == 0 do return false
+	groups := sequence.value
+	for len(groups) > 0 {
+		group, next, parsed := der_read_tlv(groups)
+		if !parsed || len(group.value) == 0 do return false
+		if group.tag == 0xa0 && len(cert.permitted_subtrees) == 0 && len(cert.excluded_subtrees) == 0 {
+			cert.permitted_subtrees = group.value
+		} else if group.tag == 0xa1 && len(cert.excluded_subtrees) == 0 {
+			cert.excluded_subtrees = group.value
+		} else {
+			return false
+		}
+		trees := group.value
+		for len(trees) > 0 {
+			_, rest := x509_subtree(trees) or { return false }
+			trees = rest
+		}
+		groups = next
+	}
+	return true
+}
+
+@(private)
+x509_dns_subtree_matches :: proc "contextless" (pattern, constraint: string, excluded: bool) -> bool {
+	only_children := strings.has_prefix(constraint, ".")
+	base := constraint[1:] if only_children else constraint
+	if !only_children && strings.ascii_equal_fold(pattern, base) do return true
+	boundary := len(pattern) - len(base) - 1
+	if boundary > 0 && pattern[boundary] == '.' && strings.ascii_equal_fold(pattern[boundary+1:], base) do return true
+	// A single excluded host can lie inside the wildcard's expansion.
+	return excluded && !only_children && strings.has_prefix(pattern, "*.") && x509_dns_name_matches(pattern, base)
+}
+
+@(private)
+x509_group_allows :: proc "contextless" (group: []u8, name: Der_Element, excluded: bool) -> bool {
+	restricted := false
+	trees := group
+	for len(trees) > 0 {
+		base, rest := x509_subtree(trees) or { return false }
+		trees = rest
+		if base.tag != name.tag do continue
+		restricted = true
+		if name.tag == 0x82 {
+			if x509_dns_subtree_matches(transmute(string)name.value, transmute(string)base.value, excluded) do return !excluded
+		} else if len(base.value) == 2 * len(name.value) {
+			matches := true
+			for byte, i in name.value {
+				if (byte ~ base.value[i]) & base.value[len(name.value)+i] != 0 do matches = false
+			}
+			if matches do return !excluded
+		}
+	}
+	return excluded || !restricted
+}
+
+@(private)
+x509_path_names_allowed :: proc "contextless" (issuer, leaf: ^X509_Certificate, intermediates: []X509_Certificate, used: []bool) -> bool {
+	if len(issuer.permitted_subtrees) == 0 && len(issuer.excluded_subtrees) == 0 do return true
+	for i in 0 ..= len(intermediates) {
+		subject := leaf
+		if i > 0 {
+			if !used[i-1] do continue
+			subject = &intermediates[i-1]
+			if memory.bytes_equal(subject.issuer_raw, subject.subject_raw) do continue
+		}
+		names := subject.san_extension_der
+		for len(names) > 0 {
+			name, tail := der_read_tlv(names) or { return false }
+			if !x509_group_allows(issuer.excluded_subtrees, name, true) ||
+			   !x509_group_allows(issuer.permitted_subtrees, name, false) do return false
+			names = tail
+		}
+	}
+	return true
+}
+
+@(private)
+x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrapper: []u8) -> bool {
+	ext_seq, tail, seq_ok := der_read_tlv(ext_wrapper)
+	if !seq_ok || ext_seq.tag != 0x30 || len(tail) != 0 do return false
 	oid_san := OID_SUBJECT_ALT_NAME
 	oid_bc := OID_BASIC_CONSTRAINTS
 	oid_ku := OID_KEY_USAGE
+	oid_eku := OID_EXTENDED_KEY_USAGE
+	oid_server := OID_SERVER_AUTH
+	oid_constraints := OID_NAME_CONSTRAINTS
 
 	cursor := ext_seq.value
 	for len(cursor) > 0 {
 		ext, next_ext, ok := der_read_tlv(cursor)
-		if !ok do break
+		if !ok || ext.tag != 0x30 do return false
 		cursor = next_ext
-		if ext.tag != 0x30 do continue
 		oid_elem, rest, oid_ok := der_read_tlv(ext.value)
-		if !oid_ok || oid_elem.tag != 0x06 do continue
-
-		// Optional BOOLEAN critical flag before OCTET STRING extnValue.
-		next_elem, rest2, next_ok := der_read_tlv(rest)
-		if !next_ok do continue
-		octets_elem := next_elem
-		if next_elem.tag == 0x01 {
-			octets_elem, _, next_ok = der_read_tlv(rest2)
-			if !next_ok do continue
+		if !oid_ok || oid_elem.tag != 0x06 do return false
+		octets_elem, rest2, next_ok := der_read_tlv(rest)
+		if !next_ok do return false
+		if octets_elem.tag == 0x01 {
+			if len(octets_elem.value) != 1 do return false
+			octets_elem, rest2, next_ok = der_read_tlv(rest2)
 		}
-		if octets_elem.tag != 0x04 do continue
+		if !next_ok || octets_elem.tag != 0x04 || len(rest2) != 0 do return false
+		if oid_equal(oid_elem.value, oid_constraints[:]) {
+			if !x509_parse_constraints(cert, octets_elem.value) do return false
+			continue
+		}
+		if oid_equal(oid_elem.value, oid_eku[:]) {
+			if cert.has_extended_key_usage do return false
+			cert.has_extended_key_usage = true
+			uses, extra, valid := der_read_tlv(octets_elem.value)
+			if !valid || uses.tag != 0x30 || len(extra) != 0 || len(uses.value) == 0 do return false
+			remaining := uses.value
+			for len(remaining) > 0 {
+				use, next, parsed := der_read_tlv(remaining)
+				if !parsed || use.tag != 0x06 || len(use.value) == 0 do return false
+				if oid_equal(use.value, oid_server[:]) do cert.server_auth = true
+				remaining = next
+			}
+			continue
+		}
 
 		if oid_equal(oid_elem.value, oid_san[:]) {
-			san_seq, _, san_ok := der_read_tlv(octets_elem.value)
-			if !san_ok || san_seq.tag != 0x30 do continue
+			san_seq, extra, san_ok := der_read_tlv(octets_elem.value)
+			if !san_ok || san_seq.tag != 0x30 || len(extra) != 0 || len(san_seq.value) == 0 || len(cert.san_extension_der) != 0 do return false
 			cert.san_extension_der = san_seq.value
 			san_cursor := san_seq.value
 			for len(san_cursor) > 0 {
 				gn, next_gn, gn_ok := der_read_tlv(san_cursor)
-				if !gn_ok do break
+				if !gn_ok do return false
 				san_cursor = next_gn
 				// dNSName is context-specific primitive [2] = 0x82.
 				if gn.tag == 0x82 && cert.san_dns_count < len(cert.san_dns_names) {
@@ -371,6 +503,7 @@ x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrappe
 			cert.key_usage = bits
 		}
 	}
+	return true
 }
 
 // Parses a DER-encoded X.509 certificate into `X509_Certificate` with zero heap allocation.
@@ -507,7 +640,7 @@ x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tl
 		if !opt_ok do break
 		cursor = next_opt
 		if opt.tag == 0xA3 {
-			x509_parse_extensions(&cert, opt.value)
+			if !x509_parse_extensions(&cert, opt.value) do return {}, .Bad_Certificate
 		}
 	}
 	return cert, .None
@@ -595,8 +728,7 @@ x509_dns_name_matches :: proc "contextless" (pattern: string, hostname: string) 
 }
 
 // Checks whether a parsed `X509_Certificate` matches `hostname` (DNS name, wildcard DNS,
-// or IPv4/IPv6 literal) via all SAN entries in `san_extension_der`, falling back to CN
-// only when no SAN extension is present (RFC 6125).
+// or IPv4/IPv6 literal) using only subject alternative names (RFC 9525).
 @(require_results)
 x509_matches_hostname :: proc "contextless" (cert: ^X509_Certificate, hostname: string) -> bool {
 	if cert == nil || len(hostname) == 0 do return false
@@ -629,8 +761,7 @@ x509_matches_hostname :: proc "contextless" (cert: ^X509_Certificate, hostname: 
 		return false
 	}
 
-	if is_ip do return false
-	return x509_dns_name_matches(cert.subject_common_name, hostname)
+	return false
 }
 
 @(private = "file")
@@ -638,6 +769,18 @@ x509_is_valid_at :: proc "contextless" (cert: ^X509_Certificate, now_unix: i64) 
 	if now_unix <= 0 do return true
 	if !cert.has_validity_unix do return false
 	return now_unix >= cert.not_before_unix && now_unix <= cert.not_after_unix
+}
+
+@(private)
+x509_server_allowed :: proc "contextless" (cert: ^X509_Certificate) -> bool {
+	return !cert.has_extended_key_usage || cert.server_auth
+}
+
+@(private)
+x509_root_allows_leaf :: proc "contextless" (root, leaf: ^X509_Certificate) -> bool {
+	if !x509_server_allowed(root) do return false
+	cutoff := root.server_distrust_after_unix
+	return cutoff == 0 || (leaf.has_validity_unix && leaf.not_before_unix <= cutoff)
 }
 
 // Maximum number of certificates accepted in a peer's TLS Certificate chain.
@@ -655,6 +798,7 @@ x509_verify_chain :: proc "contextless" (
 	if len(chain_der) == 0 do return .Bad_Certificate
 	leaf, leaf_err := x509_parse(chain_der[0])
 	if leaf_err != .None || leaf.public_key_kind == .Unknown do return .Bad_Certificate
+	if !x509_server_allowed(&leaf) do return .Bad_Certificate
 
 	if len(hostname) > 0 && !x509_matches_hostname(&leaf, hostname) do return .Bad_Certificate
 	if !x509_is_valid_at(&leaf, now_unix) do return .Certificate_Expired
@@ -674,6 +818,7 @@ x509_verify_chain :: proc "contextless" (
 	// Direct leaf match against a pinned/self-signed trusted root.
 	for r_idx in 0 ..< len(roots) {
 		root := roots[r_idx]
+		if !x509_root_allows_leaf(&root, &leaf) do continue
 		if memory.bytes_equal(leaf.tbs_certificate, root.tbs_certificate) &&
 		   memory.bytes_equal(leaf.signature_value, root.signature_value) {
 			if !x509_is_valid_at(&root, now_unix) do return .Certificate_Expired
@@ -690,6 +835,8 @@ x509_verify_chain :: proc "contextless" (
 		for r_idx in 0 ..< len(roots) {
 			root := roots[r_idx]
 			if !memory.bytes_equal(current.issuer_raw, root.subject_raw) do continue
+			if !x509_root_allows_leaf(&root, &leaf) do continue
+			if !x509_path_names_allowed(&root, &leaf, intermediates[:inter_count], used[:]) do continue
 			if !x509_verify_signature_by(&current, &root) do continue
 			if !x509_is_valid_at(&root, now_unix) {
 				saw_expired_issuer = true
@@ -704,9 +851,10 @@ x509_verify_chain :: proc "contextless" (
 			if used[i_idx] do continue
 			inter := &intermediates[i_idx]
 			if !memory.bytes_equal(current.issuer_raw, inter.subject_raw) do continue
-			if !inter.is_ca do continue
+			if !inter.is_ca || !x509_server_allowed(inter) do continue
 			if inter.has_key_usage && (inter.key_usage & X509_KEY_USAGE_KEY_CERT_SIGN) == 0 do continue
 			if inter.path_len_constraint >= 0 && depth > inter.path_len_constraint do continue
+			if !x509_path_names_allowed(inter, &leaf, intermediates[:inter_count], used[:]) do continue
 			if !x509_verify_signature_by(&current, inter) do continue
 			if !x509_is_valid_at(inter, now_unix) {
 				saw_expired_issuer = true
