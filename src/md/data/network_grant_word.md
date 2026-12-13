@@ -16,6 +16,18 @@ The grant of a network endpoint (`datagram.Grant`) crosses two borders as one `u
 - On a refused `Endpoint_Add` the service maps no region and opens no ring: no work runs on a word that it refuses.
 - The value of the record is the unknown bits shifted down by `GRANT_KNOWN_BIT_COUNT`. It is positive for each word, also with bit 63, and says which bits were wrong.
 
+## A name grant on the desktop
+
+The headless test process `name_check` gets Network from its start grant set.
+Only the signed plan names `source.test:443`. A fixed address in the start
+grant set would let the test pass without the plan. Info must report a TCP
+client port and no remote address. The process asks for a port outside its
+block and then supplies an address of its own. Neither request can admit a
+remote. It then opens the first port, checks the answer against the test
+peer at 10.0.2.100:443 and closes the admission. The peer gives a zero TTL,
+so reuse of that port needs another lookup. The peer counts the queries:
+two identical answers alone cannot prove that the service asked twice.
+
 ## Refused forms
 
 - **Ignore the unknown bits.** A word with a new flag then became a grant with fewer rights than its writer meant, in silence.

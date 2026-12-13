@@ -1,0 +1,13 @@
+#module name_check
+
+@(log_fact = "name_check: unexpected reply to request {request}: tag {reply}, status {status}, first words {first} and {second}")
+Wrong_Reply :: struct {
+	request: u64,
+	reply:   u64,
+	status:  u64,
+	first:   u64,
+	second:  u64,
+}
+
+@(log_fact = "name_check: source.test:443 opened twice at 10.0.2.100 and released")
+Name_Checked :: struct {}

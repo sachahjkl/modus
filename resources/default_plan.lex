@@ -4,6 +4,8 @@
 // All user programs and non-sensitive system services default to elastic
 // budgets. Only explicitly marked secret-handling services set
 // `budget_strict = 1` (`limit == reserved`, zero shared pool).
+// To replace a machine module's Network endpoint, add both fields to
+// its owner row: network_host = "source.example", network_port = 443.
 owners = [
   // Post-ready elastic ceilings for shipped modules.
   { owner = "browser",       budget_pages = 24576 },

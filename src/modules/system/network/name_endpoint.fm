@@ -1,0 +1,134 @@
+#module network_service
+
+#import "modus:contract/byte_order"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
+#import "modus:contract/powerbox"
+#import "modus:contract/ring"
+#import "modus:system"
+
+// TCP flags are the last byte that the name grant checks (RFC 9293).
+NAME_HEADER_BYTES :: 14
+
+Name_Phase :: enum { Free, Reserved, Opening, Connected }
+
+Name_Connection :: struct {
+	phase: Name_Phase,
+	address: u32,
+	sequence: u32,
+}
+
+Name_Endpoint :: struct {
+	grant: datagram.Name_Grant,
+	connections: [datagram.PORT_BLOCK]Name_Connection,
+	resolving_port: u16,
+}
+
+name_grant_read :: proc "contextless" (word: u64) -> (grant: datagram.Name_Grant, ok: bool) {
+	handle := system.Handle(word)
+	if handle == 0 || u64(handle) != word do return {}, false
+	kind, rights, through := system.handle_state(handle, control_memory)
+	if !through || kind != .Memory || rights != (system.Rights{.Read}) do return {}, false
+	defer system.close(handle)
+	pages, status := system.memory_size(handle)
+	if status != .Succeeded || pages != 1 do return {}, false
+	page, mapped := system.memory_map(handle, {})
+	if mapped != .Succeeded do return {}, false
+	grant = (^datagram.Name_Grant)(page)^
+	system.memory_unmap(page)
+	if grant.port == 0 || int(grant.length) > len(grant.host) || !powerbox.host_name_valid(grant.host[:grant.length]) do return {}, false
+	return grant, true
+}
+
+name_admit :: proc "contextless" (endpoint: ^Endpoint, local: u16, address: u32, tag: u32) {
+	endpoint.named.connections[local - endpoint.local_port] = {phase = .Reserved, address = address}
+	complete(endpoint, tag, .Succeeded, {u64(address), u64(endpoint.grant.port)})
+}
+
+name_command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: ring.Record, open: bool, now: u64) {
+	tag, kind := record.tag, record.kind
+	word := record.values[0]
+	named := &endpoint.named
+	if named.grant.length == 0 {
+		complete(endpoint, tag, .Grant_Or_Right_Missing, not_granted(kind, 1, 0, 0, 0))
+		return
+	}
+	if word < u64(endpoint.local_port) || word >= u64(endpoint.local_port) + datagram.PORT_BLOCK {
+		complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Bad_Value, .None, 1, i64(word)))
+		return
+	}
+	for value, field in record.values {
+		if field != 0 && value != 0 {
+			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Bad_Value, .None, i64(field + 1), i64(value)))
+			return
+		}
+	}
+	local := u16(word)
+	connection := &named.connections[local - endpoint.local_port]
+	if !open {
+		if connection.phase == .Free {
+			complete(endpoint, tag, .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .None, 1, i64(local)))
+			return
+		}
+		sends_waiting_refuse(endpoint, index, local)
+		connection^ = {}
+		complete(endpoint, tag, .Succeeded)
+		return
+	}
+	if named.resolving_port != 0 || connection.phase != .Free {
+		complete(endpoint, tag, .Callee_Busy, busy(kind, 1))
+		return
+	}
+	request := &dns_requests[index]
+	if request.answer.count > 0 && dns_admits(index, request.answer.addresses[0], now) {
+		name_admit(endpoint, local, request.answer.addresses[0], tag)
+		return
+	}
+	if dns_start(index, tag, string(named.grant.host[:named.grant.length]), now) != .Pending {
+		complete(endpoint, tag, .Callee_Unavailable, errors.ring_fail(kind, .Refused, .None))
+		return
+	}
+	named.resolving_port = local
+	endpoint.in_flight += 1
+}
+
+name_finish :: proc "contextless" (endpoint: ^Endpoint, index: int, now: u64) {
+	local := endpoint.named.resolving_port
+	if local == 0 do return
+	status, tag, answer := dns_take(index, now)
+	if status == .Pending do return
+	endpoint.named.resolving_port = 0
+	endpoint.in_flight -= 1
+	if status == .Answered && answer.count > 0 {
+		name_admit(endpoint, local, answer.addresses[0], tag)
+	} else {
+		complete(endpoint, tag, .Callee_Unavailable, errors.ring_fail(u32(datagram.Command.Open_Name), .Refused, .None))
+	}
+}
+
+// Only the TCP client can decide that a reply arrived intact.
+name_send_allowed :: proc "contextless" (connection: ^Name_Connection, address: u32, header: []u8) -> bool {
+	if connection.phase == .Free || connection.address != address || len(header) < NAME_HEADER_BYTES do return false
+	flags := header[13]
+	if flags & TCP_SYN == 0 do return connection.phase != .Reserved
+	TCP_FIN :: 0x01
+	if flags & (TCP_ACK | TCP_RST | TCP_FIN) != 0 || connection.phase == .Connected do return false
+	return connection.phase == .Reserved || byte_order.read_u32_big_endian(header, 4) == connection.sequence
+}
+
+// Commit only after the send has a place, including a pending ARP request.
+name_send_accepted :: proc "contextless" (endpoint: ^Endpoint, header: []u8) {
+	if !endpoint.by_name do return
+	local := byte_order.read_u16_big_endian(header, 0)
+	connection := &endpoint.named.connections[local - endpoint.local_port]
+	if header[13] & TCP_SYN != 0 {
+		connection.phase = .Opening
+		connection.sequence = byte_order.read_u32_big_endian(header, 4)
+	} else {
+		connection.phase = .Connected
+	}
+}
+
+name_receive_allowed :: proc "contextless" (connection: ^Name_Connection, address: u32) -> bool {
+	return connection.address == address && (connection.phase == .Opening || connection.phase == .Connected)
+}

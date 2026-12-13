@@ -59,6 +59,20 @@ The pool is the path of `modustool test` on a host. The full check does not use 
 
 **The times.** Each part keeps its own times. The report joins them in the order of the table, writes `build/test_times.txt` with the part of each machine, and prints the time of each part, the longest first, as a measure.
 
+## The isolated DNS machine
+
+The DNS test needs to count questions on the wire. A host resolver can hide a question in its cache or forward it outside the test.
+Instead, one Ethernet frame travels in each UDP datagram between two loopback ports. The tool binds its port first.
+QEMU binds port zero so the host chooses a free port without a gap between selection and binding.
+The peer learns the port from the first accepted loopback frame. It ignores other senders after that frame.
+
+The COM1 wait handles one frame per step so that neither a quiet link nor continuous input can block the test.
+The peer offers one permanent DHCP lease to avoid renewal traffic. It answers ARP for the router, name server and TCP server.
+Only the IN A question for `source.test` gets an answer. Its zero lifetime makes each new lookup visible to the counter.
+On the first open the guest and peer run the TCP state machine through the final ACK.
+The second lookup follows the ACK on the same link. A DNS result alone cannot prove that the name grant admits TCP traffic.
+The peer never forwards a frame. The host test drives it with the same DHCP and DNS clients as the guest.
+
 ## Refused forms
 
 - **The state in the machine record.** The values that a step Remember keeps are compared by the step Distinct of a later machine of the same part, and a later machine types the screen text that an earlier one read. The record of one machine cannot hold them; the record of the part can.

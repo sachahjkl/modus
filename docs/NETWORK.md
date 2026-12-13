@@ -17,7 +17,7 @@ The first layer of the network is the base: the frame service, the network servi
 The kernel carries no network data and holds no network protocol. A process that talks over the network runs the protocol itself, as a library, and one service of user space only checks each datagram or segment against the grant of the process. Three rules follow:
 
 - The network stack is a library in the process that uses the network (property 5). A fault in TCP or QUIC harms only the process that runs it.
-- The network service is on the control path of each datagram and each segment: it reads the headers and checks them against the grant. It is on the data path for one copy of what arrives, and for nothing else: on send, the device reads the data from the memory of the process, the service copies only 8 bytes of the header for its check, and it computes no checksum of the bytes and writes no header of UDP or TCP. The reason is the device of the first machine, which has one pair of queues (section "The path of a datagram and of a segment").
+- The network service is on the control path of each datagram and each segment: it reads the headers and checks them against the grant. It is on the data path for one copy of what arrives, and for nothing else: on send, the device reads the data from the memory of the process, the service copies only 8 bytes (14 for a name grant) of the header for its check, and it computes no checksum of the bytes and writes no header of UDP or TCP. The reason is the device of the first machine, which has one pair of queues (section "The path of a datagram and of a segment").
 - The network has UDP, TCP and QUIC, and a server as a scenario: `server` speaks HTTP over TCP, and `quic_echo` and `remote` speak QUIC over UDP.
 
 ## The parts
@@ -31,7 +31,7 @@ Each part of the network is a process or a library of user space. The table name
 | Part | Where | What it does |
 |---|---|---|
 | TCP library | `src/library/modus/tcp` | The state machine, the windows, the timers, the reassembly, the congestion control. Pure code over memory of the caller: no kernel operation, no allocation. The modus tool uses the same package on the host |
-| Network service | `src/modules/system/network` | Gives each process with the grant one endpoint. It checks the header of each datagram and each segment against the grant, writes and checks the IPv4 header, and copies a datagram or a segment that arrives one time. On send it copies 8 bytes of the header, and the device reads the rest from the datagram region. It computes no checksum of UDP or TCP and keeps no state of a connection |
+| Network service | `src/modules/system/network` | Gives each process with the grant one endpoint. It checks the header of each datagram and each segment against the grant, writes and checks the IPv4 header, and copies a datagram or a segment that arrives one time. On send it copies 8 bytes (14 for a name grant) of the header, and the device reads the rest from the datagram region. It computes no checksum of UDP or TCP and leaves TCP acknowledgements and retries to the process |
 | Protocol library | `src/library/modus/network` | For the network service: Ethernet, ARP, IPv4, ICMP echo, and the checks of the header of UDP and TCP (`parse`). For a process with a datagram endpoint: the UDP header and its checksum (`udp_header_write`, `udp_data_read`) |
 | Server | `src/modules/demonstrations/server` | A process with a listen grant on the TCP port 80. One thread serves all its connections from one connection table. It speaks a small HTTP/1.1 |
 | Client | `src/modules/demonstrations/fetch` | A process with a segment grant of one remote. It fetches pages and measures |
@@ -48,7 +48,19 @@ The DHCP client requests DNS servers in option 6.
 The network log gives the number of servers and the first address, or says that DHCP supplied none.
 Each renewal replaces the list. When the lease ends, the list expires with it.
 A missing list still permits connections by address.
-The network service does not yet send DNS queries.
+For a TCP name grant, `Info` returns the remote port and address zero.
+Call `Open_Name` with a local port from the endpoint block. The service
+resolves the name in the grant. It returns an IPv4 address and the remote
+port. Use them for the connection and the TCP checksum. A second open
+on the same local port returns `Callee_Busy`. After the connection ends,
+call `Close_Name` with that local port. An active connection keeps its
+address when the DNS answer expires.
+The internal resolver tries the servers in lease order.
+It resolves each next hop with ARP and sends an IPv4 address question to UDP port 53.
+Each reply timeout starts when the service queues the corresponding frame.
+The neighbor table keeps the next hop until the service queues the question.
+Each endpoint has its own request. A reply with a zero lifetime serves only that request.
+A new lease or a link change discards pending questions and addresses.
 
 It keeps the hardware address of each neighbor in a table of 256 (`ARP_CAPACITY` of `src/library/modus/network`): the hosts of a whole /24 that talk to the machine. A full table replaces its oldest entry that no request waits for. The table is read in a line, with no index: on the host, in an optimized build, a find that misses in a full table costs 88 ns, and a learn that replaces an entry while 32 requests wait costs 449 ns (`the_cost_of_a_full_table_of_neighbors`). A find runs once for each frame that leaves, and a learn once for each answer of ARP that a request asked for. The table learns only an address that a request of the service asked, so an ARP frame that nobody asked for changes nothing, also not the entry of the gateway.
 
@@ -76,7 +88,7 @@ The payload of a frame is what follows the IPv4 header: a whole datagram with it
 | Hop | What runs | Bytes of the payload that it touches |
 |---|---|---|
 | The process | It writes the payload in a place of its datagram region: the header of UDP or TCP, the data, and the checksum over both (`tcp.header_write`, `network.udp_header_write`) | The passes of the process itself |
-| The network service | It copies the first 8 bytes of the payload from the region to a send place of the frame region | The header only: 8 bytes |
+| The network service | It copies the first 8 bytes (14 for a name grant) of the payload from the region to a send place of the frame region | The header only: 8 bytes (14 for a name grant) |
 | The network service | `header_granted` reads the two ports, and the length field of UDP, in its own copy, and checks them against the endpoint and the grant | The header only, in the copy |
 | The network service | `network.ipv4_frame` writes the headers of IPv4 and Ethernet before the copy | None |
 | The frame service | It gives the device a chain of three parts: the virtio header, the headers in the frame region, the rest of the payload in the datagram region, which it holds as a read region | None |
@@ -91,7 +103,7 @@ A pass is one read or one write of each byte of a payload by one process. The ta
 |---|---|---|---|
 | Arrives | TCP | 2: the TCP checksum, then the copy | 1: the copy |
 | Arrives | UDP | 2: the UDP checksum, then the copy | 1: the copy |
-| Leaves | TCP | 1: the copy | 0 over the data: a copy of 8 bytes of the header |
+| Leaves | TCP | 1: the copy | 0 over the data: a copy of 8 bytes (14 for a name grant) of the header |
 | Leaves | UDP | 2: the copy, then the UDP checksum | 0 over the data: a copy of the 8 bytes of the header |
 
 The network service counts its passes. For each endpoint and each direction it counts the datagrams or the segments, their bytes, the bytes of each pass, and the bytes of the data among them (`data_pass` in `src/modules/system/network`, called at each place that reads the bytes). When an endpoint ends, the log has two lines: a measure, "network: a measure: the endpoint of server, TCP: the passes of this service over the data for each payload byte: 1.00 on receive (...), a fraction on send (...); the bytes of the data that this service read on send: 0", and the structural fact, "network: the endpoint of server, TCP: this service read each payload byte one time on receive, for the copy, and on send only the 8 bytes of each header that it checks, and 0 bytes of the data; it computed no checksum: as it must". The machine tests of `net`, `server` and `quic_echo`, and the test `iommu` for `net`, wait for the second line. It is a count of passes, not a speed.
@@ -148,11 +160,22 @@ The library writes the segments directly in the places of the datagram region. A
 
 ### The grant of a segment endpoint
 
-The root service names the grant by the name of the process, as for UDP (`endpoint_of`). The principal reads it with `grants` and revokes it with `revoke`. The grant is one record, `datagram.Grant`: a remote address, a port, and the flags `tcp`, `listen` and `inspect`. So an endpoint has one of four forms, two for TCP and two for UDP:
+The root service selects the grant when it starts a process. For an
+address grant it uses `endpoint_of`. For a name grant it reads the signed
+boot plan. The principal reads the grant with `grants` and revokes it
+with `revoke`.
+
+To give a machine module a TCP name grant, set both `network_host` and
+`network_port` in its owner row in `resources/default_plan.lex`. For
+example, use `network_host = "source.example", network_port = 443`.
+The module must already have the Network start grant. The name grant
+applies only to principal 0. The signed test plan can replace the pair.
+A missing field in a pair prevents the module from starting.
 
 | Form | Local ports | Remotes | Use |
 |---|---|---|---|
 | TCP client grant | A block of 64 TCP ports (`datagram.PORT_BLOCK`) that the network service chooses | One remote address and one remote TCP port | A process that connects to one server: `fetch`, and the module file service `module_files` |
+| TCP name grant | A block of 64 TCP ports | One host in the signed plan and one TCP port | A separate DNS admission for each open connection |
 | TCP listen grant | One TCP port that the root service names | Each remote that sent a SYN to that port | A server: `server`, on the port 80 |
 | UDP client grant | One UDP port that the network service gives (`Info`); the process writes it as the source port of each datagram | One remote address and one remote UDP port | A process that talks to one remote over datagrams |
 | UDP listen grant | One UDP port that the root service names | Each remote that sent a first datagram of 1200 bytes at least, and with a named address, that address only | A QUIC server: `quic_echo` on the port 4433, `remote` on the port 7100 (section "The listen grant of UDP") |
@@ -169,7 +192,9 @@ A client grant of TCP has 64 local ports, because a closed connection stays in T
 
 A listen grant is narrow in another way: the process answers, but it does not reach. The network service keeps one table of admitted remotes for each listen grant: an address and a TCP port that sent a SYN (no ACK, no RST) to the listen port, when a Receive of the endpoint waited for it, from an address that can answer (not 0, a broadcast or multicast address, or the local address). A segment of a remote that is not admitted does not reach the process. A segment to send goes out only to an admitted remote. So a process with a listen grant cannot open a connection to a machine that did not come to it, and cannot send a segment to it. The table has 64 places, each with the time of its last segment in or out. The process releases a remote (command `Release`) when its connection ended, after its last segment. When the table is full, the oldest place with no segment for more than 120 s serves again (twice the longest gap between two probes of a zero window in `src/library/modus/tcp`, so that a live remote keeps its place); with none, a SYN from a new remote is dropped and counted in the problems of the endpoint (kind `Full`). A process that forgets a `Release` loses only places with no traffic.
 
-This table is the one state of TCP in the network service: addresses and ports, with no sequence number and no window. It is the port table of the network service, with the remotes of a server.
+For a listen grant, the service keeps the remote addresses and ports.
+For a name grant, it also keeps the initial SYN sequence for each local
+port. The client handles TCP acknowledgements and receive windows.
 
 ### What the network service does for each segment
 
@@ -178,7 +203,7 @@ This table is the one state of TCP in the network service: addresses and ports, 
 | Arrives | Checks the Ethernet and IPv4 headers, and the length and the data offset of the TCP header (`network.parse`). It does not check the TCP checksum | The service reads the ports to choose the endpoint; it reads no byte of the data. A segment with a wrong checksum reaches the endpoint of its port, and the TCP library drops it |
 | Arrives | Finds the endpoint by the local port, checks the remote against the grant, admits a remote of a listen grant | Property 20, line 3 |
 | Arrives | Copies the segment from the frame to the region | The device writes the frame region of the service, not the region of the process |
-| Sent | Copies the first 8 bytes of the segment from the region to the frame, then reads its ports from the copy. The device reads the rest from the region | A port is checked in bytes that the process cannot change after the check, and the service reads no byte of the data |
+| Sent | Copies the first 8 bytes (14 for a name grant) of the segment from the region to the frame, then reads its ports from the copy. The device reads the rest from the region | A port is checked in bytes that the process cannot change after the check, and the service reads no byte of the data |
 | Sent | Checks the local port against the block or the listen port, and the remote against the grant or the table of admitted remotes | Property 20, lines 3 and 11 |
 | Sent | Writes the IPv4 and Ethernet headers | It must check them anyway |
 | Sent | Does not check the TCP checksum | A wrong checksum harms only the process that wrote it: the remote drops the segment |
@@ -196,7 +221,7 @@ Property 5 says that the kernel is off the data path, and that the network stack
 - The kernel carries no data and has no network code. No kernel entry carries a datagram or a segment: an entry is a wait or a wake, and one entry serves a batch.
 - The transport is in the process: the whole of TCP (`src/library/modus/tcp`), the whole of QUIC (`src/library/modus/quic`), and the header and the checksum of UDP (`src/library/modus/network`, `udp_header_write` and `udp_data_read`). The process can read and change each field of its connections.
 - The network service is on the control path of each datagram and each segment, in both directions: it reads the headers and checks them against the grant.
-- The network service is on the data path for one copy of what arrives. On send, it copies 8 bytes of the header for its check, and the device reads the data from the datagram region of the process. It computes no checksum of the data and writes no header of the transport.
+- The network service is on the data path for one copy of what arrives. On send, it copies 8 bytes (14 for a name grant) of the header for its check, and the device reads the data from the datagram region of the process. It computes no checksum of the data and writes no header of the transport.
 - IPv4, ARP and ICMP echo stay in the network service: they are the shared identity of the machine.
 - The network service keeps only the ports and, for a listen grant, the remotes that came to it: no sequence number, no window and no key.
 

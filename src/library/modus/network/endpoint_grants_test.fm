@@ -83,6 +83,16 @@ endpoint_grant_refuses_another_form :: proc(t: ^testing.T) {
 
 @(test)
 the_grants_that_the_service_takes :: proc(t: ^testing.T) {
+	// Info can report this form, but an address command cannot create it.
+	named := datagram.grant_pack({port = 443, tcp = true})
+	info, valid := datagram.grant_unpack(named)
+	testing.expect(t, valid && datagram.by_name(info) && datagram.granted(info))
+	_, denied, added := endpoint_add_grant(named)
+	testing.expect(t, !added && errors.completion_record(denied).argument == 3)
+	original := datagram.Grant{port = 443, address = REMOTE_ADDRESS, tcp = true}
+	current := original
+	rejected, applied := endpoint_grant_change({tcp = true}, &current, named)
+	testing.expect(t, !applied && current == original && errors.completion_record(rejected).argument == 2)
 	// The zero word is a revocation, a known word.
 	form := Endpoint_Form{tcp = true, listen = true, local_port = 80}
 	current := datagram.Grant{port = 80, tcp = true, listen = true}

@@ -59,8 +59,8 @@
 //
 // The network service copies a datagram or a segment that arrives one time:
 // from its frame to the region. One that leaves is not copied: the network
-// service copies its first 8 bytes (the ports, and the length of UDP) for
-// its check, and the device reads the rest from the region. It computes no
+// service copies the first 8 bytes, or 14 through the TCP flags for
+// a name grant. The device reads the rest from the region. It computes no
 // checksum of the transport: the process writes the checksum of what it
 // sends, and checks the checksum of what it receives. The network service
 // checks the ports of what a process sends in its own copy, which the
@@ -83,6 +83,7 @@
 #module datagram
 
 #import "modus:contract/enum_word"
+#import "modus:contract/powerbox"
 
 RING_CAPACITY :: 256 // The capacity of the datagram ring.
 UDP_HEADER :: 8 // The header of UDP: the two ports, the length and the checksum.
@@ -190,6 +191,11 @@ Command :: enum u32 {
 	// 120 s loses its place. The completion: values[0] 1 if the remote was
 	// admitted, else 0.
 	Validate   = 9,
+	// A TCP endpoint with a name grant: values[0] is one local port.
+	// Open_Name returns the admitted IPv4 address and remote port.
+	// Close_Name releases that admission before the local port is reused.
+	Open_Name  = 10,
+	Close_Name = 11,
 }
 
 // The kind of a completion record is the word of its call outcome
@@ -260,6 +266,16 @@ Control :: enum u32 {
 	// values[0]: the datagram ring. The network service ends the endpoint,
 	// and closes the ring and the region.
 	Endpoint_Remove = 3,
+	// As Endpoint_Add, but values[2] is a read-only handle to one page
+	// with a Name_Grant. Only the network service receives this handle.
+	Endpoint_Add_Name = 4,
+}
+
+Name_Grant :: struct {
+	port:    u16,
+	inspect: bool,
+	length:  u8,
+	host:    [powerbox.MAX_HOST_BYTES]u8,
 }
 
 // The layer of a frame where a rule broke.
@@ -361,9 +377,14 @@ grant_unpack :: proc "contextless" (value: u64) -> (grant: Grant, known: bool) {
 	return {address = u32(value >> 16), port = u16(value), inspect = value & GRANT_INSPECT != 0, tcp = value & GRANT_TCP != 0, listen = value & GRANT_LISTEN != 0}, true
 }
 
+// Info reports the authorized TCP port without granting an address.
+by_name :: proc "contextless" (grant: Grant) -> bool {
+	return grant.tcp && !grant.listen && grant.address == 0 && grant.port != 0
+}
+
 // granted says if a grant names a remote: a revoked grant is all zero.
 granted :: proc "contextless" (grant: Grant) -> bool {
-	return grant.address != 0 || grant.listen
+	return grant.address != 0 || grant.listen || by_name(grant)
 }
 
 // The names of the commands and of their values, for the sentence of the
@@ -380,6 +401,8 @@ COMMAND_NAMES := [Command]string {
 	.Problems = "Problems",
 	.Release = "Release",
 	.Validate = "Validate",
+	.Open_Name = "Open_Name",
+	.Close_Name = "Close_Name",
 }
 
 // command_of_ring_word is the border of the kind of a command record of the
@@ -439,6 +462,8 @@ argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
 	case .Problems:
 		names := [?]string{"place", "room"}
 		return argument <= len(names) ? names[argument - 1] : ""
+	case .Open_Name, .Close_Name:
+		return argument == 1 ? "local port" : ""
 	case .Release, .Validate:
 		names := [?]string{"address", "port"}
 		return argument <= len(names) ? names[argument - 1] : ""
@@ -453,6 +478,7 @@ CONTROL_NAMES := [Control]string {
 	.Endpoint_Add    = "Endpoint_Add",
 	.Endpoint_Grant  = "Endpoint_Grant",
 	.Endpoint_Remove = "Endpoint_Remove",
+	.Endpoint_Add_Name = "Endpoint_Add_Name",
 }
 
 // control_name gives the name of a command of the control ring, or "an
@@ -471,7 +497,7 @@ control_argument_name :: proc "contextless" (command: i64, argument: i64) -> str
 	switch member {
 	case .None:
 		// No control: its values have no names.
-	case .Endpoint_Add:
+	case .Endpoint_Add, .Endpoint_Add_Name:
 		names := [?]string{"ring", "region", "grant"}
 		return argument >= 1 && argument <= len(names) ? names[argument - 1] : ""
 	case .Endpoint_Grant:

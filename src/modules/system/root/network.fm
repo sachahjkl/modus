@@ -1,5 +1,6 @@
 #module root
 
+#import "internal:root/endpoint_policy"
 #import "modus:contract/root_ring"
 #import "modus:contract/call_outcome"
 #import "modus:contract/datagram"
@@ -27,6 +28,43 @@ op :: #import "modus:contract/operation"
 
 QUIC_ECHO_PORT :: 4433 // The UDP port of quic_echo: the port of the examples of RFC 9000 implementations.
 
+
+// Each named Add has a distinct reply while its client is alive. Zero
+// belongs to commands that need no action on a refusal.
+endpoint_last_tag: u32
+
+endpoint_next_tag :: proc "contextless" () -> u32 {
+	for {
+		endpoint_last_tag = endpoint_last_tag == max(u32) ? 1 : endpoint_last_tag + 1
+		taken := false
+		for &client in started {
+			if client.endpoint_add_tag == endpoint_last_tag {
+				taken = true
+				break
+			}
+		}
+		if !taken do return endpoint_last_tag
+	}
+}
+
+// Keep the source handle until the Add enters the ring. A failed send
+// must revoke the copy through the same origin as the other two handles.
+name_grant_page :: proc "contextless" (grant: datagram.Name_Grant) -> (system.Handle, call_outcome.Call_Outcome) {
+	memory, created := system.memory_create(1)
+	if created != .Succeeded do return 0, created
+	address, status := system.memory_map(memory, {.Write})
+	if status == .Succeeded {
+		page := (^datagram.Name_Grant)(address)
+		page^ = grant
+		status = system.memory_unmap(address)
+	}
+	if status != .Succeeded {
+		system.close(memory)
+		return 0, status
+	}
+	return memory, .Succeeded
+}
+
 // endpoint_of gives the grant of the endpoint of a process (docs/NETWORK.md):
 //   net     a datagram endpoint: the echo server of the test, 10.0.2.2 port 7.
 //   remote  a datagram endpoint with a listen grant: the UDP port
@@ -43,49 +81,7 @@ QUIC_ECHO_PORT :: 4433 // The UDP port of quic_echo: the port of the examples of
 //           module file from the web server that QEMU gives that address.
 //   quic_echo  a datagram endpoint with a listen grant: the UDP port 4433,
 //           and the remotes that send a datagram of 1200 bytes to it.
-PLAN_ENDPOINT_CAPACITY :: 64
-
-Plan_Endpoint_Rule :: struct {
-	active: bool,
-	name:   system.Name,
-	grant:  datagram.Grant,
-}
-
-plan_endpoints: [PLAN_ENDPOINT_CAPACITY]Plan_Endpoint_Rule
-
-// plan_endpoint_set binds an endpoint grant from the active plan for a module name.
-plan_endpoint_set :: proc "contextless" (name: string, grant: datagram.Grant) -> bool {
-	if len(name) == 0 || len(name) >= len(system.Name{}) {
-		return false
-	}
-	free_idx := -1
-	for &rule, i in plan_endpoints {
-		if !rule.active {
-			if free_idx < 0 {
-				free_idx = i
-			}
-			continue
-		}
-		if system.name_of(rule.name[:]) == name {
-			rule.grant = grant
-			return true
-		}
-	}
-	if free_idx < 0 {
-		return false
-	}
-	rule := &plan_endpoints[free_idx]
-	rule^ = {active = true, grant = grant}
-	copy(rule.name[:len(rule.name) - 1], name)
-	return true
-}
-
 endpoint_of :: proc "contextless" (name: string) -> datagram.Grant {
-	for &rule in plan_endpoints {
-		if rule.active && system.name_of(rule.name[:]) == name {
-			return rule.grant
-		}
-	}
 	if is_role_holder(name, .Remote_Display) {
 		return {address = remote.HOST_ADDRESS, port = remote_display.LISTEN_PORT, listen = true}
 	}
@@ -152,6 +148,39 @@ network_service :: proc "contextless" (refusal: ^[7]u64) -> (service: ^Started, 
 	return nil, root_ring.refuse(refusal, .Data_Damaged, kind, .Damaged, .Records)
 }
 
+// Reserve the reply before sending. The service can consume the whole
+// command queue while the root service processes another start.
+network_send :: proc "contextless" (service: ^Started, record: ring.Record) -> bool {
+	if service.network_outstanding >= ring.capacity(&service.network.completions) do return false
+	if !system.send(&service.network.commands, record) do return false
+	service.network_outstanding += 1
+	return true
+}
+
+// No Add passes a waiting Remove. Each process slot and the disk cache
+// caller can therefore contribute at most one handle to this list.
+Endpoint_Removal :: struct {
+	service: ^Started,
+	handle: system.Handle,
+}
+
+endpoint_removals: [STARTED_CAPACITY + 1]Endpoint_Removal
+endpoint_removal_count: int
+
+endpoint_remove :: proc "contextless" (service: ^Started, handle: system.Handle) -> bool {
+	return network_send(service, ring.Record{kind = u32(datagram.Control.Endpoint_Remove), values = {0 = u64(handle)}})
+}
+
+endpoint_removals_flush :: proc "contextless" (service: ^Started, stopped: bool) {
+	kept := 0
+	for removal in endpoint_removals[:endpoint_removal_count] {
+		if removal.service == service && (stopped || endpoint_remove(service, removal.handle)) do continue
+		endpoint_removals[kept] = removal
+		kept += 1
+	}
+	endpoint_removal_count = kept
+}
+
 // endpoint_open makes the endpoint of a process that starts: the datagram
 // ring and the datagram region, given to the network service with the
 // grant. This service makes the region, not the process: a region of the
@@ -169,29 +198,59 @@ network_service :: proc "contextless" (refusal: ^[7]u64) -> (service: ^Started, 
 endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]u64) -> (ring_memory, region_memory: system.Handle, outcome: call_outcome.Call_Outcome) {
 	kind := u32(root_ring.Root_Command.Start)
 	service: ^Started
+	named: datagram.Name_Grant
+	if .Network in slot.start_grant_set.grants {
+		valid: bool
+		test_plan: []u8
+		if plan_values_image_loaded do test_plan = plan_values_image[:]
+		named, valid = endpoint_policy.lookup(plan_values_default_image[:], test_plan, slot.principal, name)
+		if plan_values_image_refused || !valid {
+			return 0, 0, root_ring.refuse(refusal, .Data_Damaged, kind, .Damaged, .Records)
+		}
+	}
 	if service, outcome = network_service(refusal); outcome != .Succeeded {
 		return 0, 0, outcome
 	}
+	if endpoint_removal_count != 0 || service.network_outstanding >= ring.capacity(&service.network.completions) {
+		return 0, 0, root_ring.refuse(refusal, .Callee_Busy, kind, .Busy, .Requests)
+	}
+	inspect := .Inspect in slot.start_grant_set.grants
+	control := datagram.Control.Endpoint_Add
+	value: u64
+	tag: u32
+	name_page: system.Handle
 	status: call_outcome.Call_Outcome
+	if named.length != 0 {
+		named.inspect = inspect
+		name_page, status = name_grant_page(named)
+		if status != .Succeeded do return 0, 0, kernel_refused(refusal, kind, status)
+		control = .Endpoint_Add_Name
+		tag = endpoint_next_tag()
+	} else {
+		grant := endpoint_of(name)
+		grant.inspect = inspect
+		value = datagram.grant_pack(grant)
+	}
+	defer if name_page != 0 do system.close(name_page)
 	if ring_memory, status = system.memory_create(ring.pages(datagram.RING_CAPACITY)); status != .Succeeded {
 		return 0, 0, kernel_refused(refusal, kind, status)
 	}
 	region_flags := network_device_windows ? op.Memory_Flags{} : op.Memory_Flags{.Contiguous}
 	region_memory, status = system.memory_create(datagram.REGION_PAGES, 0, region_flags)
-	given: [2]system.Handle
-	if status == .Succeeded {
-		given[0], status = give_through_service_ring(service.process, service.network_memory, ring_memory, {.Read, .Write}, &service.network_ring_ready)
+	sources := [?]system.Handle{ring_memory, region_memory, name_page}
+	rights := [?]system.Rights{{.Read, .Write}, {.Read, .Write, .Give}, {.Read}}
+	given: [len(sources)]system.Handle
+	for source, index in sources {
+		if status != .Succeeded || source == 0 do break
+		given[index], status = give_through_service_ring(service.process, service.network_memory, source, rights[index], &service.network_ring_ready)
 	}
-	if status == .Succeeded {
-		given[1], status = give_through_service_ring(service.process, service.network_memory, region_memory, {.Read, .Write, .Give}, &service.network_ring_ready)
-	}
-	grant := endpoint_of(name)
-	grant.inspect = .Inspect in slot.start_grant_set.grants
+	if name_page != 0 do value = u64(given[2])
 	packed := system.name_pack(name)
-	sent := status == .Succeeded && system.send(&service.network.commands, ring.Record{kind = u32(datagram.Control.Endpoint_Add), values = {0 = u64(given[0]), 1 = u64(given[1]), 2 = datagram.grant_pack(grant), 3 = packed[0], 4 = packed[1], 5 = packed[2], 6 = packed[3]}})
+	sent := status == .Succeeded && network_send(service, ring.Record{kind = u32(control), tag = tag, values = {0 = u64(given[0]), 1 = u64(given[1]), 2 = value, 3 = packed[0], 4 = packed[1], 5 = packed[2], 6 = packed[3]}})
 	if !sent {
-		// A handle that the network service received and never uses stays in
-		// its table until it stops; the case needs a full control ring.
+		for source, index in sources {
+			if given[index] != 0 do system.handle_revoke(source, service.process)
+		}
 		system.close(ring_memory)
 		if region_memory != 0 {
 			system.close(region_memory)
@@ -201,27 +260,29 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 		}
 		return 0, 0, root_ring.refuse(refusal, .Callee_Busy, kind, .Busy, .Requests)
 	}
-	slot.endpoint, slot.network_service = given[0], service
+	slot.endpoint, slot.network_service, slot.endpoint_add_tag = given[0], service, tag
 	return ring_memory, region_memory, .Succeeded
 }
 
 // endpoint_close ends the endpoint of a process that stopped.
 endpoint_close :: proc "contextless" (item: ^Started) {
 	if item.endpoint != 0 && item.network_service != nil && item.network_service.process != 0 && item.network_service.network.head != nil {
-		system.send(&item.network_service.network.commands, ring.Record{kind = u32(datagram.Control.Endpoint_Remove), values = {0 = u64(item.endpoint)}})
+		if !endpoint_remove(item.network_service, item.endpoint) {
+			endpoint_removals[endpoint_removal_count] = {service = item.network_service, handle = item.endpoint}
+			endpoint_removal_count += 1
+		}
 	}
-	item.endpoint, item.network_service = 0, nil
+	item.endpoint, item.network_service, item.endpoint_add_tag = 0, nil, 0
 }
 
 // endpoint_revoke ends the grant of an endpoint: the network service refuses
 // each request that names a remote, and no datagram reaches the process.
-endpoint_revoke :: proc "contextless" (item: ^Started) -> (count: u64) {
-	if item.endpoint != 0 && item.network_service != nil && item.network_service.process != 0 {
-		if system.send(&item.network_service.network.commands, ring.Record{kind = u32(datagram.Control.Endpoint_Grant), values = {0 = u64(item.endpoint), 1 = 0}}) {
-			return 1
-		}
+endpoint_revoke :: proc "contextless" (item: ^Started) -> (count: u64, ok: bool) {
+	if item.endpoint == 0 || item.network_service == nil || item.network_service.process == 0 do return 0, true
+	if !network_send(item.network_service, ring.Record{kind = u32(datagram.Control.Endpoint_Grant), values = {0 = u64(item.endpoint), 1 = 0}}) {
+		return 0, false
 	}
-	return 0
+	return 1, true
 }
 
 // network_answers reads the completions of the control ring of each network
@@ -232,10 +293,26 @@ network_answers :: proc "contextless" (wait: ^system.Wait) {
 			continue
 		}
 		for record in root_receive(&item.network.completions, "the network service") {
-			if outcome, error := call_outcome.completion_outcome(record.kind, record.values); outcome != .Succeeded {
+			if item.network_outstanding == 0 do continue
+			item.network_outstanding -= 1
+			outcome, error := call_outcome.completion_outcome(record.kind, record.values)
+			if record.tag != 0 {
+				for &client in started {
+					if client.network_service != &item || client.endpoint_add_tag != record.tag do continue
+					client.endpoint_add_tag = 0
+					if outcome != .Succeeded {
+						// The service already closed its copies on refusal.
+						client.network_service, client.endpoint = nil, 0
+						started_process_stop(&client)
+					}
+					break
+				}
+			}
+			if outcome != .Succeeded {
 				system.log_fact(.Warning, Network_Control_Command_Refused(errors.error_record_fact_fields(error)))
 			}
 		}
+		endpoint_removals_flush(&item, false)
 		if wait != nil {
 			system.wait_records(wait, &item.network.completions)
 		}
@@ -244,8 +321,13 @@ network_answers :: proc "contextless" (wait: ^system.Wait) {
 
 // network_end forgets a network service that stopped.
 network_end :: proc "contextless" (item: ^Started) {
+	endpoint_removals_flush(item, true)
 	for &other in started {
 		if other.network_service == item {
+			if other.endpoint_add_tag != 0 {
+				other.endpoint_add_tag = 0
+				started_process_stop(&other)
+			}
 			other.network_service, other.endpoint = nil, 0
 		}
 	}

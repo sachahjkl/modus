@@ -1863,11 +1863,11 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 			compositor_mod_path := WORK_MODULES_DIR + "/compositor/compositor.module"
 			if is_regular_file(compositor_mod_path) {
-				if append_desktop_resources(arena, &extra_res) {
-					if tree_bytes, tok := encode_image_tree_v2(arena, collections.to_slice(&extra_res)); tok {
-						_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = tree_bytes})
-					}
-				}
+				if !append_desktop_resources(arena, &extra_res) do return EXIT_FAILURE
+				tree_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return EXIT_FAILURE }
+				if collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = tree_bytes}) != .None do return EXIT_FAILURE
+			} else if !append_default_plan(arena, &extra_res) {
+				return EXIT_FAILURE
 			}
 			if signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, bmods[:], collections.to_slice(&extra_res), seed); sign_ok {
 				_ = os.make_directory_all("build")

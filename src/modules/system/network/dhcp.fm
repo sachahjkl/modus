@@ -33,6 +33,7 @@ network_plan_copy: system.Plan_Values_Copy
 // client, and the log says it.
 address_start :: proc "contextless" (ctx: ^system.Context, now: u64) {
 	plan, _ := system.plan_values_of_process(&ctx.values, &network_plan_copy)
+	seeded := random.generator_from_context(&dhcp_generator, ctx)
 	static, found, problem := dhcp_client.static_of(plan)
 	if found && problem == .None {
 		address_take(static.address, static.mask, static.prefix, static.gateway)
@@ -42,7 +43,7 @@ address_start :: proc "contextless" (ctx: ^system.Context, now: u64) {
 	if found {
 		system.log_fact(.Warning, Address_Static_Refused{address_problem = value_kinds.text_field(network.INTERFACE_TEXT_PROBLEM_TEXTS[problem], ADDRESS_PROBLEM_FIELD_BYTES)})
 	}
-	if !random.generator_from_context(&dhcp_generator, ctx) {
+	if !seeded {
 		system.log_fact(.Error, Address_No_Seed{})
 		return
 	}
@@ -52,6 +53,8 @@ address_start :: proc "contextless" (ctx: ^system.Context, now: u64) {
 
 // address_take makes an address the address in force and mirrors it to eth0.
 address_take :: proc "contextless" (address, mask: u32, prefix: u8, gateway: u32) {
+	dns_invalidate()
+	neighbors = {}
 	local_address, network_mask, address_prefix, gateway_address = address, mask, prefix, gateway
 	adapters_sync_eth0()
 }
@@ -60,7 +63,8 @@ address_take :: proc "contextless" (address, mask: u32, prefix: u8, gateway: u32
 dhcp_restart :: proc "contextless" (now: u64) {
 	dhcp_client.client_start(&dhcp, hardware, now)
 	dhcp_in_use = true
-	adapters_sync_eth0()
+	dns_address = 0
+	address_take(0, 0, 0, 0)
 }
 
 // dhcp_step runs the client at the time now and gives the time of its
@@ -99,12 +103,12 @@ dhcp_arrived :: proc "contextless" (packet: network.Packet, now: u64) {
 }
 
 // dhcp_output sends the message of an output and applies its event.
-@(private = "file")
 dhcp_output :: proc "contextless" (output: dhcp_client.Output) {
 	switch output.event {
 	case .None:
 	case .Bound, .Renewed:
 		lease := dhcp.lease
+		dns_address = lease.name_server_count > 0 ? lease.name_servers[0] : 0
 		address_take(lease.address, lease.mask, lease.prefix, lease.router)
 		if output.event == .Bound {
 			system.log_fact(.Info, Address_Bound{address = address_field(lease.address), prefix = u64(lease.prefix), gateway = address_field(lease.router), lease = value_kinds.Time_In_Seconds(i64(lease.lease_seconds))})
@@ -115,6 +119,7 @@ dhcp_output :: proc "contextless" (output: dhcp_client.Output) {
 			system.log_fact(.Info, Lease_Name_Servers{first = address_field(lease.name_servers[0]), count = u64(lease.name_server_count)})
 		}
 	case .Lost:
+		dns_address = 0
 		system.log_fact(.Warning, Address_Lost{address = address_field(local_address)})
 		address_take(0, 0, 0, 0)
 	}

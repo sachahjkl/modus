@@ -1,0 +1,252 @@
+#module network_service
+
+#import "internal:network/dhcp_client"
+#import "modus:contract/powerbox"
+#import "modus:contract/ring"
+#import "modus:network"
+#import "modus:random"
+#import "modus:system"
+
+Dns_Status :: enum {
+	Idle,
+	Busy,
+	Bad_Name,
+	Unavailable,
+	Pending,
+	No_Answer,
+	Invalidated,
+	Expired,
+	Answered,
+}
+
+Dns_Phase :: enum { Idle, Route, Neighbor, Send, Reply, Ready, Admitted, No_Answer, Invalidated, Expired }
+
+Dns_Request :: struct {
+	phase: Dns_Phase,
+	tag: u32,
+	name: [powerbox.MAX_HOST_BYTES]u8,
+	length: int,
+	server_index: int,
+	hop: u32,
+	question: network.Dns_Question,
+	deadline: u64,
+	answer: network.Dns_Answer,
+}
+
+dns_requests: [ENDPOINT_CAPACITY]Dns_Request
+
+dns_available :: proc "contextless" (now: u64) -> bool {
+	if !eth0_active() || local_address == 0 || !dhcp_generator.seeded do return false
+	if !dhcp_in_use do return dns_address != 0
+	lease := &dhcp.lease
+	return lease.name_server_count > 0 && (lease.lease_seconds == dhcp_client.INFINITE_LEASE || now < dhcp.bound_at + u64(lease.lease_seconds) * 1000)
+}
+
+// The caller supplies the name from the grant, never a view of client
+// memory. A refusal leaves the previous request and its result alone.
+dns_start :: proc "contextless" (index: int, tag: u32, host: string, now: u64) -> Dns_Status {
+	if !powerbox.host_name_valid(transmute([]u8)host) do return .Bad_Name
+	request := &dns_requests[index]
+	if request.phase != .Idle && request.phase != .Admitted do return .Busy
+	if !dns_available(now) do return .Unavailable
+	request^ = {phase = .Route, tag = tag, length = len(host)}
+	copy(request.name[:], transmute([]u8)host)
+	return .Pending
+}
+
+dns_cancel :: proc "contextless" (index: int) {
+	dns_requests[index] = {}
+}
+
+dns_invalidate :: proc "contextless" () {
+	for index in 0 ..< ENDPOINT_CAPACITY do dns_invalidate_endpoint(index)
+}
+
+dns_invalidate_endpoint :: proc "contextless" (index: int) {
+	request := &dns_requests[index]
+	switch request.phase {
+	case .Idle, .No_Answer, .Expired, .Invalidated:
+	case .Admitted:
+		request^ = {}
+	case .Route, .Neighbor, .Send, .Reply, .Ready:
+		request^ = {phase = .Invalidated, tag = request.tag}
+	}
+}
+
+dns_expire :: proc "contextless" (request: ^Dns_Request, now: u64) {
+	if request.answer.seconds == 0 || now < request.deadline do return
+	if request.phase == .Admitted {
+		request^ = {}
+	} else if request.phase == .Ready {
+		request^ = {phase = .Expired, tag = request.tag}
+	}
+}
+
+// A zero TTL serves only the operation that takes this result.
+dns_take :: proc "contextless" (index: int, now: u64) -> (status: Dns_Status, tag: u32, answer: network.Dns_Answer) {
+	request := &dns_requests[index]
+	if !dns_available(now) do dns_invalidate_endpoint(index)
+	dns_expire(request, now)
+	tag = request.tag
+	switch request.phase {
+	case .Idle, .Admitted:
+		return .Idle, 0, {}
+	case .Route, .Neighbor, .Send, .Reply:
+		return .Pending, tag, {}
+	case .No_Answer:
+		status = .No_Answer
+	case .Invalidated:
+		status = .Invalidated
+	case .Expired:
+		status = .Expired
+	case .Ready:
+		status, answer = .Answered, request.answer
+		if answer.seconds != 0 {
+			request.phase = .Admitted
+			return status, tag, answer
+		}
+	}
+	request^ = {}
+	return
+}
+
+dns_admits :: proc "contextless" (index: int, address: u32, now: u64) -> bool {
+	request := &dns_requests[index]
+	if request.phase != .Admitted || now >= request.deadline || !dns_available(now) do return false
+	for candidate in request.answer.addresses[:request.answer.count] {
+		if candidate == address do return true
+	}
+	return false
+}
+
+dns_waiting :: proc "contextless" (port: u16) -> ^Dns_Request {
+	for &request in dns_requests {
+		if request.phase == .Reply && request.question.local_port == port do return &request
+	}
+	return nil
+}
+
+dns_send :: proc "contextless" (request: ^Dns_Request, destination: network.Hardware, place: int, now: u64) {
+	// RFC 6335 dynamic ports, excluding the fixed ports of client grants.
+	FIRST :: PORT_FIRST + ENDPOINT_CAPACITY
+	COUNT :: 65536 - FIRST
+	draw: [4]u8
+	random.fill(&dhcp_generator, draw[:])
+	word := transmute(u32)draw
+	offset := int(word >> 16) % COUNT
+	port := u16(FIRST + offset)
+	for udp_endpoint_of(port) != nil || dns_waiting(port) != nil {
+		// Each endpoint can hold at most one listener and one request.
+		offset = (offset + 1) % COUNT
+		port = u16(FIRST + offset)
+	}
+	#assert(COUNT > 2 * ENDPOINT_CAPACITY)
+	question := &request.question
+	question.host = string(request.name[:request.length])
+	question.transaction, question.local_port = u16(word), port
+	frame := place_bytes(place)
+	datagram := frame[network.IPV4_DATA:]
+	message, problem := network.dns_query(question^, datagram[network.UDP_HEADER:])
+	if problem != .None {
+		send_place_free(place)
+		request.phase = .No_Answer
+		return
+	}
+	length := network.udp_header_write(datagram, local_address, question.server, port, network.DNS_SERVER_PORT, len(message))
+	total := network.ipv4_frame(frame, destination, hardware, local_address, question.server, network.PROTOCOL_UDP, length, next_identification())
+	frame_send(place, total)
+	request.phase, request.deadline = .Reply, now + ANSWER_TIME
+}
+
+dns_arrived :: proc "contextless" (packet: network.Packet, now: u64) -> bool {
+	if packet.source_port != network.DNS_SERVER_PORT do return false
+	request := dns_waiting(packet.destination_port)
+	if request == nil do return false
+	if now >= request.deadline || !dns_available(now) do return true
+	data := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify) or {
+		return true
+	}
+	answer, problem := network.dns_answer_read(request.question, packet.source_address, packet.source_port, packet.destination_port, data)
+	if problem == .None {
+		request.answer = answer
+		request.deadline = now + u64(answer.seconds) * 1000
+		request.phase = .Ready
+	}
+	return true
+}
+
+dns_neighbor_deadline :: proc "contextless" (address: u32, now: u64) -> u64 {
+	for &request in dns_requests {
+		if request.phase == .Neighbor && request.hop == address && now < request.deadline do return request.deadline
+	}
+	return 0
+}
+
+dns_progress :: proc "contextless" (request: ^Dns_Request, now: u64) -> u64 {
+	for {
+		switch request.phase {
+		case .Idle, .No_Answer, .Invalidated, .Expired:
+			return max(u64)
+		case .Ready, .Admitted:
+			dns_expire(request, now)
+			if request.answer.seconds != 0 do return request.deadline
+			return max(u64)
+		case .Route:
+			if dhcp_in_use {
+				if request.server_index >= dhcp.lease.name_server_count {
+					request.phase = .No_Answer
+					continue
+				}
+				request.question.server = dhcp.lease.name_servers[request.server_index]
+			} else {
+				if request.server_index != 0 {
+					request.phase = .No_Answer
+					continue
+				}
+				request.question.server = dns_address
+			}
+			request.server_index += 1
+			request.hop = next_hop(request.question.server)
+			if request.hop == 0 do continue
+			request.phase, request.deadline = .Send, 0
+		case .Neighbor, .Reply:
+			if now < request.deadline do return request.deadline
+			request.phase = .Route
+		case .Send:
+			destination, known := neighbor_of(request.hop)
+			if !known {
+				if deadline := dns_neighbor_deadline(request.hop, now); deadline != 0 {
+					request.phase, request.deadline = .Neighbor, deadline
+					return deadline
+				}
+			}
+			// Only this thread writes the queue. Room cannot disappear
+			// between this check and the frame command.
+			if free_send_count == 0 || ring.full(&frames.commands) do return max(u64)
+			if known {
+				place := send_place_take() or { return max(u64) }
+				dns_send(request, destination, place, now)
+				continue
+			}
+			arp_request(request.hop)
+			request.phase, request.deadline = .Neighbor, now + ANSWER_TIME
+			return request.deadline
+		}
+	}
+}
+
+dns_step :: proc "contextless" (now: u64, wait: ^system.Wait = nil) -> u64 {
+	if !dns_available(now) {
+		dns_invalidate()
+		return max(u64)
+	}
+	deadline := max(u64)
+	blocked := false
+	for &request in dns_requests {
+		if request.phase != .Idle do deadline = min(deadline, dns_progress(&request, now))
+		if request.phase == .Send do blocked = true
+	}
+	// With no place, only a frame completion can let us send.
+	if blocked && free_send_count != 0 && wait != nil do system.wait_room(wait, &frames.commands)
+	return deadline
+}

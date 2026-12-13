@@ -3,6 +3,10 @@
 // image-tree manifest encoding for Modus desktop boot images.
 #module commands
 
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
+#import "modus:contract/powerbox"
+
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:memory"
@@ -25,23 +29,8 @@ SESSIONS_RESOURCE_NAME :: "sessions"
 SESSIONS_FILE_PATH     :: "resources/sessions.lex"
 DEFAULT_SESSIONS_TEXT  :: "sessions = [\n  { id = \"i3\", label = \"i3 Tiling\", compositor = \"compositor\", mode = \"tiling\" },\n  { id = \"floating\", label = \"Modus Desktop\", compositor = \"compositor\", mode = \"floating\" },\n]\n"
 
-DEFAULT_PLAN_RESOURCE_NAME :: "default_plan_values"
+DEFAULT_PLAN_RESOURCE_NAME :: plan_values.DEFAULT_IMAGE_PLAN_RESOURCE
 DEFAULT_PLAN_FILE_PATH     :: "resources/default_plan.lex"
-DEFAULT_PLAN_FALLBACK_TEXT :: `owners = [
-  { owner = "browser",       budget_pages = 24576 },
-  { owner = "clock",         budget_pages = 10240 },
-  { owner = "debugger",      budget_pages = 5632 },
-  { owner = "doom",          budget_pages = 16384 },
-  { owner = "kino",          budget_pages = 16384 },
-  { owner = "guest_builder", budget_pages = 92160 },
-  { owner = "linux",         budget_share_parts = 256 },
-  { owner = "paint",         budget_pages = 16384 },
-  { owner = "recipes",       budget_share_parts = 256 },
-  { owner = "entropy",       budget_strict = 1 },
-  { owner = "tpm",           budget_strict = 1 },
-  { owner = "unlock",        budget_strict = 1 },
-]
-`
 
 Session_Config_Entry :: struct {
 	id:         string,
@@ -50,14 +39,9 @@ Session_Config_Entry :: struct {
 	mode:       string,
 }
 
-Plan_Owner_Field :: struct {
-	name:  string,
-	value: u64,
-}
-
 Plan_Owner_Spec :: struct {
 	owner:  string,
-	fields: []Plan_Owner_Field,
+	fields: []chosen_values.Change,
 }
 
 // Ordered list of vector font subsets packed into `font_outlines` matching
@@ -237,31 +221,6 @@ read_sessions_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) 
 // Data-driven `default_plan.lex` -> `PLANVALS` v2 / `CHOSENVL` v3 Encoder
 // ============================================================================
 
-@(private = "file")
-CHOSEN_VALUES_HEADER_SIZE :: 24
-@(private = "file")
-CHOSEN_VALUES_NAME_SIZE   :: 32
-@(private = "file")
-CHOSEN_VALUES_ENTRY_SIZE  :: CHOSEN_VALUES_NAME_SIZE + 16
-@(private = "file")
-PLAN_VALUES_HEADER_SIZE   :: 40
-@(private = "file")
-PLAN_VALUES_OWNER_HEAD    :: CHOSEN_VALUES_NAME_SIZE + 8
-@(private = "file")
-PLAN_VALUES_OWNER_CAP     :: 32
-@(private = "file")
-PLAN_VALUES_SET_SIZE      :: 4 * 4096
-
-@(private = "file")
-plan_name_valid :: proc "contextless" (name: string) -> bool {
-	if len(name) == 0 || len(name) >= CHOSEN_VALUES_NAME_SIZE do return false
-	for i in 0 ..< len(name) {
-		c := name[i]
-		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_'
-		if !ok do return false
-	}
-	return true
-}
 
 @(private = "file")
 plan_budget_field_valid :: proc "contextless" (name: string, val: u64) -> bool {
@@ -318,7 +277,8 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 		has_owner := false
 		has_pages := false
 		has_share := false
-		fields := collections.array_make(Plan_Owner_Field, 0, memory.arena_allocator(arena))
+		has_host, has_port := false, false
+		fields := collections.array_make(chosen_values.Change, 0, memory.arena_allocator(arena))
 
 		for {
 			rc := lex_peek(&r)
@@ -332,20 +292,32 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 			r.pos += 1
 			if field == "owner" {
 				if has_owner do return nil, false
-				v, vok := lex_read_string(&r)
-				if !vok || !plan_name_valid(v) do return nil, false
+				v, vok := plan_plain_string(&r)
+				if !vok || !chosen_values.name_valid(v) do return nil, false
 				owner_name = v
 				has_owner = true
+			} else if field == "network_host" {
+				host, read := plan_plain_string(&r)
+				if has_host || !read || !powerbox.host_name_valid(transmute([]u8)host) do return nil, false
+				has_host = true
+				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose_Text, text = host}) != .None do return nil, false
 			} else {
+				if digit := lex_peek(&r); digit < '0' || digit > '9' do return nil, false
 				atom := lex_read_atom(&r) or { return nil, false }
 				val, uok := plan_parse_u64(atom)
-				if !uok || !plan_budget_field_valid(field, val) do return nil, false
+				if !uok do return nil, false
+				if field == "network_port" {
+					if val == 0 || val > u64(max(u16)) do return nil, false
+					has_port = true
+				} else if !plan_budget_field_valid(field, val) {
+					return nil, false
+				}
 				if field == "budget_pages" do has_pages = true
 				if field == "budget_share_parts" do has_share = true
 				for existing in collections.to_slice(&fields) {
 					if existing.name == field do return nil, false
 				}
-				if collections.append(&fields, Plan_Owner_Field{name = field, value = val}) != .None do return nil, false
+				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose, value = val}) != .None do return nil, false
 			}
 			next := lex_peek(&r)
 			if next == ',' {
@@ -355,7 +327,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 			}
 		}
 
-		if !has_owner || (has_pages && has_share) || fields.count == 0 do return nil, false
+		if !has_owner || has_host != has_port || (has_pages && has_share) || fields.count == 0 do return nil, false
 		for existing in collections.to_slice(&arr) {
 			if existing.owner == owner_name do return nil, false
 		}
@@ -369,88 +341,51 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 		}
 	}
 
-	if lex_peek(&r) != 0 do return nil, false
+	if lex_peek(&r) != 0 || r.pos != len(src) do return nil, false
 	slice := collections.to_slice(&arr)
-	if len(slice) == 0 || len(slice) > PLAN_VALUES_OWNER_CAP do return nil, false
+	if len(slice) == 0 || len(slice) > plan_values.OWNER_CAPACITY do return nil, false
 	return slice, true
 }
 
+// Neither module names nor host names need escapes. Never silently turn
+// an unknown escape or a short allocation into a different name.
 @(private = "file")
-encode_chosen_values_v3 :: proc(arena: ^memory.Arena, fields: []Plan_Owner_Field) -> (bytes: []u8, ok: bool) {
-	total := CHOSEN_VALUES_HEADER_SIZE + len(fields) * CHOSEN_VALUES_ENTRY_SIZE
-	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
-	memory.bytes_zero(buf)
-	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("CHOSENVL"))
-	write_u32_le(buf, 8, 3)
-	write_u32_le(buf, 12, u32(len(fields)))
-	write_u32_le(buf, 16, 0) // text_bytes = 0
-	write_u32_le(buf, 20, 0) // reserved = 0
-	for f, idx in fields {
-		off := CHOSEN_VALUES_HEADER_SIZE + idx * CHOSEN_VALUES_ENTRY_SIZE
-		nb := transmute([]u8)f.name
-		if len(nb) == 0 || len(nb) >= CHOSEN_VALUES_NAME_SIZE do return nil, false
-		_ = memory.bytes_copy(buf[off : off + len(nb)], nb)
-		buf[off + CHOSEN_VALUES_NAME_SIZE] = 1 // Entry_Kind.Word
-		write_u64_le(buf, off + CHOSEN_VALUES_NAME_SIZE + 8, f.value)
-	}
-	return buf, true
+plan_plain_string :: proc(reader: ^Lex_Reader) -> (string, bool) {
+	if lex_peek(reader) != '"' do return "", false
+	start := reader.pos + 1
+	value, ok := lex_read_string(reader)
+	return value, ok && reader.pos == start + len(value) + 1
 }
 
-// Encodes parsed `Plan_Owner_Spec` rows into a canonical `PLANVALS` v2 binary set
-// for principal 0 (generation 1) accepted by `modus:contract/plan_values.set_check`.
+// Use the same record and set writers as the reader of the signed plan.
 encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -> (bytes: []u8, ok: bool) {
-	if arena == nil || len(owners) == 0 || len(owners) > PLAN_VALUES_OWNER_CAP do return nil, false
-	empty_locks := encode_chosen_values_v3(arena, nil) or { return nil, false }
-
-	owner_defs := collections.array_make([]u8, 0, memory.arena_allocator(arena))
-	total := PLAN_VALUES_HEADER_SIZE
-	for o in owners {
-		def_bytes := encode_chosen_values_v3(arena, o.fields) or { return nil, false }
-		if collections.append(&owner_defs, def_bytes) != .None do return nil, false
-		block := PLAN_VALUES_OWNER_HEAD + len(def_bytes) + len(empty_locks)
-		total += (block + 7) & ~int(7)
+	if arena == nil || len(owners) == 0 || len(owners) > plan_values.OWNER_CAPACITY do return nil, false
+	blocks: [plan_values.OWNER_CAPACITY]plan_values.Owner_Block
+	empty: [chosen_values.HEADER_SIZE]u8
+	_, empty_problem := chosen_values.write_record({}, nil, empty[:])
+	if empty_problem != .None do return nil, false
+	for owner, index in owners {
+		record := memory.arena_allocate_bytes(arena, plan_values.OWNER_PAGE_SIZE, 8) or { return nil, false }
+		count, problem := chosen_values.write_record({}, owner.fields, record)
+		if problem != .None do return nil, false
+		blocks[index] = {owner = owner.owner, defaults = record[:count], locks = empty[:]}
 	}
-	if total > PLAN_VALUES_SET_SIZE do return nil, false
-
-	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
-	memory.bytes_zero(buf)
-	_ = memory.bytes_copy(buf[0:8], transmute([]u8)string("PLANVALS"))
-	write_u32_le(buf, 8, 2)  // version = 2
-	write_u32_le(buf, 12, 0) // reserved = 0
-	write_u64_le(buf, 16, 0) // principal = 0 (machine)
-	write_u64_le(buf, 24, 1) // generation = 1
-	write_u32_le(buf, 32, u32(len(owners)))
-	write_u32_le(buf, 36, 0) // reserved = 0
-
-	def_slice := collections.to_slice(&owner_defs)
-	at := PLAN_VALUES_HEADER_SIZE
-	for o, idx in owners {
-		nb := transmute([]u8)o.owner
-		if len(nb) == 0 || len(nb) >= CHOSEN_VALUES_NAME_SIZE do return nil, false
-		_ = memory.bytes_copy(buf[at : at + len(nb)], nb)
-		defs := def_slice[idx]
-		write_u32_le(buf, at + CHOSEN_VALUES_NAME_SIZE, u32(len(defs)))
-		write_u32_le(buf, at + CHOSEN_VALUES_NAME_SIZE + 4, u32(len(empty_locks)))
-		start := at + PLAN_VALUES_OWNER_HEAD
-		_ = memory.bytes_copy(buf[start : start + len(defs)], defs)
-		_ = memory.bytes_copy(buf[start + len(defs) : start + len(defs) + len(empty_locks)], empty_locks)
-		at = (start + len(defs) + len(empty_locks) + 7) & ~int(7)
-	}
-	return buf, true
+	out := memory.arena_allocate_bytes(arena, plan_values.SET_SIZE, 8) or { return nil, false }
+	size := plan_values.set_write(out, 0, 1, blocks[:len(owners)])
+	if _, problem := plan_values.set_check(out[:size]); problem != .None do return nil, false
+	return out[:size], true
 }
 
-// Loads `resources/default_plan.lex` (falling back to `DEFAULT_PLAN_FALLBACK_TEXT`
-// if absent) and encodes it as a canonical `PLANVALS` v2 resource.
 encode_default_plan_values_resource :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
 	if arena == nil do return nil, false
-	src := DEFAULT_PLAN_FALLBACK_TEXT
-	if is_regular_file(DEFAULT_PLAN_FILE_PATH) {
-		data, rok := read_file_bytes(arena, DEFAULT_PLAN_FILE_PATH)
-		if !rok || len(data) == 0 do return nil, false
-		src = string(data)
-	}
-	owners := parse_default_plan_lex(arena, src) or { return nil, false }
+	data := read_file_bytes(arena, DEFAULT_PLAN_FILE_PATH) or { return nil, false }
+	owners := parse_default_plan_lex(arena, string(data)) or { return nil, false }
 	return encode_plan_values_v2(arena, owners)
+}
+
+append_default_plan :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
+	plan_bytes := encode_default_plan_values_resource(arena) or { return false }
+	return collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) == .None
 }
 
 // Appends `font_outlines`, `sessions`, and `default_plan_values` to `extra_res`
@@ -459,11 +394,9 @@ append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^coll
 	if arena == nil || extra_res == nil do return false
 	font_bytes := encode_font_outlines_v1(arena) or { return false }
 	sess_bytes := read_sessions_resource(arena) or { return false }
-	plan_bytes := encode_default_plan_values_resource(arena) or { return false }
 	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
-	if collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) != .None do return false
-	return true
+	return append_default_plan(arena, extra_res)
 }
 
 append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {

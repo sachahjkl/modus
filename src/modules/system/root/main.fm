@@ -390,8 +390,10 @@ Started :: struct {
 	network:            ring.Ring, // The network service: the control ring from this service.
 	network_memory:     system.Handle,
 	network_ring_ready: bool, // True once Handle_Give succeeded on network_memory.
+	network_outstanding: u32, // One reserved completion for each command.
 	endpoint:        system.Handle, // A process with an endpoint: its datagram ring, as the network service names it.
 	network_service: ^Started,
+	endpoint_add_tag: u32, // Nonzero until the network service answers a named Add.
 	// The principal whose session the process belongs to (docs/PRINCIPALS.md):
 	// 0, the machine, for the processes of the system and each process that a
 	// process of the machine starts; the named principal whose session runs
@@ -2185,7 +2187,9 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 	case .Network:
 		// The endpoint is data of the network service, as a store is data of
 		// the storage service: the network service ends the grant.
-		count := endpoint_revoke(item)
+		count := endpoint_revoke(item) or {
+			return root_ring.refuse(values, .Callee_Busy, kind, .Busy, .Requests), false
+		}
 		item.granted -= {which}
 		item.revoked += {which}
 		values[0] = count

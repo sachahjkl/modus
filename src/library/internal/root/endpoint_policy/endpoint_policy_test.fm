@@ -1,0 +1,70 @@
+#+build !freestanding
+#+build !modus
+#module endpoint_policy
+
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/datagram"
+#import "modus:contract/plan_values"
+#import "modus:contract/powerbox"
+
+test_plan :: proc(out: []u8, changes: []chosen_values.Change, locked: bool = false) -> []u8 {
+	record: [plan_values.OWNER_PAGE_SIZE]u8
+	empty: [chosen_values.HEADER_SIZE]u8
+	count, _ := chosen_values.write_record({}, changes, record[:])
+	chosen_values.write_record({}, nil, empty[:])
+	block := plan_values.Owner_Block{owner = "source", defaults = record[:count], locks = empty[:]}
+	if locked do block.defaults, block.locks = block.locks, block.defaults
+	blocks := [?]plan_values.Owner_Block{block}
+	size := plan_values.set_write(out, 0, 1, blocks[:])
+	return out[:size]
+}
+
+@(test)
+name_grants_are_scoped_and_replace_address_grants :: proc(t: ^testing.T) {
+	base, overlay: [plan_values.SET_SIZE]u8
+	host := chosen_values.Change{name = "network_host", kind = .Choose_Text, text = "source.example"}
+	port := chosen_values.Change{name = "network_port", kind = .Choose, value = 443}
+	defaults := test_plan(base[:], {host, port})
+	bad := [?][]chosen_values.Change{
+		{host}, {port},
+		{host, {name = "network_port", kind = .Choose, value = 0}},
+		{host, {name = "network_port", kind = .Choose, value = 65536}},
+		{host, {name = "network_port", kind = .Choose, value = max(u64)}},
+		{host, {name = "network_port", kind = .Choose_Text, text = "443"}},
+		{{name = "network_host", kind = .Choose, value = 1}, port},
+		{{name = "network_host", kind = .Choose_Text, text = "a..b"}, port},
+		{{name = "network_host", kind = .Choose_Text, text = ""}, port},
+	}
+	for changes in bad {
+		grant, ok := lookup(defaults, test_plan(overlay[:], changes), 0, "source")
+		testing.expect(t, !ok && grant == datagram.Name_Grant{})
+	}
+	_, locks_ok := lookup(defaults, test_plan(overlay[:], {host, port}, true), 0, "source")
+	testing.expect(t, !locks_ok)
+	other, other_ok := lookup(defaults, nil, 1, "source")
+	testing.expect(t, other_ok && other.length == 0)
+	absent, absent_ok := lookup(defaults, nil, 0, "other")
+	testing.expect(t, absent_ok && absent.length == 0)
+	unrelated := test_plan(overlay[:], {{name = "budget_pages", kind = .Choose, value = 1}})
+	grant, ok := lookup(defaults, unrelated, 0, "source")
+	testing.expect(t, ok && grant.port == 443 && !grant.inspect)
+	testing.expect_value(t, string(grant.host[:grant.length]), "source.example")
+	long: [powerbox.MAX_HOST_BYTES + 1]u8
+	for &byte, i in long {
+		byte = i % (powerbox.MAX_HOST_LABEL_BYTES + 1) == powerbox.MAX_HOST_LABEL_BYTES ? '.' : 'a'
+	}
+	host.text = string(long[:])
+	_, too_long_ok := lookup(defaults, test_plan(overlay[:], {host, port}), 0, "source")
+	testing.expect(t, !too_long_ok)
+	host.text = string(long[:powerbox.MAX_HOST_BYTES])
+	port.value = u64(max(u16))
+	replacement, accepted := lookup(defaults, test_plan(overlay[:], {host, port}), 0, "source")
+	testing.expect(t, accepted && replacement.port == max(u16) && replacement.length == powerbox.MAX_HOST_BYTES)
+}
+
+run_endpoint_policy_test :: proc() -> int {
+	state: testing.T
+	name_grants_are_scoped_and_replace_address_grants(&state)
+	return state.failed
+}

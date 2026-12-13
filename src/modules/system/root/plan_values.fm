@@ -55,6 +55,7 @@ plan_values_default_image_loaded: bool
 // default_plan_values and principal 0's live plan, omitted from release images.
 plan_values_image: [plan_values.SET_SIZE]u8
 plan_values_image_loaded: bool
+plan_values_image_refused: bool
 
 // The set that the core took with Apply or Rollback, and its generation:
 // it holds from the step Committed, which the holder of Plans sends once
@@ -247,6 +248,8 @@ plan_values_resource_load :: proc "contextless" (resource_name: string, target: 
 plan_values_image_load :: proc "contextless" () {
 	plan_values_default_image_loaded = plan_values_resource_load(plan_values.DEFAULT_IMAGE_PLAN_RESOURCE, &plan_values_default_image)
 	plan_values_image_loaded = plan_values_resource_load(plan_values.TEST_IMAGE_PLAN_RESOURCE, &plan_values_image)
+	plan_values_image_refused = !plan_values_default_image_loaded ||
+		(!plan_values_image_loaded && system.image_resource_find(image, plan_values.TEST_IMAGE_PLAN_RESOURCE) != nil)
 }
 
 // plan_values_of gives the values of an owner in the set in force: the

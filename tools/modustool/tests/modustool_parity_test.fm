@@ -11,6 +11,9 @@
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
+#import "modus:system"
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:net/http"
@@ -448,12 +451,45 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, commands.read_u32_le(dp_bytes, 8), u32(2))
 	testing.expect_value(t, commands.read_u64_le(dp_bytes, 16), u64(0))
 	testing.expect_value(t, commands.read_u64_le(dp_bytes, 24), u64(1))
-	testing.expect_value(t, commands.read_u32_le(dp_bytes, 32), u32(12))
+	plan_source, read_plan := commands.read_file_bytes(arena, commands.DEFAULT_PLAN_FILE_PATH)
+	plan_owners, parsed_plan := commands.parse_default_plan_lex(arena, string(plan_source))
+	testing.expect(t, read_plan && parsed_plan && len(plan_owners) > 0)
+	testing.expect_value(t, commands.read_u32_le(dp_bytes, 32), u32(len(plan_owners)))
 	// Reject invalid default_plan.lex (out-of-range budget_strict or conflicting size fields).
 	_, bad_strict_ok := commands.parse_default_plan_lex(arena, `owners = [ { owner = "unlock", budget_strict = 2 } ]`)
 	testing.expect(t, !bad_strict_ok)
 	_, bad_conflict_ok := commands.parse_default_plan_lex(arena, `owners = [ { owner = "linux", budget_pages = 100, budget_share_parts = 256 } ]`)
 	testing.expect(t, !bad_conflict_ok)
+	bad_endpoints := [?]string{
+		`owners = [{owner = "source", network_host = "a.test", network_port = "443"}]`,
+		`owners = [{owner = "source", network_host = "a\.test", network_port = 443}]`,
+		`owners = [{owner = "source", network_host = "a.test"}]`,
+		`owners = [{owner = "source", network_port = 443}]`,
+		`owners = [{owner = "source", network_host = "a..test", network_port = 443}]`,
+		`owners = [{owner = "source", network_host = "a.test", network_port = 0}]`,
+		`owners = [{owner = "source", network_host = "a.test", network_port = 65536}]`,
+		`owners = [{owner = "source", network_host = "a.test", network_host = "b.test", network_port = 443}]`,
+		`owners = [{owner = "source", network_host = "a.test", network_port = 1, network_port = 443}]`,
+	}
+	for bad_endpoint in bad_endpoints {
+		_, accepted := commands.parse_default_plan_lex(arena, bad_endpoint)
+		testing.expect(t, !accepted)
+	}
+	owners, parsed := commands.parse_default_plan_lex(arena, `owners = [{owner = "source", network_host = "a.test", budget_pages = 16, network_port = 443}]`)
+	testing.expect(t, parsed)
+	encoded_plan, encoded := commands.encode_plan_values_v2(arena, owners)
+	parts := [1]commands.Boot_Image_File{{name = "root", data = transmute([]u8)string("test root")}}
+	resources := [1]commands.Boot_Image_File{{name = commands.DEFAULT_PLAN_RESOURCE_NAME, data = encoded_plan}}
+	image, signed := commands.signed_boot_image_encode(arena, transmute([]u8)string("test kernel"), parts[:], resources[:], {})
+	testing.expect(t, signed)
+	if !signed do return
+	entry := system.image_resource_find(image, plan_values.DEFAULT_IMAGE_PLAN_RESOURCE)
+	testing.expect(t, entry != nil)
+	if entry == nil do return
+	owner_values, found_owner := plan_values.owner_values_of(image[entry.offset:][:entry.size], "source")
+	host, found_host := chosen_values.find_text(owner_values.defaults, "network_host")
+	port, found_port := chosen_values.find(owner_values.defaults, "network_port")
+	testing.expect(t, encoded && found_owner && found_host && found_port && host == "a.test" && port == 443)
 
 	// 3. IMGTREEF v2 empty tree when only reserved boot records exist.
 	dummy_sl := [4]u8{1, 2, 3, 4}

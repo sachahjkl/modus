@@ -1,0 +1,12 @@
+#module commands
+
+#import "std:net/socket"
+#import "std:sys/linux"
+
+// The socket package exposes nonblocking mode only for TCP.
+dns_peer_nonblocking :: proc(wire: socket.Udp_Socket) -> bool {
+	descriptor := i32(wire.handle.raw)
+	flags, err := linux.fcntl_getfl(descriptor, linux.F_GETFL)
+	if err != .NONE do return false
+	return linux.fcntl_setfl(descriptor, linux.F_SETFL, flags + {.NONBLOCK}) == .NONE
+}

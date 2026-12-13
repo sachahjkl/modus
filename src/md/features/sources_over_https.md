@@ -92,6 +92,75 @@ The resolver and the fetcher each get a host name grant: the host names of the s
 - **What a foreign declaration can do with it.** A declaration names the hosts that its sources reach. The resolver holds no data of the principal: it holds the source record, the trust store and an empty output store. So a host that a foreign declaration names learns that this machine resolved it, and nothing more.
 - **Plain DNS.** A query over UDP shows the host names to the network. TLS still checks the answer: a false address gives a certificate path that does not verify.
 
+### How the root service gives one host
+
+The active plan must bind the host and port to the principal and module
+that start the process. A source declaration describes a need. Neither
+that declaration nor a client request authorizes a host. A name replaces
+the address rule for the same endpoint. Only the start grant set can add
+Inspect.
+
+For a boot grant, the signed plan of principal 0 names the exact module
+as the owner. Its defaults pair the text `network_host` with the word
+`network_port`. Neither field alone selects an endpoint. Reject a broken
+pair, a lock for either field or an unreadable plan before giving handles.
+The test image can replace the whole pair. Never join two layers, use a
+role alias, or take authority from a live settings page. Only a start
+with Network can use this pair. Read the checked set directly so that
+there is no second table of grants or independent limit on its size.
+
+Until the Add command enters the ring, the root service owns the transfer
+and revokes each copy on failure. After that point the network service
+owns the copies. The root service matches a named Add reply to the start
+and stops the client on refusal. An acknowledgement cannot hold up the
+root ring. The client can run before the answer, but the network service
+accepts no traffic before it admits the endpoint.
+
+If the control ring has no place for a revocation, refuse the request
+before changing the recorded grant. The caller can try again.
+
+Reserve a completion for each control command until the root service
+reads the reply. Otherwise a full completion queue can lose a refusal.
+Keep an unsent Remove until a completion frees room. While any Remove
+waits, admit no new endpoint. Thus each process slot and the disk cache
+caller can owe at most one Remove, even across repeated refused starts.
+
+The root service copies the rule into a fresh page and removes its writable
+mapping before it gives the network service Read through the control ring.
+`Endpoint_Add_Name` carries that handle in place of the grant word. The
+client gets only the ring and region. A shared client buffer would let
+the client change the host after the check. If the transfer fails, refuse
+the start rather than use an address grant.
+
+### A connection opened by name
+
+The root service gives the network service a read-only page with the
+host name and port. The client never maps that page. It asks to open
+one local TCP port from its block. It supplies neither a name nor an
+address. The reply gives the address and port for the TCP checksum.
+
+Each local port holds one admission. Resolving a name opens this
+admission, even for an answer with zero time to live. Another open
+needs a fresh answer or a live cache entry. The first SYN fixes its
+sequence number when the service accepts the send. Permit the same SYN
+until the client sends the next segment without SYN. Only the client
+can validate a reply: the service can drop a reply when no buffer is
+posted, and a delayed reply can belong to a previous connection.
+The Info record identifies a name grant by a TCP client port with no
+numeric peer. Only the separate name control can create it. A release
+ends the admission. Revocation and removal end all admissions.
+The service keeps no TCP buffers, acknowledgements or retransmission
+timers. The TCP client owns those.
+
+### The machine check of a name grant
+
+An isolated Ethernet peer supplies the address and its DNS server by
+DHCP. Only the guest can send frames to this peer. The guest process
+asks for a local port, not a name. The signed plan supplies source.test
+and TCP port 443. The peer answers only that name and gives zero time
+to live. Two opens must therefore produce two questions. The first
+answer cannot become a lasting right to use the returned address.
+
 ### Which DNS answers can supply an address
 
 The service sends a single IN A question with no EDNS. Reject any OPT
@@ -123,6 +192,27 @@ addresses, and only from the answer section. Use the shortest lifetime
 of that chain and address set. An alias never changes the TLS name.
 An answer with zero lifetime can serve the pending request but cannot
 enter a cache.
+
+The endpoint caller checks the grant before it starts a request. Each
+endpoint owns one request and its tag. Copy the name before waiting for
+ARP. A second request waits for the caller to take the first result.
+Never share addresses between endpoints. Taking a zero-lifetime result
+consumes it. Other addresses remain usable until the first of expiry,
+a new request, a grant change, or a change of lease or link.
+
+Try each server of the lease in order. Allow one existing ARP answer
+interval for the next hop and another for the DNS reply. Start each
+interval only when the frame enters the command queue. Requests that
+share an ARP request share its deadline. Once the reply arrives, protect
+the next hop from eviction until the question enters the queue. Wait for
+a send completion or queue space without charging the server for that wait.
+Draw a new
+transaction and a free dynamic UDP port for each attempt. Ignore bad
+packets without extending the wait. Use the frame ring and the service
+deadline: a separate reader would compete for the same frames.
+Discard pending questions and answers on every lease replacement, even
+when the first server stays the same. A static configuration uses only
+its explicit server. Never substitute a machine-specific default.
 
 ### HTTP and TLS
 
@@ -264,8 +354,11 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 ## State
 
 The network service requests the DNS servers of the DHCP lease. It keeps
-their order and replaces them on renewal. Queries and the host name grant
-still need integration.
+their order and replaces them on renewal. Host tests drive the internal
+resolver through `Open_Name`. The QEMU check uses the signed plan,
+a real DHCP exchange, two DNS queries and a TCP handshake with an
+isolated peer. The client receives the address and port
+for its checksum. It cannot change the hostname or the remote port.
 
 The pinned Formula library checks server certificate paths, subject alternative names, issuer signing rights, path length, critical extensions, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The HTTPS client and trust store recipe are not yet connected to Lex.
 

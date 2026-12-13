@@ -1,0 +1,155 @@
+#module dns_peer_test
+
+#collection modus "../../../src/library/modus"
+#collection internal "../../../src/library/internal"
+#collection lex "../../../src/library/lex"
+#collection sysmod "../../../src/modules/system"
+
+#import "../commands"
+#import "internal:network/dhcp_client"
+#import "modus:network"
+#import "modus:system"
+#import "modus:tcp"
+#import "std:temporal"
+#import "std:net/address"
+#import "std:net/socket"
+#import "std:testing"
+
+GUEST :: network.Hardware{0x52, 0x54, 0, 0x12, 0x34, 0x56}
+
+run_dns_peer_tests :: proc() -> int {
+	t: testing.T
+	lease(&t)
+	arp(&t)
+	questions(&t)
+	return t.failed
+}
+
+@(test)
+lease :: proc(t: ^testing.T) {
+	peer: commands.Dns_Peer
+	client: dhcp_client.Client
+	frame, reply: [commands.DNS_PEER_FRAME]u8
+	data := frame[commands.DNS_PEER_DATA:]
+	dhcp_client.client_start(&client, GUEST, 0)
+	output := dhcp_client.client_tick(&client, data, 0, 12345)
+	for round in 0 ..< 2 {
+		// Unknown message type or a request for a different address.
+		field := round == 0 ? 242 : 248
+		saved := data[field]
+		data[field] = 255
+		for attempt in 0 ..< 2 {
+			length := network.udp_header_write(frame[network.IPV4_DATA:], 0, max(u32), 68, 67, output.length)
+			size := network.ipv4_frame(frame[:], network.BROADCAST, GUEST, 0, max(u32), network.PROTOCOL_UDP, length, 0)
+			count := commands.dns_peer_reply(&peer, frame[:size], reply[:])
+			if attempt == 0 {
+				testing.expect(t, count == 0)
+				data[field] = saved
+				continue
+			}
+			packet, problem := network.parse(reply[:count])
+			testing.expect(t, problem.kind == .None && packet.source_port == 67 && packet.destination_port == 68)
+			message, ok := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify)
+			testing.expect(t, ok)
+			result, status := dhcp_client.client_receive(&client, message, data, 0)
+			testing.expect(t, status == .None)
+			output = result
+		}
+	}
+	testing.expect(t, output.event == .Bound && client.lease.address == 0x0A00_020F && client.lease.prefix == 24)
+	testing.expect(t, client.lease.router == 0x0A00_0202 && client.lease.server == client.lease.router)
+	testing.expect(t, client.lease.name_server_count == 1 && client.lease.name_servers[0] == 0x0A00_0203)
+	testing.expect(t, peer.questions == 0)
+}
+
+@(test)
+arp :: proc(t: ^testing.T) {
+	frame, reply: [commands.DNS_PEER_FRAME]u8
+	peer: commands.Dns_Peer
+	targets := [?]u32{commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, commands.DNS_PEER_ROUTER, commands.DNS_PEER_SERVER}
+	for target in targets {
+		size := network.arp_frame(frame[:], network.ARP_REQUEST, GUEST, commands.DNS_PEER_GUEST, {}, target)
+		count := commands.dns_peer_reply(&peer, frame[:size], reply[:])
+		if target == commands.DNS_PEER_GUEST {
+			testing.expect(t, count == 0)
+			continue
+		}
+		packet, problem := network.parse(reply[:count])
+		testing.expect(t, problem.kind == .None && packet.operation == network.ARP_REPLY)
+		testing.expect(t, packet.sender_address == target && packet.target_hardware == GUEST)
+	}
+}
+
+@(test)
+questions :: proc(t: ^testing.T) {
+	peer: commands.Dns_Peer
+	if !commands.dns_peer_open(&peer) {
+		testing.expect(t, false)
+		return
+	}
+	defer commands.dns_peer_close(&peer)
+	testing.expect(t, commands.dns_peer_step(&peer))
+	guest := socket.udp_bind({address = address.IP4_LOOPBACK}) or { testing.expect(t, false); return }
+	defer socket.udp_close(&guest)
+	destination := address.Socket_Address{address = address.IP4_LOOPBACK, port = peer.peer_port}
+	frame, reply: [commands.DNS_PEER_FRAME]u8
+	question := network.Dns_Question{host = "source.test", transaction = 0xABCD, local_port = 54321, server = commands.DNS_PEER_SERVER}
+	for attempt in 0 ..< 5 {
+		query, status := network.dns_query(question, frame[commands.DNS_PEER_DATA:])
+		testing.expect(t, status == .None)
+		if attempt == 0 do query[13] = 97
+		if attempt == 1 do query[len(query) - 3] = 28
+		if attempt == 2 do query[len(query) - 1] = 3
+		length := network.udp_header_write(frame[network.IPV4_DATA:], commands.DNS_PEER_GUEST, question.server, question.local_port, 53, len(query))
+		size := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, question.server, network.PROTOCOL_UDP, length, 0)
+		if attempt < 3 {
+			testing.expect(t, commands.dns_peer_reply(&peer, frame[:size], reply[:]) == 0 && peer.questions == 0)
+			continue
+		}
+		for cut in 0 ..< size {
+			testing.expect(t, commands.dns_peer_reply(&peer, frame[:cut], reply[:]) == 0)
+		}
+		sent, err := socket.udp_send_to(guest, frame[:size], destination)
+		bound :: system.TEST_HANG_BOUND_MILLISECONDS * temporal.Millisecond
+		arrived, arrival_error := socket.poll_readable_udp(peer.wire, bound)
+		testing.expect(t, err == .None && sent == size && arrived && arrival_error == .None && commands.dns_peer_step(&peer))
+		testing.expect(t, peer.questions == attempt - 2)
+		ready, poll_error := socket.poll_readable_udp(guest, bound)
+		if !ready || poll_error != .None {
+			testing.expect(t, false)
+			return
+		}
+		count, sender, received := socket.udp_recv_from(guest, reply[:])
+		testing.expect(t, received == .None && address.socket_address_equal(sender, destination))
+		packet, problem := network.parse(reply[:count])
+		testing.expect(t, problem.kind == .None && packet.destination == GUEST)
+		message, ok := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify)
+		testing.expect(t, ok)
+		answer, result := network.dns_answer_read(question, packet.source_address, packet.source_port, packet.destination_port, message)
+		testing.expect(t, result == .None && answer.count == 1 && answer.addresses[0] == 0x0A00_0264 && answer.seconds == 0)
+		if peer.questions == 1 do handshake(t, &peer)
+	}
+	testing.expect(t, peer.questions_at_accept == 1 && peer.questions == 2)
+}
+
+handshake :: proc(t: ^testing.T, peer: ^commands.Dns_Peer) {
+	frame, reply: [commands.DNS_PEER_FRAME]u8
+	header := tcp.Header{source_port = 50176, destination_port = 443, sequence = 42, flags = {.Syn}, window = 1}
+	for first in ([2]bool{true, false}) {
+		length := tcp.header_size(header)
+		tcp.header_write(frame[network.IPV4_DATA:], commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, header, length)
+		size := network.ipv4_frame(frame[:], commands.DNS_PEER_HARDWARE, GUEST, commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, network.PROTOCOL_TCP, length, 0)
+		count := commands.dns_peer_reply(peer, frame[:size], reply[:])
+		if !first {
+			testing.expect(t, peer.questions_at_accept == 1)
+			return
+		}
+		testing.expect(t, peer.questions_at_accept == 0)
+		packet, problem := network.parse(reply[:count])
+		syn_ack, ok := tcp.header_read(packet.data)
+		testing.expect(t, problem.kind == .None && ok && syn_ack.flags == {.Syn, .Ack} && syn_ack.acknowledgment == header.sequence + 1)
+		header.flags = {.Ack}
+		header.sequence += 1
+		header.acknowledgment = syn_ack.sequence + 1
+	}
+}

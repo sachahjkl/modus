@@ -105,6 +105,7 @@ encode_empty_image_tree_v2 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bo
 // ============================================================================
 
 Qemu_Session :: struct {
+	dns_peer: ^Dns_Peer,
 	pid:            i64,
 	running:        bool,
 	exited:         bool,
@@ -175,6 +176,7 @@ qemu_session_start :: proc(
 	tablet: bool = false,
 	keyboard_timeout_ms: i64 = 0,
 	download_port: u16 = 0,
+	dns_peer: ^Dns_Peer = nil,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -217,7 +219,12 @@ qemu_session_start :: proc(
 	_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
 	_ = collections.append(&qargs, "-no-reboot")
 	_ = collections.append(&qargs, "-rtc"); _ = collections.append(&qargs, "base=utc")
-	if download_port != 0 {
+	sess.dns_peer = dns_peer
+	if dns_peer != nil {
+		wire := fmt_arena(arena, "socket,id=wire,udp=127.0.0.1:{},localaddr=127.0.0.1:0", dns_peer.peer_port) or { return sess, false }
+		_ = collections.append(&qargs, "-netdev"); _ = collections.append(&qargs, wire)
+		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-net-pci,id=adapter,netdev=wire,disable-legacy=on,addr=0x12")
+	} else if download_port != 0 {
 		wire := fmt_arena(arena, "user,id=wire,restrict=on,guestfwd=tcp:10.0.2.100:80-tcp:127.0.0.1:{}", download_port) or { return sess, false }
 		_ = collections.append(&qargs, "-netdev"); _ = collections.append(&qargs, wire)
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-net-pci,id=adapter,netdev=wire,disable-legacy=on,addr=0x12")
@@ -393,8 +400,14 @@ qemu_session_start :: proc(
 qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_ms: i32) {
 	// Poll COM2 stdout pipe with bounded timeout (no fixed sleep).
 	if sess.com2_out_fd >= 0 {
-		fds := [1]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}}
+		fds := [2]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}, {descriptor = -1}}
+		if sess.dns_peer != nil {
+			fds[1] = {descriptor = i32(sess.dns_peer.wire.handle.raw), events = linux.POLLIN}
+		}
 		ready := linux.poll_wait(fds[:], wait_ms)
+		if ready > 0 && fds[1].returned_events != 0 && !dns_peer_step(sess.dns_peer) {
+			sess.failure_reason = "DNS peer could not exchange a frame"
+		}
 		if ready > 0 && fds[0].returned_events != 0 {
 			chunk: [4096]u8
 			for {
@@ -493,6 +506,7 @@ qemu_session_wait_for :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, needle:
 		if rem > SYS_POLL_WAIT_MS do rem = SYS_POLL_WAIT_MS
 		if rem < 1 do rem = 1
 		qemu_session_poll_once(arena, sess, i32(rem))
+		if sess.failure_reason != "" do return from_com1_offset, false
 	}
 }
 
@@ -529,6 +543,7 @@ qemu_session_wait_clean_exit :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, 
 		if rem > SYS_POLL_WAIT_MS do rem = SYS_POLL_WAIT_MS
 		if rem < 1 do rem = 1
 		qemu_session_poll_once(arena, sess, i32(rem))
+		if sess.failure_reason != "" do return false
 	}
 	if sess.exit_code == 0 || sess.exit_code == MACHINE_STOP_OK {
 		return true
@@ -1029,6 +1044,7 @@ build_desktop_scenario_volume :: proc(
 	no_block_devices: bool = false,
 	persistence_test: bool = false,
 	download_test: bool = false,
+	name_test: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1037,7 +1053,7 @@ build_desktop_scenario_volume :: proc(
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
 	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
-	desktop_filter := desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
+	desktop_filter := desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1109,6 +1125,11 @@ build_desktop_scenario_volume :: proc(
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
 	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
+	if name_test {
+		owners := parse_default_plan_lex(arena, `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`) or { return "", 0, false }
+		grants := encode_plan_values_v2(arena, owners) or { return "", 0, false }
+		if collections.append(&extra_res, Boot_Image_File{name = "test_plan_values", data = grants}) != .None do return "", 0, false
+	}
 	if no_block_devices {
 		if collections.append(&extra_res, Boot_Image_File{name = "no_block_devices", data = transmute([]u8)string("1")}) != .None do return "", 0, false
 	}
@@ -1395,7 +1416,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link")
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns")
 	if !vok do return false
 	return boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0)
 }
@@ -2030,7 +2051,14 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		download_port = address.port
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port)
+	peer: Dns_Peer
+	dns_peer: ^Dns_Peer
+	if opts.subcommand == "dns" {
+		if !dns_peer_open(&peer) do return false
+		dns_peer = &peer
+	}
+	defer if dns_peer != nil do dns_peer_close(dns_peer)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2083,11 +2111,29 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		print_session_failure(arena, "power", &sess)
 		return false
 	}
+	if dns_peer != nil {
+		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
+		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:e3841e 31302e302e322e33n01", 0, timeout_ms) or { print_session_failure(arena, "dns", &sess); return false }
+		if !qmp_type_ascii_line(arena, &sess, "start(\"name_check\")") do return false
+		_ = qemu_session_wait_for(arena, &sess, "[name_check] #00000000:632fd6\r", cursor, timeout_ms) or { print_session_failure(arena, "dns", &sess); return false }
+		if peer.questions_at_accept != 1 {
+			err_str("modustool: the TCP handshake did not finish between the two DNS questions\n")
+			return false
+		}
+		if peer.questions != 2 {
+			err_fmt(arena, "modustool: expected two DNS questions, received {}\n", peer.questions)
+			return false
+		}
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+		out_str("modustool: [PASS] DHCP option 6, TCP handshake and two zero-TTL DNS lookups for source.test:443\n")
+		return true
+	}
 	if opts.subcommand == "link" {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
-		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:2cfa56 ", 0, timeout_ms) or { return false }
+		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:087d70 ", 0, timeout_ms) or { return false }
 		if !qmp_type_ascii_line(arena, &sess, "connect(\"module_files\")") do return false
-		cursor = qemu_session_wait_for(arena, &sess, "[module_files] #00000000:99e7fe ", cursor, timeout_ms) or { return false }
+		// The module can be ready before the console accepts another line.
+		cursor = qemu_session_wait_for(arena, &sess, "[console]   binding    module_files\r", cursor, timeout_ms) or { return false }
 		if !qmp_type_ascii_line(arena, &sess, "module_files.receive(\"sample\", \"/sample\")") do return false
 		client, _ := socket.tcp_accept(listener) or { err_str("No download connection\n"); return false }
 		defer socket.tcp_close(&client)
@@ -2128,7 +2174,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			prefix :: `{"execute":"set_link","arguments":{"name":"adapter","up":`
 			message := fmt_arena(arena, "{}{}{}", prefix, "true" if up else "false", "}}\r\n") or { return false }
 			if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)message) != .None || !qmp_action_reply(arena, &sess, "set_link") do return false
-			marker := "[network] #00000000:cff044\r" if up else "[network] #00000000:087d70\r"
+			marker := "[network] #00000000:33c617\r" if up else "[network] #00000000:45f792\r"
 			cursor = qemu_session_wait_for(arena, &sess, marker, cursor, timeout_ms) or {
 				print_session_failure(arena, "link", &sess)
 				return false
@@ -2617,6 +2663,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
+		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
@@ -2698,7 +2745,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return round_trip_check(arena, tc, opts)
 	case "power":
 		return EXIT_OK if power_check(arena, tc, opts) else EXIT_FAILURE
-	case "desktop", "windows", "session", "link":
+	case "desktop", "windows", "session", "link", "dns":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

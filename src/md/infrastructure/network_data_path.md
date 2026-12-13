@@ -34,7 +34,12 @@ From 4: on send, nothing is irreducible.
 | Send with no copy of the data | A frame has two parts: the headers in memory of the service, the data read by the device from the region of the process | Send 0 |
 | A receive queue for each endpoint | The device steers by destination port; the service leaves the receive path of an endpoint | Receive 0 |
 
-The three layers after "Before" are built. The last one is not. On send, the service still copies the first 8 bytes of the transport header for its check: a pass over the header, not over the data (see "The send with no copy").
+The three layers after "Before" are built. The last one is not.
+The service copies eight transport header bytes for address grants.
+A name grant also needs the TCP flags at offset 13 to distinguish a
+new SYN from traffic on an open connection. Copy through that byte
+before checking it. The device reads the rest from the client region.
+The client cannot change a checked flag after the check.
 
 ## The reasons of each layer
 
@@ -48,12 +53,12 @@ The three layers after "Before" are built. The last one is not. On send, the ser
 A frame to send is a chain of up to four descriptors of the send queue of the device:
 
 1. the virtio header, 12 bytes of zero, in the memory of the frame service;
-2. the headers, in a send place of the frame region of the network service: Ethernet, IPv4, then the first 8 bytes of the UDP or TCP header, which the service copied from the datagram region and checked;
-3. the rest of the datagram or the segment, in the datagram region of the process, from the byte 8 of its place.
+2. the headers, in a send place of the frame region of the network service: Ethernet, IPv4, then the first 8 bytes (14 for a name grant) of the UDP or TCP header, which the service copied from the datagram region and checked;
+3. the rest of the datagram or the segment, in the datagram region of the process, after the copied header bytes.
 
 4. for a frame shorter than 60 bytes, the zero bytes that make it 60, in the memory of the frame service.
 
-A datagram of 8 bytes has no third descriptor. A frame of 60 bytes or more has no fourth. The fourth descriptor is the padding of a short frame, which the frame contract promises (a pure ACK of TCP is 58 bytes): a device of a real wire pads such a frame, a virtual device sends it as it is, and a copy of the data to pad it would make the service read the data. The 8 bytes hold the two ports and, for UDP, the length field: all that the check reads. For TCP they are the ports and the sequence number, never the data. The device reads the chain as one frame.
+A datagram of 8 bytes has no third descriptor. A frame of 60 bytes or more has no fourth. The fourth descriptor is the padding of a short frame, which the frame contract promises (a pure ACK of TCP is 58 bytes): a device of a real wire pads such a frame, a virtual device sends it as it is, and a copy of the data to pad it would make the service read the data. The first 8 bytes hold the two ports and, for UDP, the length field: all that the check reads. For TCP they are the ports and the sequence number. Name grants also check the flags. The device reads the chain as one frame.
 
 - **The read region.** The frame contract has a second kind of memory object of the client: a read region, which the device only reads, for the third descriptor. `Read_Region_Add` gives one with a place number, `Read_Region_Remove` ends it, and a `Send` names a place, an offset and a count in it. The network service adds the datagram region of each endpoint at `Endpoint_Add`, with the place of the endpoint, and removes it at `Endpoint_Remove`.
 - **The device address.** The frame service calls `Memory_Physical` on the handle of the read region, as for the frame region. When the remapping unit of the network device gives device windows, the call gives an object that is not contiguous a device window, where its pages follow each other ([iommu.md](iommu.md), "Device addresses"): the root service then makes the datagram region with no `Contiguous` flag, and the start of a process does not need 512 KiB of contiguous memory. With no IOMMU, a network device that no unit covers, or a unit of fewer than 39 bits of address, the call refuses such an object, so the root service makes each datagram region `Contiguous`. The cost there: 512 KiB of contiguous memory for each endpoint, which can fail on a fragmented machine; the start of the process then fails, with the status on the log. The root service knows which case holds for the network device from `Device_Create` of its registers (`Device_Memory_Facts`), not from a count of units: a machine can have an IOMMU and a device that it does not cover.
@@ -62,12 +67,12 @@ A datagram of 8 bytes has no third descriptor. A frame of 60 bytes or more has n
 - **The checksum.** The process writes it, as before. The device computes none (no offload is asked): an offload needs the virtio header with a start and an offset, and would move a check of the process into the device for no gain in isolation.
 - **Who holds the object.** The handle of the frame service keeps the memory object, and its declaration to the device, until the last send that reads it is complete. `Read_Region_Remove` with sends in flight waits for them, then closes the handle, then completes. The process can stop and the network service can close its handle at any time: the frames of the object stay until the frame service closes. A `Read_Region_Add` to a place that is still ending waits in the frame service, as a `Send` waits for a free slot of the device.
 - **The bounds.** A process can hold no send in the frame service longer than the device takes to send it: the send places of the network service (128) bound the frames in flight, as before. A device that never completes a send keeps the object for ever, as it keeps the frame region: that is a fault of the device, and the device service owns it.
-- **The count.** The service counts each byte that it reads of a datagram or a segment, and among them the bytes of the data, after the transport header. When an endpoint ends, the log says that on send it copied 8 bytes of each header and read 0 bytes of the data. The tests `network`, `tcp`, `quic` and `iommu` wait for that line.
+- **The count.** The service counts each byte that it reads of a datagram or a segment, and among them the bytes of the data, after the transport header. When an endpoint ends, the log says that on send it copied 8 or 14 bytes of each header and read 0 bytes of the data. The tests `network`, `tcp`, `quic` and `iommu` wait for that line.
 
 Refused for this layer:
 
 - **The data with no check of the header.** The device would read the ports from memory that the process can change after the check, and a process could send from any port.
-- **A copy of the whole TCP header.** The check reads 8 bytes. The length of a TCP header is a field that the process writes: the service would copy a count that the process chose, for no rule of the grant.
+- **A copy of the whole TCP header.** The check reads 8 or 14 bytes. The length of a TCP header is a field that the process writes: the service would copy a count that the process chose, for no rule of the grant.
 - **A pool of read regions shared by all endpoints.** One region for each endpoint keeps the end of an endpoint the end of its declaration.
 - **The completion after the check.** The process would write its place while the device reads it, with no way to know when the device is done.
 

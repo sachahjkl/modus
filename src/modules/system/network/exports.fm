@@ -20,7 +20,7 @@ adapter_table: network_mgmt.Adapter_Table
 eth0_id: i64
 lo_id: i64
 eth0_enabled: bool = true
-dns_address: u32 = 0x0A00_0203 // QEMU user-net default DNS (10.0.2.3)
+dns_address: u32
 next_traffic_sample_ms: u64
 
 TRAFFIC_SAMPLE_INTERVAL_MS :: 1000
@@ -178,7 +178,9 @@ toggle_adapter :: proc "c" (adapter_id: i64, enabled: i64, error: ^errors.Error_
 	if refusal != .None {
 		return mgmt_refused(error, refusal, 1, adapter_id)
 	}
-	if adapter_id == eth0_id {
+	if adapter_id == eth0_id && eth0_enabled != (enabled != 0) {
+		dns_invalidate()
+		neighbors = {}
 		eth0_enabled = enabled != 0
 	}
 	return .Succeeded, 1
@@ -196,6 +198,9 @@ configure_adapter :: proc "c" (adapter_id: i64, dhcp: i64, ipv4_word: i64, prefi
 	if prefix_len < 0 || prefix_len > 32 {
 		return mgmt_refused(error, .Bad_Prefix, 4, prefix_len)
 	}
+	if adapter_id == eth0_id && dhcp != 0 && !dhcp_generator.seeded {
+		return call_outcome.fail(error, .Wrong_State, .State, .None, 2, dhcp)
+	}
 	cfg := network_mgmt.Adapter_Config {
 		dhcp       = dhcp != 0,
 		ipv4       = network_mgmt.ipv4_from_word(u32(ipv4_word)),
@@ -208,13 +213,11 @@ configure_adapter :: proc "c" (adapter_id: i64, dhcp: i64, ipv4_word: i64, prefi
 		return mgmt_refused(error, refusal, 1, adapter_id)
 	}
 	if adapter_id == eth0_id {
-		if dns_word != 0 {
-			dns_address = u32(dns_word)
-		}
 		if cfg.dhcp {
 			dhcp_restart(system.time())
 		} else {
 			dhcp_in_use = false
+			dns_address = u32(dns_word)
 			mask := network_mgmt.prefix_to_mask(cfg.prefix_len)
 			address_take(u32(ipv4_word), mask, cfg.prefix_len, u32(gw_word))
 		}

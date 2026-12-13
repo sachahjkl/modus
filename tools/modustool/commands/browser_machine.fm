@@ -702,6 +702,8 @@ browser_machine_assemble_image :: proc(
 			err_str("modustool: browser-machine: cannot encode desktop font_outlines/sessions resources\n")
 			return 0, 0, false
 		}
+	} else if !append_default_plan(arena, &extra_res) {
+		return 0, 0, false
 	}
 	tree_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or {
 		err_str("modustool: browser-machine: cannot encode image_tree resource\n")

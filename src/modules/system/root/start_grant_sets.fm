@@ -410,6 +410,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "server", scope = .Session, grants = {.Network, .Serve, .Store}},
 	// A client grant of TCP to one web server, 10.0.2.100 port 80.
 	{name = "fetch", scope = .Session, grants = {.Network}},
+	{name = "name_check", scope = .Session, grants = {.Network}},
 	// The module file service: its private store is the store `module_files`
 	// of its principal, as a private store has the name of its process,
 	// with the limit with which this service reads it and the tool writes

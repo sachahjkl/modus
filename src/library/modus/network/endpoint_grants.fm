@@ -34,6 +34,9 @@ endpoint_add_grant :: proc "contextless" (word: u64) -> (grant: datagram.Grant, 
 	unpacked := datagram.grant_unpack(word) or {
 		return {}, grant_word_refusal(.Endpoint_Add, 3, word), false
 	}
+	if datagram.by_name(unpacked) {
+		return {}, errors.ring_fail(u32(datagram.Control.Endpoint_Add), .Bad_Value, .None, 3, i64(word)), false
+	}
 	return unpacked, {}, true
 }
 
@@ -50,7 +53,7 @@ endpoint_grant_change :: proc "contextless" (form: Endpoint_Form, current: ^data
 		return grant_word_refusal(.Endpoint_Grant, 2, word), false
 	}
 	same_form := new_grant.tcp == form.tcp && new_grant.listen == form.listen && (!new_grant.listen || new_grant.port == form.local_port)
-	if datagram.granted(new_grant) && !same_form {
+	if datagram.by_name(new_grant) || datagram.granted(new_grant) && !same_form {
 		// A known word has no bit 63, so the cast keeps it positive.
 		return errors.ring_fail(u32(datagram.Control.Endpoint_Grant), .Bad_Value, .None, 2, i64(word)), false
 	}
