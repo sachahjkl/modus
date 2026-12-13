@@ -179,7 +179,7 @@ an_update_that_the_store_refuses_leaves_the_pins_and_the_object :: proc(t: ^test
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	_, refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8)string("odin"), store_hash(9), old_text[:], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Store_Failed)
-	testing.expect(t, find_loaded(fixture.table, 1, kernel).pins == pins_before, "a refused update moves no pin")
+	testing.expect(t, same_loaded_pins(find_loaded(fixture.table, 1, kernel).pins[:2], pins_before[:2]), "a refused update moves no pin")
 	testing.expect_value(t, string(object.bytes[:object.length]), before)
 	// The same hash again changes no line, so it needs no write.
 	same, same_refusal := update_pin(fixture.table, fixture.state, 1, kernel, transmute([]u8)string("odin"), store_hash(4), old_text[:], new_text[:])

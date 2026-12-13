@@ -1936,7 +1936,7 @@ run_check_pins :: proc(arena: ^memory.Arena) -> bool {
 			_ = collections.append(&probs, msg)
 		}
 	} else {
-		canon_buf, cb_ok := memory.arena_allocate_bytes(arena, lexicon_pins.PINS_TEXT_BYTES_MOST, 8)
+		canon_buf, cb_ok := memory.arena_allocate_bytes(arena, lexicon_pins.PINS_TREE_TEXT_BYTES_MOST, 8)
 		if cb_ok {
 			cw, cp := lexicon_pins.pins_write_text(pins_arr[:pin_count], canon_buf)
 			if cp.refusal != .None {

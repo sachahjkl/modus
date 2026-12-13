@@ -232,6 +232,7 @@ So each output of a lexicon is a function of the field `inputs` of the same reco
 - **The value of an override** is an input source or a declaration value (an input of the parent, a field of one, a `with` on one). A function at any depth of that value is refused with `Function_In_Override`, unless a declaration reference holds it: the function `c.module` of a catalog is in a declaration that a hash names. A function of the parent has no hash, so the identity of the reference cannot hold it.
 - **One check for each use.** Reading an input forces its replacement. Writing or hashing a whole reference forces each replacement in order. All three paths reject a plain record, even when it has the same fields as the outputs.
 - **Nested overrides are nested paths.** `lexpkgs with { inputs.gt.inputs.modus = modus }` reaches an input of an input.
+  Pass the suffix down before reading the intermediate declaration's outputs. The outputs can forward the replaced input directly. For a call to `declaration`, only the call that supplies the field receives the suffix. A call in one of its arguments belongs to that argument. Keep the original path for the parent pin, the reference identity and the serialized reference.
 - **The order.** The overrides of a reference apply in order, and a parent adds its overrides after those of the sub-lexicon. The outermost override is the last, and it decides.
 
 ### The worked example
@@ -325,6 +326,23 @@ percent-escape checks. A pin cannot authorize an unusable request.
   },
 }
 ```
+
+A source carries no pin until a named input binds it. Each binding keeps
+its own parent pin with the override thunks. Two inputs can share the
+same source and tree but give the same override different pins. The
+evaluation cache must distinguish those bindings. The portable identity
+still uses the resolved child references, never process-local record IDs.
+
+A source override reads only its named child in the parent pin's
+`inputs`. Neither a sibling nor the replaced lexicon's pins can supply it.
+An absent nested tree is an object request, never a request to fetch a
+root source of the same name.
+
+The two canonical writers walk nested records in field order. The reader
+borrows each nested record from the checked binary output. A loaded
+lexicon owns the bytes beyond the read and reconstructs the views after
+reload. The byte budget and evaluation depth bound the tree; the number
+of top-level pins does not bound the number of descendants.
 
 - **The `pins.lex` of a sub-lexicon** is an entry of its tree, so its tree hash covers it. The evaluation reads it for each input that no override replaces.
 - **No derived hash.** The identity of a reference, the hash of a recipe and the tree of an output follow from the two files and the trees that they name.
@@ -454,6 +472,6 @@ Each layer adds one capability to a system that works:
 
 Built: the dotted path on the right of `with` in the parser and in the evaluator, for records; the canonical pins form and `modustool pins` of the host tier; one reader and one writer of `pins.lex` in the contract package `lexicon_pins`, which the tool and the service `lexicons` share, the service with the evaluation of `pins.lex` in place of its own parser (layer 6, less the nested `inputs` of an override, which come with layer 5).
 
-Built, layer 3, the part of the module recipes ([module_descriptions.md](module_descriptions.md), "State") and machine builds over the catalog of modus: `lexicon.lex` at the root gives the output `catalog`, one module recipe for each `module.lex` and `c.module`, and the output `lexicons`, which gives collatz, db_browser and store_explorer the lexicon of this tree as `modus` (decision 11); the tree source of objects (decision 12), with `subtree`, `entries` and `field`; the output entries of a recipe; the resource `modus_source` (`modus:contract/modus_source`, `MODUSSRC` v1) packed into each boot image with the tree hash of modus, the reached source objects of `catalog`, and the unsigned `Boot_Image` realisations of each boot-image module recipe; `recipes` serving `Boot_Image` realisations (skipped by top-level `Build_Only`) and `recipes.fetch_object` for local and remote tree/blob objects; `declaration_eval` taking its input bundle in a lent read-only memory object; `recipes.build_lexicon` and `lexicons.install` resolving `Tree_Absent` from `modus_source` and `recipes.fetch_object` so `collatz`, `db_browser`, and `store_explorer` evaluate and yield a module on a machine again; the overrides of layer 5 whose value is a declaration value, with the reference that writes them; `modustool lex eval <file> [<field path>]` over the tree of the repository. The catalog declarations of each build, `build/catalog.lex` and `build/catalog_release.lex`, and their generator are removed: no file of the hashes of results remains, in the repository or in `build/`.
+Built, layer 3, the part of the module recipes ([module_descriptions.md](module_descriptions.md), "State") and machine builds over the catalog of modus: `lexicon.lex` at the root gives the output `catalog`, one module recipe for each `module.lex` and `c.module`, and the output `lexicons`, which gives collatz, db_browser and store_explorer the lexicon of this tree as `modus` (decision 11); the tree source of objects (decision 12), with `subtree`, `entries` and `field`; the output entries of a recipe; the resource `modus_source` (`modus:contract/modus_source`, `MODUSSRC` v1) packed into each boot image with the tree hash of modus, the reached source objects of `catalog`, and the unsigned `Boot_Image` realisations of each boot-image module recipe; `recipes` serving `Boot_Image` realisations (skipped by top-level `Build_Only`) and `recipes.fetch_object` for local and remote tree/blob objects; `declaration_eval` taking its input bundle in a lent read-only memory object; `recipes.build_lexicon` and `lexicons.install` resolving `Tree_Absent` from `modus_source` and `recipes.fetch_object` so `collatz`, `db_browser`, and `store_explorer` evaluate and yield a module on a machine again; source and declaration overrides, nested input paths, and parent pins that survive store reloads; `modustool lex eval <file> [<field path>]` over the tree of the repository. The catalog declarations of each build, `build/catalog.lex` and `build/catalog_release.lex`, and their generator are removed: no file of the hashes of results remains, in the repository or in `build/`.
 
-Left: the toolchain seed, `linux_build` and the boot images as recipes (layer 3 of [module_descriptions.md](module_descriptions.md)); the resource `release_source` and the transient catalog of the console through `modus_source`; an input source as the value of an override, with its nested pin (layer 5); `signed_by` and the resolve of the source functions on modus (layer 4); the release volume adds three resources, and no `release_source` ([../infrastructure/release_image.md](../infrastructure/release_image.md), "What the release command refuses"); the catalog of a release is not published.
+Left: the toolchain seed, `linux_build` and the boot images as recipes (layer 3 of [module_descriptions.md](module_descriptions.md)); the resource `release_source` and the transient catalog of the console through `modus_source`; checking nested input paths before updating pins; `signed_by` and the resolve of the source functions on modus (layer 4); the release volume adds three resources, and no `release_source` ([../infrastructure/release_image.md](../infrastructure/release_image.md), "What the release command refuses"); the catalog of a release is not published.

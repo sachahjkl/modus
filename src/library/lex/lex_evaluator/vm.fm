@@ -303,6 +303,7 @@ Evaluation :: struct {
 	// host that holds several declarations answers for the declaration of
 	// the text of that chunk.
 	host_chunk:            u16,
+	host_node:             lex_parser.Node_Index,
 	// The answer of the host for a field that a lazy record does not have: a
 	// declaration host gives the fields of a lexicon reference that are no
 	// outputs (inputs and source). handled is false for a field that the
@@ -4711,6 +4712,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 			host_args[p] = value_to_host(eval, vm_args[p])
 		}
 		eval.host_chunk = chunk_id
+		eval.host_node = site.node_idx
 		res_hv, rok := eval.host.call_run(eval.host.data, name, host_args[:passed])
 		if refused(eval) {
 			return false

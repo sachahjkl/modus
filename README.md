@@ -211,6 +211,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - Run `modustool machine power` to check recovery after an interrupted storage commit.
 - Run `modustool machine round_trip <previous.img> <next.img>` for matching storage formats. For an unrecognized disk root, use `modustool machine refuse_disk <previous.img> <next.img>`.
 - Use [the Formula module recipe](docs/LEX.md#a-formula-module-from-an-editable-tree) to build a debug module from a lexicon's source tree.
+- Pin a replacement source in the parent [Lex](docs/LEX.md) file. Two inputs can use the same sub-lexicon with different dependency trees.
 - Open [a development console](docs/LEX.md#open-a-development-console) with the modules of a loaded lexicon.
 - Run `modustool lex search . collatz` to find an output by its description without building it. In the console, use `lexicons.search` on a loaded lexicon.
 - In the development image, open [a child console](docs/LEX.md#open-a-development-console) with read-only access to the parent console's files.

@@ -480,7 +480,9 @@ pins_write_and_read_again :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem.refusal, Pins_Refusal.None)
 	count, problem = pins_read(output[:written], read_back[:])
 	testing.expect(t, problem.refusal == .None && count == 2)
-	testing.expect(t, read_back[0] == host && read_back[1] == modus)
+	testing.expect(t, pin_name(&read_back[0]) == "lexpkgs" && pin_name(&read_back[1]) == "modus")
+	written, problem = pins_write_text(read_back[:count], output[:])
+	testing.expect(t, problem.refusal == .None && string(output[:written]) == expected)
 }
 
 // The most pins, each with every field at its bound, take exactly the
@@ -601,8 +603,120 @@ git_tag_names :: proc(t: ^testing.T) {
 	testing.expect(t, git_tag_valid("v") && git_tag_valid("releases/v1.0-rc+2"))
 }
 
+@(private = "file")
+inputs_refused :: proc(t: ^testing.T, inputs: []u8, expected: Pins_Refusal) {
+	pins: [1]Pin
+	pins[0], _, _ = pin_make("root", "https://example.org/root", COMMIT_A, TREE_A)
+	pins[0].inputs = inputs
+	output: [PINS_OUTPUT_BYTES_MOST]u8
+	output[0] = 123
+	written, problem := pins_write_output(pins[:], output[:])
+	testing.expect(t, written == 0 && problem.refusal == expected && problem.field == "inputs" && output[0] == 123)
+	written, problem = pins_write_text(pins[:], output[:])
+	testing.expect(t, written == 0 && problem.refusal == expected && problem.field == "inputs" && output[0] == 123)
+	_, found := nested_pin(&pins[0], "child")
+	testing.expect(t, !found)
+}
+
+@(test)
+nested_inputs :: proc(t: ^testing.T) {
+	scratch := ([^]u8)(_rt.heap_alloc(1024 * 1024))[:1024 * 1024]
+	defer _rt.heap_free(raw_data(scratch))
+	arena := memory.arena_make(scratch)
+	header :: declaration_eval.OUTPUT_HEADER_BYTES
+	fields := good_fields(&arena)
+	child := Test_Pin{name = "child", fields = fields}
+	empty := test_output(&arena, nil)
+	inputs_refused(t, empty[header:], .Field_Not_Allowed)
+	duplicate := test_output(&arena, []Test_Pin{child, child})
+	inputs_refused(t, duplicate[header:], .Output_Not_Read)
+	orphan := test_output(&arena, []Test_Pin{{name = "child", fields = fields[1:]}})
+	inputs_refused(t, orphan[header:], .Field_Missing)
+	wrong := test_output(&arena, []Test_Pin{{name = "root", fields = {{name = "inputs", text = "child"}}}})
+	testing.expect(t, read_refusal(wrong).refusal == .Field_Wrong_Kind)
+	left := test_output(&arena, []Test_Pin{child})
+	inputs_refused(t, left[:0], .Output_Not_Read)
+	inputs_refused(t, left, .Output_Not_Read)
+	inputs_refused(t, left[header:len(left)-1], .Output_Not_Read)
+	trailing: [PIN_OUTPUT_BYTES_MOST]u8
+	size := copy(trailing[:], left[header:])
+	inputs_refused(t, trailing[:size+1], .Output_Not_Read)
+
+	children: [PINS_MOST + 1]Test_Pin
+	names: [len(children)][3]u8
+	for &name, index in names {
+		name = {'a', '0' + u8(index / 10), '0' + u8(index % 10)}
+		children[index] = {name = string(name[:]), fields = fields}
+	}
+	wide := test_output(&arena, children[:])
+	fields[0].text = "https://example.org/other"
+	right := test_output(&arena, []Test_Pin{child})
+	roots: [3]Pin
+	roots[0], _, _ = pin_make("left", "https://example.org/root", COMMIT_A, TREE_A)
+	roots[1], _, _ = pin_make("right", "https://example.org/root", COMMIT_A, TREE_A)
+	roots[2], _, _ = pin_make("wide", "https://example.org/root", COMMIT_A, TREE_A)
+	roots[0].inputs = left[header:]
+	roots[1].inputs = right[header:]
+	roots[2].inputs = wide[header:]
+	output: [PINS_OUTPUT_BYTES_MOST]u8
+	written, problem := pins_write_output(roots[:], output[:])
+	testing.expect(t, problem.refusal == .None)
+	back: [3]Pin
+	count, issue := pins_read(output[:written], back[:])
+	testing.expect(t, count == 3 && issue.refusal == .None)
+	before := output
+	back[0].branch_length = u8(copy(back[0].branch[:], "main"))
+	_, overlap := pins_write_output(back[:], output[:])
+	testing.expect(t, overlap.refusal == .Output_Overlaps_Inputs && output == before)
+	_, overlap = pins_write_text(back[:], output[header:])
+	testing.expect(t, overlap.refusal == .Output_Overlaps_Inputs && output == before)
+	back[0].branch_length = 0
+	for root, index in back {
+		testing.expect(t, string(root.inputs) == string(roots[index].inputs))
+	}
+	first, ok := nested_pin(&back[0], "child")
+	testing.expect(t, ok && pin_address(&first) == "https://github.com/sachahjkl/lexpkgs" && first.inputs == nil)
+	second, found := nested_pin(&back[1], "child")
+	testing.expect(t, found && pin_address(&second) == "https://example.org/other")
+	last, present := nested_pin(&back[2], children[PINS_MOST].name)
+	testing.expect(t, present && pin_name(&last) == children[PINS_MOST].name)
+	text: [PINS_TEXT_BYTES_MOST]u8
+	written, problem = pins_write_text(back[:], text[:])
+	testing.expect(t, problem.refusal == .None && strings.contains(string(text[:written]), "    inputs = {\n      child = {\n        address = \"https://example.org/other\",\n"))
+	testing.expect(t, strings.contains(string(text[:written]), "      },\n    },\n    tree = blake3:"))
+	written, problem = pins_write_output(back[:2], text[:])
+	testing.expect(t, problem.refusal == .None)
+	parent := Pin{inputs = text[header:written]}
+	_, indirect := nested_pin(&parent, "child")
+	testing.expect(t, !indirect)
+	direct, matched := nested_pin(&parent, "right")
+	testing.expect(t, matched)
+	leaf, reached := nested_pin(&direct, "child")
+	testing.expect(t, reached && pin_address(&leaf) == "https://example.org/other")
+}
+
+@(test)
+nested_depth :: proc(t: ^testing.T) {
+	buffers: [2][PINS_OUTPUT_BYTES_MOST]u8
+	pins: [1]Pin
+	pins[0], _, _ = pin_make("child", "https://example.org/root", COMMIT_A, TREE_A)
+	// Each pin adds the enclosing record and the pin record above its fields.
+	for level in 0 ..< (declaration_eval.OUTPUT_DEPTH_LIMIT - 1) / 2 {
+		output := buffers[level % 2][:]
+		written, problem := pins_write_output(pins[:], output)
+		testing.expect(t, problem.refusal == .None)
+		if problem.refusal != .None do return
+		count, issue := pins_read(output[:written], pins[:])
+		testing.expect(t, count == 1 && issue.refusal == .None)
+		pins[0].inputs = output[declaration_eval.OUTPUT_HEADER_BYTES:written]
+	}
+	inputs_refused(t, pins[0].inputs, .Output_Not_Read)
+}
+
 run_lexicon_pins_test :: proc() -> int {
 	state: testing.T
+	nested_inputs(&state)
+	nested_depth(&state)
 	git_tag_names(&state)
 	archive_pins_bind_bytes_and_tree(&state)
 	pins_read_refuses_each_fault(&state)

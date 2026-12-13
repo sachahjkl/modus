@@ -81,19 +81,71 @@ Declaration_Entry :: struct {
 	identity_height:     int,
 }
 
+// Only the call that supplies the field can receive its overrides.
+// A declaration used in an argument of that call keeps its own inputs.
+@(private)
+Input_Call :: struct {
+	chunk: u16,
+	node: lex_parser.Node_Index,
+	name: string,
+	outer: []Override_Entry,
+	applied: bool,
+}
+
+@(private)
+decl_force_input :: proc "contextless" (ws: ^Declaration_Workspace, ref: Thunk_Ref, name: string, outer: []Override_Entry) -> (value: Value, applied, ok: bool) {
+	eval := &ws.evaluation
+	thunk := &eval.thunks[ref]
+	if thunk.state != .Unforced || len(outer) == 0 {
+		value, ok = vm_force_thunk(eval, ref, 0, lex_parser.NO_NODE)
+		return value, false, ok
+	}
+	code := thunk.payload.code
+	chunk := &eval.chunks[code.chunk_id]
+	proto := &eval.protos[int(chunk.proto_start) + int(code.proto_id)]
+	call := Input_Call{chunk = code.chunk_id, node = proto.node_idx, name = name, outer = outer}
+	previous := ws.input_call
+	ws.input_call = &call
+	defer ws.input_call = previous
+	value, ok = vm_force_thunk(eval, ref, 0, lex_parser.NO_NODE)
+	return value, call.applied, ok
+}
+
 // One input override of a declaration reference: the value of the input
 // name, a thunk of the text of the with that gave it, forced when the
 // input is read (src/md/features/lexicon_inputs.md, "The override").
 Override_Entry :: struct {
 	name:  lex_parser.Sym_Id,
 	value: Thunk_Ref,
+	parent_pin: Value,
+	pin_path: lex_parser.Sym_Id,
 	place: lex_parser.Place,
 	reference: int,
 }
 
 @(private)
-decl_override_reference :: proc "contextless" (ws: ^Declaration_Workspace, override: Override_Entry) -> (index: int, ok: bool) {
-	value := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE) or_return
+decl_override_reference :: proc "contextless" (ws: ^Declaration_Workspace, override: Override_Entry, outer: []Override_Entry = nil) -> (index: int, ok: bool) {
+	input := lex_parser.sym_text(&ws.evaluation.interner, override.name)
+	value, applied := decl_force_input(ws, override.value, input, outer) or_return
+	if origin := decl_input_source(ws, value); origin != nil && is_lazy_record(override.parent_pin.kind) {
+		name := lex_parser.sym_text(&ws.evaluation.interner, override.name)
+		pin := override.parent_pin
+		path := lex_parser.sym_text(&ws.evaluation.interner, override.pin_path)
+		for path != "" {
+			head, tail := override_step(path)
+			children, _ := decl_lazy_field(ws, pin, "inputs") or_return
+			child, pinned := decl_lazy_field(ws, children, head) or_return
+			if !pinned {
+				decl_host_fail(ws, .Input_Not_Pinned, head, override.place)
+				return NO_DECLARATION, false
+			}
+			pin, path = child, tail
+		}
+		value = decl_pinned_source(ws, value, pin, origin, name, override.place, .Override, outer) or_return
+	} else if child := decl_reference_of_value(ws, value); child >= 0 && !applied && len(outer) > 0 {
+		name := lex_parser.sym_text(&ws.evaluation.interner, override.name)
+		value = decl_forward_reference(ws, child, name, override.place, outer) or_return
+	}
 	index = decl_reference_of_value(ws, value)
 	if index < 0 {
 		decl_host_fail(ws, .Type_Error, lex_parser.sym_text(&ws.evaluation.interner, override.name), override.place)
@@ -384,12 +436,13 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 	// An override of the reference replaces the source of its text; the
 	// outermost, the last of the list, decides.
 	entry := ws.declarations[declaration]
+	outer := ws.overrides[entry.override_first:entry.override_first + entry.override_count]
 	for index := entry.override_count - 1; index >= 0; index -= 1 {
 		override := ws.overrides[entry.override_first + index]
 		if override.name != sym {
 			continue
 		}
-		child := decl_override_reference(ws, override) or_return
+		child := decl_override_reference(ws, override, outer[index + 1:]) or_return
 		value = ws.declarations[child].outputs
 		ws.input_values[slot].value = value
 		ws.input_values[slot].state = .Done
@@ -398,13 +451,15 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 
 	inputs, has_inputs := decl_inputs_literal(ws, declaration) or_return
 	place := decl_record_field_place(ws, inputs, name)
-	source, present := decl_lazy_field(ws, inputs, name) or_return
+	ref, present := lazy_record_lookup_thunk(eval, inputs, sym)
 	if !has_inputs || !present {
 		decl_host_fail(ws, .Unknown_Name, name, {})
 		return {}, false
 	}
-	if decl_reference_of_value(ws, source) >= 0 {
-		value = source
+	source, applied := decl_force_input(ws, ref, name, outer) or_return
+	if applied do outer = nil
+	if child := decl_reference_of_value(ws, source); child >= 0 {
+		value = decl_forward_reference(ws, child, name, place, outer) or_return
 	} else if origin := decl_input_source(ws, source); origin != nil {
 		pins := decl_pins(ws, declaration) or_return
 		pin, pinned := decl_lazy_field(ws, pins, name) or_return
@@ -412,35 +467,7 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 			decl_host_fail(ws, .Input_Not_Pinned, name, place)
 			return {}, false
 		}
-		tree_value, has_tree := decl_lazy_field(ws, pin, "tree") or_return
-		tree, is_hash := hash_of(eval, tree_value)
-		if !has_tree || tree_value.kind != .Hash || !is_hash || tree == {} {
-			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
-			return {}, false
-		}
-		kind, _ := decl_lazy_field(ws, source, "kind") or_return
-		bytes_value, has_bytes := decl_lazy_field(ws, pin, "bytes") or_return
-		absent: declaration_eval.Failure_Kind
-		if value_text(eval, kind) == "archive" || value_text(eval, kind) == "github_release" {
-			address, _ := decl_lazy_field(ws, source, "address") or_return
-			pinned_address, found := decl_lazy_field(ws, pin, "address") or_return
-			bytes, hash_ok := hash_of(eval, bytes_value)
-			if !found || pinned_address.kind != .Text || value_text(eval, pinned_address) != value_text(eval, address) ||
-			   !has_bytes || bytes_value.kind != .Hash || !hash_ok || bytes == {} || len(decl_shape_names(ws, pin)) != 3 {
-				decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
-				return {}, false
-			}
-			if !entry.in_tree {
-				absent = .Archive_Absent
-			}
-		} else if has_bytes {
-			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
-			return {}, false
-		} else if !entry.in_tree && (value_text(eval, kind) == "git" || value_text(eval, kind) == "github") {
-			fetchable := decl_git_input(ws, source, pin, value_text(eval, kind), place) or_return
-			if fetchable do absent = .Git_Absent
-		}
-		value = decl_reference(ws, tree, place, name, absent, origin.override_first, origin.override_count) or_return
+		value = decl_pinned_source(ws, source, pin, origin, name, place, .Child if entry.in_tree else .Root, outer) or_return
 	} else {
 		decl_host_fail(ws, .Type_Error, name, place)
 		return {}, false
@@ -509,9 +536,118 @@ decl_input_value_allowed :: proc "contextless" (ws: ^Declaration_Workspace, chun
 	return declaration, entry.inputs_record_state != .Not_Started && entry.inputs_record_chunk == chunk
 }
 
+@(private)
+Pin_Scope :: enum { Root, Child, Override }
+
+// Each step names an input, never a field of an output.
+@(private)
+override_step :: proc "contextless" (path: string) -> (head, tail: string) {
+	dot := index_byte(path, '.')
+	if dot < 0 do return path, ""
+	return path[:dot], path[dot + len(".inputs."):]
+}
+
+@(private)
+override_path_valid :: proc "contextless" (path: string) -> bool {
+	rest := path
+	for _ in 0 ..< declaration_eval.OUTPUT_DEPTH_LIMIT {
+		dot := index_byte(rest, '.')
+		if dot < 0 do return len(rest) > 0
+		if dot == 0 || len(rest) <= dot + len(".inputs.") || rest[dot:dot + len(".inputs.")] != ".inputs." do return false
+		rest = rest[dot + len(".inputs."):]
+	}
+	return false
+}
+
+// Forward only descendants of this input, after the child's own overrides.
+// The full pin path stays relative to the original parent.
+@(private)
+decl_forward_overrides :: proc "contextless" (ws: ^Declaration_Workspace, name: string, previous, count: int, parent: Value, outer: []Override_Entry) -> (first, total: int, ok: bool) {
+	first = ws.override_count
+	total = count
+	eval := &ws.evaluation
+	if count > len(ws.overrides) - first {
+		ws.exhausted = .Nodes
+		decl_host_fail(ws, .Pool_Exhausted, "inputs", {})
+		return 0, 0, false
+	}
+	for i in 0 ..< count {
+		ws.overrides[first + i] = ws.overrides[previous + i]
+		if is_lazy_record(parent.kind) do ws.overrides[first + i].parent_pin = parent
+	}
+	for item in outer {
+		head, tail := override_step(lex_parser.sym_text(&eval.interner, item.name))
+		if head != name || tail == "" do continue
+		sym, available := lex_parser.intern(&eval.interner, tail)
+		if !available || first + total >= len(ws.overrides) {
+			ws.exhausted = .Nodes
+			decl_host_fail(ws, .Pool_Exhausted, name, item.place)
+			return 0, 0, false
+		}
+		ws.overrides[first + total] = item
+		ws.overrides[first + total].name = sym
+		total += 1
+	}
+	ws.override_count = first + total
+	return first, total, true
+}
+
+// A source can be shared by two inputs. Bind its thunks to this pin
+// without writing into the shared source or the child's own pins.
+@(private)
+decl_pinned_source :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: Value, origin: ^Input_Source_Entry, name: string, place: lex_parser.Place, scope: Pin_Scope, outer: []Override_Entry) -> (value: Value, ok: bool) {
+	eval := &ws.evaluation
+	fields := len(decl_shape_names(ws, pin))
+	for sym in decl_shape_names(ws, pin) {
+		if lex_parser.sym_text(&eval.interner, sym) == "inputs" do fields -= 1
+	}
+	tree_value, has_tree := decl_lazy_field(ws, pin, "tree") or_return
+	tree, is_hash := hash_of(eval, tree_value)
+	if !has_tree || tree_value.kind != .Hash || !is_hash || tree == {} {
+		decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
+		return {}, false
+	}
+	kind, _ := decl_lazy_field(ws, source, "kind") or_return
+	bytes_value, has_bytes := decl_lazy_field(ws, pin, "bytes") or_return
+	absent: declaration_eval.Failure_Kind
+	if value_text(eval, kind) == "archive" || value_text(eval, kind) == "github_release" {
+		address, _ := decl_lazy_field(ws, source, "address") or_return
+		pinned_address, found := decl_lazy_field(ws, pin, "address") or_return
+		bytes, hash_ok := hash_of(eval, bytes_value)
+		if !found || pinned_address.kind != .Text || value_text(eval, pinned_address) != value_text(eval, address) ||
+		   !has_bytes || bytes_value.kind != .Hash || !hash_ok || bytes == {} || fields != 3 {
+			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
+			return {}, false
+		}
+		if scope == .Root {
+			absent = .Archive_Absent
+		}
+	} else if has_bytes {
+		decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
+		return {}, false
+	} else if scope != .Child && (value_text(eval, kind) == "git" || value_text(eval, kind) == "github") {
+		fetchable := decl_git_input(ws, source, pin, value_text(eval, kind), place, fields, scope == .Override) or_return
+		if scope == .Root && fetchable do absent = .Git_Absent
+	}
+	first, count := decl_forward_overrides(ws, name, origin.override_first, origin.override_count, pin, outer) or_return
+	return decl_reference(ws, tree, place, name, absent, first, count)
+}
+
+@(private)
+decl_forward_reference :: proc "contextless" (ws: ^Declaration_Workspace, child: int, name: string, place: lex_parser.Place, outer: []Override_Entry) -> (value: Value, ok: bool) {
+	entry := &ws.declarations[child]
+	for item in outer {
+		head, tail := override_step(lex_parser.sym_text(&ws.evaluation.interner, item.name))
+		if head != name || tail == "" do continue
+		first, count := decl_forward_overrides(ws, name, entry.override_first, entry.override_count, {}, outer) or_return
+		return decl_reference(ws, entry.tree, place, first = first, added = count)
+	}
+	return entry.outputs, true
+}
+
 // A local tree needs no network metadata. Only a branch or tag pin can authorize a fetch.
 @(private)
-decl_git_input :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: Value, kind: string, place: lex_parser.Place) -> (fetchable, ok: bool) {
+decl_git_input :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: Value, kind: string, place: lex_parser.Place, fields: int, nested: bool) -> (fetchable, ok: bool) {
 	eval := &ws.evaluation
 	field := "branch"
 	reference_kind := lexicon_pins.Git_Reference_Kind.Branch
@@ -520,15 +656,24 @@ decl_git_input :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: V
 		field = "tag"
 		reference_kind = .Tag
 		reference, explicit = decl_lazy_field(ws, source, field) or_return
-		if !explicit do return false, true
+		if !explicit && !nested do return false, true
 	}
 	_, scoped := decl_lazy_field(ws, source, "path") or_return
-	if scoped || len(decl_shape_names(ws, pin)) != 4 do return false, true
+	if !nested && (scoped || fields != 4) do return false, true
 	pinned_reference, pinned := decl_lazy_field(ws, pin, field) or_return
-	if !pinned do return false, true
+	if !nested && !pinned do return false, true
 	address, found := decl_lazy_field(ws, pin, "address") or_return
 	commit, present := decl_lazy_field(ws, pin, "commit") or_return
-	if !found || !present do return false, true
+	if !nested && (!found || !present) do return false, true
+	if nested {
+		requested, fixed := decl_lazy_field(ws, source, "commit") or_return
+		_, newest := decl_lazy_field(ws, source, "newest_tag") or_return
+		if scoped || newest || fields != (4 if explicit else 3) || !found || !present ||
+		   (fixed && (requested.kind != .Text || commit.kind != .Text || value_text(eval, requested) != value_text(eval, commit))) {
+			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
+			return false, false
+		}
+	}
 	declared, _ := decl_lazy_field(ws, source, "repository" if kind == "github" else "address") or_return
 	expected := value_text(eval, declared)
 	github: [lexicon_pins.ADDRESS_BYTES_MOST]u8
@@ -540,8 +685,8 @@ decl_git_input :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: V
 		expected = string(github[:length])
 	}
 	if address.kind != .Text || value_text(eval, address) != expected || !lexicon_pins.git_address_valid(expected) ||
-	   pinned_reference.kind != .Text || value_text(eval, pinned_reference) != value_text(eval, reference) ||
-	   !lexicon_pins.git_reference_valid(reference_kind, value_text(eval, reference)) || commit.kind != .Text || !lexicon_pins.commit_valid(value_text(eval, commit)) {
+	   explicit && (!pinned || pinned_reference.kind != .Text || value_text(eval, pinned_reference) != value_text(eval, reference) ||
+	   !lexicon_pins.git_reference_valid(reference_kind, value_text(eval, reference))) || commit.kind != .Text || !lexicon_pins.commit_valid(value_text(eval, commit)) {
 		decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
 		return false, false
 	}
@@ -559,7 +704,7 @@ decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.H
 		same := true
 		for item in 0 ..< added {
 			a, b := ws.overrides[entry.override_first + item], ws.overrides[first + item]
-			if a.name != b.name || a.value != b.value {
+			if a.name != b.name || a.pin_path != b.pin_path || a.value != b.value || a.parent_pin != b.parent_pin {
 				same = false
 				break
 			}
@@ -606,11 +751,14 @@ decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.H
 	ws.declarations[index].loaded = .Done
 	for item in 0 ..< added {
 		override := ws.overrides[first + item]
-		name := lex_parser.sym_text(&ws.evaluation.interner, override.name)
+		name, tail := override_step(lex_parser.sym_text(&ws.evaluation.interner, override.name))
 		has := decl_has_input(ws, index, name) or_return
 		if !has {
 			decl_host_fail(ws, .Field_Unknown, name, override.place)
 			return {}, false
+		}
+		if tail != "" {
+			_ = decl_input_value(ws, index, name) or_return
 		}
 	}
 	return decl_outputs(ws, index)
@@ -1017,8 +1165,7 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 			return {}, true, false
 		}
 		name := path[len(INPUTS_PREFIX):]
-		if index_byte(name, '.') >= 0 {
-			// An input of an input comes with the nested pins of an override.
+		if !override_path_valid(name) {
 			decl_host_fail(ws, .Type_Error, path, field_place)
 			return {}, true, false
 		}
@@ -1027,7 +1174,7 @@ decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chu
 			decl_host_fail(ws, .Pool_Exhausted, name, field_place)
 			return {}, true, false
 		}
-		ws.overrides[first + added] = {name = name_sym, value = thunks[index], place = field_place}
+		ws.overrides[first + added] = {name = name_sym, pin_path = name_sym, value = thunks[index], place = field_place}
 		added += 1
 	}
 	ws.override_count = first + added

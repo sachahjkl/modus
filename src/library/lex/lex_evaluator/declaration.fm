@@ -241,6 +241,7 @@ Declaration_Workspace :: struct {
 	input_source_count:  int,
 	overrides:           []Override_Entry, // The input overrides of the declarations, each list in order.
 	override_count:      int,
+	input_call:          ^Input_Call,
 	tree_absent:         blake3.Hash, // The object that the last walk of a tree did not find in the source.
 	exhausted:           Declaration_Pool,
 	nodes_used:          int,
@@ -1759,7 +1760,12 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "declaration", {})
 			return {}, false
 		}
-		v := decl_reference(ws, target_hash, {}) or_return
+		first, count: int
+		if call := ws.input_call; call != nil && call.chunk == ws.evaluation.host_chunk && call.node == ws.evaluation.host_node {
+			first, count = decl_forward_overrides(ws, call.name, 0, 0, {}, call.outer) or_return
+			call.applied = true
+		}
+		v := decl_reference(ws, target_hash, {}, first = first, added = count) or_return
 		return value_to_host(&ws.evaluation, v), true
 
 	case INPUT_VALUE_COMMAND:

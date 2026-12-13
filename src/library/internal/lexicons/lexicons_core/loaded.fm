@@ -30,13 +30,15 @@ MAX_LEXICON_EVALUATION_BYTES :: 16384
 MAX_LEXICON_OBJECT_BYTES :: format_header.HEADER_SIZE + 12 + pr.MAX_ENTRY_NAME_BYTES + MAX_LEXICON_EVALUATION_BYTES + lexicon_pins.PINS_OUTPUT_BYTES_MOST
 
 // One loaded lexicon of one principal, with the evaluation that a later
-// update writes again beside the new pins.
+// update writes again beside the new pins. Keep the slot in place: the
+// pins borrow disjoint records from its own pins output budget.
 Loaded_Lexicon :: struct {
 	active:            bool,
 	principal:         u64,
 	declaration:       pr.Lexicon_Declaration,
 	pin_count:         int,
 	pins:              [lexicon_pins.PINS_MOST]lexicon_pins.Pin,
+	inputs:            [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8,
 	evaluation_length: int,
 	evaluation:        [MAX_LEXICON_EVALUATION_BYTES]u8,
 }
@@ -98,7 +100,7 @@ lexicon_of :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_Stat
 		return nil, .Store_Failed
 	}
 	evaluation, pins_evaluation, decoded := pr.decode_lexicon_object(bytes, name)
-	if !decoded || len(evaluation) > MAX_LEXICON_EVALUATION_BYTES {
+	if !decoded || len(evaluation) > MAX_LEXICON_EVALUATION_BYTES || len(pins_evaluation) > lexicon_pins.PINS_OUTPUT_BYTES_MOST {
 		return nil, .Store_Damaged
 	}
 	if _, load_refusal := lexicon_take(table, state, principal, name, evaluation, pins_evaluation, false); load_refusal != .None {
@@ -175,6 +177,9 @@ lexicon_take :: proc "contextless" (
 		return 0, refusal
 	}
 	table.staging_pins = {}
+	defer {
+		for &pin in table.staging_pins do pin.inputs = nil
+	}
 	if len(pins_evaluation) > 0 {
 		problem: lexicon_pins.Pins_Problem
 		pin_count, problem = lexicon_pins.pins_read(pins_evaluation, table.staging_pins[:])
@@ -214,6 +219,16 @@ lexicon_take :: proc "contextless" (
 	}
 	slot^ = {active = true, principal = principal, declaration = declaration, pin_count = pin_count, pins = table.staging_pins, evaluation_length = len(evaluation)}
 	copy(slot.evaluation[:], evaluation)
+	// Each record is part of the checked pins output. Copy the records
+	// before the caller or the next store read reuses that output.
+	offset := 0
+	for &pin in slot.pins[:pin_count] {
+		if len(pin.inputs) == 0 do continue
+		end := offset + len(pin.inputs)
+		copy(slot.inputs[offset:end], pin.inputs)
+		pin.inputs = slot.inputs[offset:end]
+		offset = end
+	}
 	table.loads += 1
 	return pin_count, .None
 }
@@ -314,6 +329,7 @@ update_git_pin :: proc "contextless" (
 	case .Branch: pin.branch_length = u8(copy(pin.branch[:], reference))
 	case .Tag: pin.tag_length = u8(copy(pin.tag[:], reference))
 	}
+	if !insert do pin.inputs = lexicon.pins[found].inputs
 	return publish_pin(table, state, lexicon, name, found, insert, pin, old_text, new_text)
 }
 

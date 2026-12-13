@@ -919,7 +919,7 @@ Do not use: spec, input spec, flake reference.
 
 An input override is a `with` that gives an input of a sub-lexicon another value: `lexpkgs with { inputs.modus = modus }`.
 
-The path is checked at each segment, so an input that the sub-lexicon does not have is refused. The outputs of the sub-lexicon read `inputs`, so they read the new value. The parent writes it in its own `lexicon.lex`; its `pins.lex` holds a pin for it only when its value is an input source. It is not the `follows` of Nix, which is a path in a text.
+The path is checked at each segment, so an input that the sub-lexicon does not have is refused. The outputs of the sub-lexicon read `inputs`, so they read the new value. The parent writes it in its own `lexicon.lex`; its `pins.lex` holds a pin for it only when its value is an input source. For example, `lib.inputs.modus` in the parent pins replaces the source of `modus` in `lib`. It is not the `follows` of Nix, which is a path in a text.
 
 The design: `src/md/features/lexicon_inputs.md`, "The override".
 

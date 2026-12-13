@@ -36,8 +36,8 @@ copied_input_name: [pr.MAX_ENTRY_NAME_BYTES]u8
 copied_evaluation: [LEXICON_EVALUATION_BYTES_MOST]u8
 copied_pins_evaluation: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 copied_target: pr.Pin_Target
-old_pins_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
-new_pins_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+old_pins_text: [lexicon_pins.PINS_TREE_TEXT_BYTES_MOST]u8
+new_pins_text: [lexicon_pins.PINS_TREE_TEXT_BYTES_MOST]u8
 
 // caller_principal gives the principal of the caller of the export that
 // runs. When acts is true it refuses a caller that does not act for it: a
@@ -108,7 +108,7 @@ lexicon_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal
 	case .Too_Many_Pins, .Too_Many_Modules, .Too_Many_Stores, .Lexicon_Limit_Reached, .Console_Limit_Reached, .Nesting_Depth_Exceeded:
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .None, argument, 0, 0, found)
 	case .Buffer_Too_Small:
-		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, argument, 0, lexicon_pins.PINS_TEXT_BYTES_MOST, found)
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, argument, 0, lexicon_pins.PINS_TREE_TEXT_BYTES_MOST, found)
 	case .Consent_Required, .Untrusted_Consent, .Store_Rights_Exceeded, .Undeclared_Store:
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Stores, argument, 0, 0, found)
 	case .Child_Console_Active:

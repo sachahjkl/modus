@@ -586,7 +586,7 @@ an_output_entry_names_its_recipe :: proc(t: ^testing.T) {
 }
 
 // An input override through a declaration reference: an input that the
-// sub-lexicon does not have, the shallow form, a nested path, and a value
+// sub-lexicon does not have, the shallow form, a non-input path, and a value
 // that is no declaration are refused; the override replaces the pin, the
 // outermost decides, and the output writes the reference with its
 // override. The successes come last.
@@ -641,7 +641,7 @@ an_input_override_replaces_the_pin :: proc(t: ^testing.T) {
 	expect_refusal(t, evaluate(under_test, lr_concat({sub_ref, ".name"}), ""), .Tree_Absent, literal_of("old_modus"))
 	expect_refusal(t, evaluate(under_test, lr_concat({sub_ref, " with { inputs.modsu = ", new_ref, " }"}), ""), .Field_Unknown, "modsu")
 	expect_refusal(t, evaluate(under_test, lr_concat({sub_ref, " with { inputs = { modus = ", new_ref, " } }"}), ""), .Type_Error, "inputs")
-	expect_refusal(t, evaluate(under_test, lr_concat({sub_ref, " with { inputs.modus.inputs.x = ", new_ref, " }"}), ""), .Type_Error, "inputs.modus.inputs.x")
+	expect_refusal(t, evaluate(under_test, lr_concat({sub_ref, " with { inputs.modus.output.x = ", new_ref, " }"}), ""), .Type_Error, "inputs.modus.output.x")
 	expect_refusal(t, evaluate(under_test, lr_concat({"(", sub_ref, " with { inputs.modus = { name = \"forged\" } }).name"}), ""), .Type_Error, "modus")
 
 	// A whole reference crosses the output and cache borders without reading .name.
@@ -945,6 +945,111 @@ release_input_checks_the_initial_address :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+source_overrides_use_their_own_parent_pin :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	ROOT :: `let shared = github("a/b") with { inputs.dep = github("a/new", branch = "main") } in
+lexicon { inputs = { left = shared, right = shared }, outputs = { first = left, last = right, result = left.name + right.name } }`
+	PARENT :: `{ address = "https://github.com/a/b", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e", tree = `
+	CHILD :: `, inputs = { dep = { address = "https://github.com/a/new", branch = "main", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e", tree = `
+	files := []Test_File{
+		{path = "pins.lex", content = pins_text("left=sub", "right=sub")},
+		{tree = "sub", path = "lexicon.lex", content = `lexicon { inputs = { dep = github("a/old") }, outputs = { name = dep.name } }`},
+		{tree = "sub", path = "pins.lex", content = pins_text("dep=old")},
+		{tree = "old", path = "lexicon.lex", content = `lexicon { outputs = { name = "old" } }`},
+		{tree = "one", path = "lexicon.lex", content = `lexicon { outputs = { name = "one" } }`},
+		{tree = "two", path = "lexicon.lex", content = `lexicon { outputs = { name = "two" } }`},
+	}
+	expect_refusal(t, evaluate(evaluation_make(files), ROOT, "outputs.result"), .Input_Not_Pinned, "dep")
+	left := lr_concat({"{ left = ", PARENT, literal_of("sub"), CHILD, literal_of("one"), "} } }, right = ", PARENT, literal_of("sub")})
+	files[0].content = lr_concat({left, " } }"})
+	partial := evaluation_make(files)
+	only_first := evaluate(partial, ROOT, "outputs.first.name")
+	testing.expect(t, text_of(partial, only_first) == "one", "the right input has not been forced")
+	expect_refusal(t, evaluate(evaluation_make(files), ROOT, "outputs.result"), .Input_Not_Pinned, "dep")
+	files[0].content = lr_concat({left, CHILD, literal_of("two"), "} } } }"})
+	folder := evaluation_make(files)
+	result := evaluate(folder, ROOT, "outputs.result")
+	testing.expect(t, text_of(folder, result) == "onetwo", "shared thunks must keep distinct parent pins")
+	identities: [3]blake3.Hash
+	for path, index in ([3]string{"outputs.first", "outputs.last", "outputs.first"}) {
+		reference := evaluate(folder, ROOT, path)
+		entry := decl_reference_of_value(folder.workspace, reference.value)
+		testing.expect(t, reference.ok && entry >= 0)
+		if entry < 0 do return
+		identity, ok := reference_identity(folder.workspace, entry, 0)
+		testing.expect(t, ok)
+		identities[index] = identity
+	}
+	testing.expect(t, identities[0] != identities[1] && identities[0] == identities[2])
+
+	for source in ([?]string{
+		`github("a/wrong", branch = "main")`,
+		`github("a/new", branch = "other")`,
+		`github("a/new", tag = "main")`,
+		`github("a/new", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e")`,
+	}) {
+		bad := lr_concat({`lexicon { inputs = { left = github("a/b") with { inputs.dep = `, source, ` }, right = github("a/b") }, outputs = { result = left.name } }`})
+		expect_refusal(t, evaluate(folder, bad, "outputs.result"), .Type_Error, "pins.lex")
+	}
+	files[0].content = lr_concat({left, CHILD, literal_of("missing"), "} } } }"})
+	expect_refusal(t, evaluate(evaluation_make(files), ROOT, "outputs.result"), .Tree_Absent, literal_of("missing"))
+	FIXED :: `lexicon { inputs = { left = github("a/b") with { inputs.dep = github("a/new", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e") } }, outputs = { name = left.name } }`
+	for commit, index in ([2]string{"ae8a012f30289ebcf888dd6f41e99ace06f3b84e", "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"}) {
+		files[0].content = lr_concat({"{ left = ", PARENT, literal_of("sub"), `, inputs = { dep = { address = "https://github.com/a/new", commit = "`, commit, `", tree = `, literal_of("one"), "} } } }"})
+		fixed := evaluation_make(files)
+		resolved := evaluate(fixed, FIXED, "outputs.name")
+		if index == 0 {
+			expect_refusal(t, resolved, .Type_Error, "pins.lex")
+		} else {
+			testing.expect(t, text_of(fixed, resolved) == "one")
+		}
+	}
+}
+
+@(test)
+override_paths_cross_only_declared_inputs :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	files := []Test_File{
+		{path = "pins.lex", content = lr_concat({`{ lib = { address = "https://github.com/a/lib", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e", tree = `, literal_of("lib"), `, inputs = { gt = { address = "https://github.com/a/gt", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e", tree = `, literal_of("gt"), `, inputs = { modus = { address = "https://github.com/a/new", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e", tree = `, literal_of("new"), " } } } } } }"})},
+		{tree = "lib", path = "lexicon.lex", content = `lexicon { inputs = { gt = github("a/gt") }, outputs = { name = gt.name } }`},
+		{tree = "lib", path = "pins.lex", content = pins_text("gt=gt")},
+		{tree = "gt", path = "lexicon.lex", content = `lexicon { inputs = { modus = github("a/old") }, outputs = modus }`},
+		{tree = "new", path = "lexicon.lex", content = `lexicon { outputs = { name = "new" } }`},
+	}
+	folder := evaluation_make(files)
+	output: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	size, fits := declaration_evaluate_to_buffer(folder.workspace, files[0].content, "", folder.config, output[:])
+	pins: [1]lexicon_pins.Pin
+	count, problem := lexicon_pins.pins_read(output[:size], pins[:])
+	testing.expect(t, fits && count == 1 && problem.refusal == .None)
+	gt, found := lexicon_pins.nested_pin(&pins[0], "gt")
+	leaf, reached := lexicon_pins.nested_pin(&gt, "modus")
+	testing.expect(t, found && reached && leaf.tree == tree_of("new"))
+	base := lr_concat({"declaration(", literal_of("lib"), ") with { inputs.gt.inputs."})
+	last := lr_concat({" = declaration(", literal_of("new"), ") }"})
+	expect_refusal(t, evaluate(folder, lr_concat({base, "missing", last}), ""), .Field_Unknown, "missing")
+	local := evaluate(folder, lr_concat({"(", base, "modus", last, ").name"}), "")
+	testing.expect(t, text_of(folder, local) == "new")
+	root := `lexicon { inputs = { lib = github("a/lib") with { inputs.gt.inputs.modus = github("a/new") } }, outputs = { name = lib.name, whole = lib } }`
+	result := evaluate(folder, root, "outputs.name")
+	testing.expect(t, text_of(folder, result) == "new", "resolve the leaf from the parent before forcing gt.outputs")
+	size, fits = declaration_evaluate_to_buffer(folder.workspace, root, "outputs.whole", folder.config, output[:])
+	header, refusal := declaration_eval.output_validate(output[:size])
+	testing.expect(t, fits && refusal == .None && header.status == .Ok)
+	reader := declaration_eval.Output_Reader{bytes = output[:size], offset = declaration_eval.OUTPUT_HEADER_BYTES + 1}
+	tree, _ := declaration_eval.output_read_hash(&reader)
+	overrides, _ := declaration_eval.output_read_u32(&reader)
+	path, _ := declaration_eval.output_read_string(&reader)
+	_, _ = declaration_eval.output_read_tag(&reader)
+	resolved, _ := declaration_eval.output_read_hash(&reader)
+	testing.expect(t, tree == tree_of("lib") && overrides == 1 && path == "inputs.gt.inputs.modus" && resolved == leaf.tree)
+	files[1].content = lr_concat({`lexicon { inputs = { gt = declaration(`, literal_of("gt"), `) }, outputs = { name = gt.name } }`})
+	direct := evaluation_make(files)
+	direct_result := evaluate(direct, root, "outputs.name")
+	testing.expect(t, text_of(direct, direct_result) == "new", "apply descendants before forcing a declaration input")
+}
+
 run_lexicon_references_test :: proc() -> int {
 	state: testing.T
 	release_input_checks_the_initial_address(&state)
@@ -964,6 +1069,8 @@ run_lexicon_references_test :: proc() -> int {
 	an_output_entry_names_its_recipe(&state)
 	an_input_override_replaces_the_pin(&state)
 	source_overrides_apply_after_the_parent_pin(&state)
+	source_overrides_use_their_own_parent_pin(&state)
+	override_paths_cross_only_declared_inputs(&state)
 	a_lexicon_that_reads_itself_stops(&state)
 	missing_pins_blob_reports_tree_absent(&state)
 	local_lexicon_override_refused_and_cache_hashes_overrides(&state)

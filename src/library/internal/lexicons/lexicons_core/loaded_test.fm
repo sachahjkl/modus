@@ -15,6 +15,14 @@ pr :: #import "modus:contract/plans_recipes"
 @(private = "file")
 LOADED_TEST_COMMIT :: "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"
 
+// Compare the records, including nested inputs, across distinct stores.
+same_loaded_pins :: proc(left, right: []lexicon_pins.Pin) -> bool {
+	a, b: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	n, first := lexicon_pins.pins_write_output(left, a[:])
+	m, second := lexicon_pins.pins_write_output(right, b[:])
+	return first.refusal == .None && second.refusal == .None && bytes_equal(a[:n], b[:m])
+}
+
 @(private = "file")
 loaded_tables_init :: proc(table: ^Loaded_Lexicons) -> ^pr.Memory_Private_Store {
 	store := (^pr.Memory_Private_Store)(_rt.heap_alloc(size_of(pr.Memory_Private_Store)))
@@ -224,13 +232,13 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 	_, refusal = update_archive_pin(table, state, 1, kernel, kernel, address, loaded_hash(8), loaded_hash(9), old_text[:], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Store_Failed)
 	testing.expect_value(t, store.writes, writes)
-	testing.expect(t, find_loaded(table, 1, kernel).pins == before, "a refused update moves no pin")
+	testing.expect(t, same_loaded_pins(find_loaded(table, 1, kernel).pins[:2], before[:2]), "a refused update moves no pin")
 	testing.expect(t, table.updates == 0 && state.counters.total_updates == 0)
 	loaded_lexicons_init(table, pr.memory_private_store_port(store))
 	state_init(state)
 	restored, read_refusal := lexicon_of(table, state, 1, kernel)
 	testing.expect_value(t, read_refusal, pr.Lexicon_Refusal.None)
-	testing.expect(t, restored != nil && restored.pin_count == 2 && restored.pins == before, "the stored archive hash and tree stay together")
+	testing.expect(t, restored != nil && restored.pin_count == 2 && same_loaded_pins(restored.pins[:2], before[:2]), "the stored archive hash and tree stay together")
 
 	same, same_refusal := update_archive_pin(table, state, 1, kernel, kernel, address, loaded_hash(1), loaded_hash(2), old_text[:], new_text[:])
 	testing.expect_value(t, same_refusal, pr.Lexicon_Refusal.None)
@@ -266,13 +274,13 @@ check_archive_updates :: proc(t: ^testing.T, table: ^Loaded_Lexicons, state: ^Le
 		}
 		expected[0].bytes = change.bytes
 		expected[0].tree = change.tree
-		testing.expect(t, find_loaded(table, 1, kernel).pins == expected, "only the selected archive moves")
+		testing.expect(t, same_loaded_pins(find_loaded(table, 1, kernel).pins[:2], expected[:2]), "only the selected archive moves")
 		testing.expect_value(t, store.writes, writes + 1)
 		loaded_lexicons_init(table, pr.memory_private_store_port(store))
 		state_init(state)
 		restored, read_refusal := lexicon_of(table, state, 1, kernel)
 		testing.expect_value(t, read_refusal, pr.Lexicon_Refusal.None)
-		testing.expect(t, restored != nil && restored.pin_count == 2 && restored.pins == expected, "both hashes survive a restart")
+		testing.expect(t, restored != nil && restored.pin_count == 2 && same_loaded_pins(restored.pins[:2], expected[:2]), "both hashes survive a restart")
 	}
 }
 
@@ -377,7 +385,7 @@ refused := [?]string{"kernel", "odin", "upstream"}
 	store.writes_allowed = writes
 	_, problem = update_archive_pin(table, state, 1, name, input, address, loaded_hash(5), loaded_hash(6), old_text[:], new_text[:])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.Store_Failed)
-	testing.expect(t, lexicon.pin_count == 2 && lexicon.pins == before && store.writes == writes)
+	testing.expect(t, lexicon.pin_count == 2 && same_loaded_pins(lexicon.pins[:2], before[:2]) && store.writes == writes)
 	testing.expect(t, table.updates == 0 && state.counters.total_updates == 0)
 	store.writes_allowed = limit
 	loaded_lexicons_init(table, pr.memory_private_store_port(store))
@@ -385,24 +393,24 @@ refused := [?]string{"kernel", "odin", "upstream"}
 	source, problem = archive_pin_address(table, state, 1, name, input)
 	testing.expect(t, source == address && problem == .None)
 	lexicon = find_loaded(table, 1, name)
-	testing.expect(t, lexicon.pin_count == 2 && lexicon.pins == before)
+	testing.expect(t, lexicon.pin_count == 2 && same_loaded_pins(lexicon.pins[:2], before[:2]))
 	outcome, inserted := update_archive_pin(table, state, 1, name, input, source, loaded_hash(5), loaded_hash(6), old_text[:], new_text[:])
 	testing.expect_value(t, inserted, pr.Lexicon_Refusal.None)
 	testing.expect(t, outcome.old_tree_hash == {} && outcome.new_tree_hash == loaded_hash(6) && outcome.changed_lines > 1)
 	expected, _, _ := lexicon_pins.archive_pin_make("middle", address, loaded_hash(5), loaded_hash(6))
-	testing.expect(t, lexicon.pin_count == 3 && lexicon.pins[0] == before[0] && lexicon.pins[1] == expected && lexicon.pins[2] == before[1])
+	testing.expect(t, lexicon.pin_count == 3 && same_loaded_pins(lexicon.pins[0:1], before[0:1]) && same_loaded_pins(lexicon.pins[1:2], []lexicon_pins.Pin{expected}) && same_loaded_pins(lexicon.pins[2:3], before[1:2]))
 	testing.expect(t, store.writes == writes + 1 && table.updates == 1 && state.counters.total_updates == 1)
 	loaded_lexicons_init(table, pr.memory_private_store_port(store))
 	state_init(state)
 	restored, restored_refusal := lexicon_of(table, state, 1, name)
-	testing.expect(t, restored_refusal == .None && restored.pin_count == 3 && restored.pins[1] == expected)
+	testing.expect(t, restored_refusal == .None && restored.pin_count == 3 && same_loaded_pins(restored.pins[1:2], []lexicon_pins.Pin{expected}))
 
 	_, loaded = load_lexicon(table, state, 1, name, evaluation, nil)
 	testing.expect_value(t, loaded, pr.Lexicon_Refusal.None)
 	_, problem = update_archive_pin(table, state, 1, name, input, address, loaded_hash(5), loaded_hash(6), old_text[:], new_text[:])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.None)
 	lexicon = find_loaded(table, 1, name)
-	testing.expect(t, lexicon.pin_count == 1 && lexicon.pins[0] == expected)
+	testing.expect(t, lexicon.pin_count == 1 && same_loaded_pins(lexicon.pins[0:1], []lexicon_pins.Pin{expected}))
 }
 
 @(test)
@@ -448,7 +456,7 @@ git_pins_follow_only_the_declared_branch :: proc(t: ^testing.T) {
 	before := lexicon.pins
 	writes := store.writes
 	_, changed := update_pin(table, state, 1, name, transmute([]u8)string("odin"), loaded_hash(7), old_text[:], new_text[:])
-	testing.expect(t, changed == .Pins_Refused && store.writes == writes && lexicon.pins == before)
+	testing.expect(t, changed == .Pins_Refused && store.writes == writes && same_loaded_pins(lexicon.pins[:2], before[:2]))
 	for input in ([?]string{"kernel", "odin", "other", "unsafe", "query", "short", "extra", "nested", "empty_path", "implicit", "empty", "bad"}) {
 		source, problem := git_pin_source(table, state, 1, name, transmute([]u8)input)
 		testing.expect(t, source == {} && problem == .Pins_Refused, input)
@@ -475,7 +483,7 @@ git_pins_follow_only_the_declared_branch :: proc(t: ^testing.T) {
 	store.writes_allowed = writes
 	_, problem = update_git_pin(table, state, 1, name, key, address, .Branch, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.Store_Failed)
-	testing.expect(t, lexicon.pins == before && lexicon.pin_count == 2 && store.writes == writes && table.updates == 0)
+	testing.expect(t, same_loaded_pins(lexicon.pins[:2], before[:2]) && lexicon.pin_count == 2 && store.writes == writes && table.updates == 0)
 	store.writes_allowed = limit
 	direct, refusal := git_pin_source(table, state, 1, name, transmute([]u8)string("direct"))
 	testing.expect(t, refusal == .None && pr.git_address(&direct) == "https://example.org/repo.git" && pr.git_reference(&direct) == "release/one")
@@ -483,7 +491,7 @@ git_pins_follow_only_the_declared_branch :: proc(t: ^testing.T) {
 	testing.expect(t, refusal == .None && pr.git_address(&source) == address && pr.git_reference(&source) == "main" && source.provenance == .Native_Code)
 	result, problem := update_git_pin(table, state, 1, name, key, address, .Branch, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:])
 	testing.expect(t, problem == .None && result.old_tree_hash == {} && result.new_tree_hash == loaded_hash(5))
-	testing.expect(t, lexicon.pin_count == 3 && lexicon.pins[0] == before[0] && lexicon.pins[2] == before[1])
+	testing.expect(t, lexicon.pin_count == 3 && same_loaded_pins(lexicon.pins[0:1], before[0:1]) && same_loaded_pins(lexicon.pins[2:3], before[1:2]))
 	_, problem = update_pin(table, state, 1, name, key, loaded_hash(7), old_text[:], new_text[:])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.Pins_Refused)
 	next :: "be8a012f30289ebcf888dd6f41e99ace06f3b84e"
@@ -506,12 +514,64 @@ git_pins_follow_only_the_declared_branch :: proc(t: ^testing.T) {
 	testing.expect(t, problem == .None && restored.pin_count == 4 && lexicon_pins.git_reference_matches(&restored.pins[3], .Tag, "main"))
 }
 
+loaded_inputs_survive_buffer_reuse :: proc(t: ^testing.T) {
+	state := (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
+	defer _rt.heap_free(state)
+	state_init(state)
+	table := (^Loaded_Lexicons)(_rt.heap_alloc(size_of(Loaded_Lexicons)))
+	defer _rt.heap_free(table)
+	store := loaded_tables_init(table)
+	defer _rt.heap_free(store)
+	name := transmute([]u8)string("project")
+	key := transmute([]u8)string("middle")
+	address :: "https://github.com/owner/name"
+	buffer: [MAX_LEXICON_EVALUATION_BYTES]u8
+	evaluation := eval_lexicon_source(t, `lexicon {
+		about = "Tests nested pins.", license = "MIT", source = here(),
+		inputs = { middle = github("owner/name", branch = "main", provenance = .Native_Code), },
+	}`, buffer[:])
+	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+	children, output: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	child_output := loaded_pins_evaluation(loaded_pins_text(old_text[:], loaded_hash(2), loaded_hash(4)), children[:])
+	expected := child_output[declaration_eval.OUTPUT_HEADER_BYTES:]
+	root, _, _ := lexicon_pins.pin_make("middle", address, LOADED_TEST_COMMIT, loaded_hash(3))
+	root.branch_length = u8(copy(root.branch[:], "main"))
+	root.inputs = expected
+	written, problem := lexicon_pins.pins_write_output([]lexicon_pins.Pin{root}, output[:])
+	testing.expect(t, problem.refusal == .None)
+	_, refusal := load_lexicon(table, state, 1, name, evaluation, output[:written])
+	testing.expect(t, refusal == .None)
+	if refusal != .None do return
+	output = {}
+	table.pins_output = {}
+	table.object_bytes = {}
+	first := find_loaded(table, 1, name)
+	testing.expect(t, bytes_equal(first.pins[0].inputs, expected))
+
+	// A second load reuses the staging pins and both output buffers.
+	_, refusal = load_lexicon(table, state, 2, name, evaluation, child_output)
+	testing.expect(t, refusal == .None && bytes_equal(first.pins[0].inputs, expected))
+	next :: "be8a012f30289ebcf888dd6f41e99ace06f3b84e"
+	_, refusal = update_git_pin(table, state, 1, name, key, address, .Branch, "main", next, loaded_hash(5), old_text[:], new_text[:])
+	testing.expect(t, refusal == .None && bytes_equal(first.pins[0].inputs, expected))
+	loaded_lexicons_init(table, pr.memory_private_store_port(store))
+	state_init(state)
+	restored, problem_read := lexicon_of(table, state, 1, name)
+	testing.expect(t, problem_read == .None)
+	if problem_read != .None do return
+	_, refusal = lexicon_of(table, state, 2, name)
+	table.object_bytes = {}
+	testing.expect(t, refusal == .None && lexicon_pins.pin_commit(&restored.pins[0]) == next)
+	testing.expect(t, bytes_equal(restored.pins[0].inputs, expected))
+}
+
 run_loaded_test :: proc() -> int {
 	state: testing.T
 	an_update_moves_one_input_as_one_line(&state)
 	an_update_refuses_and_leaves_the_pins(&state)
 	first_archive_pin_requires_the_declared_source(&state)
 	git_pins_follow_only_the_declared_branch(&state)
+	loaded_inputs_survive_buffer_reuse(&state)
 	a_refused_load_changes_no_lexicon(&state)
 	return state.failed
 }
