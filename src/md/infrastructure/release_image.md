@@ -121,6 +121,11 @@ The packaging procedure takes one of two values: `Publisher_Keys_Only`, which th
 
 `modustool verify <image> <checksum list>` verifies the release signature with the public key of the repository, then reads the checksum list, then compares the SHA-256 of the image with its line. The signature comes first: the tool reads no line of a list that the publisher did not sign.
 
+The tool embeds the repository public key at build time. The folder of
+the download cannot select the key. Compare the exact base name from
+the command line. Never open a path taken from the checksum list.
+Hash the compressed image as a stream.
+
 A principal with no tool verifies with OpenSSL 3 and `sha256sum` ([`docs/INSTALL.md`](../../../docs/INSTALL.md), "2. Verify the files"). OpenSSL verifies a raw Ed25519 signature over a file (`openssl pkeyutl -verify -rawin`): the file to verify is the context then the checksum list, which `printf` and `cat` make. The site publishes the public key in PEM for it. A plain `openssl dgst` or a verification of the checksum list alone fails: the signed message starts with the context.
 
 ### The release workflow

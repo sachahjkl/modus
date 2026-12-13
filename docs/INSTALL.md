@@ -41,7 +41,7 @@ In a copy of the repository, with the three files in one folder:
 nix develop -c modustool verify modus-0.93.0-x86_64.img.zst SHA256SUMS.txt
 ```
 
-The tool verifies the release signature of `SHA256SUMS.txt` with `resources/keys/release_signing_key.public`, then the SHA-256 of the image against its line. It prints `modustool: verify: ... has the SHA-256 that it names` and ends with the status 0.
+The build embeds `resources/keys/release_signing_key.public` in the tool. The tool verifies the signature of `SHA256SUMS.txt` before it reads the image. Keep the original file name. The tool checks the name and the SHA-256 of the compressed image. On success, it exits with status 0.
 
 ### With OpenSSL and sha256sum
 

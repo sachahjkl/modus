@@ -1,0 +1,75 @@
+#module commands
+
+#import "std:crypto/ed25519"
+#import "std:crypto/sha256"
+encoding :: #import "std:encoding/base"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+
+release_signature_valid :: proc(arena: ^memory.Arena, checksums: []u8, signature_text: string) -> bool {
+	key_text :: string(#load("../../../resources/keys/release_signing_key.public"))
+	signature_context :: "modus release checksums 1\n"
+	key: [32]u8
+	signature: [64]u8
+	public_bytes := encoding.base64url_decode_into(key[:], strings.trim_suffix(key_text, "\n")) or { return false }
+	signed := encoding.base64url_decode_into(signature[:], strings.trim_suffix(signature_text, "\n")) or { return false }
+	if len(public_bytes) != len(key) || len(signed) != len(signature) do return false
+	message := memory.arena_allocate_bytes(arena, len(signature_context) + len(checksums), 1) or { return false }
+	copy(message[:len(signature_context)], transmute([]u8)string(signature_context))
+	copy(message[len(signature_context):], checksums)
+	return ed25519.verify(key, message, signature)
+}
+
+@(private = "file")
+release_checksum :: proc(arena: ^memory.Arena, image: string) -> (hex: string, ok: bool) {
+	file := os.open(image, {.Read}) or { return "", false }
+	defer _ = os.close(file)
+	state := sha256.init()
+	// A page per read keeps memory use independent of the image size.
+	buffer: [4096]u8
+	for {
+		n, issue := os.read(file, buffer[:])
+		if n > 0 do sha256.update(&state, buffer[:n])
+		if issue == .EOF do break
+		if issue != .None || n == 0 do return "", false
+	}
+	digest := sha256.final(&state)
+	hex = encoding.hex_encode(digest[:], false, memory.arena_allocator(arena)) or { return "", false }
+	return hex, true
+}
+
+cmd_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	image, list := opts.positional[0], opts.positional[1]
+	signature_path := fmt_arena(arena, "{}.sig", list) or { return EXIT_FAILURE }
+	checksums := read_file_bytes(arena, list) or {
+		err_fmt(arena, "modustool: cannot read the checksum list {}\n", list)
+		return EXIT_FAILURE
+	}
+	signature := read_file_bytes(arena, signature_path) or {
+		err_fmt(arena, "modustool: cannot read the signature {}\n", signature_path)
+		return EXIT_FAILURE
+	}
+	if !release_signature_valid(arena, checksums, string(signature)) {
+		err_fmt(arena, "modustool: the release signature does not match {}\n", list)
+		return EXIT_FAILURE
+	}
+	name := path.base_name(image)
+	line := string(checksums)
+	// One SHA-256 digest, two spaces, the exact file name and a newline.
+	if len(line) != 67 + len(name) || line[64:66] != "  " || line[66:len(line) - 1] != name || line[len(line) - 1] != '\n' {
+		err_fmt(arena, "modustool: the signed checksum list does not name {}\n", name)
+		return EXIT_FAILURE
+	}
+	hex := release_checksum(arena, image) or {
+		err_fmt(arena, "modustool: cannot read the image {}\n", image)
+		return EXIT_FAILURE
+	}
+	if hex != line[:64] {
+		err_fmt(arena, "modustool: the SHA-256 of {} differs from the signed checksum\n", image)
+		return EXIT_FAILURE
+	}
+	out_fmt(arena, "modustool: verify: {} has the SHA-256 that it names\n", image)
+	return EXIT_OK
+}

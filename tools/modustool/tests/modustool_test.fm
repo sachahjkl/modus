@@ -27,6 +27,16 @@ run_modustool_suite :: proc(t: ^testing.T) {
 	testing.expect_value(t, run_all(), 0)
 }
 
+test_release_signature :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Use a published signature so the test cannot repeat a signing bug.
+	list := transmute([]u8)string("48d88ba0be7391af6830fdc50e3ac7785b4ecc4ae1d651d2f5f245b79e25a1e7  modus-0.117.0-x86_64.img.zst\n")
+	signature :: "gmmqhUePg8a5J5q4cDTCYbcEtPpMkXdzia7jJOXY1WI_TybQHcCWHINXyZGwascpjYt8KQtQUz3B857g2ga6Bg"
+	testing.expect(t, !commands.release_signature_valid(arena, list, ""))
+	testing.expect(t, !commands.release_signature_valid(arena, list, signature[:len(signature) - 1]))
+	testing.expect(t, !commands.release_signature_valid(arena, list[:len(list) - 1], signature))
+	testing.expect(t, commands.release_signature_valid(arena, list, signature + "\n"))
+}
+
 test_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Empty args -> Help
 	o0 := commands.parse_cli_args(arena, nil)
@@ -971,6 +981,7 @@ run_all :: proc() -> int {
 
 	t: testing.T
 	run_one(&t, &arena, test_cli_parsing)
+	run_one(&t, &arena, test_release_signature)
 	run_one(&t, &arena, test_module_lex_and_levels)
 	run_one(&t, &arena, test_changelog_validation)
 	run_one(&t, &arena, test_roadmap_validation)
