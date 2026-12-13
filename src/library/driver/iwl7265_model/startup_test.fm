@@ -8,12 +8,44 @@ _rt :: #import "base:runtime"
 #import "modus:contract/iwl_firmware"
 #import "modus:system"
 
+// Use a real final-slot submission so the model sees the zero doorbell.
+// Redirect otherwise valid DMA data into the staging page to check isolation.
+queue_regions :: proc(t: ^testing.T, dma: driver_harness.Dma_Memory) {
+	image: iwl_firmware.Image
+	m := Adapter{dma = dma, image = &image, running = true, tx_index = 255}
+	m.report.starts = 1
+	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
+	offset :: iwl7265.RECEIVE_PAGES * 4096
+	tx := driver_harness.Dma_Memory{virt = dma.virt + offset, phys = dma.phys + offset, size = iwl7265.COMMAND_PAGES * 4096}
+	q: iwl7265.Command_Queue
+	testing.expect(t, iwl7265.command_prepare(&q, io, tx) && iwl7265.command_start(&q, SCHEDULER_BASE))
+	q.index = 255
+	sequence, ok := iwl7265.command_send(&q, .Nvm, []u8{0,0,0,0,42,0,6,0})
+	testing.expect(t, ok && sequence == 255 && m.tx_index == 0 && m.responding && !m.report.bad_transfer)
+
+	staging := tx.phys + tx.size
+	m.registers[0x1bc8 / 4] = 24
+	m.registers[0x1bc0 / 4] = u32((dma.phys + 128) >> 4)
+	m.registers[0x1bc4 / 4] = u32(dma.phys >> 8)
+	(^u32)(dma.virt)^ = u32(staging >> 8)
+	deliver(&m)
+	testing.expect(t, m.report.bad_transfer && m.report.responses == 0)
+
+	// A valid copy outside the command page must still be refused.
+	copy(([^]u8)(tx.virt + uintptr(tx.size))[:12], ([^]u8)(tx.virt + 0x8000)[:12])
+	m.tx_index = 255
+	m.report.commands = 0
+	(^u32)(tx.virt + 255 * 128 + 4)^ = u32(staging)
+	testing.expect(t, !doorbell(&m, 0) && m.report.commands == 0)
+}
+
 @(test)
 startup_requires_both_replies :: proc(t: ^testing.T) {
 	size :: iwl7265.DMA_PAGES * system.PAGE_SIZE
 	raw := _rt.heap_alloc(size + system.PAGE_SIZE)
 	defer _rt.heap_free(raw)
 	dma := driver_harness.Dma_Memory{phys = (1 << 36) - size, virt = (uintptr(raw) + 4095) &~ uintptr(4095), size = size}
+	queue_regions(t, dma)
 	data: [4100]u8
 	for &value in data[:4096] do value = 0x31
 	for &value in data[4096:] do value = 0x32
@@ -29,15 +61,14 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	image.radio = {phy = 0x330018, init = {0x8c15fb, 0}, runtime = {0x8c35fb, 0xb133}}
 	storage: [STORAGE_BYTES]u8
 	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts: int}
-	for item in ([?]Case{{.Silent_Init, .Alive_Timeout, 1}, {.Rejected_Init, .Alive_Refused, 1}, {.Stop, .Stop, 1}, {.None, .None, 1}}) {
-		init := simulate_init(&image, dma, item.fault)
-		testing.expect_value(t, init.refusal, item.refusal)
-		testing.expect(t, init.starts == item.starts && init.transfers == 3 && init.commands == 0 && !init.bad_transfer)
-		testing.expect_value(t, init.stops, 0 if item.fault == .Stop else 1)
-	}
+
 	cases := [?]Case{
 		{.Silent_Init, .Alive_Timeout, 1}, {.Rejected_Init, .Alive_Refused, 1},
 		{.Stop, .Stop, 1}, {.Wrong_Sequence, .Command, 1},
+		{.Bad_Scheduler, .Command, 1}, {.Short_Frame, .Command, 1},
+		{.Bad_Completion, .Command, 1}, {.Wrong_Command, .Command, 1},
+		{.Lost_Tx, .Command_Timeout, 1},
+		{.Short_Uart, .Command, 1},
 		{.Bad_Address, .Configuration, 1}, {.Bad_Nvm, .Configuration, 1},
 		{.Short_Nvm, .Configuration, 1}, {.No_Band, .Configuration, 1},
 		{.Radio_Disabled, .Radio_Disabled, 1}, {.Duplicate, .Calibration, 1},
@@ -59,6 +90,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, result.starts == 2 && result.stops == 2 && !result.bad_transfer)
 	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 13 && result.replayed == 7)
+	testing.expect(t, result.descriptors == 13 && result.responses == 21 && result.reposts >= 2)
 	testing.expect(t, result.radio.address == ([6]u8{2,0x11,0x22,0x33,0x44,0x55}) && result.radio.version == 0xc11 && result.radio.records == 7)
 
 	// API 29 uses different triggers and a third bank in both stages.

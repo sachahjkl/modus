@@ -51,11 +51,13 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 		if problem != .None do return EXIT_FAILURE
 		result := iwl7265_model.simulate(&image, dma, storage[:])
 		if result.refusal != .None || result.bad_transfer || result.starts != 2 || result.stops != 2 ||
+		   result.descriptors != iwl7265_model.COMMANDS || result.responses != iwl7265_model.COMMANDS + iwl7265_model.RECORDS + 1 ||
+		   result.reposts < 2 ||
 		   result.commands != iwl7265_model.COMMANDS || result.replayed != iwl7265_model.RECORDS {
 			err_fmt(arena, "modustool: Intel 7265 simulation refused API {} at stage {} after {} transfers\n", api, int(result.refusal), result.transfers)
 			return EXIT_FAILURE
 		}
-		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: INIT ALIVE, NVM, calibration, runtime ALIVE, {} records restored, {} DMA transfers ({} bytes), two stops\n", api, result.replayed, result.transfers, result.bytes)
+		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: INIT ALIVE, NVM, calibration, runtime ALIVE, {} records restored, {} DMA transfers ({} bytes), {} PCI commands, {} RX replies, {} RX reposts, two stops\n", api, result.replayed, result.transfers, result.bytes, result.descriptors, result.responses, result.reposts)
 	}
 	return EXIT_OK
 }

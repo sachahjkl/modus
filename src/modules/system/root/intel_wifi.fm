@@ -90,7 +90,8 @@ intel_wifi_start :: proc "contextless" () {
 			return
 		}
 		wifi_process, wifi_ring, wifi_memory = driver, opened, channel
-		// Plan value: one transfer stall, the ALIVE wait and setup (device_services.md).
+		// Plan value: two ALIVE waits, calibration and four seconds for setup,
+		// transfers and shutdown. Individual retries cannot extend this deadline.
 		wifi_deadline = system.time() + 10_000
 		return
 	}

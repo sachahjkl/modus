@@ -14,14 +14,17 @@ Receive_Refusal :: enum {
 }
 
 // Linux v6.12 iwlwifi/iwl-fh.h: the smallest legacy ring has 32
-// descriptors. The device takes them in groups of eight. One group
-// suffices for the first notification. Never return it to the device.
+// descriptors. Leave one group free so full and empty never coincide.
 @(private = "file")
 RECEIVE_RING_ORDER :: 5
 @(private = "file")
 RECEIVE_STATUS_OFFSET :: (1 << RECEIVE_RING_ORDER) * size_of(u32)
 @(private = "file")
-RECEIVE_BUFFERS :: 8
+RECEIVE_BUFFERS :: 1 << RECEIVE_RING_ORDER
+@(private = "file")
+RECEIVE_BATCH :: 8
+@(private = "file")
+RECEIVE_POSTED :: RECEIVE_BUFFERS - RECEIVE_BATCH
 @(private = "file")
 RECEIVE_BUFFER_BYTES :: 4096
 
@@ -70,7 +73,7 @@ receive_start :: proc "contextless" (io: driver_harness.Register_IO, dma: driver
 	// partially filled buffer even when no further packet arrives.
 	enable :: 0x8000_0000 | (RECEIVE_RING_ORDER << 20) | 0x1000 | (0x11 << 4) | 4
 	io.write_32(io.user, configuration, enable)
-	io.write_32(io.user, write_pointer, RECEIVE_BUFFERS)
+	io.write_32(io.user, write_pointer, RECEIVE_POSTED)
 	return .None
 }
 
@@ -88,7 +91,7 @@ receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory, stage: Firm
 	if closed == 0 {
 		return .Pending
 	}
-	if closed > RECEIVE_BUFFERS {
+	if closed > RECEIVE_POSTED {
 		return .Bad_Completion
 	}
 
@@ -113,4 +116,76 @@ receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory, stage: Firm
 		return .Firmware_Error
 	}
 	return .None
+}
+
+// One consumer owns the queue. A packet borrows the copy until the next poll.
+Receive_Queue :: struct {
+	io: driver_harness.Register_IO,
+	dma: driver_harness.Dma_Memory,
+	next: int,
+	closed: int,
+	offset: int,
+	page: [RECEIVE_BUFFER_BYTES]u8,
+}
+
+@(private = "file")
+receive_copy :: proc "contextless" (q: ^Receive_Queue) {
+	page := q.dma.virt + uintptr(q.next + 1) * RECEIVE_BUFFER_BYTES
+	q.page = (^[RECEIVE_BUFFER_BYTES]u8)(page)^
+	// A shorter packet on the next lap must leave no old reply in its tail.
+	intrinsics.mem_zero(rawptr(page), RECEIVE_BUFFER_BYTES)
+	q.offset = 0
+	q.next = (q.next + 1) % RECEIVE_BUFFERS
+	if q.next % RECEIVE_BATCH == 0 {
+		// Descriptors stay fixed. Publish the cleared pages before the doorbell.
+		intrinsics.atomic_thread_fence(.Seq_Cst)
+		q.io.write_32(q.io.user, 0x1bc8, u32((q.next + RECEIVE_POSTED) % RECEIVE_BUFFERS))
+	}
+}
+
+// Call once after receive_alive checks the stage. Preserve packed messages
+// after ALIVE. The scheduler must check this address against the device.
+receive_open :: proc "contextless" (q: ^Receive_Queue, io: driver_harness.Register_IO, dma: driver_harness.Dma_Memory) -> (scd_base: u32, ok: bool) {
+	if q == nil || !receive_memory_valid(dma) || io.user == nil || io.write_32 == nil do return 0, false
+	status := (^u16)(dma.virt + RECEIVE_STATUS_OFFSET)
+	closed := int(intrinsics.atomic_load_explicit(status, .Acquire) & 0x0fff)
+	if closed == 0 || closed > RECEIVE_POSTED do return 0, false
+	q^ = Receive_Queue{io = io, dma = dma, closed = closed}
+	receive_copy(q)
+	// fw/api/alive.h: 8 bytes of framing, status and flags, 16 bytes
+	// before dbg_ptrs and five words before scd_base_ptr.
+	q.offset = 128 // The 76-byte ALIVE occupies two 64-byte units.
+	return (^u32)(&q.page[48])^, true
+}
+
+receive_poll :: proc "contextless" (q: ^Receive_Queue) -> (packet: []u8, ok: bool) {
+	if q == nil || q.io.write_32 == nil do return nil, false
+	// Drain only the acquired completions, even if the device keeps writing.
+	refreshed := false
+	for {
+		if q.offset < RECEIVE_BUFFER_BYTES {
+			// Linux v6.12 iwlwifi/pcie/rx.c: round the whole record up
+			// to 64 bytes. A cleared tail or the hardware marker ends it.
+			flags := (^u32)(&q.page[q.offset])^
+			if flags != 0x5555_0000 && (flags != 0 || q.offset == 0) {
+				length := int(flags & 0x3fff)
+				start := q.offset + 4
+				if flags & 0x183f_c000 != 0 || length < 4 || length > RECEIVE_BUFFER_BYTES - start do return nil, false
+				q.offset = (start + length + 63) &~ 63
+				return q.page[start:start + length], true
+			}
+		}
+		if q.next == q.closed {
+			if refreshed do return nil, true
+			status := (^u16)(q.dma.virt + RECEIVE_STATUS_OFFSET)
+			closed := int(intrinsics.atomic_load_explicit(status, .Acquire) & 0x0fff)
+			if closed >= RECEIVE_BUFFERS do return nil, false
+			count := (closed + RECEIVE_BUFFERS - q.next) % RECEIVE_BUFFERS
+			if count > RECEIVE_POSTED - q.next % RECEIVE_BATCH do return nil, false
+			if count == 0 do return nil, true
+			q.closed = closed
+			refreshed = true
+		}
+		receive_copy(q)
+	}
 }

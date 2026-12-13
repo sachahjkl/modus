@@ -290,7 +290,6 @@ An accepted file does not establish that the radio started. Only an
 ALIVE notification from the adapter can confirm execution of a firmware
 stage. Association and a working network connection require separate tests.
 
-
 The optional Acer image carries the verified bundle and the isolated
 `intel_wifi` process together. Match the subsystem before granting access.
 Keep this diagnostic service separate from the Ethernet provider. It
@@ -303,9 +302,10 @@ the service after it maps the queues and verifies the firmware. The
 service retains its mappings until root clears bus master and stops it,
 even if the adapter fails to acknowledge the stop.
 Root also ends the diagnostic if its control ring breaks or the service
-stops responding. A ten-second deadline permits the five-second transfer
-stall and two-second ALIVE waits, with three seconds for setup and shutdown.
-Only the initialization subtype of ALIVE confirms this stage.
+stops responding. The ten-second diagnostic deadline bounds total DMA
+exposure across both stages. It can cut short a local wait. Two ALIVE
+waits and calibration each get up to two seconds within this budget.
+Only the initialization subtype of ALIVE confirms INIT.
 The receive ring and the staging page have disjoint device addresses.
 Prepare the receive ring before loading INIT. Reuse the staging page only
 after the flow handler reports completion. A transfer interrupt is not
@@ -314,12 +314,22 @@ before reporting startup. Do not send commands or packets until the
 corresponding firmware state has been established. A refused start must
 stop the device before its DMA mappings are released.
 
-
 ## Intel 7265 calibration and runtime
 
-The command transport is a separate boundary from the flow handler.
-Exercise it first with a simulated adapter. The physical diagnostic
-stops after INIT until the PCI command queue can carry these exchanges.
+The physical diagnostic and the simulated adapter share one PCI path.
+Keep the firmware staging page, receive buffers, transmit descriptors,
+command body, scheduler table and keep-warm page disjoint. Only the
+command queue can submit work. Publish each descriptor before ringing
+the doorbell. A matching response alone releases its command buffer.
+Copy receive data before returning descriptors in batches of eight.
+Use the ALIVE scheduler address only after checking the device register
+and the SRAM range. Disable transmit DMA before reset. Build new queues
+for runtime. The simulator reads the programmed addresses and writes RX
+completions. It rejects addresses outside each queue's own region.
+A zero write pointer after slot 255 publishes a command. During setup
+the scheduler is inactive, so the same write only resets the pointer.
+An unsolicited MFUART version report can share the ALIVE buffer. Check
+its format without completing the pending command or renewing its deadline.
 Do not treat simulated responses as measurements from a radio.
 
 Read the hardware address and radio capabilities from NVM after INIT ALIVE.

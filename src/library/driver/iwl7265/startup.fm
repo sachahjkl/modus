@@ -7,10 +7,9 @@
 SERVICE_RING :: 0
 Request :: enum u32 { Start = 1, Stop = 2 }
 
-
 // The flow handler owns one staging page until each transfer completes.
 // The receive ring can remain active throughout the transfer.
-DMA_PAGES :: RECEIVE_PAGES + 1
+DMA_PAGES :: RECEIVE_PAGES + COMMAND_PAGES + 1
 // The legacy flow handler represents address bits 35:32 above the length.
 DMA_END :: 1 << 36
 
@@ -36,23 +35,37 @@ Init_Refusal :: enum {
 	Stop,
 }
 
-// The physical diagnostic has no command queue. It stops after INIT.
-run_init :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections) -> Init_Refusal {
-	return run_stage(io, clock, dma, sections, .Init, nil)
-}
-
 @(private)
 run_stage :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections, stage: Firmware_Stage, session: ^Radio_Session) -> (refusal: Init_Refusal) {
 	if !dma_valid(dma) || io.user == nil ||
 	   io.read_32 == nil || io.write_32 == nil || clock.now == nil || clock.yield_cpu == nil do return .Bad_Mapping
 	rx_bytes :: RECEIVE_PAGES * system.PAGE_SIZE
 	rx := driver_harness.Dma_Memory{virt = dma.virt, phys = dma.phys, size = rx_bytes}
-	staging := driver_harness.Dma_Memory{virt = dma.virt + rx_bytes, phys = dma.phys + rx_bytes, size = system.PAGE_SIZE}
+	tx_bytes :: COMMAND_PAGES * system.PAGE_SIZE
+	tx := driver_harness.Dma_Memory{virt = dma.virt + rx_bytes, phys = dma.phys + rx_bytes, size = tx_bytes}
+	staging := driver_harness.Dma_Memory{virt = tx.virt + tx_bytes, phys = tx.phys + tx_bytes, size = system.PAGE_SIZE}
 	power := power_on(io, clock)
 	if power == .Ownership_Timeout || power == .Device_Removed do return .Power
 	refusal = .Power
-	if power == .None do refusal = transfer_and_wait(io, clock, rx, staging, sections, stage)
-	if refusal == .None && session != nil do refusal = configure_stage(session, stage)
+	if power == .None {
+		refusal = .Command
+		if command_prepare(&session.tx, io, tx) {
+			refusal = transfer_and_wait(io, clock, rx, staging, sections, stage)
+			if refusal == .None {
+				base, opened := receive_open(&session.rx, io, rx)
+				if !opened {
+					refusal = .Receive
+				} else if !command_start(&session.tx, base) {
+					refusal = .Command
+				} else {
+					refusal = configure_stage(session, stage)
+				}
+			}
+			// A refused command must not leave the scheduler fetching
+			// descriptors while the next stage replaces their contents.
+			if !command_stop(&session.tx, clock) do refusal = .Stop
+		}
+	}
 	if power_off(io, clock) != .None do return .Stop
 	return refusal
 }

@@ -1,6 +1,6 @@
 {
   name = "intel_wifi",
-  about = "Check that the Acer wireless adapter starts its initialization firmware",
+  about = "Check wireless adapter calibration and runtime startup on the Acer",
   form = .Process,
   category = .Service,
 }

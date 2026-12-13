@@ -282,7 +282,7 @@ Do not use: scratch disk, test disk.
 
 An ALIVE notification is the first message that a running Intel wireless firmware image sends to its driver.
 
-The Intel 7265 service checks the message in the receive ring after it transfers INIT.
+The Intel 7265 service checks a separate notification for INIT and runtime in the receive ring.
 The end of the transfer alone does not confirm that the adapter ran the firmware.
 See [the device service design](../../src/md/features/device_services.md).
 

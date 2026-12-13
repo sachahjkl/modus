@@ -4,9 +4,7 @@
 #import "modus:contract/byte_order"
 #import "modus:contract/iwl_firmware"
 
-// Legacy 7000 command IDs (fw/api/commands.h). The transport owns the
-// descriptor queue and returns a borrowed command header and payload.
-// A successful poll with no bytes means that the queue is empty.
+// Legacy 7000 command IDs (fw/api/commands.h).
 Radio_Command :: enum u8 {
 	Init_Complete = 0x04,
 	Phy = 0x6a,
@@ -16,16 +14,11 @@ Radio_Command :: enum u8 {
 	Antennas = 0x98,
 }
 
-Radio_Transport :: struct {
-	user: rawptr,
-	send: proc "contextless" (user: rawptr, command: Radio_Command, payload: []u8) -> (sequence: u16, ok: bool),
-	poll: proc "contextless" (user: rawptr) -> (packet: []u8, ok: bool),
-}
-
 Radio_Session :: struct {
 	io: driver_harness.Register_IO,
 	clock: Power_Clock,
-	transport: Radio_Transport,
+	tx: Command_Queue,
+	rx: Receive_Queue,
 	config: iwl_firmware.Radio_Config,
 	store: Calibration_Store,
 	radio: Radio_Info,
@@ -42,9 +35,9 @@ radio_enabled :: proc "contextless" (s: ^Radio_Session) -> bool {
 @(private)
 exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data: []u8, calibrate: bool = false) -> (reply: []u8, refusal: Init_Refusal) {
 	if !radio_enabled(s) do return nil, .Radio_Disabled
-	wire := s.transport
+
 	start := s.clock.now(s.clock.user)
-	sequence, sent := wire.send(wire.user, command, data)
+	sequence, sent := command_send(&s.tx, command, data)
 	if !sent || sequence & 0x8000 != 0 do return nil, .Command
 	answered := false
 	complete := !calibrate
@@ -52,7 +45,7 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 		// The MVM driver allows two seconds for the entire calibration.
 		if s.clock.now(s.clock.user) - start >= 2_000_000_000 do return nil, .Command_Timeout
 		if !radio_enabled(s) do return nil, .Radio_Disabled
-		packet, ok := wire.poll(wire.user)
+		packet, ok := receive_poll(&s.rx)
 		if !ok do return nil, .Command
 		if len(packet) == 0 {
 			s.clock.yield_cpu(s.clock.user)
@@ -63,10 +56,17 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 		body := packet[4:]
 		if tag & 0x8000 == 0 {
 			if answered || tag != sequence || packet[0] != u8(command) do return nil, .Command
+			if !command_complete(&s.tx, sequence) do return nil, .Command
 			if command == .Nvm do return body, .None
 			if len(body) != 0 do return nil, .Command
 			answered = true
 		} else {
+			// The separate MFUART loader reports its version asynchronously.
+			// fw/api/debug.h defines four words in v1 and five in v2.
+			if packet[0] == 0xb1 {
+				if len(body) != 16 && len(body) != 20 do return nil, .Command
+				continue
+			}
 			if complete do return nil, .Calibration
 			switch packet[0] {
 			case u8(Radio_Command.Calibration_Result):

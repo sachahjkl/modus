@@ -7,10 +7,13 @@
 #import "modus:contract/call_outcome"
 #import "modus:system"
 
-@(log_fact = "intel_wifi: INIT firmware API {api} reported ALIVE and the adapter stopped")
-Init_Alive :: struct {api: u64}
+// Calibration survives the reset in private memory outside the DMA grant.
+calibration: [iwl7265.CALIBRATION_BYTES]u8
 
-@(log_fact = "intel_wifi: the adapter could not start INIT at stage {stage}")
+@(log_fact = "intel_wifi: firmware API {api} completed INIT and runtime startup, restored {records} calibration records and stopped")
+Runtime_Alive :: struct {api: u64, records: u64}
+
+@(log_fact = "intel_wifi: the adapter could not complete radio startup at stage {stage}")
 Init_Refused :: struct {stage: u64}
 
 @(log_fact = "intel_wifi: firmware selection refused at stage {stage}")
@@ -51,11 +54,11 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 		system.wait_records(&wait, &control.completions)
 		system.wait_end(&wait)
 	}
-	refusal := iwl7265.run_init(driver_harness.mmio_register_io(registers), {now = now, yield_cpu = yield_cpu}, dma, &firmware.image.init)
+	radio, refusal := iwl7265.run_radio(driver_harness.mmio_register_io(registers), {now = now, yield_cpu = yield_cpu}, dma, &firmware.image, calibration[:])
 	if refusal != .None {
 		system.log_fact(.Error, Init_Refused{stage = u64(refusal)})
 	} else {
-		system.log_fact(.Info, Init_Alive{api = u64(firmware.api)})
+		system.log_fact(.Info, Runtime_Alive{api = u64(firmware.api), records = u64(radio.records)})
 	}
 	// Even a stop timeout must keep both DMA views and the domain alive.
 	// Root clears bus master and stops this process in that order.

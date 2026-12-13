@@ -1,0 +1,169 @@
+#module iwl7265
+
+#import "base:intrinsics"
+#import "driver:driver_harness"
+
+// Linux v6.12 iwl-fh.h: 256 legacy TFDs of 128 bytes, one command
+// buffer, 31 scheduler tables of 320 words and a 4 KiB keep-warm page.
+@(private = "file")
+COMMAND_BODY :: 256 * 128
+@(private = "file")
+COMMAND_TABLE :: COMMAND_BODY + 4096
+@(private = "file")
+COMMAND_KEEP_WARM :: COMMAND_TABLE + ((31 * 320 * 2 + 4095) &~ 4095)
+COMMAND_PAGES :: COMMAND_KEEP_WARM / 4096 + 1
+
+Command_State :: enum { Empty, Prepared, Ready, Outstanding, Stopping }
+
+Command_Queue :: struct {
+	io: driver_harness.Register_IO,
+	dma: driver_harness.Dma_Memory,
+	state: Command_State,
+	index: u8,
+}
+
+// The caller holds MAC access. The legacy peripheral window takes
+// the low 20 address bits and the width minus one in bits 25:24.
+@(private = "file")
+command_peripheral_write :: proc "contextless" (io: driver_harness.Register_IO, address, value: u32) {
+	io.write_32(io.user, 0x444, 0x0300_0000 | address)
+	io.write_32(io.user, 0x44c, value)
+}
+
+@(private = "file")
+command_read :: proc "contextless" (io: driver_harness.Register_IO, offset: u64) -> (u32, bool) {
+	value := io.read_32(io.user, offset)
+	if driver_harness.is_surprise_unplug_32(value) do return 0, false
+	switch value & 0xffff_fff0 {
+	case 0xa5a5_a5a0, 0x5a5a_5a50: return 0, false
+	}
+	return value, true
+}
+
+@(private = "file")
+command_peripheral_read :: proc "contextless" (io: driver_harness.Register_IO, address: u32) -> (u32, bool) {
+	io.write_32(io.user, 0x448, 0x0300_0000 | address)
+	return command_read(io, 0x450)
+}
+
+command_prepare :: proc "contextless" (q: ^Command_Queue, io: driver_harness.Register_IO, dma: driver_harness.Dma_Memory) -> bool {
+	if q == nil || q.state != .Empty || io.user == nil || io.read_32 == nil || io.write_32 == nil ||
+	   !driver_harness.dma_memory_valid(dma) || dma.virt % 4096 != 0 ||
+	   dma.size != COMMAND_PAGES * 4096 || dma.phys + dma.size > DMA_END do return false
+
+	control, ok := command_peripheral_read(io, 0x2da8)
+	if !ok do return false
+	command_peripheral_write(io, 0x2c10, 0)
+	intrinsics.mem_zero(rawptr(dma.virt), int(dma.size))
+	intrinsics.atomic_thread_fence(.Seq_Cst)
+	io.write_32(io.user, 0x197c, u32((dma.phys + COMMAND_KEEP_WARM) >> 4))
+	io.write_32(io.user, 0x19d0, u32(dma.phys >> 8))
+	// The 7265 uses the 31-queue scheduler layout and auto-active mode.
+	command_peripheral_write(io, 0x2da8, control | 0x40001)
+	q^ = {io = io, dma = dma, state = .Prepared}
+	return true
+}
+
+command_start :: proc "contextless" (q: ^Command_Queue, scd_base: u32) -> bool {
+	// cfg/7000.c and iwl-prph.h: the entire scheduler write interval
+	// must fit in the 7265 DCCM, even if both sources agree.
+	context_start :: 0x600
+	table_end :: (0x7e0 + 31 * 2) &~ 3
+	if q == nil || q.state != .Prepared || scd_base % 4 != 0 ||
+	   scd_base < 0x800000 || scd_base > 0x817a00 - table_end do return false
+	io := q.io
+	base, valid := command_peripheral_read(io, 0x2c00)
+	if !valid || base != scd_base do return false
+	aggregation, have_aggregation := command_peripheral_read(io, 0x2e48)
+	if !have_aggregation do return false
+	retry, have_retry := command_read(io, 0x1e98)
+	if !have_retry do return false
+	power, have_power := command_peripheral_read(io, 0x3010)
+	if !have_power do return false
+
+	// HBUS advances by one word per write. Clear stale contexts, status
+	// and translations before selecting queue zero (pcie/tx.c).
+	io.write_32(io.user, 0x410, base + context_start)
+	for offset := context_start; offset < table_end; offset += 4 {
+		io.write_32(io.user, 0x418, 0)
+	}
+	command_peripheral_write(io, 0x2c08, u32((q.dma.phys + COMMAND_TABLE) >> 10))
+	command_peripheral_write(io, 0x2e54, 0)
+	command_peripheral_write(io, 0x2d0c, 1 << 19)
+	command_peripheral_write(io, 0x2e48, aggregation &~ 1)
+	io.write_32(io.user, 0x460, 0)
+	command_peripheral_write(io, 0x2c68, 0)
+	// Queue zero uses FIFO seven without aggregation. Both the frame
+	// limit and the scheduler window are 64, as in iwl-prph.h.
+	io.write_32(io.user, 0x410, base + context_start + 4)
+	io.write_32(io.user, 0x418, 0x0040_0040)
+	command_peripheral_write(io, 0x2d0c, 0x017f_001f)
+	command_peripheral_write(io, 0x2e54, 1)
+	command_peripheral_write(io, 0x2c10, 0xff)
+	for channel in 0 ..< 8 {
+		io.write_32(io.user, 0x1d00 + u64(channel) * 0x20, 0x8000_0008)
+	}
+	io.write_32(io.user, 0x1e98, retry | 2)
+	command_peripheral_write(io, 0x3010, power &~ 0x800)
+	q.state = .Ready
+	return true
+}
+
+command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, payload: []u8) -> (sequence: u16, ok: bool) {
+	// One contiguous transfer buffer holds the legacy header and the
+	// largest calibration record from a 4 KiB RX packet (iwl-fh.h).
+	if q == nil || q.state != .Ready || len(payload) > 4092 - 4 do return 0, false
+	switch command {
+	case .Init_Complete, .Calibration_Result: return 0, false
+	case .Phy, .Calibration_Data, .Nvm, .Antennas:
+	}
+	body := ([^]u8)(q.dma.virt + COMMAND_BODY)[:4096]
+	body[0] = u8(command)
+	body[1] = 0
+	body[2] = q.index
+	body[3] = 0
+	copy(body[4:], payload)
+
+	// The first four bytes contain three reserved bytes and the count.
+	// The next six hold address bits 31:0, then length and bits 35:32.
+	descriptor := q.dma.virt + uintptr(q.index) * 128
+	address := q.dma.phys + COMMAND_BODY
+	(^u32)(descriptor)^ = 1 << 24
+	(^u32)(descriptor + 4)^ = u32(address)
+	(^u16)(descriptor + 8)^ = (u16(len(payload) + 4) << 4) | u16(address >> 32)
+	q.state = .Outstanding
+	intrinsics.atomic_thread_fence(.Seq_Cst)
+	q.io.write_32(q.io.user, 0x460, (u32(q.index) + 1) & 0xff)
+	return u16(q.index), true
+}
+
+command_complete :: proc "contextless" (q: ^Command_Queue, sequence: u16) -> bool {
+	if q == nil || q.state != .Outstanding || sequence != u16(q.index) do return false
+	q.index = u8(u16(q.index) + 1)
+	q.state = .Ready
+	return true
+}
+
+command_stop :: proc "contextless" (q: ^Command_Queue, clock: Power_Clock) -> bool {
+	if q == nil do return false
+	if q.state == .Empty do return true
+	if clock.now == nil || clock.yield_cpu == nil do return false
+	q.state = .Stopping
+	io := q.io
+	command_peripheral_write(io, 0x2c10, 0)
+	for channel in 0 ..< 8 {
+		io.write_32(io.user, 0x1d00 + u64(channel) * 0x20, 0)
+	}
+	// Plan value: Linux pcie/tx.c allows 5 ms for all eight DMA
+	// channels to drain. Keep the memory reserved on timeout.
+	start := clock.now(clock.user)
+	for {
+		status, ok := command_read(io, 0x1eb0)
+		if !ok do return false
+		if status & 0x00ff_0000 == 0x00ff_0000 do break
+		if clock.now(clock.user) - start >= 5_000_000 do return false
+		clock.yield_cpu(clock.user)
+	}
+	q^ = {}
+	return true
+}

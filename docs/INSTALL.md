@@ -239,7 +239,9 @@ nix develop -c modustool hardware simulate-intel7265 acer-7265.bundle
 ```
 
 The simulator compares each DMA transfer with the selected firmware.
-It supplies the adapter identity, calibration records and ALIVE notifications.
+It reads commands from the PCI transmit descriptors and writes replies
+to the receive ring. It supplies the adapter identity, calibration records
+and ALIVE notifications.
 The driver must stop INIT, load the runtime firmware and restore all seven
 records. The simulator checks the antenna selection and the calibration
 triggers for each stage. It does not execute the Intel code or measure a radio.
@@ -257,8 +259,11 @@ The virtual USB boots test the image without an Intel adapter.
 
 On the Acer, the service requires the matching PCI subsystem, a single
 MSI message and an exclusive IOMMU domain. It checks the firmware again
-before transferring INIT. Look for the `intel_wifi` fact that reports
-`ALIVE` and the selected API. The service then stops the adapter.
+before transferring INIT. The service reads the adapter configuration,
+collects calibration records and restores them after runtime startup.
+Look for the `intel_wifi` fact that gives the API and the number of
+restored records. The service stops the adapter after the test.
+Physical startup on the Acer remains unverified.
 This test does not associate with an access point.
 
 ### First boot on the Acer Swift 3 SF314-54

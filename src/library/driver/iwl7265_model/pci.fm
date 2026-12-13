@@ -1,0 +1,81 @@
+#module iwl7265_model
+
+#import "driver:driver_harness"
+#import "driver:iwl7265"
+#import "modus:contract/byte_order"
+
+// Simulated scheduler location in the 7000 data SRAM.
+SCHEDULER_BASE :: 0x80_8000
+
+// Decode the legacy queue zero TFD from the programmed physical address.
+// The little-endian length word also carries the high four address bits.
+@(private)
+doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
+	if !m.running || m.responding || value != (u32(m.tx_index) + 1) & 255 ||
+	   !m.context_ready || m.scheduler[0x10 / 4] & 0x80 == 0 ||
+	   m.scheduler[0x10c / 4] & 31 != 31 || m.scheduler[0x254 / 4] != 1 do return false
+	base := u64(m.registers[0x19d0 / 4]) << 8
+	// The 256 descriptors precede one command page, five scheduler
+	// pages and the keep-warm page. The last grant page is for FH only.
+	if base != m.dma.phys + iwl7265.RECEIVE_PAGES * 4096 ||
+	   u64(m.scheduler[8 / 4]) << 10 != base + 0x9000 ||
+	   u64(m.registers[0x197c / 4]) << 4 != base + 0xe000 do return false
+	location := driver_harness.dma_phys_to_virt(m.dma, base + 128 * u64(m.tx_index), 128) or { return false }
+	tfd := ([^]u8)(location)[:128]
+	if tfd[3] != 1 do return false
+	length := byte_order.read_u16_little_endian(tfd, 8)
+	address := u64(byte_order.read_u32_little_endian(tfd, 4)) | u64(length & 15) << 32
+	size := int(length >> 4)
+	if size < 4 || address != base + 0x8000 do return false
+	body := driver_harness.dma_phys_to_virt(m.dma, address, u64(size)) or { return false }
+	bytes := ([^]u8)(body)[:size]
+	tag := byte_order.read_u16_little_endian(bytes, 2)
+	if tag != u16(m.tx_index) || bytes[1] != 0 do return false
+	switch bytes[0] {
+	case 0x88, 0x98, 0x6a, 0x6c:
+		if !accept_command(m, iwl7265.Radio_Command(bytes[0]), bytes[4:]) do return false
+	case:
+		return false
+	}
+	m.sequence = tag
+	m.tx_index = u8(u32(m.tx_index) + 1)
+	m.report.descriptors += 1
+	m.responding = m.fault != .Lost_Tx
+	return true
+}
+
+// Publish the closed-buffer index only after the complete packet is visible.
+@(private)
+deliver :: proc "contextless" (m: ^Adapter) {
+	if !publish_response(m) {
+		m.report.bad_transfer = true
+		m.responding = false
+	}
+}
+
+@(private = "file")
+publish_response :: proc "contextless" (m: ^Adapter) -> bool {
+	if m.rx_index == u16(m.registers[0x1bc8 / 4]) do return true
+	packet, ok := response(m)
+	if !ok do return false
+	if len(packet) == 0 do return true
+	status := driver_harness.dma_phys_to_virt(m.dma, u64(m.registers[0x1bc0 / 4]) << 4, 16) or { return false }
+	base := u64(m.registers[0x1bc4 / 4]) << 8
+	entry := driver_harness.dma_phys_to_virt(m.dma, base + u64(m.rx_index) * 4, 4) or { return false }
+	address := u64((^u32)(entry)^) << 8
+	if base != m.dma.phys || u64(m.registers[0x1bc0 / 4]) << 4 != base + 128 ||
+	   address != base + (1 + u64(m.rx_index)) * 4096 do return false
+	location := driver_harness.dma_phys_to_virt(m.dma, address, 4096) or { return false }
+	page := ([^]u8)(location)[:4096]
+	byte_order.write_u32_little_endian(page, 0, 3 if m.fault == .Short_Frame else u32(len(packet)))
+	copy(page[4:], packet)
+	if m.fault == .Replay && m.pending == .Calibration_Data ||
+	   m.fault == .Runtime_Phy && m.report.commands == COMMANDS do page[5] = 0x40
+	// All model replies fit within one 64-byte aligned RX frame.
+	byte_order.write_u32_little_endian(page, 64, 0x5555_0000)
+	m.rx_index = (m.rx_index + 1) & 31
+	(^u16)(status)^ = 32 if m.fault == .Bad_Completion else m.rx_index
+	m.report.responses += 1
+	m.responding = m.report.commands == 4 && m.notification < 9
+	return true
+}

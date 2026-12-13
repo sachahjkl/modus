@@ -8,6 +8,10 @@ PAPD_BANDS :: 4
 @(private = "file")
 CHANNEL_INDICES :: 39
 
+// One RX page per possible calibration record is a strict upper bound:
+// two common records, then each PAPD band and power group at most once.
+CALIBRATION_BYTES :: (2 + PAPD_BANDS + CHANNEL_INDICES) * 4096
+
 Calibration_Section :: enum u16 {
 	Configuration = 1,
 	Non_Channel = 2,
