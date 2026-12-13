@@ -10,7 +10,7 @@ direct_map_size: u64
 
 // acpi_bytes gives count bytes of physical memory, or nil if the direct
 // map does not hold them.
-@(private = "file")
+@(private)
 acpi_bytes :: proc "contextless" (address: u64, count: u64) -> [^]u8 {
 	// No sum: an address of the firmware near 2^64 would wrap it.
 	if address == 0 || count > direct_map_size || address > direct_map_size - count {

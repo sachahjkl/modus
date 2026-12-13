@@ -136,6 +136,7 @@ entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 	// another processor reads them (timer_calibrate measured the frequency).
 	strategy_start()
 	processors_start(boot)
+	power_control_start(boot.acpi_root)
 	stage_end(.Kernel_Processors)
 	boot_log_row(.Hardware, .Ok, "cpus", u64(processor_count))
 	stolen_time_log()

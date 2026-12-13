@@ -1,0 +1,64 @@
+#module kernel
+
+#import "modulus:acpi_power"
+#import "modus:contract/byte_order"
+
+@(private = "file")
+power_port: u16
+@(private = "file")
+power_type: u16
+
+// Cache the fixed register before any ACPI reclaim memory can be reused.
+power_control_start :: proc "contextless" (root: u64) {
+	table, size := acpi_table(root, "FACP")
+	if table != nil {
+		address, port, fixed := acpi_power.fixed_control(table[:size])
+		if fixed {
+			header := acpi_bytes(address, ACPI_HEADER_SIZE)
+			if header != nil {
+				length := u64(byte_order.read_u32_little_endian(header[:ACPI_HEADER_SIZE], 4))
+				body := acpi_bytes(address, length)
+				if body != nil {
+					value, found := acpi_power.sleep_type(body[:length])
+					if found {
+						power_port, power_type = port, value
+						log("kernel: ACPI S5 power control ready")
+						return
+					}
+				}
+			}
+		}
+	}
+	log("kernel: no fixed ACPI S5 control: shutdown halts the processors")
+}
+
+@(private = "file")
+power_read :: #asm(port: u16, before: u16) -> (port_after: u16, value: u16) [
+	port -> port_after = %dx,
+	before -> value = %ax,
+	#volatile,
+	#clobber memory,
+] {
+	in
+}
+
+@(private = "file")
+power_write :: #asm(port: u16, value: u16) -> (port_after: u16, value_after: u16) [
+	port -> port_after = %dx,
+	value -> value_after = %ax,
+	#volatile,
+	#clobber memory,
+] {
+	out
+}
+
+power_control_off :: proc "contextless" () {
+	if power_port == 0 do return
+	_, control := power_read(power_port, 0)
+	if control == 0xffff do return
+	// ACPI PM1 control: select SLP_TYP before asserting SLP_EN. Do not
+	// echo the write-only global release bit or change SCI routing.
+	control = (control &~ u16(0x3c04)) | (power_type << 10)
+	_, _ = power_write(power_port, control)
+	_, _ = power_write(power_port, control | 0x2000)
+}

@@ -1,5 +1,21 @@
 # A missing or silent part of the machine
 
+## Power removal after a normal stop
+
+A successful Machine_Stop must reach the firmware power transition on
+a physical machine. Stopping every processor leaves the display and
+power rails on. Keep the existing host result for virtual test machines.
+On a normal stop that returns from the host notification, request S5
+through the ACPI fixed control register. Fault paths keep their halt.
+
+Read the validated FADT and DSDT at startup while the direct map holds
+the tables. Cache only the fixed I/O port and the sleep type. Accept
+only a single conventional PM1a block and a unique literal S5 package.
+Do not execute AML in the kernel. Reject unsupported layouts rather
+than guessing a port or sleep type. Preserve unrelated control bits.
+If the tables do not describe this path, report the missing power
+control at boot and retain the processor halt.
+
 The system keeps running when a part of the machine is absent, or stops to answer: a device, a timer, a table of the firmware, a screen, a disk. It writes one line that names the part and what the system does without it, and the rest of the system works. A stop of the whole machine is kept for a refusal of security and for a broken invariant of the kernel.
 
 ## The constraints

@@ -187,6 +187,7 @@ qemu_session_start :: proc(
 	memory_screen: bool = false,
 	other_target: bool = false,
 	target_test: bool = false,
+	acpi_shutdown: bool = false,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -227,8 +228,11 @@ qemu_session_start :: proc(
 	_ = collections.append(&qargs, "-cpu"); _ = collections.append(&qargs, "max")
 	_ = collections.append(&qargs, "-m"); _ = collections.append(&qargs, memory_mib)
 	_ = collections.append(&qargs, "-smp"); _ = collections.append(&qargs, "2")
-	_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
-	_ = collections.append(&qargs, "-no-reboot")
+	// A reset must restart the guest, not look like successful power removal.
+	if !acpi_shutdown {
+		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
+		_ = collections.append(&qargs, "-no-reboot")
+	}
 	clock := "base=2027-01-01T00:00:00" if dns_peer != nil && dns_peer.https != nil else "base=utc"
 	_ = collections.append(&qargs, "-rtc"); _ = collections.append(&qargs, clock)
 	sess.dns_peer = dns_peer
@@ -1460,7 +1464,7 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if !vok do return false
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false, acpi_shutdown = true)
 	if !sok {
 		print_session_failure(arena, "console", &sess)
 		return false
@@ -1530,13 +1534,13 @@ run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		print_session_failure(arena, "console", &sess)
 		return false
 	}
-	if !qemu_session_wait_clean_exit(arena, &sess, 15000) {
+	if !qemu_session_wait_clean_exit(arena, &sess, 15000) || sess.exit_code != 0 {
 		print_session_failure(arena, "console", &sess)
 		return false
 	}
 
 	elapsed := os.monotonic_nanoseconds() - t0
-	out_fmt(arena, "modustool: [PASS] machine console: {} modules, {}/{} interactive commands + clean shutdown() exit {} in {}\n", mcnt, len(steps), len(steps), sess.exit_code, format_duration_ms(arena, elapsed))
+	out_fmt(arena, "modustool: [PASS] machine console: {} modules, {}/{} interactive commands + ACPI S5 shutdown() exit {} in {}\n", mcnt, len(steps), len(steps), sess.exit_code, format_duration_ms(arena, elapsed))
 	return true
 }
 

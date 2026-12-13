@@ -808,7 +808,8 @@ log_fact_operation :: proc "contextless" (process_index: u32, thread_index: u32,
 	return .Succeeded
 }
 
-// machine_stop ends the machine under QEMU, or halts the processor. It is
+// A normal stop requests power removal. A fault leaves the last display
+// available for diagnosis. The wrapper is
 // inlined, so each caller calls machine_stop_with_code: the measure of the
 // kernel stack names that one edge.
 machine_stop :: #force_inline proc "contextless" (reason: Machine_Stop_Reason) -> ! {
@@ -842,5 +843,6 @@ machine_stop_with_code :: proc "contextless" (code: u8) -> ! {
 	// serial port does not have yet go now, the last line of a test too.
 	serial_flush()
 	port_write_8(DEBUG_EXIT_PORT, code)
+	if code == 0 do power_control_off()
 	processor_stop()
 }

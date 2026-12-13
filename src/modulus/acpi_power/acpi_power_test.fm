@@ -1,0 +1,129 @@
+#module acpi_power
+
+#import "std:testing"
+#import "modus:contract/byte_order"
+
+@(private = "file")
+seal :: proc(bytes: []u8) {
+	byte_order.write_u32_little_endian(bytes, 4, u32(len(bytes)))
+	bytes[9] = 0
+	sum: u8
+	for value in bytes { sum += value }
+	bytes[9] = 0 - sum
+}
+
+@(private = "file")
+control_tables :: proc(t: ^testing.T) {
+	table := [268]u8{'F', 'A', 'C', 'P'}
+	table[8] = 5
+	table[89] = 2
+	table[172] = 1
+	table[173] = 16
+	table[175] = 2
+	table[187] = 2
+	byte_order.write_u32_little_endian(table[:], 40, 0x8afb5000)
+	byte_order.write_u64_little_endian(table[:], 140, 0x8afb5000)
+	byte_order.write_u32_little_endian(table[:], 64, 0x1804)
+	byte_order.write_u64_little_endian(table[:], 176, 0x1804)
+	seal(table[:])
+	for length in 0 ..< len(table) {
+		_, _, ok := fixed_control(table[:length])
+		testing.expect_value(t, ok, false)
+	}
+	for index in ([?]int{0, 8, 40, 64, 68, 89, 114, 140, 172, 173, 174, 175, 176, 188}) {
+		bad := table
+		bad[index] += 16
+		seal(bad[:])
+		address, port, ok := fixed_control(bad[:])
+		testing.expect_value(t, ok, false)
+		testing.expect_value(t, address, 0)
+		testing.expect_value(t, port, 0)
+	}
+	address, port, ok := fixed_control(table[:])
+	testing.expect_value(t, ok, true)
+	testing.expect_value(t, address, 0x8afb5000)
+	testing.expect_value(t, port, 0x1804)
+	table[8] = 1
+	seal(table[:116])
+	_, legacy, valid := fixed_control(table[:116])
+	testing.expect_value(t, valid, true)
+	testing.expect_value(t, legacy, 0x1804)
+}
+
+@(private = "file")
+sleep_tables :: proc(t: ^testing.T) {
+	table := [80]u8{'D', 'S', 'D', 'T'}
+	name := [?]u8{8, '_', 'S', '5', '_', 0x12, 7, 4, 10, 7, 0, 0, 0}
+	copy(table[36:], name[:])
+	for length in 36 ..< 49 {
+		seal(table[:length])
+		_, ok := sleep_type(table[:length])
+		testing.expect_value(t, ok, false)
+	}
+	for index in ([?]int{0, 36, 37, 41, 42, 43, 44, 45, 48}) {
+		bad := table
+		bad[index] = 0x70
+		seal(bad[:49])
+		_, ok := sleep_type(bad[:49])
+		testing.expect_value(t, ok, false)
+	}
+	copy(table[49:], name[:])
+	seal(table[:62])
+	_, duplicate := sleep_type(table[:62])
+	testing.expect_value(t, duplicate, false)
+	table[36] = 0x11
+	table[37] = 25
+	seal(table[:62])
+	_, embedded := sleep_type(table[:62])
+	testing.expect_value(t, embedded, false)
+	copy(table[36:], name[:])
+	seal(table[:49])
+	table[9] += 1
+	_, damaged := sleep_type(table[:49])
+	testing.expect_value(t, damaged, false)
+	seal(table[:49])
+	value, ok := sleep_type(table[:49])
+	testing.expect_value(t, ok, true)
+	testing.expect_value(t, value, 7)
+	root := [?]u8{8, 0x5c, '_', 'S', '5', '_', 0x12, 6, 4, 0, 0, 0, 0}
+	copy(table[36:], root[:])
+	seal(table[:49])
+	zero, valid := sleep_type(table[:49])
+	testing.expect_value(t, valid, true)
+	testing.expect_value(t, zero, 0)
+	// Q35 puts the sleep packages in an explicit root scope.
+	scope := [?]u8{0x10,15,0x5c,0,8,'_','S','5','_',0x12,6,4,0,0,0,0}
+	copy(table[36:], scope[:])
+	table[37] -= 1
+	seal(table[:52])
+	_, truncated := sleep_type(table[:52])
+	testing.expect_value(t, truncated, false)
+	table[37] += 1
+	seal(table[:52])
+	scoped, present := sleep_type(table[:52])
+	testing.expect_value(t, present, true)
+	testing.expect_value(t, scoped, 0)
+	// Mutex SyncFlags 14 is not a QWord prefix. The following Buffer
+	// contains an apparent S5 name, but it does not define one.
+	prefix := [?]u8{0x5b,1,'M','T','X','0',14,8,'B','U','F','0',0x11,17,10,14,0}
+	copy(table[36:], prefix[:])
+	copy(table[53:], name[:])
+	seal(table[:66])
+	_, hidden := sleep_type(table[:66])
+	testing.expect_value(t, hidden, false)
+	copy(table[66:], name[:])
+	seal(table[:79])
+	real, visible := sleep_type(table[:79])
+	testing.expect(t, visible && real == 7)
+	table[36] = 0xfe
+	seal(table[:79])
+	_, unknown := sleep_type(table[:79])
+	testing.expect_value(t, unknown, false)
+}
+
+run_acpi_power_tests :: proc() -> int {
+	t: testing.T
+	control_tables(&t)
+	sleep_tables(&t)
+	return t.failed
+}

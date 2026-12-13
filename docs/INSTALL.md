@@ -252,8 +252,8 @@ The driver refuses the protected access point on channel 6. The second
 scan finds nothing on channel 11 and clears the previous selection.
 
 The third scan selects the access point on channel 36 by BSSID.
-Each firmware variant runs twice. The first run uses an open network.
-The second uses WPA2-Personal with CCMP.
+Each firmware variant starts on an open network. The other runs use
+WPA2-Personal with CCMP for the data, refusal and local network tests.
 The adapter starts with no channel or station. The driver uses the beacon
 interval, channel and BSSID from the scan and the local address from NVM.
 It binds the managed interface to the channel and adds the access point
@@ -339,6 +339,8 @@ Select the USB key in the one-time boot menu.
 Record the last visible boot step, then check whether the console appears.
 If the console appears, move a USB mouse in both directions. Click inside the console twice.
 Type `shutdown()`. Record the results for the pointer and keyboard separately.
+Check that the power indicator goes out. A motionless screen alone does not confirm power loss.
+If the firmware supplies no supported fixed ACPI S5 control, the kernel logs the reason and halts the processors on shutdown.
 If the built-in controls do not respond, repeat the test with a USB boot keyboard and mouse on separate ports.
 
 After the test, remove the key and restore the previous Secure Boot setting.
