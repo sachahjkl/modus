@@ -414,6 +414,45 @@ hasher_put_str :: #force_inline proc "contextless" (h: ^blake3.Hasher, s: string
 	}
 }
 
+// Resolve the children first so the stack holds only one BLAKE3 hasher.
+@(private)
+reference_identity :: proc "contextless" (ws: ^Declaration_Workspace, index, depth: int) -> (identity: blake3.Hash, ok: bool) {
+	entry := &ws.declarations[index]
+	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT do return {}, false
+	if entry.identity_height > 0 {
+		return entry.identity, depth + entry.identity_height <= declaration_eval.OUTPUT_DEPTH_LIMIT
+	}
+	height := 1
+	for i in 0 ..< entry.override_count {
+		if !charge_steps(&ws.evaluation, 1, 0, lex_parser.NO_NODE) do return {}, false
+		override := &ws.overrides[entry.override_first + i]
+		child := decl_override_reference(ws, override^) or_return
+		_ = reference_identity(ws, child, depth + 1) or_return
+		override.reference = child
+		height = max(height, 1 + ws.declarations[child].identity_height)
+	}
+	entry.identity = reference_digest(ws, entry)
+	entry.identity_height = height
+	return entry.identity, true
+}
+
+@(private = "file")
+reference_digest :: proc "contextless" (ws: ^Declaration_Workspace, entry: ^Declaration_Entry) -> blake3.Hash {
+	h := blake3.hasher_make_derive_key("modus declaration reference v1")
+	blake3.hasher_update(&h, entry.tree[:])
+	hasher_put_u32(&h, u32(entry.override_count))
+	prefix :: "inputs."
+	for i in 0 ..< entry.override_count {
+		override := ws.overrides[entry.override_first + i]
+		name := lex_parser.sym_text(&ws.evaluation.interner, override.name)
+		hasher_put_u32(&h, u32(len(prefix) + len(name)))
+		blake3.hasher_update(&h, transmute([]u8)string(prefix))
+		blake3.hasher_update(&h, transmute([]u8)name)
+		blake3.hasher_update(&h, ws.declarations[override.reference].identity[:])
+	}
+	return blake3.hasher_finish(&h)
+}
+
 @(private)
 hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.Hasher, value: Value, depth: int, strip_descriptions: bool = false) -> (ok: bool, is_closure: bool) {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
@@ -521,24 +560,10 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		}
 		return true, false
 	case .Record_Literal, .Record_With:
-		// An input value hashes as its reference, including its overrides, as the output writes it.
 		if referenced := decl_reference_of_value(ws, value); referenced >= 0 {
-			entry := ws.declarations[referenced]
-			tree := entry.tree
+			identity := reference_identity(ws, referenced, depth) or { return false, false }
 			hasher_put_u8(h, u8(declaration_eval.Value_Tag.Declaration_Ref))
-			blake3.hasher_update(h, tree[:])
-			hasher_put_u32(h, u32(entry.override_count))
-			for oi in 0 ..< entry.override_count {
-				override := ws.overrides[entry.override_first + oi]
-				hasher_put_str(h, lex_parser.sym_text(&ws.evaluation.interner, override.name))
-				oval := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE) or {
-					return false, false
-				}
-				iok, icl := hash_value_stream(ws, h, oval, depth + 1, true)
-				if !iok {
-					return false, icl
-				}
-			}
+			blake3.hasher_update(h, identity[:])
 			return true, false
 		}
 		shape_id := lazy_record_base_shape(&ws.evaluation, value) or {

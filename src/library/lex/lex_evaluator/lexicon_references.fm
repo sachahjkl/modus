@@ -77,6 +77,8 @@ Declaration_Entry :: struct {
 	// order: a parent adds its own after those that it was given.
 	override_first:      int,
 	override_count:      int,
+	identity:            blake3.Hash,
+	identity_height:     int,
 }
 
 // One input override of a declaration reference: the value of the input
@@ -86,6 +88,18 @@ Override_Entry :: struct {
 	name:  lex_parser.Sym_Id,
 	value: Thunk_Ref,
 	place: lex_parser.Place,
+	reference: int,
+}
+
+@(private)
+decl_override_reference :: proc "contextless" (ws: ^Declaration_Workspace, override: Override_Entry) -> (index: int, ok: bool) {
+	value := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE) or_return
+	index = decl_reference_of_value(ws, value)
+	if index < 0 {
+		decl_host_fail(ws, .Type_Error, lex_parser.sym_text(&ws.evaluation.interner, override.name), override.place)
+		return NO_DECLARATION, false
+	}
+	return index, true
 }
 
 // The value of one input of one declaration, computed once.
@@ -375,11 +389,8 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 		if override.name != sym {
 			continue
 		}
-		value = vm_force_thunk(eval, override.value, 0, lex_parser.NO_NODE) or_return
-		if decl_reference_of_value(ws, value) < 0 {
-			decl_host_fail(ws, .Type_Error, name, override.place)
-			return {}, false
-		}
+		child := decl_override_reference(ws, override) or_return
+		value = ws.declarations[child].outputs
 		ws.input_values[slot].value = value
 		ws.input_values[slot].state = .Done
 		return value, true
@@ -1019,9 +1030,10 @@ decl_reference_serialize :: proc "contextless" (ws: ^Declaration_Workspace, writ
 			return .Pool_Exhausted
 		}
 		declaration_eval.output_write_string(writer, path)
-		value := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE) or {
+		child := decl_override_reference(ws, override) or {
 			return decl_result_from_refusal(ws).failure_kind
 		}
+		value := ws.declarations[child].outputs
 		serialize_value_into(ws, writer, value, depth + 1, true) or err {
 			return err
 		}

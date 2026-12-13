@@ -612,6 +612,20 @@ an_input_override_replaces_the_pin :: proc(t: ^testing.T) {
 	expect_refusal(t, evaluate(under_test, lr_concat({sub_ref, " with { inputs.modus.inputs.x = ", new_ref, " }"}), ""), .Type_Error, "inputs.modus.inputs.x")
 	expect_refusal(t, evaluate(under_test, lr_concat({"(", sub_ref, " with { inputs.modus = { name = \"forged\" } }).name"}), ""), .Type_Error, "modus")
 
+	// A whole reference crosses the output and cache borders without reading .name.
+	for replacement in ([?]string{"false", "{ name = \"forged\" }"}) {
+		bad := lr_concat({sub_ref, " with { inputs.modus = ", replacement, " }"})
+		lazy := evaluate(under_test, bad, "")
+		testing.expect(t, lazy.ok)
+		h := blake3.hasher_make()
+		hashed, _ := hash_value_stream(under_test.workspace, &h, lazy.value, 0)
+		testing.expect(t, !hashed, "cache accepted a non-reference override")
+		serialized: [1024]u8
+		length, fits := declaration_evaluate_to_buffer(under_test.workspace, bad, "", under_test.config, serialized[:])
+		header, issue := declaration_eval.output_validate(serialized[:length])
+		testing.expect(t, fits && issue == .None && header.status == .Refused && header.failure_kind == .Type_Error, "output accepted a non-reference override")
+	}
+
 	// The successes: the override gives the input, the outermost decides,
 	// and the output is the reference with its override, never its outputs.
 	result := evaluate(under_test, lr_concat({"(", sub_ref, " with { inputs.modus = ", new_ref, " }).name"}), "")
@@ -698,6 +712,18 @@ local_lexicon_override_refused_and_cache_hashes_overrides :: proc(t: ^testing.T)
 	ok1, _ := hash_value_stream(under_test.workspace, &h1, r1.value, 0)
 	testing.expect(t, ok1)
 	d1 := blake3.hasher_finish(&h1)
+
+	// Independent BLAKE3 vector for sub with inputs.modus = a.
+	index := decl_reference_of_value(under_test.workspace, r1.value)
+	testing.expect(t, index >= 0)
+	if index >= 0 {
+		identity, valid := reference_identity(under_test.workspace, index, 0)
+		testing.expect(t, valid && hash_literal(identity) == "blake3:bb73ad0b46889cb20714ef2f0762cc61d75106cdac9ef45f615c4b686d8a2462")
+		_, too_deep := reference_identity(under_test.workspace, index, declaration_eval.OUTPUT_DEPTH_LIMIT - 1)
+		testing.expect(t, !too_deep)
+		_, fits := reference_identity(under_test.workspace, index, declaration_eval.OUTPUT_DEPTH_LIMIT - 2)
+		testing.expect(t, fits)
+	}
 
 	r2 := evaluate(under_test, lr_concat({sub_ref, " with { inputs.modus = ", b_ref, " }"}), "")
 	testing.expect(t, r2.ok)
