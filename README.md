@@ -204,6 +204,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - Run `modustool machine windows` in the development shell to resize all 15 windows, check the manual, System in `settings`, Resources and Grants in `monitor`, and `inspect`, and capture each window.
 - Run `modustool machine session` to compare resource counts across 150 window launches without rebooting.
 - Run `modustool machine power` to check recovery after an interrupted storage commit.
+- Run `modustool machine round_trip <previous.img> <next.img>` for matching storage formats. For an unrecognized disk root, use `modustool machine refuse_disk <previous.img> <next.img>`.
 - Run `modustool lex search . collatz` to find an output by its description without building it. In the console, use `lexicons.search` on a loaded lexicon.
 - Press F3 in Notes to record frame costs for typing, scrolling and resizing. See [the machine checks](docs/TOOLS.md). The check types at both ends of a note with 40,960 line breaks.
 - The kernel has one entry point. Each kernel operation is a command record in the kernel ring.

@@ -17,6 +17,23 @@ Before 1.0, a change of a stored type, or of any format, breaks the old data. No
 
 The work of this file starts at the preparation of 1.0. The release 1.0.0 ships the first descriptions that the check protects.
 
+## An unchanged format across images
+
+The desktop round trip uses one disposable data disk and three cold
+boots. The older image saves a non-default appearance. The newer image
+must read that choice before it writes a different setting. The older
+image must then read both choices. A fresh firmware variable store at
+each boot makes the data disk the only persistent input.
+
+The test checks the settings record while its format stays the same.
+A format change ends that comparison. It does not justify a reader
+for an obsolete format.
+
+For incompatible roots, a separate refusal test requires the storage
+service to reject the disk. Compare every byte before and after the
+second boot. The previous image must still read its own saved choice.
+A missing service or a failure to boot cannot count as a refusal.
+
 ## What a stored record carries
 
 A **stored type** is a record type whose records a module keeps in its store. A **typed object** is an object that holds records of stored types. A document (the text of a note, a text of the editor, a picture) has no stored type, and no migration touches it. A module file has its own format and stays outside this design.

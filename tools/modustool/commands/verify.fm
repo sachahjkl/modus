@@ -22,7 +22,6 @@ release_signature_valid :: proc(arena: ^memory.Arena, checksums: []u8, signature
 	return ed25519.verify(key, message, signature)
 }
 
-@(private = "file")
 release_checksum :: proc(arena: ^memory.Arena, image: string) -> (hex: string, ok: bool) {
 	file := os.open(image, {.Read}) or { return "", false }
 	defer _ = os.close(file)

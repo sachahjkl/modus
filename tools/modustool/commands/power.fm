@@ -76,7 +76,7 @@ power_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> b
 			}
 			if os.write_entire_file(POWER_DISK, run.before) != .None do return false
 			mark := memory.arena_mark(arena)
-			if !boot_desktop_volume(arena, tc, opts, POWER_FOLDER, volume, count, start, disks = .Replay_Writes, power = &run) do return false
+			if !boot_desktop_volume(arena, tc, opts, POWER_FOLDER, volume, count, start, disks = .Existing_Data, power = &run) do return false
 			memory.arena_reset(arena, mark)
 			steps += 1
 			out_fmt(arena, "modustool: [PASS] restart {}: note a, count {} in all three blocks\n", steps, run.expected)

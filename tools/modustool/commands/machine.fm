@@ -158,7 +158,7 @@ create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 }
 
 @(private = "file")
-Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk, Record_Writes, Replay_Writes}
+Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk, Record_Writes, Existing_Data}
 
 qemu_session_start :: proc(
 	arena: ^memory.Arena,
@@ -191,7 +191,7 @@ qemu_session_start :: proc(
 	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
 	usb_boot := disks == .Usb_Only || disks == .Usb_With_Test_Disk
-	if (disks != .Usb_Only && disks != .Replay_Writes && !create_zero_disk(data_disk, 64 << 20)) ||
+	if (disks != .Usb_Only && disks != .Existing_Data && !create_zero_disk(data_disk, 64 << 20)) ||
 	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes)) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
@@ -1859,7 +1859,105 @@ window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil) -> bool {
+Image_Pass :: enum {Normal, Previous, Next, Return, Refuse, Recover}
+
+round_trip_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, pass: Image_Pass, timeout_ms: i64) -> bool {
+	// The module hash and the fact number change with the image. Compare
+	// the encoded settings fields, not the identity of the producer.
+	light :: "6f6el7573l6c69676874i312e3235"
+	light_without_fit :: "6f6666k7573l6c69676874i312e3235"
+	kept :: "6b65707420696e207468652073746f7265"
+	expected, command, changed := "", "", ""
+	switch pass {
+	case .Normal: return false
+	case .Previous:
+		command, changed = "settings.set(appearance = .light)", light
+	case .Next:
+		expected, command, changed = light, "settings.set(grid_fit = .off)", light_without_fit
+	case .Return:
+		expected = light_without_fit
+	case .Refuse:
+		// No_Valid_Root must come from storage, not a missing service.
+		expected = "[storage] #00000000:ca4b25\r"
+	case .Recover:
+		expected = light
+	}
+	cursor := qemu_session_wait_for(arena, sess, "[terminal] #", 0, timeout_ms) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, "636f6e736f6c65", cursor, timeout_ms) or { return false }
+	if expected != "" {
+		log := strings.to_string(&sess.com1_log)
+		found := false
+		for len(log) > 0 {
+			end := strings.index_string(log, "\n")
+			if end < 0 do break
+			line := log[:end]
+			if (pass == .Refuse || strings.has_prefix(line, "[settings] #")) && strings.contains(line, expected) {
+				found = true
+				break
+			}
+			log = log[end + 1:]
+		}
+		if !found {
+			sess.failure_reason = "storage did not report an unrecognized disk root" if pass == .Refuse else "the boot settings do not match the previous write"
+			return false
+		}
+	}
+	if command != "" {
+		if !qmp_type_ascii_line(arena, sess, "start(\"settings\")") do return false
+		cursor = qemu_session_wait_for(arena, sess, "[settings] #", cursor, timeout_ms) or { return false }
+		if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+		cursor = qemu_session_wait_for(arena, sess, "636f6e736f6c65\r", cursor, timeout_ms) or { return false }
+		if !qmp_type_ascii_line(arena, sess, command) do return false
+		first := qemu_session_wait_for(arena, sess, changed, cursor, timeout_ms) or { return false }
+		_ = qemu_session_wait_for(arena, sess, kept, first, timeout_ms) or { return false }
+	}
+	return qmp_type_ascii_line(arena, sess, "shutdown()") && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+}
+
+round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> int {
+	if len(opts.positional) != 3 do return EXIT_USAGE
+	previous, next := opts.positional[1], opts.positional[2]
+	if previous == next do return EXIT_USAGE
+	for image in opts.positional[1:] {
+		if !is_regular_file(image) || strings.contains(image, ",") do return EXIT_USAGE
+	}
+	folder :: WORK_MACHINE_DIR + "/round_trip"
+	if os.make_directory_all(folder) != .None do return EXIT_FAILURE
+	old_hash := release_checksum(arena, previous) or { return EXIT_FAILURE }
+	new_hash := release_checksum(arena, next) or { return EXIT_FAILURE }
+	if old_hash == new_hash {
+		err_str("modustool: the two boot images have identical contents\n")
+		return EXIT_USAGE
+	}
+	passes := [3]Image_Pass{.Previous, .Next, .Return}
+	if opts.subcommand == "refuse_disk" do passes = {.Previous, .Refuse, .Recover}
+	disk :: folder + "/data_disk.img"
+	for pass in passes {
+		before: []u8
+		if pass == .Refuse {
+			before = read_file_bytes(arena, disk) or { return EXIT_FAILURE }
+		}
+		image := next if pass == .Next || pass == .Refuse else previous
+		disks := Machine_Disks.Desktop if pass == .Previous else Machine_Disks.Existing_Data
+		out_fmt(arena, "modustool: boot {}\n", image)
+		if !boot_desktop_volume(arena, tc, opts, folder, image, 0, os.monotonic_nanoseconds(), disks = disks, image_pass = pass) do return EXIT_FAILURE
+		if pass == .Refuse {
+			after := read_file_bytes(arena, disk) or { return EXIT_FAILURE }
+			if transmute(string)before != transmute(string)after {
+				err_str("modustool: the second image changed the refused disk\n")
+				return EXIT_FAILURE
+			}
+		}
+	}
+	if opts.subcommand == "refuse_disk" {
+		out_str("modustool: [PASS] the refused disk stayed unchanged and the previous image read its settings\n")
+	} else {
+		out_str("modustool: [PASS] both settings survived the return to the previous image\n")
+	}
+	return EXIT_OK
+}
+
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -1878,7 +1976,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
 	wait_for_keyboard := opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
-	                     opts.subcommand == "windows" || opts.subcommand == "session" || power != nil
+	                     opts.subcommand == "windows" || opts.subcommand == "session" || power != nil || image_pass != .Normal
 	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if wait_for_keyboard else 0)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
@@ -1894,6 +1992,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		"[compositor] #00000000:087d70 636f6e736f6c65",
 	}
 	for dw in desktop_waits {
+		if image_pass != .Normal && (dw == desktop_waits[2] || dw == desktop_waits[4]) do continue
 		if _, ok := qemu_session_wait_for(arena, &sess, dw, 0, timeout_ms); !ok {
 			print_session_failure(arena, "desktop", &sess)
 			return false
@@ -1919,6 +2018,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if opts.subcommand == "response" {
 		if notes_response_check(arena, &sess, timeout_ms) do return true
 		print_session_failure(arena, "response", &sess)
+		return false
+	}
+	if image_pass != .Normal {
+		if round_trip_guest(arena, &sess, image_pass, timeout_ms) do return true
+		print_session_failure(arena, opts.subcommand, &sess)
 		return false
 	}
 	if power != nil {
@@ -2386,6 +2490,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  windows          Check tile sizes, focus and shutdown for desktop windows\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
+		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
+		out_str("  refuse_disk <previous.img> <next.img> Check rejection of an incompatible disk\n")
 		out_str("  usb              Build and boot a GPT USB desktop with and without a test disk\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
@@ -2459,6 +2565,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		}
 		out_str("modustool: [PASS] USB desktop left the test disk unchanged\n")
 		return EXIT_OK
+	case "round_trip", "refuse_disk":
+		return round_trip_check(arena, tc, opts)
 	case "power":
 		return EXIT_OK if power_check(arena, tc, opts) else EXIT_FAILURE
 	case "desktop", "windows", "session":
