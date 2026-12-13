@@ -658,6 +658,8 @@ When the export has a table of error details and wrote more than one detail, one
 | `recipes.forget_archive(archive_hash, tree_hash)` | Integer | Releases the matching archive reference. Run `recipes.collect_garbage()` to remove objects that no other reference keeps. |
 | `recipes.forget_file(hash)` | Integer | Releases the file reference by its file hash (`archive_hash`). Collection keeps objects that other references still need. |
 | `lexicons.install(name)`, `lexicons.install(name, mode)` | Record `Lexicon_Install` | Connects `recipes` when needed, ingests the lexicon store, evaluates and builds `lexicon.lex` in `mode` (`prefer_cache`, `build_only`, `cache_only`, or `verify`; default `prefer_cache`), verifies and delivers the module into `module_files` under `name`, and returns `outcome`, `origin`, `signer`, `recipe`, `output`, and `module` |
+| `lexicons.load_store(name)` | Integer | Load a declaration and its pins from a store. Return the pin count. |
+| `lexicons.enter(name)` | Integer | Open [a development console](LEX.md#open-a-development-console) for the loaded lexicon. Return its session identifier. |
 | `wire(from, to)` | Table of `Wiring` | One row of a wiring list: `writer`, `output`, `reader`, `input`, `condition`, and the terms `field`, `comparison`, `value_kind`, `integer`, `text` ("Streams") |
 | `stream_counts(stream)` | Record `Writer_Counts` | `written`, `discarded`, `refused`, `held`, `rings_past_gap`, as the writer published them at its last write before the read, after the first compartment of the ring ("Streams") |
 | `record_outputs(module)` | Table of `Record_Output` | One row for each record output of a module of the boot image: `output`, `record` (`any record` for a generic one), `about` |

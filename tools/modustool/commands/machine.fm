@@ -755,12 +755,15 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 			case '*': qkey = "8"; shifted = true
 			case '\\': qkey = "backslash"
 			case '[': qkey = "bracket_left"
+			case ']': qkey = "bracket_right"
 			case '{': qkey = "bracket_left"; shifted = true
 			case '}': qkey = "bracket_right"; shifted = true
 			case '/': qkey = "slash"
 			case ';': qkey = "semicolon"
 			case ':': qkey = "semicolon"; shifted = true
-			case: continue
+			case:
+				err_fmt(arena, "modustool: no test key for byte {}\n", ch)
+				return false
 			}
 		}
 		if !qmp_send_key_name(arena, sess, qkey, shifted) do return false
@@ -1113,7 +1116,7 @@ build_desktop_scenario_volume :: proc(
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
 	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
-	if development != nil do desktop_filter = desktop_modules + ",module_files,declaration_eval"
+	if development != nil do desktop_filter = desktop_modules + ",module_files,declaration_eval,lexicons"
 	if git_test do desktop_filter = desktop_modules + ",git_check"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
@@ -2668,7 +2671,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return true
 	}
 	if opts.subcommand == "development" {
-		if development_check(arena, &sess, catalog_hash, timeout_ms) do return true
+		if development_check(arena, &sess, catalog_hash, opts.release, timeout_ms) do return true
 		print_session_failure(arena, "development", &sess)
 		return false
 	}

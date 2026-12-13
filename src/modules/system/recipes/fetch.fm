@@ -9,6 +9,7 @@
 #import "modus:contract/lexicon_pins"
 #import "modus:contract/module"
 pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 #import "modus:contract/value_kinds"
 #import "modus:source_archive"
 #import "modus:system"
@@ -87,9 +88,42 @@ resolve_archive :: proc "c" (address: ^string, result: ^[]pr.Archive_Reference, 
 }
 
 @(private = "file")
-resolver_caller :: proc "contextless" () -> bool {
-	caller := system.service_caller()
-	return caller != nil && caller.grant & isolated.CALLER_AMOUNT_MASK == u64(pr.Recipe_Caller.Archive_Resolver) && caller.grant & isolated.CALLER_READS_ONLY == 0
+resolver_caller :: proc "contextless" (caller: ^system.Connection = system.service_caller()) -> bool {
+	return caller != nil && caller.grant & isolated.CALLER_AMOUNT_MASK == u64(pr.Recipe_Caller.Lexicon_Resolver) && caller.grant & isolated.CALLER_READS_ONLY == 0
+}
+
+// Only Lexicons can ask for a module while entering a development environment.
+@(export, link_name = "resolve_development_module")
+resolve_development_module :: proc "c" (recipe, entry: ^string, result: ^[]pr.Development_Module_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(false, error); !ok do return failure, 0
+	return development_request(system.service_caller(), recipe, entry, result, error)
+}
+
+@(private)
+development_request :: proc "contextless" (caller: ^system.Connection, recipe, entry: ^string, result: ^[]pr.Development_Module_Row, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	if !resolver_caller(caller) do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
+	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
+	hash := pin_hash(recipe) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1) }
+	if entry == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
+	view := intrinsics.volatile_load(entry)
+	name: [tree_hash.ENTRY_NAME_CAPACITY]u8
+	if len(view) > len(name) do return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 2, i64(len(view)), len(name))
+	text := name[:copy(name[:], view)]
+	if tree_hash.tree_name_validate(text) != .None do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
+	object := recipes_core.development_blob(&service_state, hash, string(text)) or refusal {
+		return recipe_refusal_fail(error, refusal)
+	}
+	file, found := boot_image_module_of_hash(object)
+	if !found || module.validate(file) != .None do return recipe_refusal_fail(error, .Entry_Absent, 2)
+	// A valid module header alone does not establish that the file contains code.
+	for index in 1 ..< module.count(file, .Segments) {
+		segment, ok := module.record(file, .Segments, index, module.Segment)
+		if ok && .Execute in segment.flags && segment.file_size != 0 {
+			result[0] = {module_hash = value_kinds.Hash_Field(object)}
+			return .Succeeded, 1
+		}
+	}
+	return recipe_refusal_fail(error, .Entry_Absent, 2)
 }
 
 @(private = "file")

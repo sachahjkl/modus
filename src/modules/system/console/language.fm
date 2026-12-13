@@ -1295,6 +1295,7 @@ image_export_pending: Command
 // the image has the name, the module has no such export that the console
 // can call, or the service is connected already.
 image_export_command :: proc "contextless" (name: string) -> ^Command {
+	if development_console do return nil
 	service, export, split := service_export_split(name)
 	if !split || service_connected(service) {
 		return nil
@@ -1382,7 +1383,7 @@ command_unknown_fail :: proc "contextless" (name: string) -> Value {
 	}
 	// The exports of a module of the image that is not connected: a fault
 	// in the name of an export gets the name, and connects nothing.
-	if service, _, split := service_export_split(name); split && !service_connected(service) {
+	if service, _, split := service_export_split(name); !development_console && split && !service_connected(service) {
 		if file, _, found := image_module_file(service); found {
 			head, _ := module.header(file)
 			for index in 1 ..< module.count(file, .Exports) {

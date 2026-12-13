@@ -2,6 +2,13 @@
 #+build !modus
 #module recipes_service
 
+_rt :: #import "base:runtime"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+#import "modus:contract/boot_info"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:system"
 #import "modus:contract/errors"
 pr :: #import "modus:contract/plans_recipes"
 #import "std:testing"
@@ -10,7 +17,93 @@ run_fetch_test :: proc() -> int {
 	state: testing.T
 	file_without_caller(&state)
 	tag_without_caller(&state)
+	development_module(&state)
 	return state.failed
+}
+
+@(test)
+development_module :: proc(t: ^testing.T) {
+	recipe := "69dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a"
+	entry := "module"
+	bytes := [1]pr.Development_Module_Row{{module_hash = {1}}}
+	before := bytes
+	result := bytes[:]
+	error: errors.Error_Record
+	outcome, count := resolve_development_module(&recipe, &entry, &result, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && count == 0 && bytes == before)
+	testing.expect(t, error.kind == i64(errors.Kind.No_Grant) && error.unit == i64(errors.Unit.Connection))
+	grant := u64(pr.Recipe_Caller.Lexicon_Resolver)
+	caller: system.Connection
+	for wrong in ([?]u64{u64(pr.Recipe_Caller.Ordinary), grant | isolated.CALLER_READS_ONLY}) {
+		caller.grant = wrong
+		error = {}
+		outcome, count = development_request(&caller, &recipe, &entry, &result, &error)
+		testing.expect(t, outcome == .Grant_Or_Right_Missing && count == 0 && bytes == before)
+		testing.expect(t, error.kind == i64(errors.Kind.No_Grant) && error.unit == i64(errors.Unit.Connection))
+	}
+	caller.grant = grant
+	for bad in ([?]string{"", "z9dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a", "0000000000000000000000000000000000000000000000000000000000000000"}) {
+		error = {}
+		outcome, count = development_request(&caller, &bad, &entry, &result, &error)
+		testing.expect(t, outcome == .Argument_Refused && count == 0 && bytes == before)
+		testing.expect(t, error.kind == i64(errors.Kind.Bad_Value))
+	}
+	for bad in ([?]string{"", "..", "a/b"}) {
+		error = {}
+		outcome, count = development_request(&caller, &recipe, &bad, &result, &error)
+		testing.expect(t, outcome == .Argument_Refused && count == 0 && bytes == before)
+		testing.expect(t, error.kind == i64(errors.Kind.Bad_Value))
+	}
+	short := bytes[:len(bytes) - 1]
+	outcome, count = development_request(&caller, &recipe, &entry, &short, &error)
+	testing.expect(t, outcome == .Argument_Refused && count == 0 && bytes == before && error.kind == i64(errors.Kind.Full))
+
+	store := (^pr.Memory_Private_Store)(_rt.heap_alloc(size_of(pr.Memory_Private_Store)))
+	defer _rt.heap_free(store)
+	recipes_core.state_init(&service_state, pr.memory_private_store_port(store))
+	defer recipes_core.state_init(&service_state, {})
+	outcome, count = development_request(&caller, &recipe, &entry, &result, &error)
+	testing.expect(t, outcome == .Nothing_Has_That_Name && count == 0 && bytes == before && error.kind == i64(errors.Kind.Absent))
+
+	// A boot realisation names the file by hash. No module name is supplied.
+	FILE :: size_of(boot_info.Image_Header) + size_of(boot_info.Image_Entry)
+	SEGMENTS :: size_of(module.Header) + module.TABLE_COUNT * size_of(module.Table_Entry)
+	CODE :: SEGMENTS + 2 * size_of(module.Segment)
+	image: [FILE + CODE + 1]u8
+	(^boot_info.Image_Header)(&image[0])^ = boot_info.image_header_of(1, 0)
+	row := (^boot_info.Image_Entry)(&image[size_of(boot_info.Image_Header)])
+	file := image[FILE:]
+	row^ = {offset = FILE, size = u64(len(file)), hash = blake3.hash(file)}
+	builder_image = image[:]
+	defer builder_image = nil
+	lookup :: proc "contextless" (_: blake3.Hash, user: rawptr) -> (blake3.Hash, bool) {
+		return (^boot_info.Image_Entry)(user).hash, true
+	}
+	service_state.boot_image_realise = lookup
+	service_state.boot_image_user = row
+	outcome, count = development_request(&caller, &recipe, &entry, &result, &error)
+	testing.expect(t, outcome == .Nothing_Has_That_Name && count == 0 && bytes == before && error.kind == i64(errors.Kind.Absent))
+
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT, memory_size = module.PAGE_SIZE}
+	(^module.Table_Entry)(&file[size_of(module.Header) + int(module.Table_Kind.Segments) * size_of(module.Table_Entry)])^ = {offset = SEGMENTS, count = 2, record_size = size_of(module.Segment)}
+	segment := (^module.Segment)(&file[SEGMENTS + size_of(module.Segment)])
+	segment^ = {file_offset = CODE, file_size = 1, memory_size = module.PAGE_SIZE, flags = {.Read}}
+	file[CODE] = 0xc3
+	row.hash = blake3.hash(file)
+	data_recipe := "19dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a"
+	outcome, count = development_request(&caller, &data_recipe, &entry, &result, &error)
+	testing.expect(t, outcome == .Nothing_Has_That_Name && count == 0 && bytes == before && error.kind == i64(errors.Kind.Absent))
+
+	segment.flags = {.Read, .Execute}
+	row.hash = blake3.hash(file)
+	code_recipe := "29dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a"
+	file[CODE] = 0
+	outcome, count = development_request(&caller, &code_recipe, &entry, &result, &error)
+	testing.expect(t, outcome == .Nothing_Has_That_Name && count == 0 && bytes == before && error.kind == i64(errors.Kind.Absent))
+	file[CODE] = 0xc3
+	installed := "39dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a"
+	outcome, count = development_request(&caller, &installed, &entry, &result, &error)
+	testing.expect(t, outcome == .Succeeded && count == 1 && blake3.Hash(bytes[0].module_hash) == row.hash)
 }
 
 @(test)

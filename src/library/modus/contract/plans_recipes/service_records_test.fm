@@ -576,13 +576,15 @@ Lexicon_Evaluation_Shape :: enum {
 	Module_Twice,
 	Unknown_Development_Field,
 	Unknown_Lexicon_Field, // A field of the lexicon that names no part of it, as the former name console.
+	Entry_Module,
+	Tree_Module,
 	Text_Module,
 	Not_A_Lexicon,
 	Trailing_Byte,
 }
 
 @(private = "file")
-lexicon_evaluation :: proc(buffer: []u8, shape: Lexicon_Evaluation_Shape) -> int {
+lexicon_evaluation :: proc(buffer: []u8, shape: Lexicon_Evaluation_Shape, entry: string = "module", recipe: blake3.Hash = {}) -> int {
 	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})
 	if shape == .Not_A_Lexicon {
 		declaration_eval.output_write_integer(&writer, 4)
@@ -609,12 +611,18 @@ lexicon_evaluation :: proc(buffer: []u8, shape: Lexicon_Evaluation_Shape) -> int
 	declaration_eval.output_write_string(&writer, "modules")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.List))
 	declaration_eval.output_write_u32(&writer, 2)
-	if shape == .Text_Module {
+	if shape == .Module_Twice && recipe != {} {
+		declaration_eval.output_write_entry_ref(&writer, recipe, entry)
+	} else if shape == .Text_Module {
 		declaration_eval.output_write_text(&writer, "odin")
 	} else {
 		declaration_eval.output_write_module_ref(&writer, blake3.Hash(row_hash(1)))
 	}
-	if shape == .Bare_Module {
+	if recipe != {} || shape == .Entry_Module {
+		declaration_eval.output_write_entry_ref(&writer, recipe, entry)
+	} else if shape == .Tree_Module {
+		declaration_eval.output_write_tree(&writer, blake3.Hash(row_hash(2)))
+	} else if shape == .Bare_Module {
 		declaration_eval.output_write_hash(&writer, blake3.Hash(row_hash(2)))
 	} else {
 		declaration_eval.output_write_module_ref(&writer, blake3.Hash(row_hash(shape == .Module_Twice ? 1 : 2)))
@@ -639,7 +647,7 @@ lexicon_evaluation :: proc(buffer: []u8, shape: Lexicon_Evaluation_Shape) -> int
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Read")
-	case .Whole, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Development_Field, .Unknown_Lexicon_Field, .Text_Module, .Not_A_Lexicon, .Trailing_Byte:
+	case .Whole, .Entry_Module, .Tree_Module, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Development_Field, .Unknown_Lexicon_Field, .Text_Module, .Not_A_Lexicon, .Trailing_Byte:
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Write")
@@ -711,6 +719,8 @@ lexicon_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 		{.Zero_Source, .Zero_Hash},
 		{.Bare_Source, .Missing_Field},
 		{.Bare_Module, .Invalid_Module_Name},
+		{.Tree_Module, .Invalid_Module_Name},
+		{.Entry_Module, .Zero_Hash},
 		{.Write_Only_Store, .Bad_Store_Rights},
 		{.Unknown_Right, .Bad_Store_Rights},
 		{.Right_Twice, .Bad_Store_Rights},
@@ -741,6 +751,70 @@ lexicon_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 	damaged = buffer
 	damaged[declaration_eval.OUTPUT_HEADER_BYTES] = 200
 	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, damaged[:length], &declaration), Lexicon_Refusal.Bad_Evaluation)
+}
+
+@(private = "file")
+Entry_Result :: struct {
+	recipe:  blake3.Hash,
+	entry:   string,
+	hash:    blake3.Hash,
+	refusal: Lexicon_Refusal,
+}
+
+@(private = "file")
+resolve_test_entry :: proc "contextless" (state: rawptr, recipe: blake3.Hash, entry: string) -> (blake3.Hash, Lexicon_Refusal) {
+	result := (^Entry_Result)(state)
+	if recipe != result.recipe || entry != result.entry {
+		return {}, .Hash_Mismatch
+	}
+	return result.hash, result.refusal
+}
+
+@(test)
+development_entries_are_owned_and_resolved_before_grants :: proc(t: ^testing.T) {
+	buffer: [2048]u8
+	decl: Lexicon_Declaration
+	kernel := transmute([]u8)string("kernel")
+	recipe := blake3.Hash(row_hash(3))
+	name: [tree_hash.ENTRY_NAME_CAPACITY + 1]u8
+	for &byte in name {
+		byte = 'a'
+	}
+	for entry in ([?]string{"", ".", "..", "a/b", string(name[:])}) {
+		length := lexicon_evaluation(buffer[:], .Entry_Module, entry, recipe)
+		testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, buffer[:length], &decl), Lexicon_Refusal.Invalid_Module_Name)
+		testing.expect_value(t, decl.development_module_count, u32(0))
+	}
+	length := lexicon_evaluation(buffer[:], .Module_Twice, "module", recipe)
+	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, buffer[:length], &decl), Lexicon_Refusal.Duplicate_Module)
+	testing.expect_value(t, decl.development_module_count, u32(0))
+
+	entry := string(name[:tree_hash.ENTRY_NAME_CAPACITY])
+	length = lexicon_evaluation(buffer[:], .Entry_Module, entry, recipe)
+	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, buffer[:length], &decl), Lexicon_Refusal.None)
+	buffer = {}
+	before := decl.development_modules
+	missing, refusal := lexicon_development_spec_from_declaration(&decl, 1)
+	testing.expect_value(t, refusal, Lexicon_Refusal.Path_Absent)
+	testing.expect(t, missing == {})
+	result := Entry_Result{recipe = recipe, entry = entry}
+	for expected in ([?]Lexicon_Refusal{.Path_Absent, .Zero_Hash, .Duplicate_Module}) {
+		result.refusal = expected == .Path_Absent ? .Path_Absent : .None
+		if expected == .Duplicate_Module {
+			result.hash = blake3.Hash(row_hash(1))
+		}
+		spec, problem := lexicon_development_spec_from_declaration(&decl, 1, 0, resolve_test_entry, &result)
+		testing.expect_value(t, problem, expected)
+		testing.expect(t, spec == {} && decl.development_modules == before)
+	}
+	result.hash = blake3.Hash(row_hash(2))
+	spec, problem := lexicon_development_spec_from_declaration(&decl, 1, 0, resolve_test_entry, &result)
+	testing.expect_value(t, problem, Lexicon_Refusal.None)
+	testing.expect(t, decl.development_modules == before)
+	testing.expect(t, spec.module_count == 2 && spec.store_count == 2)
+	testing.expect_value(t, spec.modules[1].module_hash, result.hash)
+	generated := development_module_name(result.hash)
+	testing.expect_value(t, string(spec.modules[1].name_bytes[:spec.modules[1].name_length]), string(generated[:]))
 }
 
 @(test)

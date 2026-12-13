@@ -184,7 +184,7 @@ completion_key :: proc "contextless" (pressed: Key) -> (taken: bool) {
 	newer := control && pressed.character == 's'
 	switch completion.mode {
 	case .Closed:
-		if older {
+		if older && !development_console {
 			history_search_open()
 			return true
 		}
@@ -705,6 +705,9 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 			}
 		}
 	case .Quoted:
+		if development_console && place.owner != "help" {
+			return
+		}
 		switch place.owner {
 		case "load", "isolate", "start", "replace":
 			for &entry, index in system.image_entries(image) {
@@ -718,6 +721,9 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 		case "help", "describe":
 			for &item, index in commands[:command_count] {
 				candidate_add(table, item.name, .Command, index)
+			}
+			if development_console {
+				return
 			}
 			for &topic, index in HELP_TOPICS {
 				if command_find(topic.name) == nil {

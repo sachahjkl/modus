@@ -183,6 +183,10 @@ follow_row_slot_and_process :: proc "contextless" (record: []u8) -> (slot: i64, 
 // image_module_file gives the module file of a name in the boot image,
 // after it checked its hash and its form, as connect does.
 image_module_file :: proc "contextless" (name: string) -> (file: []u8, image_name: string, found: bool) {
+	// Neither an implicit service call nor a planned stream can extend a child.
+	if development_console {
+		return nil, "", false
+	}
 	for &entry in system.image_entries(image) {
 		if system.name_of(entry.name[:]) != name || entry.offset > u64(len(image)) || entry.size > u64(len(image)) - entry.offset {
 			continue

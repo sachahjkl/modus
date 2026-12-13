@@ -231,7 +231,7 @@ line_records_ask :: proc "contextless" (function: module.Function, export: u32, 
 line_records_call_begins :: proc "contextless" (process: string) {
 	// The console reads the records through the log service: it does not
 	// call it while the line calls it.
-	if process == LINE_RECORD_SERVICE || line_records.unavailable {
+	if development_console || process == LINE_RECORD_SERVICE || line_records.unavailable {
 		return
 	}
 	known := false

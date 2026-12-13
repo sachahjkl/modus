@@ -281,10 +281,17 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 		system.log_fact(.Info, No_Terminal{})
 		system.stop(.Refused)
 	}
-	commands_start()
-	palette_provider_start() // palette_provider.odin
+	development_console = ctx.handles[system.GRANT_DEVELOPMENT_CONSOLE] != 0
+	if development_console {
+		running = true
+		work.since = system.time()
+		development_loading = 1
+	} else {
+		commands_start()
+		palette_provider_start()
+	}
 	if _, status := system.thread_start(run_lines, nil, LINE_THREAD_STACK_PAGES); status != .Succeeded {
-		if status == .Wrong_State || status == .Budget_Or_Capacity_Exhausted {
+		if !development_console && (status == .Wrong_State || status == .Budget_Or_Capacity_Exhausted) {
 			// Single-thread mode (for example while recorded by the kernel or
 			// started with a one-thread budget): evaluate each entered line
 			// inline on the main thread.
@@ -294,16 +301,18 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 			system.stop(.Failed)
 		}
 	}
-	print("kernel console. A command is a typed function: try help()\n")
-	edit_show()
-	system.log_fact(.Info, Ready{})
-	// The line history of the run before. The second thread runs no line
-	// yet: the history has one user. The keys that come meanwhile wait in
-	// the terminal ring.
-	history_load()
-	// The prompt is drawn and the history read: the console waits for its
-	// first key, its first state of work.
-	system.ready()
+	if !development_console {
+		print("kernel console. A command is a typed function: try help()\n")
+		edit_show()
+		system.log_fact(.Info, Ready{})
+		// The line history of the run before. The second thread runs no line
+		// yet: the history has one user. The keys that come meanwhile wait in
+		// the terminal ring.
+		history_load()
+		// The prompt is drawn and the history read: the console waits for its
+		// first key, its first state of work.
+		system.ready()
+	}
 
 	for {
 		seen := intrinsics.atomic_load_explicit(&changes, .Acquire)
@@ -396,7 +405,7 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 // thread observes all state updates before running the next key.
 @(private = "file")
 completed_line_finish :: proc "contextless" () -> (ended: bool) {
-	if !running || intrinsics.atomic_load_explicit(&work.finished, .Acquire) != work.started {
+	if !running || intrinsics.atomic_load_explicit(&development_loading, .Acquire) != 0 || intrinsics.atomic_load_explicit(&work.finished, .Acquire) != work.started {
 		return false
 	}
 	running = false
@@ -434,6 +443,18 @@ running_line_read :: proc "contextless" () -> line_editor.Running_Line {
 // line waits. Each is a call of another process, which a loaded host can
 // make slow, and a line that the principal entered never waits for one.
 run_lines :: proc "c" (parameter: rawptr) -> ! {
+	if development_console {
+		modules, ok := development_start()
+		if !ok || !development_confirm() {
+			system.log_fact(.Info, Development_Refused{})
+			system.stop(.Refused)
+		}
+		print("Lexicon console. Type help() for commands or exit() to leave.\n")
+		system.log_fact(.Info, Development_Ready{modules = modules})
+		system.ready()
+		intrinsics.atomic_store(&development_loading, 0)
+		change()
+	}
 	done: u32
 	for {
 		seen := intrinsics.atomic_load_explicit(&work.wake, .Acquire)
@@ -541,13 +562,15 @@ line_enter :: proc "contextless" () {
 	echo_write(text)
 	system.unlock(&output_lock)
 	if len(text) > 0 {
-		system.lock(&history_lock)
-		if line_editor.history_add(&history, text) {
-			// The frecency counts the lines that the history holds, so
-			// that a load builds the same table from the kept lines.
-			line_editor.frecency_note_line(&completion_frecency, text)
+		if !development_console {
+			system.lock(&history_lock)
+			if line_editor.history_add(&history, text) {
+				// The frecency counts the lines that the history holds, so
+				// that a load builds the same table from the kept lines.
+				line_editor.frecency_note_line(&completion_frecency, text)
+			}
+			system.unlock(&history_lock)
 		}
-		system.unlock(&history_lock)
 		system.log_fact(.Info, Line_Entered{}, text)
 		work.count = copy(work.text[:], text)
 		work.since = system.time()

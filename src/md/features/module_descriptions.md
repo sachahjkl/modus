@@ -203,6 +203,8 @@ module_build({
 
 ### The host build
 
+A callable export can return an integer directly. Its signature is part of the module even when it needs neither an error record nor a result buffer. Otherwise the console sees a command with no arguments and no result.
+
 - **The host tier builds with the same description.** The flake runs `modustool build`, which reads the same `module.lex` files and runs, for each module, the command of its recipe with the store paths of the toolchain. The check `toolchain` of the flake fails when those store paths do not give the pin of the seed ([lexicon_inputs.md](lexicon_inputs.md), "The lexicon of modus").
 - **The flake keeps one derivation `systemBuild` in the layers 1 to 3.** The realisation that a release signs states "the recipe R gave the tree T". It holds when the host build gives T from the inputs of R, which the reproducible build and the check `reproducibleCheck` give. The incremental build of the tool already keeps a module whose inputs did not change.
 - **Module derivations in the flake come later (layer 4).** One small derivation evaluates the `module.lex` files with the tool and writes the graph of the modules; the flake imports it and makes one derivation for each module, whose source is the module folder, the library, the runtime and the tool, and whose inputs are the derivations of its imports. A check of the continuous integration then rebuilds only the modules that a change reaches. It waits because it needs an import of a derivation at the evaluation of the flake, whose cost on `nix flake check` is a measure to take first, and because the layers 1 to 3 give the user what this one gives the continuous integration.

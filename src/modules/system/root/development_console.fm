@@ -1,0 +1,95 @@
+#module root
+
+#import "modus:contract/call_outcome"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:system"
+
+development_console_sender :: proc "contextless" (caller: ^Started) -> bool {
+	if caller.from_disk || caller.process == 0 || caller.service.head == nil do return false
+	name := role_holder_name(.Lexicons)
+	if find_for_principal(name, caller.principal) != caller do return false
+	entry := system.image_entry_of(image, caller.hash)
+	return entry != nil && system.name_of(entry.name[:]) == name
+}
+
+// A number alone never authorizes closing a handle of the root service.
+development_console_lent :: proc "contextless" (caller: ^Started, word: u64) -> (handle: system.Handle, readable: bool) {
+	if word == 0 || word > u64(max(u32)) do return 0, false
+	handle = system.Handle(word)
+	kind, rights, through := system.handle_state(handle, caller.requests_memory)
+	if !through do return 0, false
+	return handle, kind == .Memory && rights == {.Read}
+}
+
+development_console_stop :: proc "contextless" (child: ^Started) {
+	for &view in started {
+		if view.writer == child && view.process != 0 do started_process_stop(&view)
+	}
+	started_process_stop(child)
+}
+
+development_console_start :: proc "contextless" (caller: ^Started, record: ring.Record, values: ^[7]u64, child: ^^Started) -> call_outcome.Call_Outcome {
+	command := record.kind
+	handle, readable := development_console_lent(caller, record.values[0])
+	if handle == 0 do return root_ring.refuse(values, .Argument_Refused, command, .Bad_Value, .Objects, 1)
+	defer system.close(handle)
+	if !readable do return root_ring.refuse(values, .Grant_Or_Right_Missing, command, .No_Grant, .Objects, 1)
+	if outcome, refusal := root_ring.development_console_border(record.values); outcome != .Succeeded {
+		values^ = refusal
+		return outcome
+	}
+	pages :: (size_of(pr.Development_Console) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	count, size_status := system.memory_size(handle)
+	if size_status != .Succeeded || count != pages {
+		return root_ring.refuse(values, .Argument_Refused, command, .Bad_Value, .Pages, 1, i64(count), pages)
+	}
+	memory := system.memory_create(pages) or status {
+		return kernel_refused(values, command, status)
+	}
+	defer system.close(memory)
+	target := system.memory_map(memory) or status {
+		return kernel_refused(values, command, status)
+	}
+	// The lender can still write its own mapping. Check only our private copy.
+	// Reading by handle turns revoked and uncommitted pages into refusals.
+	bytes := ([^]u8)(target)[:size_of(pr.Development_Console)]
+	if _, status := system.memory_read(handle, 0, bytes); status != .Succeeded {
+		system.memory_unmap(target)
+		return kernel_refused(values, command, status)
+	}
+	console := (^pr.Development_Console)(target)
+	valid := pr.development_console_valid(console, caller.principal)
+	if valid {
+		for &pin in console.spec.modules[:console.spec.module_count] {
+			entry := system.image_entry_of(image, pin.module_hash)
+			if entry == nil || system.name_of(entry.name[:]) != string(pin.name_bytes[:pin.name_length]) || !image_entry_give(entry) {
+				valid = false
+				break
+			}
+		}
+	}
+	if status := system.memory_unmap(target); status != .Succeeded do return kernel_refused(values, command, status)
+	if !valid do return root_ring.refuse(values, .Argument_Refused, command, .Bad_Value, .Records, 1)
+	process: ^Started
+	startup := system.memory_create(ring.pages(ring.CAPACITY)) or status {
+		return kernel_refused(values, command, status)
+	}
+	defer system.close(startup)
+	if outcome := start("console", caller.principal, caller, nil, &process, values, development_console = memory, development_start = startup); outcome != .Succeeded {
+		return outcome
+	}
+	channel := system.give(caller.requests_memory, startup, {.Read, .Write}) or status {
+		development_console_stop(process)
+		return kernel_refused(values, command, status)
+	}
+	observer := system.give(caller.requests_memory, process.process, {.Read}) or status {
+		_, _ = system.handle_revoke(startup)
+		development_console_stop(process)
+		return kernel_refused(values, command, status)
+	}
+	child^ = process
+	values^ = {0 = u64(observer), 1 = u64(channel)}
+	return .Succeeded
+}

@@ -85,6 +85,8 @@ Start_Work :: struct {
 	store_override:       string,
 	store_limit_override: u64,
 	edit_target_page:     system.Handle,
+	development_console:  system.Handle,
+	development_start:    system.Handle,
 	// Where a refusal writes its error record: the completion of the
 	// command that asked for the start, or a record of the start alone. A
 	// start that this one starts first writes there too.
@@ -100,7 +102,7 @@ Start_Work :: struct {
 // receives the error record of a refusal, which the step that refuses
 // writes with the outcome; hold keeps the process before its first
 // instruction for a debugger.
-start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, asker: ^Started = nil, premade_wiring: ^Premade_Start_Wiring = nil, place: ^^Started = nil, refusal: ^[7]u64 = nil, store_override: string = "", store_limit_override: u64 = 0, edit_target_page: system.Handle = 0, hold: Start_Hold = .None) -> call_outcome.Call_Outcome {
+start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, asker: ^Started = nil, premade_wiring: ^Premade_Start_Wiring = nil, place: ^^Started = nil, refusal: ^[7]u64 = nil, store_override: string = "", store_limit_override: u64 = 0, edit_target_page: system.Handle = 0, hold: Start_Hold = .None, development_console, development_start: system.Handle = 0) -> call_outcome.Call_Outcome {
 	own_refusal: [7]u64
 	work := Start_Work {
 		name                 = name,
@@ -110,6 +112,8 @@ start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, 
 		store_override       = store_override,
 		store_limit_override = store_limit_override,
 		edit_target_page     = edit_target_page,
+		development_console  = development_console,
+		development_start    = development_start,
 		refusal              = refusal != nil ? refusal : &own_refusal,
 		hold                 = hold,
 	}
@@ -187,7 +191,7 @@ start_wiring_keep :: proc "contextless" (work: ^Start_Work) {
 	session_table_record(slot.process_slot, slot.process_serial, work.principal)
 	slot.module_offset = work.entry.offset
 	slot.module_size = work.entry.size
-	if work.hold == .For_Replay {
+	if work.hold == .For_Replay || work.development_console != 0 {
 		return
 	}
 	slot.budget = work.wiring.budget
@@ -263,6 +267,12 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// The grants of a role follow its holder: a holder that the plan names
 	// gets the row of the role (role_policy.grant_row_name_of_module).
 	work.start_grant_set = start_grant_set_of(role_policy.grant_row_name_of_module(&role_holder_names, name))
+	if work.development_console != 0 {
+		if name != "console" || console_renderer != .Desktop_Terminal || desktop_absent() {
+			return start_refuse(work, .Operation_Unsupported, .Unsupported, .Terminal)
+		}
+		work.start_grant_set = {scope = .Session, grants = {.Terminal, .Image}}
+	}
 	install_target: block.Device_Identifier
 	if system.image_resource_find(image, "install_target") != nil {
 		work.start_grant_set.guest_disk = false
@@ -411,7 +421,8 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 // start_refuse writes the error record of a refused start where the asker
 // reads it, and gives the outcome that names the refusal.
 start_refuse :: proc "contextless" (work: ^Start_Work, outcome: call_outcome.Call_Outcome, kind: errors.Kind, unit: errors.Unit = .None, argument: i64 = 0, value: i64 = 0, limit: i64 = 0, found: i64 = 0) -> call_outcome.Call_Outcome {
-	start_refusal_keep(work, errors.ring_fail(u32(root_ring.Root_Command.Start), kind, unit, argument, value, limit, found))
+	command := root_ring.Root_Command.Start_Development_Console if work.development_console != 0 else root_ring.Root_Command.Start
+	start_refusal_keep(work, errors.ring_fail(u32(command), kind, unit, argument, value, limit, found))
 	return outcome
 }
 
@@ -457,6 +468,7 @@ start_place_take :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	copy(slot.name[:len(slot.name) - 1], work.name)
 	slot.principal = work.principal
 	slot.start_grant_set = work.start_grant_set
+	slot.development_console = work.development_console != 0
 	return .Succeeded
 }
 
@@ -524,6 +536,15 @@ start_mapping_add :: proc "contextless" (work: ^Start_Work, what: string, mappin
 // start_context_build builds the context of the process from its start grant set:
 // each step writes the handles, the values and the mappings of one part.
 start_context_build :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Outcome {
+	// Build from an empty context so a new ordinary console grant cannot leak here.
+	if work.development_console != 0 {
+		if outcome := start_view_give(work); outcome != .Succeeded do return outcome
+		start_handles_of_the_start_grant_set_give(work)
+		start_grant_put(work, .Log, log_grant(work.start_grant_set))
+		system.grant_put(&work.grants, system.GRANT_DEVELOPMENT_CONSOLE, {work.development_console, {.Read}})
+		system.grant_put(&work.grants, system.GRANT_DEVELOPMENT_START, {work.development_start, {.Read, .Write}})
+		return .Succeeded
+	}
 	if work.device_ring != 0 {
 		if work.start_grant_set.guest_disk {
 			system.grant_put(&work.grants, system.GRANT_DATAGRAM_RING, {work.device_ring, {.Read, .Write}})
@@ -791,7 +812,8 @@ start_rings_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	grants := work.start_grant_set.grants
 	status: call_outcome.Call_Outcome
 	if root_ring.root_ring_given(grants) {
-		accepts_handles := root_ring.sender_allowed(.Wire, grants) || root_ring.sender_allowed(.Start_Edit, grants)
+		accepts_handles := root_ring.sender_allowed(.Wire, grants) || root_ring.sender_allowed(.Start_Edit, grants) ||
+		                   (is_role_holder(work.name, .Lexicons) && .Serve in grants && .Connect in grants)
 		if slot.requests_memory, slot.requests, status = system.ring_create(receive_handles = accepts_handles); status != .Succeeded {
 			return start_kernel_refused(work, status)
 		}
@@ -1033,8 +1055,9 @@ start_process_load :: proc "contextless" (work: ^Start_Work) -> call_outcome.Cal
 	}
 	// A replay holds no ring shared with the root or wiring services; its
 	// recorded ready and wiring ring handles are answered from the history.
-	wiring_arg := work.hold == .For_Replay ? nil : &work.wiring
-	ready_ring := work.hold == .For_Replay ? nil : &work.slot.ready
+	isolated := work.hold == .For_Replay || work.development_console != 0
+	wiring_arg := isolated ? nil : &work.wiring
+	ready_ring := isolated ? nil : &work.slot.ready
 	work.slot.process, status = system.process_start(work.file, name, work.grants.grants, seeded_values, process_budget, work.mappings[:work.mapping_count], &prepared, load_source(), &load_error, from_budget = start_budget.from_budget, wiring = wiring_arg, held_entry = held_entry, ready = ready_ring, start_modules = start_modules)
 	if status == .Succeeded {
 		start_budget_note(work.slot, start_budget)

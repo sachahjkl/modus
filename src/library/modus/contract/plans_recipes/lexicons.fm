@@ -13,6 +13,7 @@
 #import "modus:contract/object_cache"
 #import "modus:contract/powerbox"
 #import "modus:contract/text_encoding"
+#import "modus:contract/tree_hash"
 
 // Structural bounds on source resolver requests, and the development
 // field of a lexicon.
@@ -153,6 +154,27 @@ Source_Resolver_Response :: struct {
 	publisher_signature: [object_cache.SIGNATURE_SIZE]u8,
 }
 
+Lexicon_Entry_Resolver :: #type proc "contextless" (state: rawptr, recipe: blake3.Hash, entry: string) -> (module_hash: blake3.Hash, refusal: Lexicon_Refusal)
+
+Lexicon_Caller :: enum u64 {
+	Ordinary = 0,
+	Image_Console = 1,
+}
+
+Development_Module_Kind :: enum u8 {
+	Module_Ref,
+	Entry_Ref,
+}
+
+// The evaluation buffer expires before entry. Own the module or output
+// entry name and its corresponding file or recipe hash.
+Development_Module_Reference :: struct {
+	kind:        Development_Module_Kind,
+	hash:        blake3.Hash,
+	name_bytes:  [tree_hash.ENTRY_NAME_CAPACITY]u8,
+	name_length: u8,
+}
+
 // One module connected when entering a lexicon's child console.
 Lexicon_Development_Module :: struct {
 	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
@@ -180,6 +202,21 @@ Lexicon_Development_Spec :: struct {
 	stores:            [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 }
 
+// The root service copies this record at offset zero before it checks the pins.
+Development_Console :: struct {
+	console_id: u64,
+	depth:      u32,
+	spec:       Lexicon_Development_Spec,
+}
+
+development_console_valid :: proc "contextless" (console: ^Development_Console, principal: u64) -> bool {
+	if console == nil || console.console_id == 0 || console.depth != 1 do return false
+	spec := &console.spec
+	if spec.principal != principal || spec.parent_console_id != 0 || spec.store_count != 0 do return false
+	refusal, _ := lexicon_development_spec_validate_structure(spec)
+	return refusal == .None
+}
+
 // Itemized grants added beyond the caller's current console session when
 // entering a lexicon console. Any non-empty diff requires verified consent.
 Lexicon_Development_Grant_Diff :: struct {
@@ -201,7 +238,7 @@ Lexicon_Declaration :: struct {
 	metadata:                 lexicon_metadata.Lexicon_Metadata,
 	has_development_field:    bool,
 	development_module_count: u32,
-	development_modules:      [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
+	development_modules:      [MAX_DEVELOPMENT_MODULES]Development_Module_Reference,
 	development_store_count:  u32,
 	development_stores:       [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 	builder_module_count:     u32,
@@ -502,7 +539,7 @@ lexicon_development_spec_validate_structure :: proc "contextless" (
 		}
 		for earlier in u32(0) ..< index {
 			prev := &spec.modules[earlier]
-			if bytes_equal(prev.name_bytes[:prev.name_length], mod.name_bytes[:mod.name_length]) {
+			if prev.module_hash == mod.module_hash || bytes_equal(prev.name_bytes[:prev.name_length], mod.name_bytes[:mod.name_length]) {
 				return .Duplicate_Module, index
 			}
 		}
@@ -697,6 +734,43 @@ lexicon_development_grant_diff :: proc "contextless" (
 	return diff, .None
 }
 
+@(private)
+development_module_resolve :: proc "contextless" (
+	reference: ^Development_Module_Reference,
+	resolve_entry: Lexicon_Entry_Resolver,
+	state: rawptr,
+) -> (module: Lexicon_Development_Module, refusal: Lexicon_Refusal) {
+	if hash_is_zero(reference.hash) {
+		return {}, .Zero_Hash
+	}
+	raw := reference.name_bytes[:reference.name_length]
+	for pad in reference.name_bytes[reference.name_length:] {
+		if pad != 0 {
+			return {}, .Invalid_Module_Name
+		}
+	}
+	switch reference.kind {
+	case .Module_Ref:
+		if len(raw) > MAX_ENTRY_NAME_BYTES {
+			return {}, .Invalid_Module_Name
+		}
+		return lexicon_development_module_make(string(raw), reference.hash)
+	case .Entry_Ref:
+		if tree_hash.tree_name_validate(raw) != .None {
+			return {}, .Invalid_Module_Name
+		}
+		if resolve_entry == nil {
+			return {}, .Path_Absent
+		}
+		hash := resolve_entry(state, reference.hash, string(raw)) or resolve_refusal {
+			return {}, resolve_refusal
+		}
+		name := development_module_name(hash)
+		return lexicon_development_module_make(string(name[:]), hash)
+	}
+	return {}, .Invalid_Module_Name
+}
+
 // lexicon_development_spec_from_declaration constructs an isolated
 // Lexicon_Development_Spec from a Lexicon_Declaration's development field (or
 // from its output builders and source store with Read_Write when no development
@@ -706,6 +780,8 @@ lexicon_development_spec_from_declaration :: proc "contextless" (
 	decl: ^Lexicon_Declaration,
 	principal: u64,
 	parent_console_id: u64 = 0,
+	resolve_entry: Lexicon_Entry_Resolver = nil,
+	state: rawptr = nil,
 ) -> (spec: Lexicon_Development_Spec, refusal: Lexicon_Refusal) {
 	if decl == nil || hash_is_zero(decl.lexicon_tree_hash) {
 		return {}, .Unknown_Lexicon
@@ -723,7 +799,10 @@ lexicon_development_spec_from_declaration :: proc "contextless" (
 		}
 		spec.module_count = decl.development_module_count
 		for i in u32(0) ..< decl.development_module_count {
-			spec.modules[i] = decl.development_modules[i]
+			module := development_module_resolve(&decl.development_modules[i], resolve_entry, state) or module_refusal {
+				return {}, module_refusal
+			}
+			spec.modules[i] = module
 		}
 		spec.store_count = decl.development_store_count
 		for i in u32(0) ..< decl.development_store_count {

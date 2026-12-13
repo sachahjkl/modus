@@ -138,6 +138,8 @@ an_output_entry_is_realised_before_the_builder_runs :: proc(t: ^testing.T) {
 	entry_module_tree(harness, "module", .Tree, entry_test_hash("a folder"))
 	folder_built := build_recipe(state, folder_spec, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
 	testing.expect_value(t, folder_built.refusal, pr.Recipe_Refusal.None)
+	folder, folder_refusal := development_blob(state, folder_built.recipe_hash, "module")
+	testing.expect(t, folder == {} && folder_refusal == .Entry_Absent)
 	entry_spec(spec, folder_built.recipe_hash, "module", module_recipe, "module")
 	calls_before = harness.builder_calls
 	result = build_recipe(state, spec, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
@@ -156,6 +158,10 @@ an_output_entry_is_realised_before_the_builder_runs :: proc(t: ^testing.T) {
 	_ = pr.private_store_write(&state.store, pr.private_object_name_text(&name), harness.payload[:harness.payload_length])
 	state.remote_cache_fetch = entry_harness_fetch
 	state.remote_cache_user = harness
+	missing, missing_refusal := development_blob(state, cached_recipe, "module")
+	testing.expect(t, missing == {} && missing_refusal == .Input_Absent && harness.fetches == 0)
+	absent, absent_refusal := development_blob(state, module_recipe, "debug")
+	testing.expect(t, absent == {} && absent_refusal == .Entry_Absent && harness.fetches == 0)
 	entry_spec(spec, module_recipe, "module", cached_recipe, "module")
 	entry_module_tree(harness, "out", .Object, entry_test_hash("the output of collatz"))
 	// Build_Only must never contact the remote cache for an uncached input recipe.

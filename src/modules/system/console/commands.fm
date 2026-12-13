@@ -1163,6 +1163,7 @@ commands_start :: proc "contextless" () {
 	// - `mode`: optional build mode (`prefer_cache`, `build_only`, `cache_only`,
 	//   or `verify`; defaults to `prefer_cache`).
 	command("lexicons.install", {.Text, .Text}, .Record, "ingest, build, verify, and deliver a lexicon module into module_files", lexicons_install_command, optional_last = true)
+	command("lexicons.load_store", {.Text}, .Integer, "load the declaration and pins from a store and return the pin count", lexicons_load_store_command)
 	// Validates a plan, connects to the plans service when needed, shows the
 	// plan difference on the trusted display, waits for the principal's
 	// decision, and returns the committed generation row.
@@ -1656,8 +1657,11 @@ add_module :: proc "contextless" (name: string, isolate: bool) -> Value {
 // `binding` with a fresh unique handle_id and returns its Loaded record and
 // handle_id. Multiple instances of one module are allowed under distinct
 // bindings.
-add_module_internal :: proc "contextless" (name: string, isolate: bool, binding: string) -> (Value, u64) {
+add_module_internal :: proc "contextless" (name: string, isolate: bool, binding: string, required: ^info.Image_Entry = nil) -> (Value, u64) {
 	for &entry in system.image_entries(image) {
+		if required != nil && &entry != required {
+			continue
+		}
 		if system.name_of(entry.name[:]) != name || entry.offset > u64(len(image)) || entry.size > u64(len(image)) - entry.offset {
 			continue
 		}
@@ -2826,7 +2830,7 @@ sandbox_start :: proc "contextless" (sandbox: ^Sandbox) -> call_outcome.Call_Out
 	values: [op.CONTEXT_VALUES]u64
 	grants[isolated.GRANT_RING] = {sandbox.ring_memory, {.Read, .Write}}
 	grants[isolated.GRANT_REGION] = {sandbox.region_memory, {.Read, .Write}}
-	grants[op.CONTEXT_LOG] = {system.context_record().handles[op.CONTEXT_LOG], {.Write}}
+	if !development_console do grants[op.CONTEXT_LOG] = {system.context_record().handles[op.CONTEXT_LOG], {.Write}}
 	values[isolated.VALUE_FILE_ADDRESS] = isolated.FILE_ADDRESS
 	values[isolated.VALUE_FILE_SIZE] = sandbox.files_size
 	values[isolated.VALUE_REPLACEMENT_OFFSET] = sandbox.replacement_offset
@@ -2850,7 +2854,8 @@ sandbox_start :: proc "contextless" (sandbox: ^Sandbox) -> call_outcome.Call_Out
 		if read != .Succeeded do return read
 		sandbox_budget.limit_pages = max(bounds.reserved, bounds.limit)
 	}
-	sandbox.process, status = system.process_start(system.image_find(image, "host"), sandbox.name, grants, random.values_with_seed(&process_generator, values), sandbox_budget, mappings[:sandbox.file_count + 1], &prepared)
+	host := development_console ? development_host : system.image_find(image, "host")
+	sandbox.process, status = system.process_start(host, sandbox.name, grants, random.values_with_seed(&process_generator, values), sandbox_budget, mappings[:sandbox.file_count + 1], &prepared)
 	if status != .Succeeded {
 		return status
 	}
@@ -4417,9 +4422,6 @@ clear :: proc "contextless" (arguments: []Value) -> Value {
 	return {}
 }
 
-// Nesting depth of the active child lexicon console (0 in the root console).
-lexicon_console_depth: u32
-
 shutdown :: proc "contextless" (arguments: []Value) -> Value {
 	// The line history first: the machine stops in the call.
 	history_save()
@@ -4431,9 +4433,8 @@ shutdown :: proc "contextless" (arguments: []Value) -> Value {
 }
 
 exit_lexicon_console :: proc "contextless" (arguments: []Value) -> Value {
-	if lexicon_console_depth == 0 {
+	if !development_console {
 		return fail("exit: no lexicon console is active")
 	}
-	history_save()
 	system.stop(.Done)
 }

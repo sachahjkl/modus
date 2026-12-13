@@ -84,6 +84,9 @@ HELP_TOPICS := [?]Help_Topic {
 // line with the names near the name.
 help_topic :: proc "contextless" (topic: string) -> Value {
 	found := command_known(topic)
+	if development_console && found == nil {
+		return fail("help: no command has the name ", topic, "; help() gives the commands")
+	}
 	guide := ""
 	for &item in HELP_TOPICS {
 		if item.name == topic {

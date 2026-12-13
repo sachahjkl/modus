@@ -829,12 +829,42 @@ recipes_load_input :: proc "contextless" (
 	return false
 }
 
-// recipes_build_lexicon_inner evaluates lexicon.lex (with pre-ingested
-// here_hash) through the zero-grant declaration_eval call host, registers the
-// evaluation with recipes, and runs recipes.build_stored in the requested mode.
+Store_Evaluation :: struct {
+	memory, pins_memory: system.Handle,
+	address, pins_address: rawptr,
+	output, pins: []u8,
+}
+
 @(private = "file")
-recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Build_Mode, here_hash: blake3.Hash) -> (outcome_label: string, recipe_hash: blake3.Hash, recipe_hex: [64]u8, output_hex: [64]u8, ok: bool) {
-	// 2. Read lexicon.lex and all .lex imports from the lexicon store (root and nested).
+evaluation_end :: proc "contextless" (evaluation: ^Store_Evaluation) {
+	if evaluation.pins_address != nil do system.memory_unmap(evaluation.pins_address)
+	if evaluation.pins_memory != 0 do system.close(evaluation.pins_memory)
+	if evaluation.address != nil do system.memory_unmap(evaluation.address)
+	if evaluation.memory != 0 do system.close(evaluation.memory)
+}
+
+lexicons_load_store_command :: proc "contextless" (arguments: []Value) -> Value {
+	name := arguments[0].text
+	if !recipes_ensure_connected() do return {}
+	if !service_connected("lexicons") {
+		connect_args := [1]Value{{kind = .Text, text = "lexicons"}}
+		_ = connect_service(connect_args[:])
+		if failed do return {}
+	}
+	here_hash := recipes_ingest_store(name) or { return {} }
+	evaluation := evaluate_store(name, "", here_hash) or { return {} }
+	defer evaluation_end(&evaluation)
+	args := [3]Value{
+		{kind = .Text, text = name},
+		{kind = .Bytes, record = evaluation.output},
+		{kind = .Bytes, record = evaluation.pins},
+	}
+	return call_run("lexicons.load", args[:])
+}
+
+@(private = "file")
+evaluate_store :: proc "contextless" (lexicon, path: string, here_hash: blake3.Hash) -> (evaluation: Store_Evaluation, ok: bool) {
+	// Read lexicon.lex and all .lex imports from the lexicon store (root and nested).
 	client, sandbox, borrowed := recipes_storage_borrow()
 	if !borrowed {
 		return
@@ -883,7 +913,7 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		return
 	}
 
-	// 3. Evaluate outputs.default inside a zero-grant declaration_eval call host,
+	// Evaluate the selected declaration inside a zero-grant declaration_eval call host,
 	//    fetching any Tree_Absent object from modus_source (boot image) or
 	//    recipes.fetch_object (local store / remote QUIC object cache).
 	_, eval_handle := add_module_internal("declaration_eval", true, "__declaration_eval")
@@ -894,18 +924,6 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 
 	ms_bytes, ms_hdr, has_ms := recipes_image_modus_source()
 	modus_source_loaded := false
-
-	eval_mem: system.Handle = 0
-	eval_addr: rawptr = nil
-	eval_bytes: []u8
-	defer {
-		if eval_addr != nil {
-			system.memory_unmap(eval_addr)
-		}
-		if eval_mem != 0 {
-			system.close(eval_mem)
-		}
-	}
 
 	previous_count := -1
 	for {
@@ -920,7 +938,7 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 			return
 		}
 		defer system.close(bundle_mem)
-		round_mem, round_addr, round_bytes, eval_ok := recipes_evaluate_bundle(lexicon_lex, "outputs.default", bundle_mem, bundle_len)
+		round_mem, round_addr, round_bytes, eval_ok := recipes_evaluate_bundle(lexicon_lex, path, bundle_mem, bundle_len)
 		if !eval_ok do return
 		header, reader, hdr_ref := declaration_eval.output_read_header(round_bytes)
 		if hdr_ref != .None {
@@ -930,10 +948,19 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 			return
 		}
 		if header.status == .Ok {
-			eval_mem = round_mem
-			eval_addr = round_addr
-			eval_bytes = round_bytes
-			break
+			evaluation = {memory = round_mem, address = round_addr, output = round_bytes}
+			if path == "" {
+				for entry in recipes_bundle_entries(&table_arena) {
+					if entry.kind != .File_Path || entry.path != "pins.lex" do continue
+					evaluation.pins_memory, evaluation.pins_address, evaluation.pins, ok = recipes_evaluate_bundle(entry.content, "", bundle_mem, bundle_len)
+					if !ok {
+						evaluation_end(&evaluation)
+						return {}, false
+					}
+					break
+				}
+			}
+			return evaluation, true
 		}
 		if header.failure_kind == .Archive_Absent || header.failure_kind == .Git_Absent {
 			defer system.close(round_mem)
@@ -979,6 +1006,16 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		_ = fail("recipes.build_lexicon: lexicon.lex evaluation refused at line ", i64(header.line), ", column ", i64(header.column))
 		return
 	}
+}
+
+// recipes_build_lexicon_inner evaluates lexicon.lex (with pre-ingested
+// here_hash) through the zero-grant declaration_eval call host, registers the
+// evaluation with recipes, and runs recipes.build_stored in the requested mode.
+@(private = "file")
+recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Build_Mode, here_hash: blake3.Hash) -> (outcome_label: string, recipe_hash: blake3.Hash, recipe_hex: [64]u8, output_hex: [64]u8, ok: bool) {
+	evaluation := evaluate_store(lexicon, "outputs.default", here_hash) or { return }
+	defer evaluation_end(&evaluation)
+	eval_bytes := evaluation.output
 
 	// 4. Register the evaluated recipe with recipes and build it.
 	reg_args := [1]Value{{kind = .Bytes, record = eval_bytes}}

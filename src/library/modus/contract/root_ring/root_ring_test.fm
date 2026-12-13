@@ -241,10 +241,39 @@ a_process_with_no_ring_grant_sends_no_command :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+development_console_requires_the_active_service :: proc(t: ^testing.T) {
+	command := Root_Command.Start_Development_Console
+	for word in ([?]u64{0, u64(max(u32)) + 1, max(u64)}) {
+		outcome, refusal := development_console_border({0 = word})
+		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Argument_Refused)
+		testing.expect_value(t, refusal, word_refusal(command, 1, word, u64(max(u32))))
+	}
+	words := [7]u64{0 = 1}
+	for index in 1 ..< len(words) {
+		words[index] = 1
+		outcome, refusal := development_console_border(words)
+		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Argument_Refused)
+		testing.expect_value(t, refusal, word_refusal(command, i64(index + 1), 1, 0))
+		words[index] = 0
+	}
+	outcome, _ := development_console_border(words)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
+	for grants in ([?]bit_set[start_grant.Grant]{{.Root_Ring}, {.Connect}, {.Serve, .Connect, .Image, .Store}}) {
+		denied := dispatch_decide(u32(command), grants, true)
+		testing.expect_value(t, denied.step, Dispatch_Step.Sender)
+		testing.expect_value(t, denied.outcome, call_outcome.Call_Outcome.Grant_Or_Right_Missing)
+		testing.expect_value(t, denied.refusal, sender_refusal(command))
+	}
+	testing.expect(t, !sender_allowed(command, {.Connect}, true))
+	testing.expect(t, !sender_allowed(command, {.Serve}, true))
+	testing.expect_value(t, dispatch_decide(u32(command), {.Connect, .Serve}, false, true).step, Dispatch_Step.Command)
+}
+
 @(private = "file")
 expected_sender_for_ring_grant :: proc(command: Root_Command, grant: start_grant.Grant) -> bool {
 	switch ROOT_COMMAND_SENDERS[command] {
-	case .Nobody:
+	case .Nobody, .Lexicons:
 		return false
 	case .Root_Ring:
 		return grant == .Root_Ring
@@ -1120,6 +1149,7 @@ run_root_ring_test :: proc() -> int {
 	command_of_word_refuses_a_word_that_names_no_command(&state)
 	a_process_with_no_ring_grant_sends_no_command(&state)
 	each_ring_grant_sends_its_own_commands_only(&state)
+	development_console_requires_the_active_service(&state)
 	the_start_policy_has_no_window(&state)
 	the_dispatch_refuses_at_its_first_step_that_refuses(&state)
 	a_record_of_an_unknown_command_names_no_command(&state)

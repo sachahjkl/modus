@@ -78,7 +78,17 @@ active_console_count :: proc "c" (error: ^errors.Error_Record) -> (outcome: call
 	if !service_state.initialized {
 		return call_outcome.fail(error, .Wrong_State, .State, .Requests)
 	}
+	development_reap()
 	return .Succeeded, i64(service_state.counters.active_consoles)
+}
+
+@(private = "file")
+process_console :: proc "contextless" (id: u64) -> bool {
+	if id == 0 do return false
+	for process, index in development_processes {
+		if process != 0 && service_state.consoles[index].console_id == id do return true
+	}
+	return false
 }
 
 @(private = "file")
@@ -139,6 +149,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			intrinsics.mem_copy_non_overlapping(&copied_caller_stores[0], rawptr(&service_region_base[caller_stores_offset]), int(stores_bytes))
 			caller_slice = copied_caller_stores[:caller_stores_count]
 		}
+		if process_console(copied_development_spec.parent_console_id) {
+			ring.push(&service_ring.completions, ring.Record{kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {0 = u64(pr.Lexicon_Refusal.Unknown_Console)}})
+			return
+		}
 		ctx := lexicons_core.enter_lexicon(&service_state, &copied_development_spec, caller_slice) or refusal {
 			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 			ring.push(
@@ -170,7 +184,12 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		report: lexicons_core.Exit_Teardown_Report
 		refusal: pr.Lexicon_Refusal
 		if console_id == 0 {
-			report, refusal = lexicons_core.exit_current_lexicon(&service_state, principal)
+			if current, found := lexicons_core.active_console_for_principal(&service_state, principal); found do console_id = current.console_id
+		}
+		if process_console(console_id) {
+			refusal = .Unknown_Console
+		} else if console_id == 0 {
+			refusal = .No_Active_Console
 		} else {
 			report, refusal = lexicons_core.exit_lexicon_with_report(&service_state, console_id, principal)
 		}
@@ -241,8 +260,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	for {
 		wait := system.wait_begin()
+		development_reap()
 		if export_ok {
 			system.service_run(&export_service)
+			development_drain(&wait)
 			system.service_wait(&wait, &export_service)
 		}
 		if has_delegated {

@@ -125,6 +125,47 @@ make_lexicon_decl :: proc(name: string, tree_tag: u8, has_development: bool) -> 
 	return decl
 }
 
+module_reference :: proc(module: pr.Lexicon_Development_Module) -> (reference: pr.Development_Module_Reference) {
+	reference.kind = .Module_Ref
+	reference.hash = module.module_hash
+	reference.name_length = module.name_length
+	copy(reference.name_bytes[:], module.name_bytes[:])
+	return reference
+}
+
+@(private = "file")
+resolve_alias :: proc "contextless" (state: rawptr, recipe: blake3.Hash, entry: string) -> (blake3.Hash, pr.Lexicon_Refusal) {
+	if entry != "first" && entry != "other" {
+		return {}, .Path_Absent
+	}
+	return (^blake3.Hash)(state)^, .None
+}
+
+@(test)
+aliased_entries_open_no_console :: proc(t: ^testing.T) {
+	state := (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
+	defer _rt.heap_free(state)
+	state_init(state)
+	decl := make_lexicon_decl("aliases", 1, true)
+	decl.development_module_count = 2
+	for name, index in ([?]string{"first", "other"}) {
+		reference := &decl.development_modules[index]
+		reference.kind = .Entry_Ref
+		reference.hash = make_hash(2)
+		reference.name_length = u8(len(name))
+		copy(reference.name_bytes[:], name)
+	}
+	testing.expect_value(t, register_lexicon(state, &decl), pr.Lexicon_Refusal.None)
+	hash := make_hash(3)
+	next := state.next_console_id
+	ctx, diff, refusal := enter_named_lexicon(state, 1, "aliases", 0, nil, nil, nil, nil, {}, resolve_alias, &hash)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Duplicate_Module)
+	testing.expect(t, ctx == {} && diff == {})
+	testing.expect(t, state.next_console_id == next && state.counters.active_consoles == 0)
+	stored, found := lookup_lexicon(state, "aliases")
+	testing.expect(t, found && stored.development_modules == decl.development_modules)
+}
+
 @(test)
 test_lexicon_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.T) {
 	TRUSTED_DISPLAY :: u32(42)
@@ -161,8 +202,9 @@ test_lexicon_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 	// 4. Duplicate module names in the development field refused cleanly.
 	dup_decl := make_lexicon_decl("dup_proj", 111, true)
 	dup_decl.development_module_count = 2
-	dup_decl.development_modules[0] = mod_odin
-	dup_decl.development_modules[1], _ = pr.lexicon_development_module_make("odin", make_hash(109))
+	dup_decl.development_modules[0] = module_reference(mod_odin)
+	other, _ := pr.lexicon_development_module_make("odin", make_hash(109))
+	dup_decl.development_modules[1] = module_reference(other)
 	dup_decl.development_store_count = 1
 	dup_decl.development_stores[0] = base_store_rw
 	testing.expect_value(t, register_lexicon(state, &dup_decl), pr.Lexicon_Refusal.None)
@@ -173,8 +215,8 @@ test_lexicon_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 	// 5. Register valid lexicon covered by current session grants and nest up to MAX_LEXICON_CONSOLE_DEPTH.
 	valid_decl := make_lexicon_decl("kernel_proj", 112, true)
 	valid_decl.development_module_count = 2
-	valid_decl.development_modules[0] = mod_odin
-	valid_decl.development_modules[1] = mod_nasm
+	valid_decl.development_modules[0] = module_reference(mod_odin)
+	valid_decl.development_modules[1] = module_reference(mod_nasm)
 	valid_decl.development_store_count = 1
 	valid_decl.development_stores[0] = base_store_rw
 	testing.expect_value(t, register_lexicon(state, &valid_decl), pr.Lexicon_Refusal.None)

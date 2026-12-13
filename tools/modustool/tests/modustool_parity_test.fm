@@ -568,6 +568,15 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, commands.read_u64_le(tree, e2 + 16), u64(len(desk_slice[2].data)))
 }
 
+test_integer_export :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	sources := [?]string{`@(export, link_name = "power")
+power :: proc "c" (base, exponent: i64) -> i64 { return base }`}
+	exports, _ := module_program.scan_module_exports_and_records(arena, sources[:], nil)
+	if !testing.expect(t, len(exports) == 1 && len(exports[0].param_types) == 2, "keep both arguments") do return
+	testing.expect(t, exports[0].param_names[0] == "base" && exports[0].param_names[1] == "exponent")
+	testing.expect(t, exports[0].result_type == ".Integer" && !exports[0].has_error_record)
+}
+
 test_compact_process_floor :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	decoys := [?]string{
 		`example :: "; entry :: proc() {}"; // ; entry :: proc() {}`,
@@ -668,6 +677,7 @@ run_modustool_fm_all :: proc() -> int {
 	run_one_fm(&t, &arena, test_machine_cli_and_encoders)
 	run_one_fm(&t, &arena, test_desktop_resources_and_image_tree)
 	run_one_fm(&t, &arena, test_compact_process_floor)
+	run_one_fm(&t, &arena, test_integer_export)
 	run_one_fm(&t, &arena, test_floor_spec_scanner)
 	return t.failed
 }

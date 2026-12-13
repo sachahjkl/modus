@@ -352,6 +352,29 @@ Change `one` to `two` in the line that writes `main.fm`.
 Repeat that line and the last three lines.
 Check that the output hash changes and the log shows `[counter] count two`.
 
+### Open a development console
+
+In a debug development image, replace `HASH` with the catalog hash printed by `modustool machine development`.
+For a release image, use `catalog.release_modules` instead of `catalog.modules`.
+
+```lex
+connect("storage")
+storage.write(0,"lexicon.lex","let modules = declaration(blake3:HASH).catalog.modules in lexicon { source = here(), about = \"Try integer commands.\", license = \"MIT\", development = { modules = [modules.host.module, modules.math.module] } }")
+lexicons.load_store("console")
+lexicons.enter("console")
+```
+
+`load_store` reads the whole declaration and returns the number of pins.
+`enter` opens another terminal. It resolves the module entries from the installed image without a network connection.
+The child uses `host` to run the declared commands in isolation.
+
+In the child, run `math.power(7, 5)`. The result is `16807`.
+Run `exit()` to close the terminal and return to the parent.
+In the parent, run `lexicons.active_console_count()`. After the only child exits, the count is zero.
+
+This path accepts installed modules and no store grants. It refuses missing entries and duplicate files.
+The child cannot start a process by name, connect to a service, or read the parent's command history.
+
 ### Lexicon names and inputs
 
 The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lexicon"):

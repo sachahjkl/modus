@@ -252,6 +252,42 @@ update :: proc "c" (
 
 @(private = "file")
 resolve_source :: proc "contextless" (address: string, source: ^pr.Git_Source, rows: []u8, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+	git := source != nil
+	operation := "resolve_archive"
+	reference: string
+	if git {
+		reference = pr.git_reference(source)
+		switch source.reference_kind {
+		case .Branch: operation = "resolve_git"
+		case .Tag: operation = "resolve_git_tag"
+		}
+	}
+	arguments := [?]isolated.Argument{{text = transmute([]u8)address}, {text = transmute([]u8)reference}}
+	return resolve_call(operation, arguments[:2 if git else 1], rows, error)
+}
+
+Development_Resolution :: struct {
+	error: ^errors.Error_Record,
+	outcome: call_outcome.Call_Outcome,
+}
+
+resolve_development_entry :: proc "contextless" (state: rawptr, recipe: blake3.Hash, entry: string) -> (blake3.Hash, pr.Lexicon_Refusal) {
+	request := (^Development_Resolution)(state)
+	hex: [64]u8
+	disk_process.hash_write(&hex, recipe)
+	rows: [2]pr.Development_Module_Row
+	arguments := [?]isolated.Argument{{text = hex[:]}, {text = transmute([]u8)entry}}
+	request.outcome = resolve_call("resolve_development_module", arguments[:], ([^]u8)(&rows)[:size_of(rows)], request.error)
+	if request.outcome != .Succeeded do return {}, .Path_Absent
+	return blake3.Hash(rows[0].module_hash), .None
+}
+
+@(private = "file")
+resolve_call :: proc "contextless" (operation: string, arguments: []isolated.Argument, rows: []u8, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+	if late_start_tag != 0 {
+		failure, _ := call_outcome.fail(error, .Callee_Busy, .Busy, .Requests)
+		return failure
+	}
 	requests, opened := system.ring_open(resolver_root, error, receive_handles = true)
 	if opened != .Succeeded do return system.own_operation_outcome(opened)
 	defer system.ring_close(&requests)
@@ -268,24 +304,13 @@ resolve_source :: proc "contextless" (address: string, source: ^pr.Git_Source, r
 		return failure
 	}
 	file := resolver_image[entry.offset:][:entry.size]
-	git := source != nil
-	operation := "resolve_archive"
-	reference: string
-	if git {
-		reference = pr.git_reference(source)
-		switch source.reference_kind {
-		case .Branch: operation = "resolve_git"
-		case .Tag: operation = "resolve_git_tag"
-		}
-	}
 	export := module.export_find(file, operation)
-	if export == 0 || !source_result_matches(file, export, git) {
+	if export == 0 || !source_result_matches(file, export, operation) {
 		failure, _ := call_outcome.fail(error, .Operation_Unsupported, .Unsupported, .Modules)
 		return failure
 	}
 	// call_isolated counts only copied rows. A second row reveals an excess.
-	arguments := [?]isolated.Argument{{text = transmute([]u8)address}, {text = transmute([]u8)reference}}
-	count, called := system.call_isolated(&connection, file, export, arguments[:2 if git else 1], error,
+	count, called := system.call_isolated(&connection, file, export, arguments, error,
 		rows = rows, deadline = system.answer_deadline(system.time()))
 	if called != .Succeeded do return called
 	if count != 1 {
@@ -296,10 +321,19 @@ resolve_source :: proc "contextless" (address: string, source: ^pr.Git_Source, r
 }
 
 @(private = "file")
-source_result_matches :: proc "contextless" (file: []u8, export: u32, git: bool) -> bool {
+source_result_matches :: proc "contextless" (file: []u8, export: u32, operation: string) -> bool {
 	function := module.function(file, export) or { return false }
 	if function.result != u8(module.Type.Table) do return false
 	record := module.record_type(file, function.result_detail) or { return false }
+	if operation == "resolve_development_module" {
+		if record.size != size_of(pr.Development_Module_Row) || record.field_count != 1 do return false
+		field := module.field(file, record, 0) or { return false }
+		kind := module.field_kind(field) or { return false }
+		return field.offset == 0 && kind == .Hash && field.detail == size_of(blake3.Hash) &&
+		       module.string_at(file, field.name_offset, field.name_count) == "module_hash"
+	}
+	git := operation == "resolve_git" || operation == "resolve_git_tag"
+	if !git && operation != "resolve_archive" do return false
 	size := size_of(pr.Git_Reference) if git else size_of(pr.Archive_Reference)
 	if record.size != u32(size) || record.field_count != 2 do return false
 	offset: u32

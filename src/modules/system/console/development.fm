@@ -1,0 +1,109 @@
+#module console
+
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:system"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/call_outcome"
+
+// The input thread queues keys until the line thread publishes the commands.
+development_console: bool
+development_loading: u32
+development_host: []u8
+
+development_context_valid :: proc "contextless" (child: ^pr.Development_Console) -> bool {
+	if child.console_id == 0 || child.depth != 1 || child.spec.parent_console_id != 0 || child.spec.store_count != 0 {
+		return false
+	}
+	refusal, _ := pr.lexicon_development_spec_validate_structure(&child.spec)
+	return refusal == .None
+}
+
+// The declaration can use aliases. Only the image identifies the executable
+// and the name under which its commands run.
+development_files :: proc "contextless" (spec: ^pr.Lexicon_Development_Spec, boot: []u8) -> (host: []u8, ok: bool) {
+	for &entry in system.image_entries(boot) {
+		if system.name_of(entry.name[:]) != "host" do continue
+		if host != nil || !system.image_entry_check(boot, nil, &entry) do return nil, false
+		host = boot[entry.offset:][:entry.size]
+		if module.validate(host) != .None do return nil, false
+		head, _ := module.header(host)
+		if head.entry_export == 0 do return nil, false
+	}
+	if host == nil do return nil, false
+	for &requested in spec.modules[:spec.module_count] {
+		entry := system.image_entry_of(boot, requested.module_hash)
+		if entry == nil || system.name_of(entry.name[:]) != string(requested.name_bytes[:requested.name_length]) do return nil, false
+	}
+	return host, true
+}
+
+// The service acknowledges only a start that it still tracks.
+development_confirm :: proc "contextless" () -> bool {
+	memory := ctx.handles[system.GRANT_DEVELOPMENT_START]
+	if memory == 0 do return false
+	defer system.close(memory)
+	startup := system.ring_open(memory) or { return false }
+	defer system.ring_close(&startup)
+	request := ring.Record{kind = u32(root_ring.Root_Command.Ready), tag = 1}
+	if !system.send(&startup.commands, request) do return false
+	answer := system.root_answer_wait(&startup, request.tag) or { return false }
+	// This ring carries one answer. It never crosses the half-full wake threshold.
+	system.wake_writer(&startup.completions)
+	return answer.kind == u32(call_outcome.Call_Outcome.Succeeded) && answer.values == {}
+}
+
+development_commands :: proc "contextless" () {
+	command("help", {.None}, .Table, "list the commands or describe one command", help, optional_last = true)
+	command("exit", {}, .None, "leave the console of a lexicon", exit_lexicon_console)
+}
+
+development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
+	for handle, slot in ctx.handles[:op.CONTEXT_LOG] {
+		if handle != 0 && slot != system.GRANT_IMAGE && slot != system.GRANT_DEVELOPMENT_CONSOLE &&
+		   slot != system.GRANT_DEVELOPMENT_START && slot != system.GRANT_TERMINAL_RING && slot != system.GRANT_TERMINAL_TEXT {
+			return 0, false
+		}
+	}
+	memory := ctx.handles[system.GRANT_DEVELOPMENT_CONSOLE]
+	kind, rights, _ := system.handle_state(memory)
+	pages, size_status := system.memory_size(memory)
+	if kind != .Memory || rights != {.Read} || size_status != .Succeeded ||
+	   pages != (size_of(pr.Development_Console) + system.PAGE_SIZE - 1) / system.PAGE_SIZE {
+		return 0, false
+	}
+	address, status := system.memory_map(memory, {})
+	if status != .Succeeded {
+		return 0, false
+	}
+	defer system.memory_unmap(address)
+	child := (^pr.Development_Console)(address)
+	if !development_context_valid(child) {
+		return 0, false
+	}
+	image_memory = ctx.handles[system.GRANT_IMAGE]
+	size := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
+	image_pages, image_status := system.memory_size(image_memory)
+	if image_status != .Succeeded || size == 0 || size > image_pages * system.PAGE_SIZE {
+		return 0, false
+	}
+	mapped, map_status := system.memory_map(image_memory, {})
+	if map_status != .Succeeded {
+		return 0, false
+	}
+	image = ([^]u8)(mapped)[:size]
+	host, resolved := development_files(&child.spec, image)
+	if !resolved do return 0, false
+	development_host = host
+	development_commands()
+	for &requested in child.spec.modules[:child.spec.module_count] {
+		entry := system.image_entry_of(image, requested.module_hash)
+		name := system.name_of(entry.name[:])
+		if name == "host" do continue
+		_, handle := add_module_internal(name, true, name, entry)
+		if handle == 0 || failed do return 0, false
+	}
+	return u64(child.spec.module_count), true
+}

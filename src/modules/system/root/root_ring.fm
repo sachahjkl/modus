@@ -51,12 +51,14 @@ Command_Answer :: struct {
 	// change of a passphrase): the loop goes on meanwhile, and the work
 	// sends it.
 	held:    bool,
+	development_child: ^Started, // Stop the pair if the completion cannot reach Lexicons.
 }
 
 // root_ring_serve answers each command that a process wrote on its root
 // ring since the last pass.
 root_ring_serve :: proc "contextless" (item: ^Started) {
-	for {
+	// Reserve space before a command transfers handles to the caller.
+	for !ring.full(&item.requests.completions) {
 		record := system.receive_erasing(&item.requests.commands) or_break
 		answer := root_command_answer(item, &record)
 		tag := record.tag
@@ -66,7 +68,9 @@ root_ring_serve :: proc "contextless" (item: ^Started) {
 		if answer.held {
 			continue
 		}
-		system.send(&item.requests.completions, ring.Record{kind = u32(answer.outcome), tag = tag, values = answer.values})
+		if !system.send(&item.requests.completions, ring.Record{kind = u32(answer.outcome), tag = tag, values = answer.values}) && answer.development_child != nil {
+			development_console_stop(answer.development_child)
+		}
 	}
 	// Counters that say more records than the ring holds: no command can be
 	// read, and a wait on the ring ends at once. The root ring of the
@@ -150,9 +154,14 @@ root_command_answer :: proc "contextless" (item: ^Started, record: ^ring.Record)
 	// command that it cannot send. A name that resolves to nothing is on no
 	// list of a start grant set.
 	listed := resolved_ok && start_grant_set_may_connect(&item.start_grant_set, name)
-	decision := root_ring.dispatch_decide(record.kind, item.start_grant_set.grants, listed)
+	development := record.kind == u32(root_ring.Root_Command.Start_Development_Console)
+	active_lexicons := development && development_console_sender(item)
+	decision := root_ring.dispatch_decide(record.kind, item.start_grant_set.grants, listed, active_lexicons)
 	switch decision.step {
 	case .Border, .Sender:
+		if development {
+			if handle, _ := development_console_lent(item, record.values[0]); handle != 0 do system.close(handle)
+		}
 		return {outcome = decision.outcome, values = decision.refusal}
 	case .Command:
 	}
@@ -324,6 +333,8 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		answer.outcome, answer.held = principal_remove_by_grant(item, record.tag, record.values, &answer.values)
 	case .Device_Grant:
 		answer.outcome = device_grant_command(item, record, &answer.values)
+	case .Start_Development_Console:
+		answer.outcome = development_console_start(item, record, &answer.values, &answer.development_child)
 	}
 	return answer
 }

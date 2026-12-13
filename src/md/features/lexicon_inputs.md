@@ -183,8 +183,14 @@ The input names its place and its key, and the pin names the release that the ma
 - **A lexicon file** is `lexicon { source, inputs, outputs, development }`, with the fields of its metadata ([lexicon_metadata.md](lexicon_metadata.md)).
 - **Its value** is the record `outputs`: `recipes.build(tool.default)`, and an input reads `lexpkgs.zstd`.
 - **Three fields of a lexicon reference are no outputs.** `x.inputs` gives the record of the input values of `x`, and is the place of an override. `x.source` gives its tree. `x.outputs` is refused with `Outputs_Read`, and the sentence gives `x.<output>`. An output named `inputs`, `source` or `outputs` is refused with `Output_Name_Reserved`.
-- **`development` is read by `lexicons.enter` only.** It is no output, and `x.development` names an output of that name.
+- **`development` is read by `lexicons.enter` only.** It is no output, and `x.development` names an output of that name. Only the active `lexicons` connection can ask `recipes` to resolve a development entry. Recipes uses local realisations and the boot image, without a network request or a call back to Lexicons. The entry must name a blob whose hash matches a verified executable module in the boot image. An entry name alone cannot identify executable code.
 - **A `with` on the outputs** (`lexpkgs with { zstd = … }`) is the replacement of one field of the record. The other outputs do not read the new value: outputs have no self-binding. A change that other outputs must see is an input override.
+
+### Development modules
+
+A declaration keeps a module file reference or a recipe hash with its output entry name. The declaration owns the name because the evaluation buffer can be reused. The tree format bounds each name. A recipe alone selects no file.
+
+Only entry into a console needs the module bytes. The caller resolves each output entry before consent. Both forms use the module file hash for the grant and its generated name. Two entries can name the same file, so check for duplicates again after resolution. A missing entry or a repeated file gives no session specification. The declaration keeps its original references for the next call.
 
 ### The names of a lexicon
 
@@ -244,7 +250,7 @@ lexicon {
     probe   = modus.catalog.c.module(here(), "probe.c"),
     probe_on_old = old.catalog.c.module(here(), "probe.c"),
   },
-  development = { modules = [lexpkgs.lua], stores = [store("kiln", .Read | .Write)] },
+  development = { modules = [lexpkgs.lua.module], stores = [store("kiln", .Read | .Write)] },
 }
 
 // lexpkgs/lexicon.lex
@@ -446,4 +452,4 @@ Built: the dotted path on the right of `with` in the parser and in the evaluator
 
 Built, layer 3, the part of the module recipes ([module_descriptions.md](module_descriptions.md), "State") and machine builds over the catalog of modus: `lexicon.lex` at the root gives the output `catalog`, one module recipe for each `module.lex` and `c.module`, and the output `lexicons`, which gives collatz, db_browser and store_explorer the lexicon of this tree as `modus` (decision 11); the tree source of objects (decision 12), with `subtree`, `entries` and `field`; the output entries of a recipe; the resource `modus_source` (`modus:contract/modus_source`, `MODUSSRC` v1) packed into each boot image with the tree hash of modus, the reached source objects of `catalog`, and the unsigned `Boot_Image` realisations of each boot-image module recipe; `recipes` serving `Boot_Image` realisations (skipped by top-level `Build_Only`) and `recipes.fetch_object` for local and remote tree/blob objects; `declaration_eval` taking its input bundle in a lent read-only memory object; `recipes.build_lexicon` and `lexicons.install` resolving `Tree_Absent` from `modus_source` and `recipes.fetch_object` so `collatz`, `db_browser`, and `store_explorer` evaluate and yield a module on a machine again; the overrides of layer 5 whose value is a declaration value, with the reference that writes them; `modustool lex eval <file> [<field path>]` over the tree of the repository. The catalog declarations of each build, `build/catalog.lex` and `build/catalog_release.lex`, and their generator are removed: no file of the hashes of results remains, in the repository or in `build/`.
 
-Left: the toolchain seed, `linux_build` and the boot images as recipes (layer 3 of [module_descriptions.md](module_descriptions.md)); the resource `release_source` and the transient catalog of the console through `modus_source`; a development module that is an output entry (`development = { modules = [modus.catalog.modules.host.module] }` is refused by the service `lexicons` as a module that is no module file); the identity of a reference with overrides (`modus declaration reference v1`) in the query cache; an input source as the value of an override, with its nested pin (layer 5); `signed_by` and the resolve of the source functions on modus (layer 4); the release volume adds three resources, and no `release_source` ([../infrastructure/release_image.md](../infrastructure/release_image.md), "What the release command refuses"); the catalog of a release is not published.
+Left: the toolchain seed, `linux_build` and the boot images as recipes (layer 3 of [module_descriptions.md](module_descriptions.md)); the resource `release_source` and the transient catalog of the console through `modus_source`; the identity of a reference with overrides (`modus declaration reference v1`) in the query cache; an input source as the value of an override, with its nested pin (layer 5); `signed_by` and the resolve of the source functions on modus (layer 4); the release volume adds three resources, and no `release_source` ([../infrastructure/release_image.md](../infrastructure/release_image.md), "What the release command refuses"); the catalog of a release is not published.

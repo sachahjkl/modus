@@ -20,6 +20,19 @@ The root ring is the border between the root service and each process that asks 
 
 ## The chosen form
 
+**The development console.** Only the running boot service for the active Lexicons role can request this start for its own principal.
+Its Connect grant carries the command but cannot authorize it alone. The root service checks the role against the live service slot.
+It copies the lent record before validation because another mapping can still write the original.
+The copy identifies one top-level console and pins its modules by boot image name and hash. No store crosses this boundary.
+The console receives its desktop terminal, the read-only image and the read-only copy in the otherwise unused service slot.
+It can write its own output to the system log. It cannot read the log or pass that right to an isolated module.
+When the child stops, root closes its terminal too. Leaving the final lines on screen would keep keyboard focus away from the parent.
+It needs no root ring to run a callable module in the isolated call host. Lexicons receives only Read on the process to observe its end.
+
+The second result handle is a private startup ring between the child and Lexicons. Only a child that has bound every command sends Ready. It admits no input until Lexicons acknowledges Ready. If startup expires, the child stops. Lexicons keeps the root ring mapped until it closes both handles of a late answer. Other root requests wait for that cleanup or report a busy service. The ordinary ready ring cannot distinguish a successful start from a stop before readiness.
+Lexicons checks that the child consumed the acknowledgement before returning its session identifier. Root reserves space for the result before taking a request. Delegated calls cannot close a process-owned session or use it as their parent.
+
+
 **The contract** is the package `modus:contract/root_ring`: `Root_Command`, the enumerations of its words, the border procedures, the table of the senders, `refuse`, the decision of the dispatch and the name tables. The root service, the console and the processes that send a command agree on it. It holds no kernel operation, so it is a contract and not a part of `system`.
 
 **Three steps for each record**, in this order. The first two are one pure procedure of the contract, `dispatch_decide`, which a host test and the fuzz target `root_ring` call with any word and any start grant set; the root service (`src/modules/system/root/root_ring.fm`) runs the third only when the decision says `Command`:

@@ -17,7 +17,7 @@
 
 Recipe_Caller :: enum u64 {
 	Ordinary = 0,
-	Archive_Resolver = 1,
+	Lexicon_Resolver = 1,
 }
 
 // Domain separation context string passed to blake3.derive_key so recipe

@@ -400,12 +400,14 @@ enter_named_lexicon :: proc "contextless" (
 	consent_dialog: ^powerbox.Dialog_Record = nil,
 	consent_answer: ^powerbox.Grant_Answer = nil,
 	applied_plan_hash: blake3.Hash = {},
+	resolve_entry: pr.Lexicon_Entry_Resolver = nil,
+	resolver_state: rawptr = nil,
 ) -> (ctx: Child_Console_Context, diff: pr.Lexicon_Development_Grant_Diff, refusal: pr.Lexicon_Refusal) {
 	decl := lookup_lexicon(state, lexicon_name) or {
 		state.counters.total_refusals += 1
 		return {}, {}, .Unknown_Lexicon
 	}
-	spec := pr.lexicon_development_spec_from_declaration(&decl, principal, parent_console_id) or spec_ref {
+	spec := pr.lexicon_development_spec_from_declaration(&decl, principal, parent_console_id, resolve_entry, resolver_state) or spec_ref {
 		state.counters.total_refusals += 1
 		return {}, {}, spec_ref
 	}

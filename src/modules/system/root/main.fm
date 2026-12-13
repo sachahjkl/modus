@@ -329,8 +329,15 @@ grant_for :: proc "contextless" (caller: ^Started, service: ^Started) -> u64 {
 		}
 		return grant
 	}
+	if is_role_holder(service_name, .Lexicons) {
+		kind := plans_recipes.Lexicon_Caller.Ordinary
+		if acts && system.name_of(caller.name[:]) == "console" && .Image in start_grant_set.grants && .Image not_in caller.revoked {
+			kind = .Image_Console
+		}
+		return isolated.caller_grant_make(u64(kind), caller.principal, acts)
+	}
 	if is_role_holder(service_name, .Recipes) && is_role_holder(system.name_of(caller.name[:]), .Lexicons) {
-		return isolated.caller_grant_make(u64(plans_recipes.Recipe_Caller.Archive_Resolver), caller.principal, acts)
+		return isolated.caller_grant_make(u64(plans_recipes.Recipe_Caller.Lexicon_Resolver), caller.principal, acts)
 	}
 	amount := role_policy.display_caller_amount(&role_holder_names, service_name, system.name_of(caller.name[:]), start_grant_set.asks_acts)
 	return isolated.caller_grant_make(amount, caller.principal, acts)
@@ -366,6 +373,7 @@ log_grant :: proc "contextless" (start_grant_set: Start_Grant_Set) -> system.Gra
 
 // A process that this service started.
 Started :: struct {
+	development_console: bool,
 	process:         system.Handle, // 0: the slot is free.
 	client:          system.Handle, // The ring of the process, as the compositor names it.
 	// The generation of the Client_Add of the client, in its tag: a Stop of
@@ -1575,7 +1583,11 @@ root_loop_pass :: proc "contextless" () {
 	system.wait_records(&wait, &control.completions)
 	for &item in started {
 		if item.process != 0 && item.requests.head != nil {
-			system.wait_records(&wait, &item.requests.commands)
+			if ring.full(&item.requests.completions) {
+				system.wait_room(&wait, &item.requests.completions)
+			} else {
+				system.wait_records(&wait, &item.requests.commands)
+			}
 		}
 		if item.process != 0 && item.ready.mapped.head != nil {
 			system.wait_records(&wait, &item.ready.mapped.commands)
@@ -3109,6 +3121,7 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 		}
 		if other.writer == item {
 			other.writer = nil
+			if item.development_console && other.process != 0 do started_process_stop(&other)
 		}
 		if other.asker == item {
 			other.asker = nil

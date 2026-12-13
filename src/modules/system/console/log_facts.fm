@@ -91,6 +91,14 @@ Thread_Not_Started :: struct {}
 @(log_fact = "console: ready")
 Ready :: struct {}
 
+@(log_fact = "console: development ready, {modules} modules")
+Development_Ready :: struct {
+	modules: u64,
+}
+
+@(log_fact = "console: cannot open the development environment")
+Development_Refused :: struct {}
+
 // The edit line is empty again after a paste.
 @(log_fact = "console: the line is empty again after a paste")
 Line_Empty_After_Paste :: struct {}

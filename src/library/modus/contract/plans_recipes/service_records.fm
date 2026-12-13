@@ -171,6 +171,10 @@ Archive_Reference :: struct {
 	archive_hash, tree_hash: value_kinds.Hash_Field,
 }
 
+Development_Module_Row :: struct {
+	module_hash: value_kinds.Hash_Field,
+}
+
 // The recipe that recipes.build and recipes.cache_lookup name: its hash.
 Recipe_Reference :: struct {
 	recipe_hash: value_kinds.Hash_Field,
@@ -873,32 +877,44 @@ development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output
 	}
 	for index in 0 ..< int(count) {
 		tag, tag_refusal := declaration_eval.output_read_tag(reader)
-		// A module of the development field is a module file: a bare hash
-		// names no kind (src/md/features/application_lexicons.md).
-		if tag_refusal != .None || tag != .Module_Ref {
+		if tag_refusal != .None || (tag != .Module_Ref && tag != .Entry_Ref) {
 			return .Invalid_Module_Name
 		}
-		module_hash := declaration_eval.output_read_hash(reader) or {
+		hash := declaration_eval.output_read_hash(reader) or {
 			return .Bad_Evaluation
 		}
-		name := development_module_name(module_hash)
-		module := lexicon_development_module_make(string(name[:]), module_hash) or module_refusal {
-			return module_refusal
+		if hash_is_zero(hash) {
+			return .Zero_Hash
 		}
-		for earlier in out.development_modules[:index] {
-			if earlier.module_hash == module_hash {
+		reference := &out.development_modules[index]
+		reference.hash = hash
+		if tag == .Entry_Ref {
+			entry := declaration_eval.output_read_string(reader) or {
+				return .Bad_Evaluation
+			}
+			if tree_hash.tree_name_validate(transmute([]u8)entry) != .None {
+				return .Invalid_Module_Name
+			}
+			reference.kind = .Entry_Ref
+			reference.name_length = u8(len(entry))
+			copy(reference.name_bytes[:], entry)
+		} else {
+			name := development_module_name(hash)
+			reference.kind = .Module_Ref
+			reference.name_length = u8(len(name))
+			copy(reference.name_bytes[:], name[:])
+		}
+		for &earlier in out.development_modules[:index] {
+			if earlier.kind == reference.kind && earlier.hash == hash && earlier.name_bytes == reference.name_bytes {
 				return .Duplicate_Module
 			}
 		}
-		out.development_modules[index] = module
 		out.development_module_count = u32(index + 1)
 	}
 	return .None
 }
 
-// development_module_name gives the name of a development module from its
-// hash: Lex gives a module of a list as its hash only, and the console names
-// its commands by a name.
+// A direct reference and an output entry for the same file need the same console name.
 development_module_name :: proc "contextless" (module_hash: blake3.Hash) -> (name: [len(DEVELOPMENT_MODULE_NAME_PREFIX) + DEVELOPMENT_MODULE_NAME_DIGITS]u8) {
 	prefix := DEVELOPMENT_MODULE_NAME_PREFIX
 	copy(name[:len(prefix)], prefix)

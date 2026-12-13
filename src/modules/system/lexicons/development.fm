@@ -1,0 +1,189 @@
+#module lexicons_service
+
+#import "internal:lexicons/lexicons_core"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:system"
+
+// Each live service context can own one process. A delegated context has none.
+development_processes: [lexicons_core.MAX_ACTIVE_CONSOLES]system.Handle
+development_tag: u32
+
+// The service dispatches one call at a time. While an answer is late, no
+// other operation can drain its handles from the same root ring.
+late_start: ring.Ring
+late_start_tag: u32
+
+development_drain :: proc "contextless" (wait: ^system.Wait) {
+	if late_start_tag == 0 do return
+	for answer in system.receive(&late_start.completions) {
+		if answer.tag != late_start_tag do continue
+		if answer.kind == u32(call_outcome.Call_Outcome.Succeeded) {
+			system.close(system.Handle(answer.values[0]))
+			system.close(system.Handle(answer.values[1]))
+		}
+		system.ring_close(&late_start)
+		late_start_tag = 0
+		return
+	}
+	system.wait_records(wait, &late_start.completions)
+}
+
+@(private = "file")
+development_ready :: proc "contextless" (process, channel: system.Handle, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+	defer system.close(channel)
+	startup := system.ring_open(channel) or status { return system.own_operation_outcome(status) }
+	defer system.ring_close(&startup)
+	deadline := system.answer_deadline(system.time())
+	for {
+		wait := system.wait_begin()
+		state, cause, outcome := system.process_state(process)
+		if state == .Stopped || state == .None {
+			if error != nil do error^ = errors.error_make(.Callee_Stopped, .None, 0, i64(cause), 0, i64(outcome))
+			return .Callee_Stopped_During_The_Call
+		}
+		if system.time() >= deadline do return .Deadline_Passed_During_The_Call
+		if ready, received := system.receive(&startup.commands); received {
+			if ready.kind != u32(root_ring.Root_Command.Ready) || ready.tag != 1 || ready.values != {} do return .Answer_Unreadable
+			if !system.send(&startup.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = ready.tag}) do return .Callee_Busy
+			for ring.count(&startup.completions) != 0 {
+				state_now, _, _ := system.process_state(process)
+				if state_now == .Stopped || state_now == .None do return .Callee_Stopped_During_The_Call
+				if system.time() >= deadline do return .Deadline_Passed_During_The_Call
+				consumed := system.wait_begin()
+				system.wait_room_for(&consumed, &startup.completions, ring.capacity(&startup.completions))
+				system.wait_end(&consumed, deadline)
+			}
+			return .Succeeded
+		}
+		system.wait_records(&wait, &startup.commands)
+		system.wait_end(&wait, deadline)
+	}
+}
+
+development_reap :: proc "contextless" () {
+	for &process, index in development_processes {
+		if process == 0 do continue
+		state, _, _ := system.process_state(process)
+		if state != .None && state != .Stopped do continue
+		child := &service_state.consoles[index]
+		report := lexicons_core.exit_lexicon_with_report(&service_state, child.console_id, child.principal) or refusal {
+			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+			continue
+		}
+		system.close(process)
+		process = 0
+		system.log_fact(.Info, Lexicon_Exited{console_id = report.exited_console_id, principal = report.principal})
+	}
+}
+
+@(private = "file")
+development_start :: proc "contextless" (child: ^lexicons_core.Child_Console_Context, spec: ^pr.Lexicon_Development_Spec, error: ^errors.Error_Record) -> (system.Handle, call_outcome.Call_Outcome) {
+	if late_start_tag != 0 do return 0, .Callee_Busy
+	requests, opened := system.ring_open(resolver_root, receive_handles = true)
+	if opened != .Succeeded do return 0, system.own_operation_outcome(opened)
+	defer if late_start_tag == 0 do system.ring_close(&requests)
+	pages :: (size_of(pr.Development_Console) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	memory, created := system.memory_create(pages)
+	if created != .Succeeded do return 0, system.own_operation_outcome(created)
+	defer system.close(memory)
+	address, mapped := system.memory_map(memory)
+	if mapped != .Succeeded do return 0, system.own_operation_outcome(mapped)
+	record := (^pr.Development_Console)(address)
+	record.console_id = child.console_id
+	record.depth = child.depth
+	record.spec = spec^
+	system.memory_unmap(address)
+	given, status := system.give(resolver_root, memory, {.Read})
+	if status != .Succeeded do return 0, system.own_operation_outcome(status)
+	// Reserve the tags used for Recipes Connect and Disconnect.
+	development_tag += 1
+	if development_tag < 3 do development_tag = 3
+	request := ring.Record{kind = u32(root_ring.Root_Command.Start_Development_Console), tag = development_tag, values = {0 = u64(given)}}
+	if !system.send(&requests.commands, request) {
+		_, _ = system.handle_revoke(memory)
+		return 0, .Callee_Busy
+	}
+	answer := system.root_answer_wait(&requests, request.tag) or {
+		late_start = requests
+		late_start_tag = request.tag
+		_, _ = system.handle_revoke(memory)
+		return 0, .Deadline_Passed_During_The_Call
+	}
+	outcome, reason := call_outcome.completion_outcome(answer.kind, answer.values)
+	if outcome != .Succeeded {
+		if error != nil do error^ = reason
+		return 0, outcome
+	}
+	process := system.Handle(answer.values[0])
+	channel := system.Handle(answer.values[1])
+	if process == 0 || channel == 0 {
+		if process != 0 do system.close(process)
+		if channel != 0 do system.close(channel)
+		return 0, .Answer_Unreadable
+	}
+	if ready := development_ready(process, channel, error); ready != .Succeeded {
+		system.close(process)
+		return 0, ready
+	}
+	return process, .Succeeded
+}
+
+@(export, link_name = "enter")
+enter :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	principal, failure, allowed := caller_principal(true, error)
+	if !allowed do return failure, 0
+	caller := system.service_caller()
+	if caller == nil || caller.grant & isolated.CALLER_AMOUNT_MASK != u64(pr.Lexicon_Caller.Image_Console) || caller.grant & isolated.CALLER_READS_ONLY != 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
+	}
+	name, name_failure, name_ok := name_copy(lexicon_name, copied_lexicon_name[:], 1, error)
+	if !name_ok do return name_failure, 0
+	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
+		return lexicon_refusal_fail(error, refusal, 1)
+	}
+	resolution := Development_Resolution{error = error}
+	spec := pr.lexicon_development_spec_from_declaration(&lexicon.declaration, principal, 0, resolve_development_entry, &resolution) or refusal {
+		if resolution.outcome == .Nothing_Has_That_Name do return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Modules)
+		if resolution.outcome != .Succeeded do return resolution.outcome, 0
+		return lexicon_refusal_fail(error, refusal, 1)
+	}
+	if spec.store_count != 0 do return lexicon_refusal_fail(error, .Store_Rights_Exceeded, 1)
+	// The parent can already isolate exactly the files in its boot image.
+	held := spec.modules[:spec.module_count]
+	for &requested in held {
+		entry := system.image_entry_of(resolver_image, requested.module_hash)
+		if entry == nil || !system.image_entry_check(resolver_image, nil, entry) || module.validate(resolver_image[entry.offset:][:entry.size]) != .None {
+			return lexicon_refusal_fail(error, .Invalid_Module_Name, 1)
+		}
+		binding := pr.lexicon_development_module_make(system.name_of(entry.name[:]), requested.module_hash) or refusal {
+			return lexicon_refusal_fail(error, refusal, 1)
+		}
+		requested = binding
+	}
+	development_reap()
+	child, _, refusal := lexicons_core.enter_lexicon_session(&service_state, &spec, nil, held)
+	if refusal != .None do return lexicon_refusal_fail(error, refusal, 1)
+	for &slot, index in service_state.consoles {
+		if !slot.active || slot.console_id != child.console_id do continue
+		start_error: errors.Error_Record
+		process, started := development_start(&child, &spec, &start_error)
+		if started != .Succeeded {
+			_, _ = lexicons_core.exit_lexicon_with_report(&service_state, child.console_id, principal)
+			if start_error.kind != 0 {
+				if error != nil do error^ = start_error
+				return started, 0
+			}
+			return call_outcome.fail(error, started, .Refused, .Connection)
+		}
+		development_processes[index] = process
+		system.log_fact(.Info, Lexicon_Entered{console_id = child.console_id, principal = principal})
+		return .Succeeded, i64(child.console_id)
+	}
+	return call_outcome.fail(error, .Wrong_State, .State, .Requests)
+}

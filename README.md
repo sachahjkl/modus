@@ -209,6 +209,7 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - Run `modustool machine power` to check recovery after an interrupted storage commit.
 - Run `modustool machine round_trip <previous.img> <next.img>` for matching storage formats. For an unrecognized disk root, use `modustool machine refuse_disk <previous.img> <next.img>`.
 - Use [the Formula module recipe](docs/LEX.md#a-formula-module-from-an-editable-tree) to build a debug module from a lexicon's source tree.
+- Open [a development console](docs/LEX.md#open-a-development-console) with the modules of a loaded lexicon.
 - Run `modustool lex search . collatz` to find an output by its description without building it. In the console, use `lexicons.search` on a loaded lexicon.
 - Press F3 in Notes to record frame costs for typing, scrolling and resizing. See [the machine checks](docs/TOOLS.md). The check edits both ends of a note with 40,960 line breaks, reloads it and checks the scroll position after a version preview.
 - If Notes reports a busy store, retry the note switch after the pending edit is saved.

@@ -44,6 +44,14 @@ sandbox_entries_realise :: proc "contextless" (state: ^Recipes_State, spec: ^pr.
 	return .None
 }
 
+// Development can use installed outputs, but must never trigger a cache fetch.
+development_blob :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash, entry: string) -> (blake3.Hash, pr.Recipe_Refusal) {
+	object, kind, refusal := entry_realise(state, recipe, entry, {mode = .Build_Only})
+	if refusal != .None do return {}, refusal
+	if kind != .Blob do return {}, .Entry_Absent
+	return object, .None
+}
+
 // entry_realise gives the object of the entry name of the output of the
 // recipe recipe: the output of its realisation, from the local store or a
 // cache, and the entry of that tree. A recipe with no realisation is

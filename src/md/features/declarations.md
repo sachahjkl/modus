@@ -610,7 +610,14 @@ development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read | 
 
 - `modules` is a list of module values: `catalog.odin`, `module(blake3:…)`, an output of a declaration input, or a name that a `let` binds to one of them. The name of a module is the name of its commands, as with `connect`: the commands of `odin` are `odin.…`.
 - `stores` is a list of stores of the principal, each with its rights.
+- `lexicons.load_store(p)` evaluates the complete declaration and its pins from the same bundle. It gives both results to `lexicons.load` in one call. A build still selects only `outputs.default`: evaluating a development field must not become a prerequisite for building an output.
 - `lexicons.enter(p)`: the service `lexicons` asks the root service to start a child console of the principal of the caller. At its start, the child console connects each module of `modules`, by its hash: it is what `connect("odin")` does, declared in advance. Its context holds a connection to each store of `stores`, with the rights of the record. Each such store is a store of the principal, and each right is a right that the console that asks already holds.
+
+  On the desktop, a console that holds the boot image can already isolate its modules. The root service marks only this caller on the Lexicons connection. Lexicons looks up the declaration by principal and name. Each verified boot module is within that caller's existing rights. A store is not: until the service can pass an attenuated store connection, it refuses the request before starting a process.
+
+  The first child receives its own terminal, the read-only image and the checked development specification. The host entry selects the executable for isolated calls. A process entry alone gives no command. The service owns the child process handle. It removes the session on process stop, including a window close, and rolls it back if root refuses the start.
+
+  The grant comparison uses the verified file identity. The image supplies the command prefix after a hash match. A declaration cannot rename another module. The child uses the image's isolated call host. Declaring the host itself pins that executable without adding a command. The line thread binds each callable module before the input thread admits a line.
 - Inside the child console, a command of `lexicons` with no lexicon argument acts on the lexicon that `lexicons.enter` opened, the lexicon of `here()`: `lexicons.update()`, `lexicons.inputs()`.
 - `exit()` stops the child console and gives the line back to the console before. It stays a bare name: the console itself does it.
 - Nothing is installed. The modules are objects of `module_files`, which a build or the cache gave. Another console sees none of these names.
