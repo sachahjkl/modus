@@ -587,6 +587,8 @@ A parent gives an input of a sub-lexicon another value with an input override, `
 
 The identity of a source is the hash of a tree in a store. `here()` gives the tree of the current version of the store of the source of the current lexicon, as a tree reference: a typed value that holds its tree hash and says that it is a tree, so the source of a lexicon is a tree with a hash. A bare hash names no kind, and the field `source` of a lexicon refuses it ([application_lexicons.md](application_lexicons.md), "One identity for a recipe"). The versions of property 9 give the history of a source.
 
+`file_tree(hash)` derives a tree reference from a nonzero BLAKE3 hash of a file. The tree has one object named `source`. The evaluator and `recipes.fetch_file` share the tree encoding so that the declaration can name the result before the file arrives. Like `module(hash)`, this primitive names content. It neither declares an input source nor reads a store or the network.
+
 Git is an import format and an export format, never a dependency:
 
 - A git repository enters through the fetcher, as a hash given in advance: the commit gives a tree, and the recipe of the fetch holds the hash of its modus tree ([recipes.md](recipes.md), "The fetcher").

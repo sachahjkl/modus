@@ -4,7 +4,6 @@
 #import "std:crypto/sha256"
 encoding :: #import "std:encoding/base"
 #import "std:memory"
-#import "std:net/tls"
 #import "std:os"
 
 cmd_trust_store :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
@@ -19,35 +18,27 @@ cmd_trust_store :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		err_fmt(arena, "modustool: the SHA-256 of {} differs from the source pin\n", source)
 		return EXIT_FAILURE
 	}
-	store, status := tls.trust_store_from_nss(data)
-	defer tls.trust_store_destroy(&store)
-	if status != .None {
+	result, problem := trust_store.from_nss(data, arena)
+	switch problem {
+	case .None:
+	case .Space:
+		err_fmt(arena, "modustool: not enough memory to convert {}\n", source)
+		return EXIT_FAILURE
+	case .Records:
 		err_fmt(arena, "modustool: cannot read the NSS server trust records in {}\n", source)
 		return EXIT_FAILURE
-	}
-	roots := memory.arena_allocate_slice(arena, trust_store.Root, store.count) or { return EXIT_FAILURE }
-	for cert, i in tls.trust_store_certificates(&store) {
-		roots[i] = {subject = cert.subject_raw, der = store.der_buffers[i], cutoff = cert.server_distrust_after_unix}
-	}
-	// The octal input and its field labels exceed the binary record sizes.
-	buffer := memory.arena_allocate_bytes(arena, len(data)) or { return EXIT_FAILURE }
-	object := trust_store.encode(roots, buffer) or {
+	case .Encode:
 		err_fmt(arena, "modustool: cannot encode the server roots of {}\n", source)
 		return EXIT_FAILURE
-	}
-	decoded := trust_store.decode(object, store.certificates) or {
+	case .Read_Back:
 		err_fmt(arena, "modustool: cannot read back the trust store for {}\n", source)
 		return EXIT_FAILURE
 	}
-	dated, unsupported := 0, 0
-	for cert in decoded {
-		if cert.server_distrust_after_unix != 0 do dated += 1
-		if cert.public_key_kind == .Unknown do unsupported += 1
-	}
+	object := result.object
 	if os.write_entire_file(output, object) != .None {
 		err_fmt(arena, "modustool: cannot write {}\n", output)
 		return EXIT_FAILURE
 	}
-	out_fmt(arena, "modustool: trust-store: {} roots, {} with distrust dates, {} unsupported keys, {} bytes\n", len(decoded), dated, unsupported, len(object))
+	out_fmt(arena, "modustool: trust-store: {} roots, {} with distrust dates, {} unsupported keys, {} bytes\n", result.roots, result.dated, result.unsupported, len(object))
 	return EXIT_OK
 }

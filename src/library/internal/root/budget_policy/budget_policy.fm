@@ -70,6 +70,7 @@ SYSTEM_MODULES := [?]string {
 	"module_files",
 	"monitor",
 	"network",
+	"nss_builder",
 	"notifications",
 	"pages",
 	"plans",

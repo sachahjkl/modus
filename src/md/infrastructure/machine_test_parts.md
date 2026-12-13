@@ -169,3 +169,10 @@ compressed bytes under the fixed name source. This distinguishes file
 storage from automatic extraction. An empty body is a second valid file.
 Use an unrelated hash on a fresh disk to test refusal before publication.
 For each valid file, collect unused objects and reopen it without a network.
+
+## Mozilla roots
+
+The offline recipe probe checks that the catalog binds the builder entry
+to the nss_builder recipe and the source tree to the NSS byte pin.
+The public machine check uses the builder module in the signed test image.
+Its expected output is the tree of the fixture, independent of the download.

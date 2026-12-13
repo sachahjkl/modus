@@ -2,6 +2,7 @@
 
 #import "modus:contract/blake3"
 pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 #import "modus:source_archive"
 
 @(private)
@@ -42,9 +43,7 @@ import_archive :: proc "contextless" (
 }
 
 file_identity :: proc "contextless" (hash: blake3.Hash) -> (source_archive.Identity, pr.Recipe_Refusal) {
-	zero: blake3.Hash
-	if hash == zero do return {}, .Hash_Mismatch
-	tree := source_archive.file_tree(hash) or { return {}, .Hash_Mismatch }
+	tree := tree_hash.file_tree(hash) or { return {}, .Hash_Mismatch }
 	return {bytes = hash, tree = tree}, .None
 }
 

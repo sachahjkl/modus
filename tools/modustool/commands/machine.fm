@@ -1069,6 +1069,7 @@ build_desktop_scenario_volume :: proc(
 	fetch_test: bool = false,
 	archive_test: bool = false,
 	archive_build: bool = false,
+	mozilla: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1082,6 +1083,7 @@ build_desktop_scenario_volume :: proc(
 	if fetch_test do desktop_filter = desktop_modules + ",archive_source"
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
+	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1161,9 +1163,9 @@ build_desktop_scenario_volume :: proc(
 		plan := `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`
 		if len(https_roots) != 0 {
 			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
-			owner := "archive_source" if fetch_test || archive_test || archive_build else "https_check"
+			owner := "archive_source" if fetch_test || archive_test || archive_build || mozilla else "https_check"
 			// Two one-block files, their object nodes and the store root.
-			prefix := `owners = [{owner = "console", store_blocks = 5}, {owner = "` if archive_build else `owners = [{owner = "`
+			prefix := `owners = [{owner = "console", store_blocks = 5}, {owner = "` if archive_build || mozilla else `owners = [{owner = "`
 			plan = fmt_arena(arena, "{}{}{}{}{}{}{}", prefix, owner, `", network_host = "`, https_host, `", network_port = 443, trust_store = "`, pin, `"}]`) or { return "", 0, false }
 			if collections.append(&extra_res, Boot_Image_File{name = "trust_store", data = https_roots}) != .None do return "", 0, false
 		}
@@ -1626,6 +1628,29 @@ archive_pin_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, restored: b
 	return true
 }
 
+mozilla_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	address, hash := mozilla_pin(arena) or { err_str("modustool: cannot read the NSS source pin\n"); return false }
+	if !qmp_type_ascii_line(arena, sess, `start("network")`) do return false
+	cursor := qemu_session_wait_for(arena, sess, "[network] #00000000:e3841e ", 0, timeout_ms) or { return false }
+	command := fmt_arena(arena, `recipes.fetch_file("{}","{}")`, address, hash) or { return false }
+	if !qmp_type_ascii_line(arena, sess, command) do return false
+	marker := fmt_arena(arena, "[console]   archive_hash  {}\r", hash) or { return false }
+	_ = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+	out_fmt(arena, "modustool: verified Mozilla NSS source {}\n", hash)
+	builder := read_file_bytes(arena, WORK_MODULES_DIR + "/nss_builder/nss_builder.module") or { return false }
+	builder_hash := blake3_hex(arena, blake3.hash(builder)) or { return false }
+	source := fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { outputs = { default = recipe(module(blake3:`, builder_hash, `), { source = file_tree(blake3:`, hash, `) }) } }")`) or { return false }
+	for line in ([3]string{`connect("storage")`, source, `recipes.build_lexicon("console","build_only")`}) {
+		if !qmp_type_ascii_line(arena, sess, line) do return false
+	}
+	expected := mozilla_output(arena) or { return false }
+	built := qemu_session_wait_for(arena, sess, "[console]   outcome  built", cursor, timeout_ms) or { return false }
+	output := fmt_arena(arena, "[console]   output   {}", expected) or { return false }
+	_ = qemu_session_wait_for(arena, sess, output, built, timeout_ms) or { return false }
+	out_fmt(arena, "modustool: [PASS] built Mozilla trust store tree {}\n", expected)
+	return qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+}
+
 file_fetch_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns_Peer_Https, cursor: int, timeout_ms: i64) -> bool {
 	if expected.scenario == .Wrong_File {
 		for bad in ([2]string{"xyz", "0000000000000000000000000000000000000000000000000000000000000000"}) {
@@ -1666,12 +1691,12 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if !dns_peer_archive(arena, dns_peer.https, opts.subcommand == "archive_build") do return false
 	}
 	host := "source.test"
-	if opts.subcommand == "github" {
-		host = "github.com"
+	if opts.subcommand == "github" || opts.subcommand == "mozilla" {
+		host = "raw.githubusercontent.com" if opts.subcommand == "mozilla" else "github.com"
 		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
 		if len(roots) == 0 do return false
 	}
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", archive_test = opts.subcommand == "archive", archive_build = opts.subcommand == "archive_build")
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive", archive_build = opts.subcommand == "archive_build")
 	if !vok do return false
 	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && opts.subcommand != "archive_build" && opts.subcommand != "fetch_file" do return true
@@ -2332,7 +2357,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
 
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github", opts.subcommand == "viewer_control")
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2388,6 +2413,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if power != nil {
 		if power_guest(arena, &sess, timeout_ms, power) do return true
 		print_session_failure(arena, "power", &sess)
+		return false
+	}
+	if opts.subcommand == "mozilla" {
+		if mozilla_guest(arena, &sess, timeout_ms) do return true
+		print_session_failure(arena, "mozilla", &sess)
 		return false
 	}
 	if opts.subcommand == "github" {
@@ -3072,6 +3102,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  archive          Update an archive pin and verify it after an offline reboot\n")
 		out_str("  archive_build    Build with a pinned archive and repeat offline\n")
 		out_str("  github           Fetch the public GitHub icon over HTTPS (requires Internet)\n")
+		out_str("  mozilla          Verify the pinned NSS file over public HTTPS\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
@@ -3191,7 +3222,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK
 	case "https":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts, .Redirect) else EXIT_FAILURE
-	case "desktop", "windows", "session", "link", "dns", "fetch", "archive", "archive_build", "github":
+	case "desktop", "windows", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

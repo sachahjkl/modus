@@ -251,11 +251,44 @@ the_outputs_of_a_lexicon_are_its_value :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+file_tree_names_the_source_object :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	under_test := evaluation_make(nil)
+	under_test.config = {stack_bytes = REFERENCE_TEST_STACK}
+	blob := literal_of("file bytes")
+	for argument in ([?]string{hash_literal({}), "1", `"text"`, lr_concat({"module(", blob, ")"}), lr_concat({"file_tree(", blob, ")"})}) {
+		source := lr_concat({"file_tree(", argument, ")"})
+		expect_refusal(t, evaluate(under_test, source, ""), .Type_Error, "file_tree", 1)
+	}
+
+	entry, _ := tree_hash.tree_entry_make(.Object, "source", tree_of("file bytes"))
+	buffer: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
+	count, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, buffer[:])
+	expected, _ := tree_hash.tree_hash(buffer[:count])
+	source := lr_concat({"{ unused = file_tree(0), selected = file_tree(", blob, ") }"})
+	result := evaluate(under_test, source, "selected")
+	testing.expect(t, result.ok && result.value.kind == .Tree_Ref)
+	eval := &under_test.workspace.evaluation
+	got, found := hash_of(eval, result.value)
+	testing.expect(t, found && got == expected)
+
+	builder := lr_concat({"recipe(module(", literal_of("builder"), "), { source = "})
+	built := evaluate(under_test, lr_concat({builder, "file_tree(", blob, ") })"}), "")
+	testing.expect(t, built.ok && built.value.kind == .Recipe_Ref)
+	if !built.ok do return
+	recipe_hash := eval.recipes[int(built.value.data)].recipe_hash
+	under_test.config.has_here = true
+	under_test.config.here_hash = expected
+	reference := evaluate(under_test, lr_concat({builder, "here() })"}), "")
+	testing.expect(t, reference.ok && reference.value.kind == .Recipe_Ref && eval.recipes[int(reference.value.data)].recipe_hash == recipe_hash)
+}
+
 // An input named as a name of the evaluation, or inputs, is refused.
 @(test)
 an_input_with_a_reserved_name_is_refused :: proc(t: ^testing.T) {
 	_ = lr_arena_reset()
-	for reserved in ([?]string{"here", "github", "declaration", "inputs", "lexicon", "import"}) {
+	for reserved in ([?]string{"here", "file_tree", "github", "declaration", "inputs", "lexicon", "import"}) {
 		root := lr_concat({"lexicon {\n  inputs = {\n    ", reserved, " = github(\"a/b\", branch = \"main\"),\n  },\n}\n"})
 		expect_refusal(t, evaluate(evaluation_make(nil), root, "inputs"), .Input_Name_Reserved, reserved, 3)
 	}
@@ -735,6 +768,7 @@ run_lexicon_references_test :: proc() -> int {
 	archive_input_uses_only_its_matching_pin(&state)
 	an_input_with_no_tree_or_no_pin_is_refused(&state)
 	the_outputs_of_a_lexicon_are_its_value(&state)
+	file_tree_names_the_source_object(&state)
 	an_input_with_a_reserved_name_is_refused(&state)
 	the_catalog_is_refused_in_a_lexicon(&state)
 	a_cycle_between_two_lexicons_stops(&state)

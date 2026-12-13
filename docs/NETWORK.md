@@ -301,6 +301,21 @@ RFC 6528 needs a secret that an attacker cannot guess: with it, a remote cannot 
 
 ## Build a trust store
 
+The Lex catalog exposes the source address and BLAKE3 hash in
+`catalog.mozilla`. Select `catalog.trust_store` for a debug image or
+`catalog.release_trust_store` for a release image. Both take the tree
+from `file_tree(catalog.mozilla.bytes)`. Download the pinned file with
+`recipes.fetch_file` before building the recipe. The builder reads the
+file without network access and writes one file named `mozilla.roots`.
+
+With Internet access, run `modustool machine mozilla`. The guest uses
+the existing roots to download the pinned source. It builds the store
+with the signed image's builder and compares the output tree with the
+reference tree. The offline test `machine recipes` checks the catalog
+recipe's builder and input separately.
+
+To build the reference object on the host, follow these steps.
+
 Read [Mozilla NSS certdata.txt](https://raw.githubusercontent.com/mozilla/nss/8c60e757c30b1b239bae46532b4f6d4ebb1e1cad/lib/ckfw/builtins/certdata.txt) at the linked revision.
 Save it as `certdata.txt`. Run the following command from the repository root:
 

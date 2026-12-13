@@ -237,6 +237,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.call_connection_end(&connection)
 	connection = system.service_connection(&ring, 2, "recipes") or status { fail("connect recipes", u64(status)) }
 	service = system.image_find(image, "recipes")
+	nss := catalog_recipe("outputs.catalog.release_modules.nss_builder" if build_release else "outputs.catalog.modules.nss_builder")
+	roots := catalog_recipe("outputs.catalog.release_trust_store" if build_release else "outputs.catalog.trust_store")
+	empty := [1 + size_of(u32)]u8{u8(lex.Value_Tag.Record)}
+	if spec.arguments_length != len(empty) || spec.output_kind != .Tree do fail("trust store recipe shape")
+	for byte, index in empty {
+		if spec.arguments[index] != byte do fail("trust store arguments")
+	}
+	entry, named := pr.entry_name_text(spec.entry_names, spec.builder_entry)
+	if !named || entry != "module" || spec.builder_source != .Output_Entry || spec.builder_hash != blake3.Hash(nss.recipe_hash) do fail("trust store builder")
+	if spec.input_count != 1 || spec.inputs[0].kind != .Tree || spec.inputs[0].source != .Object ||
+	   string(spec.inputs[0].name_bytes[:spec.inputs[0].name_length]) != "source" do fail("trust store source")
+	pin := catalog_path(nil, "src/library/modus/trust_store/mozilla.lex") or { fail("NSS pin") }
+	size := lex_evaluator.declaration_evaluate_to_buffer(&workspace, pin, "bytes", {}, evaluation[:]) or { fail("evaluate NSS pin") }
+	result, pin_reader, pin_issue := lex.output_read_header(evaluation[:size])
+	if pin_issue != .None || result.status != .Ok do fail("NSS pin result")
+	tag := lex.output_read_tag(&pin_reader) or { fail("NSS pin tag") }
+	digest := lex.output_read_hash(&pin_reader) or { fail("NSS bytes") }
+	expected_tree := tree_hash.file_tree(digest) or { fail("NSS file tree") }
+	if tag != .Hash || expected_tree != spec.inputs[0].hash do fail("NSS tree identity")
+	lookup(&roots)
 	wrong := catalog_recipe("outputs.catalog.release_modules.calendar" if build_release else "outputs.catalog.modules.calendar", .Wrong_Compiler)
 	_ = build(&wrong, .Prefer_Cache, .Builder_Failed)
 	lookup(&wrong)

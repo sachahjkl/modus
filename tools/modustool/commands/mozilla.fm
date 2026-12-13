@@ -1,0 +1,50 @@
+#module commands
+
+#import "lex:lex_evaluator"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_pins"
+#import "std:hash/blake3"
+#import "std:hash/tree"
+#import "std:memory"
+#import "std:strings"
+
+mozilla_pin :: proc(arena: ^memory.Arena) -> (address, hash: string, ok: bool) {
+	source := read_text_file(arena, "src/library/modus/trust_store/mozilla.lex") or_return
+	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or_return
+	pools := lex_evaluator.declaration_pools_of_scale(0)
+	space := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or_return
+	if !lex_evaluator.declaration_workspace_carve(ws, space, pools) do return
+	// The larger field is the address, with one tag and a length word.
+	output := memory.arena_allocate_bytes(arena, declaration_eval.OUTPUT_HEADER_BYTES + 5 + lexicon_pins.ADDRESS_BYTES_MOST) or_return
+	for field in ([2]string{"bytes", "address"}) {
+		written := lex_evaluator.declaration_evaluate_to_buffer(ws, source, field, {}, output) or_return
+		header, reader, problem := declaration_eval.output_read_header(output[:written])
+		if problem != .None || header.status != .Ok do return
+		tag := declaration_eval.output_read_tag(&reader) or { return }
+		if field == "bytes" {
+			if tag != .Hash do return
+			bytes := declaration_eval.output_read_hash(&reader) or { return }
+			hash = blake3_hex(arena, bytes) or_return
+		} else {
+			if tag != .Text do return
+			address = declaration_eval.output_read_string(&reader) or { return }
+			prefix :: "https://raw.githubusercontent.com/mozilla/nss/"
+			suffix :: "/lib/ckfw/builtins/certdata.txt"
+			if len(address) != len(prefix) + 40 + len(suffix) || !strings.has_prefix(address, prefix) ||
+			   !strings.has_suffix(address, suffix) || !lexicon_pins.archive_address_valid(address) do return
+			// The pinned git object name is a SHA-1 in hexadecimal.
+			for digit in transmute([]u8)address[len(prefix):][:40] {
+				if !(digit >= '0' && digit <= '9' || digit >= 'a' && digit <= 'f') do return
+			}
+		}
+		if reader.offset != written do return
+	}
+	return address, hash, true
+}
+
+mozilla_output :: proc(arena: ^memory.Arena) -> (string, bool) {
+	roots := read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or_return
+	output := [1]tree.Entry{{kind = .Object, name = "mozilla.roots", digest = blake3.hash(roots)}}
+	hash := tree.hash_entries(output[:], memory.arena_allocator(arena)) or { return "", false }
+	return blake3_hex(arena, hash)
+}

@@ -1090,7 +1090,7 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 				MAP_NAME, FILTER_NAME, FOLD_NAME, ZIP_NAME, FIELDS_NAME, VALUES_NAME, HAS_NAME, EXTEND_NAME, MERGE_DEEP_NAME, ASSERT_NAME, TRACE_NAME,
 				FROM_ENTRIES_NAME, LEN_NAME, AT_NAME, SLICE_NAME, ANY_NAME, ALL_NAME, FLAT_MAP_NAME, UNIQUE_NAME, SORT_BY_NAME,
 				SPLIT_NAME, JOIN_TEXT_NAME, STARTS_WITH_NAME, ENDS_WITH_NAME, CONTAINS_NAME, REPLACE_TEXT_NAME,
-				"module", "recipe", "plan", "lexicon", "import", "declaration", "here", "store",
+				"module", "file_tree", "recipe", "plan", "lexicon", "import", "declaration", "here", "store",
 				"github", "git", "archive", "github_release", "inputs",
 				"subtree", "entries", "field", "module_build",
 			}) {
@@ -1332,7 +1332,7 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 	ws := (^Declaration_Workspace)(data)
 	asking_chunk := ws.evaluation.host_chunk
 	switch name {
-	case "module":
+	case "module", "file_tree":
 		signature = {parameter_count = 1, untyped = true}
 		signature.names[0] = "hash"
 		return signature, true
@@ -1513,6 +1513,25 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		}
 		v := Value{kind = .Module_Ref, meta = arguments[0].vm_value.meta}
 		return value_to_host(&ws.evaluation, v), true
+
+	case "file_tree":
+		if len(arguments) != 1 || arguments[0].kind != .Hash {
+			decl_host_fail(ws, .Type_Error, name, {})
+			return {}, false
+		}
+		hash := hash_of(&ws.evaluation, arguments[0].vm_value) or {
+			decl_host_fail(ws, .Type_Error, name, {})
+			return {}, false
+		}
+		tree := tree_hash.file_tree(hash) or {
+			decl_host_fail(ws, .Type_Error, name, {})
+			return {}, false
+		}
+		idx := hash_intern(&ws.evaluation, tree) or {
+			decl_host_fail(ws, .Pool_Exhausted, name, {})
+			return {}, false
+		}
+		return value_to_host(&ws.evaluation, {kind = .Tree_Ref, meta = idx}), true
 
 	case "here":
 		if len(arguments) != 0 {

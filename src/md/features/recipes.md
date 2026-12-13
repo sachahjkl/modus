@@ -118,6 +118,12 @@ A machine signs the realisations of its own builds with the key of the principal
 2. **The guest builder**, `linux_build`, a name of the evaluation, which uses the guest of [guest.md](guest.md). It runs a minimal Linux whose image is an object by hash. The inputs enter as a read-only disk, and the output leaves as a blank disk, which the guest builder reads into the store "out". Its argument record holds the command to run in the guest: `run = ["cargo", "build", "--release", "--offline"]`. The text of `run` goes into the guest, a foreign world, and not between two modus processes, so property 19 holds. It builds with any existing tool at once.
 3. **A builder of your own**: a small module that exports `build`.
 
+### The NSS builder
+
+The native builder `nss_builder` takes one tree named `source` with one blob named `source` (Mozilla NSS certdata.txt). Its Lex argument record is empty. The recipe pins the tree. The builder checks the tree and blob hashes before parsing. It needs no network grant or clock.
+
+The host command checks its own SHA-256 pin. Both paths use the same conversion and read back the encoded roots before publishing them. This keeps server trust decisions, distrust dates and record order identical. The builder writes only `mozilla.roots` to the output store. The service freezes that store as usual.
+
 ### The inputs tree builder
 
 One recipe runs no module: a recipe whose builder hash is `inputs_tree_builder_hash()` (the BLAKE3 key of the context `"modus builder inputs tree v1"`) gives one tree whose entries are its inputs, each under its name, a Blob as an object and a Tree as a tree. It takes no argument and gives a Tree only.

@@ -383,6 +383,20 @@ tree_part_find :: proc "contextless" (canonical_bytes: []u8, name: string) -> (p
 	return part, index, count, found
 }
 
+FILE_NAME :: "source"
+
+// The declaration and the importer must agree on the tree before the file arrives.
+file_tree :: proc "contextless" (hash: blake3.Hash) -> (blake3.Hash, bool) {
+	zero: blake3.Hash
+	if hash == zero do return {}, false
+	entry := tree_entry_make(.Object, FILE_NAME, hash) or { return {}, false }
+	entries := [?]Tree_Entry{entry}
+	buffer: [HEADER_SIZE + ENTRY_SIZE_MOST]u8
+	count := tree_encode(entries[:], buffer[:]) or { return {}, false }
+	tree := tree_hash(buffer[:count]) or { return {}, false }
+	return tree, true
+}
+
 // tree_hash validates canonical_bytes and computes the domain-separated BLAKE3
 // hash of the tree node. Refused inputs return a zero hash and the refusal.
 tree_hash :: proc "contextless" (canonical_bytes: []u8) -> (hash: blake3.Hash, refusal: Tree_Refusal) {

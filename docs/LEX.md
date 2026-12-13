@@ -116,7 +116,7 @@ Every value of Lex carries one explicit kind (`lex_evaluator.Kind`).
 | `Bytes` | `bytes(memory, offset, count)` | Raw untyped bytes. Accepted by `Bytes` parameters; never stored in a console variable. |
 | `Stream` / `Record_Input` | Typed name: `server.requests`, `server.orders` | Console mode only. A `Stream` wires on its first read and closes when the line ends. |
 | `Module_Ref` | `module(blake3:...)` | Exact content-addressed module file in declarations: an object. |
-| `Tree_Ref` | `here()` | A tree reference: the tree hash of the source tree of the current lexicon, typed as a tree. A bare `Hash` names no kind, so only a `Tree_Ref` or a `Module_Ref` is an input of a recipe. |
+| `Tree_Ref` | `here()`, `file_tree(blake3:...)` | A tree reference. `here()` names the source tree of the current lexicon. `file_tree` names the tree of one file. |
 | `Recipe_Ref` | `recipe(module(blake3:...), args)` | Lazy build specification identified by its recipe hash. Forcing it does not run a build. |
 | `Store_Ref` | `store("kernel", .Read \| .Write)` | Store grant specification inside the development field of a lexicon or a plan. |
 | `Plan_Value` / `Lexicon_Value` | `plan { ... }`, `lexicon { ... }` | Tagged lazy record values passed to `plans` and `lexicons` services. In the console, a plan given to `plans.apply` or `plans.difference` becomes the rows of the plan, each value typed by the description of its owner ("A plan in the console"). |
@@ -274,6 +274,7 @@ Declarations describe a whole system, session, or lexicon as one lazy value in a
 | Form | Meaning in mode `declaration` |
 |---|---|
 | `module(blake3:...)` | Exact content-addressed module reference |
+| `file_tree(blake3:...)` | Pass the nonzero BLAKE3 hash of the file bytes. The result names the same tree as `recipes.fetch_file`: one object named `source`. Use it as a recipe input. It never reads a store or the network and cannot declare an input source. |
 | `declaration(here())`, `declaration(blake3:...)` | The lexicon of a tree, its `lexicon.lex`, from the tree source of the evaluation: its value is the outputs of the lexicon. A module file or a text is refused, and a tree that the tree source does not hold stops with `Tree_Absent` |
 | `import("path.lex")` | Loads a relative `.lex` file inside the tree of the declaration whose text holds the call; refuses `..`, leading `/`, `\\`, and non-`.lex` paths |
 | `recipe(module(blake3:...), args)`, `recipe(r.module, args)` | Lazy build value. The builder is a module file, or the output entry of a recipe; a bare hash is refused. Each field of `args` that is a tree reference, a module file or an output entry is an input under its name; the other fields are the arguments; an integer `source_date` of 0 or more is the date of the recipe. Its `recipe_hash` binds the builder, the output kind (a tree), the date, the inputs sorted by name, and the argument record. A bare hash, a tree, a module file or an output entry below the first level, and a `source_date` that is not such an integer are refused with `Recipe_Refused` and the words of the refusal |

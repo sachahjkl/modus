@@ -36,7 +36,7 @@ KEYS_REFUSAL_DETAIL :: "keys: a declaration writes its publisher key in the file
 @(rodata)
 RESERVED_INPUT_NAMES := [?]string {
 	"lexicon", "plan", "declaration", "github", "git", "archive", "github_release",
-	"here", "import", "module", "recipe", "linux_build", "store", "map", "inputs",
+	"here", "import", "module", "file_tree", "recipe", "linux_build", "store", "map", "inputs",
 	"subtree", "entries", "field", "module_build", "described",
 }
 

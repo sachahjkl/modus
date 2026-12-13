@@ -3,12 +3,15 @@
 #module trust_store
 
 #import "modus:contract/format_header"
+#import "std:crypto/legacy/sha1"
+#import "std:memory"
 #import "std:net/tls"
 #import "std:testing"
 
 run_trust_store_test :: proc() -> int {
 	state: testing.T
 	trust_store_records(&state)
+	nss_conversion(&state)
 	return state.failed
 }
 
@@ -70,4 +73,47 @@ trust_store_records :: proc(t: ^testing.T) {
 	if !valid do return
 	testing.expect(t, decoded[0].subject_common_name == "a.test" && decoded[0].server_distrust_after_unix == 1)
 	testing.expect(t, decoded[1].subject_common_name == "z.test" && decoded[1].server_distrust_after_unix == 0)
+}
+
+// A synthetic NSS pair lets the test exercise the converter without a fetch.
+@(private)
+append_octets :: proc(buffer: []u8, data: []u8) -> int {
+	for byte, i in data {
+		buffer[4*i] = '\\'
+		buffer[4*i+1] = '0' + (byte >> 6)
+		buffer[4*i+2] = '0' + ((byte >> 3) & 7)
+		buffer[4*i+3] = '0' + (byte & 7)
+	}
+	return len(data) * 4
+}
+
+@(test)
+nss_conversion :: proc(t: ^testing.T) {
+	der: [1024]u8
+	certificate, err := tls.x509_make_self_signed_ed25519(der[:], {}, "a.test", "a.test")
+	testing.expect(t, err == .None)
+	if err != .None do return
+	data: [8192]u8
+	n := copy(data[:], transmute([]u8)"CKA_CLASS CK_OBJECT_CLASS CKO_CERTIFICATE\nCKA_VALUE MULTILINE_OCTAL\n")
+	n += append_octets(data[n:], certificate)
+	n += copy(data[n:], transmute([]u8)"\nEND\nCKA_NSS_SERVER_DISTRUST_AFTER CK_BBOOL CK_FALSE\nCKA_CLASS CK_OBJECT_CLASS CKO_NSS_TRUST\nCKA_CERT_SHA1_HASH MULTILINE_OCTAL\n")
+	hash := sha1.hash(certificate)
+	hash_offset := n
+	n += append_octets(data[n:], hash[:])
+	n += copy(data[n:], transmute([]u8)"\nEND\nCKA_TRUST_SERVER_AUTH CK_TRUST CKT_NSS_TRUSTED_DELEGATOR\n")
+	tiny := memory.arena_make(nil)
+	empty, problem := from_nss(data[:n], &tiny)
+	testing.expect(t, problem == .Space && len(empty.object) == 0)
+	storage: [32 * size_of(tls.X509_Certificate) + 2 * len(data)]u8
+	arena := memory.arena_make(storage[:])
+	data[hash_offset+3] += 1
+	damaged, refused := from_nss(data[:n], &arena)
+	testing.expect(t, refused == .Records && len(damaged.object) == 0)
+	data[hash_offset+3] -= 1
+	memory.arena_clear(&arena)
+	result, status := from_nss(data[:n], &arena)
+	testing.expect(t, status == .None && result.roots == 1 && result.dated == 0 && result.unsupported == 0)
+	scratch: [1]tls.X509_Certificate
+	roots, valid := decode(result.object, scratch[:])
+	testing.expect(t, valid && len(roots) == 1 && roots[0].subject_common_name == "a.test")
 }

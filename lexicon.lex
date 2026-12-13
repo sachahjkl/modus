@@ -60,6 +60,9 @@ let
   modules = from_entries(map(module_items, (item) => { name = item.description.name, value = module_recipe(item) })),
   in modules,
   modules = modules_for("debug"),
+  release_modules = modules_for("release"),
+  trust_store_for = (catalog_modules) => recipe(catalog_modules.nss_builder.module, { source = file_tree(mozilla.bytes) }),
+  mozilla = import("src/library/modus/trust_store/mozilla.lex"),
   // A lexicon of this repository takes modus from this tree: it cannot pin
   // the tree that holds its pin.
   repository_lexicon = (folder) => declaration(subtree(here(), folder)) with { inputs.modus = declaration(here()) },
@@ -83,7 +86,10 @@ lexicon {
   outputs       = {
     catalog = described({
       modules = modules,
-      release_modules = modules_for("release"),
+      release_modules = release_modules,
+      mozilla = mozilla,
+      trust_store = trust_store_for(modules),
+      release_trust_store = trust_store_for(release_modules),
       c = {
         builder = modules.c_builder,
         compiler = modules.c_compiler,

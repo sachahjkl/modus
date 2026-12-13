@@ -1,0 +1,94 @@
+#+build !freestanding
+#+build !modus
+#module nss_builder
+
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "std:testing"
+
+run_nss_builder_test :: proc() -> int {
+	t: testing.T
+	builder_contract(&t)
+	return t.failed
+}
+
+@(test)
+builder_contract :: proc(t: ^testing.T) {
+	digest := blake3.hash(transmute([]u8)"certificate data")
+	entries: [2]tree_hash.Tree_Entry
+	for wrong in ([2]bool{false, true}) {
+		kind := tree_hash.Tree_Entry_Kind.Object
+		name := "Source"
+		if wrong {
+			kind = .Tree
+			name = "source"
+		}
+		entries[0], _ = tree_hash.tree_entry_make(kind, name, digest)
+		node: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
+		size, encoded := tree_hash.tree_encode(entries[:1], node[:])
+		key, hashed := tree_hash.tree_hash(node[:size])
+		_, accepted := source_blob(node[:size], key)
+		testing.expect(t, encoded == .None && hashed == .None && !accepted)
+	}
+	entries[0], _ = tree_hash.tree_entry_make(.Object, "source", digest)
+	entries[1], _ = tree_hash.tree_entry_make(.Object, "unexpected", digest)
+	buffer: [tree_hash.HEADER_SIZE + 2 * tree_hash.ENTRY_SIZE_MOST]u8
+	n, _ := tree_hash.tree_encode(entries[:], buffer[:])
+	hash, _ := tree_hash.tree_hash(buffer[:n])
+	_, extra := source_blob(buffer[:n], hash)
+	testing.expect(t, !extra)
+	n, _ = tree_hash.tree_encode(entries[:1], buffer[:])
+	_, swapped := source_blob(buffer[:n], hash)
+	testing.expect(t, !swapped)
+	hash, _ = tree_hash.tree_hash(buffer[:n])
+	found, accepted := source_blob(buffer[:n], hash)
+	testing.expect(t, accepted && found == digest)
+	rows: [2]pr.Recipe_Input_Row
+	rows[0].kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)
+	rows[0].hash = value_kinds.Hash_Field(hash)
+	copy(rows[0].name[:], transmute([]u8)"source")
+	inputs := system.Table_To_Read(pr.Recipe_Input_Row){records = &rows[0], count = 1, capacity = 2}
+	data := [6]u8{u8(declaration_eval.Value_Tag.Record)}
+	args := system.Bytes_To_Read{bytes = &data[0], count = 5, capacity = 6}
+	error: errors.Error_Record
+	for count in 0 ..= len(data) {
+		if count == 5 do continue
+		args.count = u64(count)
+		outcome, value := build(&inputs, &args, &error)
+		testing.expect(t, outcome == .Argument_Refused && value == 0 && error.argument == 2)
+	}
+	args.count = 5
+	for i in 0 ..< 5 {
+		data[i] += 1
+		outcome, value := build(&inputs, &args, &error)
+		testing.expect(t, outcome == .Argument_Refused && value == 0 && error.argument == 2)
+		data[i] -= 1
+	}
+	for count in ([2]u64{0, 2}) {
+		inputs.count = count
+		outcome, value := build(&inputs, &args, &error)
+		testing.expect(t, outcome == .Argument_Refused && value == 0 && error.argument == 1)
+	}
+	inputs.count = 1
+	rows[0].name[7] = 'x'
+	wrong, _ := build(&inputs, &args, &error)
+	testing.expect(t, wrong == .Argument_Refused && error.argument == 1)
+	rows[0].name[7] = 0
+	rows[0].kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Blob)
+	blob, _ := build(&inputs, &args, &error)
+	testing.expect(t, blob == .Argument_Refused && error.argument == 1)
+	rows[0].kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree)
+	rows[0].hash = {}
+	zero, _ := build(&inputs, &args, &error)
+	testing.expect(t, zero == .Argument_Refused && error.argument == 1)
+	rows[0].hash = value_kinds.Hash_Field(hash)
+	// A host test has no builder grants. A valid call reaches the grant check.
+	outcome, value := build(&inputs, &args, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && value == 0 && error.kind == i64(errors.Kind.No_Grant))
+}
