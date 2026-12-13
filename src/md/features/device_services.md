@@ -181,6 +181,17 @@ after a service restart. A second run attaches a writable test disk and
 checks its contents after shutdown. The firmware rescue entry still
 follows the start policy. It lives in UEFI variables, outside the disk.
 
+The USB kit preserves the tested image. Rebuilding at packaging time
+can change the bytes after the two boots. A new directory keeps earlier
+observations tied to their files. Hash the inputs in a fixed order and
+compare the copies with those hashes before reporting success. A check
+on the laptop needs only the kit. The unsigned list detects copying
+errors; it proves neither a successful boot nor the publisher's identity.
+Reject backslashes before any file access. Linux treats them as ordinary
+characters, but the path joiner can strip them. Create each output
+exclusively so a write failure leaves no doubt about which files to remove.
+On failure, remove only those outputs and the empty directory.
+
 The console must open before the test sends a key. This separates failure
 to reach the desktop from failure to accept input.
 

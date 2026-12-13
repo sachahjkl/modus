@@ -1,0 +1,130 @@
+#module commands
+
+#import "std:io"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+
+USB_KIT_NAMES :: [?]string{"modus-usb.img", "modustool", "INSTALL.md"}
+Usb_Kit_Files :: [len(USB_KIT_NAMES)]string
+
+usb_kit_manifest :: proc(arena: ^memory.Arena, files: Usb_Kit_Files) -> (string, bool) {
+	text := ""
+	for name, i in USB_KIT_NAMES {
+		file := files[i]
+		info, issue := os.lstat(file, memory.arena_allocator(arena))
+		if issue != .None || info.type != .Regular || info.size == 0 {
+			err_fmt(arena, "modustool: the USB kit needs a nonempty regular file at {}\n", file)
+			return "", false
+		}
+		if name == "modustool" && .Execute_User not_in info.mode {
+			err_fmt(arena, "modustool: {} needs execute permission\n", file)
+			return "", false
+		}
+		digest := release_checksum(arena, file) or {
+			err_fmt(arena, "modustool: cannot read {}\n", file)
+			return "", false
+		}
+		text = fmt_arena(arena, "{}{}  {}\n", text, digest, name) or { return "", false }
+	}
+	return text, true
+}
+
+usb_kit_directory_ok :: proc(arena: ^memory.Arena, directory: string) -> bool {
+	if len(directory) == 0 || strings.contains(directory, "\\") || strings.contains(directory, "\x00") {
+		err_fmt(arena, "modustool: specify a USB kit directory with forward slashes\n")
+		return false
+	}
+	return true
+}
+
+usb_kit_check :: proc(arena: ^memory.Arena, directory: string) -> bool {
+	if !usb_kit_directory_ok(arena, directory) do return false
+	files: Usb_Kit_Files
+	for name, i in USB_KIT_NAMES {
+		files[i] = join_path(arena, directory, name) or { return false }
+	}
+	expected := usb_kit_manifest(arena, files) or { return false }
+	list := join_path(arena, directory, "SHA256SUMS") or { return false }
+	info, issue := os.lstat(list, memory.arena_allocator(arena))
+	if issue != .None || info.type != .Regular || info.size != i64(len(expected)) {
+		err_fmt(arena, "modustool: {} is missing or has the wrong format\n", list)
+		return false
+	}
+	actual, ok := read_text_file(arena, list)
+	if !ok || actual != expected {
+		err_fmt(arena, "modustool: the USB kit does not match {}\n", list)
+		return false
+	}
+	return true
+}
+
+usb_kit_create :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Kit_Files) -> bool {
+	if !usb_kit_directory_ok(arena, directory) do return false
+	manifest := usb_kit_manifest(arena, sources) or { return false }
+	return usb_kit_publish(arena, directory, sources, manifest)
+}
+
+// copy_file truncates existing files and leaves partial copies on write errors.
+usb_kit_write :: proc(path: string, reader: io.Reader, mode: os.Permissions, created: ^string) -> bool {
+	output := os.open(path, {.Write, .Create, .Excl}, mode) or { return false }
+	created^ = path
+	writer := os.file_to_writer(&output)
+	_, issue := io.copy(writer, reader)
+	closed := os.close(output)
+	return issue == .None && closed == .None
+}
+
+usb_kit_publish :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Kit_Files, manifest: string) -> bool {
+	if !usb_kit_directory_ok(arena, directory) do return false
+	// A single mkdir reserves the name even when two builds choose it together.
+	if os.make_directory(directory) != .None {
+		err_fmt(arena, "modustool: cannot create {}. Choose a new directory in a writable folder.\n", directory)
+		return false
+	}
+	created: [len(USB_KIT_NAMES) + 1]string
+	complete := false
+	defer {
+		if !complete {
+			for path in created {
+				if len(path) > 0 && os.remove(path) != .None do err_fmt(arena, "modustool: cannot remove {}\n", path)
+			}
+			if os.remove(directory) != .None do err_fmt(arena, "modustool: cannot remove {}\n", directory)
+		}
+	}
+	for name, i in USB_KIT_NAMES {
+		target := join_path(arena, directory, name) or { return false }
+		source, issue := os.open(sources[i], {.Read})
+		if issue != .None {
+			err_fmt(arena, "modustool: cannot open {}\n", sources[i])
+			return false
+		}
+		defer _ = os.close(source)
+		mode := os.Permissions_Default_File
+		if name == "modustool" do mode = os.perm_number(0o755)
+		if !usb_kit_write(target, os.file_to_reader(&source), mode, &created[i]) {
+			err_fmt(arena, "modustool: cannot copy {} to {}\n", sources[i], target)
+			return false
+		}
+	}
+	list := join_path(arena, directory, "SHA256SUMS") or { return false }
+	text := io.slice_reader_make(transmute([]u8)manifest)
+	if !usb_kit_write(list, io.slice_reader_to_reader(&text), os.Permissions_Default_File, &created[len(USB_KIT_NAMES)]) {
+		err_fmt(arena, "modustool: cannot write {}\n", list)
+		return false
+	}
+	complete = usb_kit_check(arena, directory)
+	return complete
+}
+
+cmd_usb_kit :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	directory := opts.positional[0]
+	if opts.command == .Usb_Kit_Create {
+		sources := Usb_Kit_Files{"build/tool/work/machine/usb/modus-usb.img", "build/tool/modustool", "docs/INSTALL.md"}
+		if !usb_kit_create(arena, directory, sources) do return EXIT_FAILURE
+	} else if !usb_kit_check(arena, directory) {
+		return EXIT_FAILURE
+	}
+	out_fmt(arena, "modustool: verified USB kit {}\n", directory)
+	return EXIT_OK
+}

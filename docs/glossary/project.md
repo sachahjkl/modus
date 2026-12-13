@@ -752,6 +752,14 @@ The design: `docs/SITE.md`, "The two layouts".
 
 Do not use: docs theme, sidebar layout.
 
+### USB kit
+
+A USB kit is a directory with a development image, the standalone tool, the installation guide and their SHA-256 checksums.
+
+Use the kit to repeat a USB rehearsal with the same files on another machine. See [the installation guide](../INSTALL.md).
+
+Do not use: release bundle, installer.
+
 ### Documentation tree
 
 The documentation tree is the list of the documentation pages of the docs, generated from the pages that exist, at the left of each documentation page.

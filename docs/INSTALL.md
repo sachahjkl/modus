@@ -144,10 +144,30 @@ On the build host, build the standalone tool:
 nix develop -c formula build tools/modustool/build.fm --threads 2 --out build/tool
 ```
 
-Copy `build/tool/modustool` to the target. On the installed x86-64 Linux system, run:
+After both virtual boots pass, create a USB kit for the Acer Swift 3 SF314-54.
+Choose a new directory for each tested revision. For example:
+
+```sh
+build/tool/modustool usb-kit create build/acer-sf314-54-$(git rev-parse --short HEAD)
+```
+
+The command copies the existing image, `build/tool/modustool` and `docs/INSTALL.md`.
+It writes `SHA256SUMS` and checks each copy against the source checksum.
+Use forward slashes in directory paths for both commands.
+Creation refuses missing inputs and existing directories. If a copy or check fails,
+the tool removes its own outputs and the directory if empty. It never writes to a USB device.
+The list checks local copies only. It has no release signature.
+
+Copy the directory to the target. On the installed x86-64 Linux system, open the directory and run:
 
 ```sh
 chmod +x ./modustool
+./modustool usb-kit check .
+```
+
+If the check succeeds, record the devices:
+
+```sh
 ./modustool hardware > hardware.txt
 ```
 
@@ -167,7 +187,7 @@ The firmware can select another mode.
 If Linux does not expose an optional subsystem, its section says `unavailable`.
 
 The local image is uncompressed. Follow steps 2 and 3 of section 3.
-Use `build/tool/work/machine/usb/modus-usb.img` as the input file.
+Use `modus-usb.img` from the checked kit as the input file.
 Select the USB key in the one-time boot menu.
 Record the last visible boot step, then check whether the console appears.
 If it appears, type `shutdown()`. Record keyboard input separately.

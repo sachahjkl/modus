@@ -56,6 +56,8 @@ Cli_Command :: enum u8 {
 	Screenshots,
 	Machine,
 	Hardware,
+	Usb_Kit_Create,
+	Usb_Kit_Check,
 	Verify,
 	Trust_Store,
 	Browser_Machine,
@@ -572,6 +574,14 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		} else {
 			opts.positional = args[1:]
 		}
+		return opts
+	case "usb-kit":
+		if len(args) != 3 || len(args[2]) == 0 || (args[1] != "create" && args[1] != "check") {
+			opts.error_message = "usb-kit needs create or check and a directory"
+			return opts
+		}
+		opts.command = .Usb_Kit_Create if args[1] == "create" else .Usb_Kit_Check
+		opts.positional = args[2:]
 		return opts
 	case "hardware":
 		opts.command = .Hardware

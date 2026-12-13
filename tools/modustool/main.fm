@@ -48,6 +48,7 @@ run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> in
 		{name = "cache-serve", about = "serve the Modus TCP/QUIC object cache and HTTP status page"},
 		{name = "screenshots", about = "capture the four desktop applications in QEMU"},
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
+		{name = "usb-kit", about = "create or check a USB kit for a physical boot"},
 		{name = "hardware", about = "list firmware, PCI, USB, ACPI, input and display devices on the host"},
 		{name = "verify", about = "verify the release signature and compressed image checksum"},
 		{name = "trust-store", about = "build a trust store from pinned Mozilla NSS data"},
@@ -101,6 +102,7 @@ print_help :: proc() {
 	commands.out_str("  screenshots [--debug|--release] [--jobs=N]\n")
 	commands.out_str("  machine <boot|formula|recipes|stages|console|desktop|windows|session|link|power|round_trip|refuse_disk|response|usb|settings|trame_resize|doom|kino|linux|linux_graphics|linux_chromium|linux_pack|bootstrap_chain|list|all> [--timeout=N]\n")
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
+	commands.out_str("  usb-kit <create|check> <directory>   Create or check a USB kit for a physical boot\n")
 	commands.out_str("  hardware                             List firmware, PCI, USB, ACPI, input and display devices on the host\n")
 	commands.out_str("  verify <image> <checksum-list>       Verify the release signature and image checksum\n")
 	commands.out_str("  trust-store <certdata.txt> <sha256> <output>  Build a server trust store\n")
@@ -202,6 +204,8 @@ main :: proc() -> int {
 		return commands.cmd_verify(&arena, opts)
 	case .Trust_Store:
 		return commands.cmd_trust_store(&arena, opts)
+	case .Usb_Kit_Create, .Usb_Kit_Check:
+		return commands.cmd_usb_kit(&arena, opts)
 	case .Hardware:
 		return commands.cmd_hardware(&arena)
 	case .Machine, .Screenshots:

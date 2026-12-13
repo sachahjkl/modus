@@ -1,0 +1,85 @@
+#module usb_kit_test
+
+#collection modus "../../../src/library/modus"
+#collection lex "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
+#collection sysmod "../../../src/modules/system"
+
+#import "../commands"
+#import "std:io"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+
+run_usb_kit_tests :: proc() -> int {
+	t: testing.T
+	test_usb_kit(&t)
+	return t.failed
+}
+
+test_usb_kit :: proc(t: ^testing.T) {
+	storage := os.arena_reserve(8 << 20) or { testing.expect(t, false); return }
+	defer os.arena_release(storage)
+	arena := &storage
+	bad := [?]string{"usb-kit", "replace", "kit"}
+	for count in 1 ..= len(bad) {
+		opts := commands.parse_cli_args(arena, bad[:count])
+		testing.expect(t, len(opts.error_message) > 0)
+	}
+
+	folder := os.make_directory_temp(".", "usb-kit-*", memory.arena_allocator(arena)) or { testing.expect(t, false); return }
+	defer _ = os.remove_all(folder)
+	destination := commands.join_path(arena, folder, "kit") or { testing.expect(t, false); return }
+	files: commands.Usb_Kit_Files
+	for name, i in commands.USB_KIT_NAMES {
+		files[i] = commands.join_path(arena, folder, name) or { testing.expect(t, false); return }
+		testing.expect(t, commands.write_text_file(files[i], name))
+	}
+	testing.expect(t, !commands.usb_kit_create(arena, destination, files))
+	testing.expect(t, !os.exists(destination))
+	testing.expect(t, commands.chmod_exec(files[1]))
+	testing.expect(t, os.remove(files[2]) == .None)
+	testing.expect(t, !commands.usb_kit_create(arena, destination, files))
+	testing.expect(t, !os.exists(destination))
+	testing.expect(t, commands.write_text_file(files[2], ""))
+	testing.expect(t, !commands.usb_kit_create(arena, destination, files))
+	testing.expect(t, !os.exists(destination))
+	testing.expect(t, commands.write_text_file(files[2], "guide"))
+	manifest := commands.usb_kit_manifest(arena, files) or { testing.expect(t, false); return }
+	// Losing the last input after hashing must roll back the first two copies.
+	testing.expect(t, os.remove(files[2]) == .None)
+	testing.expect(t, !commands.usb_kit_publish(arena, destination, files, manifest))
+	testing.expect(t, !os.exists(destination))
+	testing.expect(t, commands.write_text_file(files[2], "changed guide"))
+	testing.expect(t, !commands.usb_kit_publish(arena, destination, files, manifest))
+	testing.expect(t, !os.exists(destination))
+	testing.expect(t, commands.usb_kit_create(arena, destination, files))
+
+	image := commands.join_path(arena, destination, "modus-usb.img") or { testing.expect(t, false); return }
+	alias := commands.fmt_arena(arena, "{}\\", destination) or { testing.expect(t, false); return }
+	testing.expect(t, !commands.usb_kit_check(arena, alias))
+	testing.expect(t, commands.write_text_file(image, "damaged"))
+	testing.expect(t, !commands.usb_kit_create(arena, alias, files))
+	testing.expect(t, !os.exists(alias))
+	testing.expect(t, !commands.usb_kit_create(arena, destination, files))
+	untouched := commands.read_text_file(arena, image) or { testing.expect(t, false); return }
+	testing.expect(t, untouched == "damaged")
+	testing.expect(t, !commands.usb_kit_check(arena, destination))
+	testing.expect(t, os.remove(image) == .None)
+	testing.expect(t, !commands.usb_kit_check(arena, destination))
+	testing.expect(t, os.copy_file(files[0], image) == .None)
+	list := commands.join_path(arena, destination, "SHA256SUMS") or { testing.expect(t, false); return }
+	original := commands.read_text_file(arena, list) or { testing.expect(t, false); return }
+	// A competing writer can claim the manifest name after mkdir.
+	reader := io.slice_reader_make(transmute([]u8)string("other"))
+	created := ""
+	testing.expect(t, !commands.usb_kit_write(list, io.slice_reader_to_reader(&reader), os.Permissions_Default_File, &created))
+	testing.expect(t, created == "")
+	testing.expect(t, commands.usb_kit_check(arena, destination))
+	testing.expect(t, commands.write_text_file(list, original[:len(original) - 1]))
+	testing.expect(t, !commands.usb_kit_check(arena, destination))
+	testing.expect(t, os.remove(list) == .None)
+	testing.expect(t, !commands.usb_kit_check(arena, destination))
+	testing.expect(t, commands.write_text_file(list, original))
+	testing.expect(t, commands.usb_kit_check(arena, destination))
+}
