@@ -790,7 +790,6 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 // Boot Image & Volume Assembly for Console & Desktop Scenarios
 // ============================================================================
 
-CONSOLE_SCENARIO_MODULES :: "root,start_policy,log,wiring,serial_terminal,console,host,assemble,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,math,calendar,calendar_fixed,agenda,tally,sample"
 
 formula_phase :: proc(arena: ^memory.Arena, since: ^i64, phase: string) {
 	now := os.monotonic_nanoseconds()
@@ -926,85 +925,25 @@ build_console_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	if formula do formula_phase(arena, &since, "Linux kernel")
-	selection := CONSOLE_SCENARIO_MODULES
+	console := image_selection(arena, release, .Console) or {
+		err_str("modustool: cannot resolve the console in images.lex\n")
+		return "", 0, false
+	}
+	additional := ""
 	switch scenario {
 	case .None:
-	case .Recipes: selection = CONSOLE_SCENARIO_MODULES + ",recipes,drawing,c_compiler,lexicons"
-		if len(libraries) > 0 do selection = CONSOLE_SCENARIO_MODULES + ",recipes,lexicons,library_builder"
-	case .Stages: selection = CONSOLE_SCENARIO_MODULES + ",recipes,bootstrap_chain"
+	case .Recipes:
+		additional = ",recipes,c_compiler,lexicons" if len(libraries) == 0 else ",recipes,lexicons,library_builder"
+	case .Stages: additional = ",recipes,bootstrap_chain"
 	}
+	selection := fmt_arena(arena, "{}{}", console.filter, additional) or { return "", 0, false }
 	mres := build_modules_formula(arena, tc, release, jobs, selection, clean, verbose = formula)
 	if formula do formula_phase(arena, &since, "Linux modules")
 	if !mres.ok do return "", 0, false
-
-	// Collect every built module in `CONSOLE_SCENARIO_MODULES` (plus transitive imports).
-	names := split_by_byte(arena, selection, ',') or { return "", 0, false }
-
-	// Expand with any built modules from `WORK_MODULES_DIR` required as transitive imports.
-	want_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
-	for n in names do _ = collections.set(&want_map, strings.trim_space(n), true)
-	all_mods, derr := discover_all_modules(arena)
-	if len(derr) > 0 do return "", 0, false
-	{
-		for {
-			added := false
-			for m in all_mods {
-				if _, w := collections.get(&want_map, m.name); !w do continue
-				for imp in m.imports {
-					if _, already := collections.get(&want_map, imp); !already {
-						_ = collections.set(&want_map, imp, true)
-						added = true
-					}
-				}
-			}
-			if !added do break
-		}
-	}
-
-	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	// Always place `root` first, then remaining modules in deterministic order.
-	entries := list_dir(arena, WORK_MODULES_DIR) or { return "", 0, false }
-	dir_names := collections.array_make(string, 0, memory.arena_allocator(arena))
-	for e in entries {
-		if e.is_dir {
-			if _, wanted := collections.get(&want_map, e.name); wanted {
-				_ = collections.append(&dir_names, e.name)
-			}
-		}
-	}
-	dnslice := collections.to_slice(&dir_names)
-	sort_strings(dnslice)
-
-	// Put `root` first so boot logs match canonical ordering.
-	for name in dnslice {
-		if name != "root" do continue
-		mp_b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&mp_b, WORK_MODULES_DIR); _ = sb_append_byte(&mp_b, '/')
-		_ = sb_append_str(&mp_b, name); _ = sb_append_byte(&mp_b, '/')
-		_ = sb_append_str(&mp_b, name); _ = sb_append_str(&mp_b, ".module")
-		if data, rok := read_file_bytes(arena, strings.to_string(&mp_b)); rok {
-			_ = collections.append(&bmods, Boot_Image_File{name = name, data = data})
-		}
-	}
-	for name in dnslice {
-		if name == "root" do continue
-		mp_b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&mp_b, WORK_MODULES_DIR); _ = sb_append_byte(&mp_b, '/')
-		_ = sb_append_str(&mp_b, name); _ = sb_append_byte(&mp_b, '/')
-		_ = sb_append_str(&mp_b, name); _ = sb_append_str(&mp_b, ".module")
-		if data, rok := read_file_bytes(arena, strings.to_string(&mp_b)); rok {
-			_ = collections.append(&bmods, Boot_Image_File{name = name, data = data})
-		}
-	}
-
+	bmods := image_modules(arena, console, mres, additional != "") or { return "", 0, false }
 	mod_slice := collections.to_slice(&bmods)
-	if formula && len(mod_slice) != mres.built_count {
-		err_str("modustool: the console image lacks a built module\n")
-		return "", 0, false
-	}
 	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
 	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return "", 0, false }
-	tree := encode_empty_image_tree_v2(arena) or { return "", 0, false }
 	rows := [2]Start_Row_Spec{{name = "console", usable_needed = true}, {}}
 	extra := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	if scenario == .Stages {
@@ -1043,11 +982,7 @@ build_console_scenario_volume :: proc(
 	// Build the ordinary console before adding the process that compares it.
 	for count in (2 if scenario != .None || len(desktop_probe.data) > 0 else 1) ..< len(rows) + 1 {
 		start := encode_start_list_v6(arena, rows[:count]) or { return "", 0, false }
-		base := [?]Boot_Image_File{
-			{name = "start_list", data = start},
-			{name = "rescue_list", data = start},
-			{name = "image_tree", data = tree},
-		}
+		base := console_resources(arena, console.resources, start) or { return "", 0, false }
 		proof: boot_image.Proof
 		if scenario == .Recipes && len(libraries) == 0 {
 			catalog := catalog_source(arena, tc) or { return "", 0, false }
@@ -1058,6 +993,8 @@ build_console_scenario_volume :: proc(
 		copy(resources, base[:])
 		copy(resources[len(base):], more)
 		image := boot_image.encode(arena, kbytes, mod_slice, resources, &proof, &seed) or { return "", 0, false }
+		if !signed_image_matches(proof.key, image, kbytes, mod_slice, resources) do return "", 0, false
+		out_fmt(arena, "modustool: [PASS] images.lex console: {} modules, {} resources, kernel and signature verified\n", len(mod_slice), len(resources))
 		if os.write_entire_file(img_path, image) != .None do return "", 0, false
 		if !formula || count == len(rows) do break
 		reference := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
@@ -1069,6 +1006,8 @@ build_console_scenario_volume :: proc(
 		volume := volume_encode(arena, files[:]) or { return "", 0, false }
 		native_reference^ = volume
 		formula_phase(arena, &since, "Linux console image, EFI and volume")
+		all_mods, issue := discover_all_modules(arena)
+		if issue != "" do return "", 0, false
 		probe := build_formula_probe(arena, tc, work_dir, release, all_mods, mod_slice, resources, image, efi, volume, proof.signature[:], key) or { return "", 0, false }
 		formula_phase(arena, &since, "comparison process")
 		if collections.append(&bmods, probe) != .None do return "", 0, false
@@ -1168,7 +1107,7 @@ build_desktop_scenario_volume :: proc(
 	if collections.append(&base, Boot_Image_File{name = "start_list", data = s_bytes}) != .None ||
 	   collections.append(&base, Boot_Image_File{name = "rescue_list", data = r_bytes}) != .None do return "", 0, false
 	if !append_desktop_resources(arena, &base, https_roots) do return "", 0, false
-	desktop := desktop_selection(arena, release, collections.to_slice(&base)) or {
+	desktop := image_selection(arena, release, .Desktop, collections.to_slice(&base)) or {
 		err_str("modustool: cannot resolve the desktop in images.lex\n")
 		return "", 0, false
 	}
@@ -1200,24 +1139,7 @@ build_desktop_scenario_volume :: proc(
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
-	// Keep the declared order. Test-only imports follow the base image.
-	bmods := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	for file in desktop.modules {
-		if collections.append(&bmods, file) != .None do return "", 0, false
-	}
-	for item in mres.modules {
-		if image_has_module(desktop.modules, item.name) do continue
-		if additional == "" {
-			err_fmt(arena, "modustool: images.lex omits the desktop import {}\n", item.name)
-			return "", 0, false
-		}
-		if collections.append(&bmods, Boot_Image_File{name = item.name}) != .None do return "", 0, false
-	}
-	if len(collections.to_slice(&bmods)) != mres.built_count do return "", 0, false
-	for &file in collections.to_slice(&bmods) {
-		path := fmt_arena(arena, "{}/{}/{}.module", WORK_MODULES_DIR, file.name, file.name) or { return "", 0, false }
-		file.data = read_file_bytes(arena, path) or { return "", 0, false }
-	}
+	bmods := image_modules(arena, desktop, mres, additional != "") or { return "", 0, false }
 
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
@@ -1324,7 +1246,7 @@ build_desktop_scenario_volume :: proc(
 		includes_wad^ = false
 		for resource in resources do if resource.name == "freedoom/freedoom1.wad" do includes_wad^ = true
 	}
-	if !desktop_image_matches(proof.key, signed_img, kbytes, mod_slice, resources) {
+	if !signed_image_matches(proof.key, signed_img, kbytes, mod_slice, resources) {
 		err_str("modustool: the signed desktop differs from its selected files\n")
 		return "", 0, false
 	}
@@ -3494,7 +3416,8 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 	if !prepare_source_view(arena, opts.clean) do return false
 	kres := build_kernel_formula(arena, tc, opts.release)
 	if !kres.ok do return false
-	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, CONSOLE_SCENARIO_MODULES, opts.clean)
+	console := image_selection(arena, opts.release, .Console) or { return false }
+	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, console.filter, opts.clean)
 	if !mres.ok do return false
 
 	kbytes := read_file_bytes(arena, kres.module_path) or { return false }
@@ -3511,49 +3434,15 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 		hash_hex: string,
 	}
 	published := collections.array_make(Published_Mod, 0, memory.arena_allocator(arena))
-	want_map := collections.map_make(string, bool, 0, memory.arena_allocator(arena))
-	names, _ := split_by_byte(arena, CONSOLE_SCENARIO_MODULES, ',')
-	for n in names do _ = collections.set(&want_map, strings.trim_space(n), true)
-	if all_mods, derr := discover_all_modules(arena); len(derr) == 0 {
-		for {
-			added := false
-			for m in all_mods {
-				if _, w := collections.get(&want_map, m.name); !w do continue
-				for imp in m.imports {
-					if _, already := collections.get(&want_map, imp); !already {
-						_ = collections.set(&want_map, imp, true)
-						added = true
-					}
-				}
-			}
-			if !added do break
+	files := image_modules(arena, console, mres, false) or { return false }
+	for file in collections.to_slice(&files) {
+		mh := blake3_hex(arena, blake3.hash(file.data)) or { return false }
+		put_r := cache_client_put(arena, server.bound_address, mh, file.data)
+		if !put_r.ok || (put_r.status != .Created && put_r.status != .Ok) {
+			err_str("modustool: [FAIL] machine bootstrap_chain: PUT module to cache failed\n")
+			return false
 		}
-	}
-	entries := list_dir(arena, WORK_MODULES_DIR) or { return false }
-	dir_names := collections.array_make(string, 0, memory.arena_allocator(arena))
-	for e in entries {
-		if e.is_dir {
-			if _, w := collections.get(&want_map, e.name); w do _ = collections.append(&dir_names, e.name)
-		}
-	}
-	dnslice := collections.to_slice(&dir_names)
-	sort_strings(dnslice)
-	for pass in 0 ..< 2 {
-		for name in dnslice {
-			if (pass == 0 && name != "root") || (pass == 1 && name == "root") do continue
-			mp_b := strings.builder_make(0, memory.arena_allocator(arena))
-			_ = sb_append_str(&mp_b, WORK_MODULES_DIR); _ = sb_append_byte(&mp_b, '/')
-			_ = sb_append_str(&mp_b, name); _ = sb_append_byte(&mp_b, '/')
-			_ = sb_append_str(&mp_b, name); _ = sb_append_str(&mp_b, ".module")
-			mbytes := read_file_bytes(arena, strings.to_string(&mp_b)) or { continue }
-			mh, _ := blake3_hex(arena, blake3.hash(mbytes))
-			put_r := cache_client_put(arena, server.bound_address, mh, mbytes)
-			if !put_r.ok || (put_r.status != .Created && put_r.status != .Ok) {
-				err_str("modustool: [FAIL] machine bootstrap_chain: PUT module to cache failed\n")
-				return false
-			}
-			_ = collections.append(&published, Published_Mod{name = name, hash_hex = mh})
-		}
+		if collections.append(&published, Published_Mod{name = file.name, hash_hex = mh}) != .None do return false
 	}
 
 	// 3. Consumer `cache_only` phase: ZERO module rebuilds! Fetch kernel + all modules
@@ -3580,20 +3469,17 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 			err_str("modustool: [FAIL] machine bootstrap_chain: cached module failed v9 validation\n")
 			return false
 		}
-		_ = collections.append(&cons_mods, Boot_Image_File{name = pm.name, data = gr.body})
+		if collections.append(&cons_mods, Boot_Image_File{name = pm.name, data = gr.body}) != .None do return false
 	}
 
 	// Assemble consumer boot image + BOOTX64.EFI + FAT32 volume & boot live in QEMU!
-	c_rows := [1]Start_Row_Spec{{name = "console", needs_screen = false, usable_needed = true}}
-	s_bytes, _ := encode_start_list_v6(arena, c_rows[:])
-	t_bytes, _ := encode_empty_image_tree_v2(arena)
-	extra_res := [3]Boot_Image_File{
-		{name = "start_list", data = s_bytes},
-		{name = "rescue_list", data = s_bytes},
-		{name = "image_tree", data = t_bytes},
-	}
+	c_rows := [1]Start_Row_Spec{{name = "console", usable_needed = true}}
+	start := encode_start_list_v6(arena, c_rows[:]) or { return false }
+	extra_res := console_resources(arena, console.resources, start) or { return false }
 	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or { return false }
-	signed_img := signed_boot_image_encode(arena, kget.body, collections.to_slice(&cons_mods), extra_res[:], seed) or { return false }
+	proof: boot_image.Proof
+	signed_img := boot_image.encode(arena, kget.body, collections.to_slice(&cons_mods), extra_res, &proof, &seed) or { return false }
+	if !signed_image_matches(proof.key, signed_img, kbytes, collections.to_slice(&files), extra_res) do return false
 	img_path, _ := join_path(arena, consumer_dir, "boot_cached.image")
 	if os.write_entire_file(img_path, signed_img) != .None do return false
 

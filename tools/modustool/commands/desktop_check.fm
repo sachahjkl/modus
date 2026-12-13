@@ -8,7 +8,7 @@ description :: #import "modus:contract/system_description"
 
 // A valid signature can belong to a different selection. Check the selection
 // against the actual bytes and the signed identities in the same order.
-desktop_image_matches :: proc(key: ed25519.Public_Key, image: []u8, kernel: []u8, modules, resources: []Boot_Image_File) -> bool {
+signed_image_matches :: proc(key: ed25519.Public_Key, image: []u8, kernel: []u8, modules, resources: []Boot_Image_File) -> bool {
 	module_entries, resource_entries, valid := info.image_tables(image)
 	if !valid || len(module_entries) != len(modules) || len(resource_entries) != len(resources)+2 do return false
 	desc, signature, found := description.trust_resources(image)

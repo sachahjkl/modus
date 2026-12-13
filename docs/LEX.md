@@ -371,6 +371,7 @@ The image contains `root` and `math` in the order from `images.lex`.
 The description covers those files and the kernel. The assembly recipe has no signing key.
 Use `modustool boot-run` to test the signed image.
 
+The serial console selections are `catalog.console` and `catalog.release_console`.
 The desktop selections are `catalog.desktop` and `catalog.release_desktop`.
 Each selection resolves the kernel and the ordered module names to the
 `module` entries of the matching recipes. Its `resources` function takes

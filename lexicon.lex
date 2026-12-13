@@ -65,12 +65,11 @@ let
   modules = modules_for("debug"),
   release_modules = modules_for("release"),
   images = import("images.lex"),
-  desktop_for = (catalog_modules) =>
-  let image = images.desktop in
+  image_for = (image, catalog_modules) =>
   {
     kernel = field(catalog_modules, image.kernel).module,
     modules = map(image.modules, (name) => [name, field(catalog_modules, name).module]),
-    builder = image.builder,
+    builder = if has(image, "builder") then image.builder else "",
     resources = image.resources,
   },
   boot_run_for = (catalog_modules) =>
@@ -108,8 +107,10 @@ lexicon {
   outputs       = {
     catalog = described({
       images = images,
-      desktop = desktop_for(modules),
-      release_desktop = desktop_for(release_modules),
+      console = image_for(images.console, modules),
+      release_console = image_for(images.console, release_modules),
+      desktop = image_for(images.desktop, modules),
+      release_desktop = image_for(images.desktop, release_modules),
       boot_run = boot_run_for(modules),
       release_boot_run = boot_run_for(release_modules),
       modules = modules,

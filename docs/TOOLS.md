@@ -57,6 +57,20 @@ This image has no resources.
 Use `modustool build --modules=NAME` to compile another module alongside the boot modules.
 Only the ordered list in `images.lex` determines which modules enter the image.
 
+## Build the serial console image
+
+Run `nix develop -c modustool machine console --release`.
+The tool reads `catalog.release_console`. For a debug build, it reads `catalog.console`.
+The list in `images.lex` includes all imports. It starts with `root` and selects only `serial_terminal` as the renderer.
+The normal and rescue lists both start the console. The public file tree is empty.
+
+The tool verifies the signed image before writing the volume.
+It starts the volume in QEMU, runs 12 commands and checks ACPI shutdown.
+The image is `build/tool/work/machine/console/boot_console.image`.
+
+Run `nix develop -c modustool machine bootstrap_chain --release` to test the cache.
+The consumer retrieves the kernel and each module, verifies the image against the producer files and boots it.
+
 ## Build the desktop image
 
 Run `nix develop -c modustool build desktop --release`.

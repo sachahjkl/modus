@@ -32,7 +32,7 @@ test_desktop_image_matches :: proc(t: ^testing.T) {
 	seed: ed25519.Seed
 	image := boot_image.encode(&arena, kernel[:], modules[:], resources[:], &proof, &seed) or { testing.expect(t, false); return }
 	matches :: proc(bytes, kernel_bytes: []u8, selected, extra: []commands.Boot_Image_File) -> bool {
-		return commands.desktop_image_matches(ed25519.public_key(ed25519.Seed{}), bytes, kernel_bytes, selected, extra)
+		return commands.signed_image_matches(ed25519.public_key(ed25519.Seed{}), bytes, kernel_bytes, selected, extra)
 	}
 	testing.expect(t, !matches(nil, kernel[:], modules[:], resources[:]))
 	testing.expect(t, !matches(image[:len(image)-1], kernel[:], modules[:], resources[:]))

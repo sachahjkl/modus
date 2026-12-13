@@ -201,6 +201,13 @@ module_build({
 - **The description of the boot volumes moves** from `boot_volumes.odin` to `images.lex`, which `lexicon.lex` reads, and the tool reads it through the evaluator, as it reads `module.lex`.
   For the minimal boot test, placement determines eligibility. An ordered list in `images.lex` selects the files. A catalog entry resolves each selected name in the requested mode. This keeps the minimal image independent of old files in the build directory. The kernel is separate from the module list. The minimal test has no resources. The development desktop assembles the unsigned pair offline. The host checks both files against its selected inputs before signing the minimal image.
 
+  The serial console and its cache consumer use one selection. An import
+  belongs in the list even when a test process imports it too. Otherwise
+  a test can hide a missing part of the ordinary image. The console uses
+  serial_terminal without a compositor or another terminal renderer.
+  Normal and rescue startup use the same list. The public tree is empty.
+  Test processes and their private resources follow the selected files.
+
   The desktop selection resolves the kernel and each ordinary module to
   the module entry of a recipe in the same mode. Its list includes imports
   and starts with root. The host builds the Formula builder separately
@@ -290,4 +297,4 @@ Done: layer 1. The 185 files `module.lex` describe the 188 modules, and the 4 ou
 
 Done, layer 2 less the boot images: `subtree`, `entries` and `field`; `lexicon.lex` at the root with `module_recipe`, `modules` and the C tools, whose builder is the module build ("The module build before the toolchain seed"); the output entries of a recipe, which the service `recipes` realises from its local store or a cache before a build. Host tests: `tools/modustool/commands/build.fm` checks one recipe for each description that the tool reads, the refusal of an import of no module, of a cycle and of a name twice, the re-key of one module and its importer and no other, and that collatz forces the 4 module recipes of the C tools of all the catalog and realises those 4 and no other. The evaluation of the catalog reads the descriptions in about a second on the host, most of it the hash of the files of the repository.
 
-Left: the toolchain seed and the guest build of a module recipe; the console and browser image selections and guest desktop assembly; the layers 3 and 4; the about sentences written by hand. The flake builds the system as one derivation.
+Left: the toolchain seed and the guest build of a module recipe; the browser image selections and guest desktop assembly; the layers 3 and 4; the about sentences written by hand. The flake builds the system as one derivation.
