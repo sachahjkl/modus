@@ -220,10 +220,12 @@ shown: int = -1 // The note of the text pane: an index of notes.
 
 // The store thread and the window exchange pointers, never inline buffers.
 initial_text, initial_preview, initial_spare_text: text_model.Text
-initial_layout, initial_spare_layout: text_model.Layout
+initial_layout, initial_preview_layout, initial_spare_layout: text_model.Layout
 text := &initial_text
 preview := &initial_preview
 layout := &initial_layout
+hidden_layout := &initial_preview_layout
+note_top_row: int
 spare_text := &initial_spare_text
 spare_layout := &initial_spare_layout
 spare_replaced: int
@@ -283,7 +285,7 @@ NOTES_LIST_RESERVE_PAGES :: 1024
 
 text_arena: system.Arena
 preview_arena: system.Arena
-rows_arena: system.Arena
+rows_arena, preview_rows_arena: system.Arena
 transfer_arena: system.Arena
 notes_arena: system.Arena
 store_listed_arena: system.Arena
@@ -319,6 +321,8 @@ arenas_start :: proc "contextless" () {
 	text_arena, _ = system.arena_create(TEXT_RESERVE_PAGES)
 	preview_arena, _ = system.arena_create(TEXT_RESERVE_PAGES)
 	rows_arena, _ = system.arena_create(ROWS_RESERVE_PAGES)
+	preview_rows_arena, _ = system.arena_create(ROWS_RESERVE_PAGES)
+	text_model.layout_init_buffer(hidden_layout, nil, system.arena_grow, &preview_rows_arena)
 	spare_text_arena, _ = system.arena_create(TEXT_RESERVE_PAGES)
 	spare_rows_arena, _ = system.arena_create(ROWS_RESERVE_PAGES)
 	text_model.text_init_buffer(spare_text, nil, system.arena_grow, &spare_text_arena)
@@ -672,14 +676,14 @@ versions_open :: proc "contextless" () {
 
 // version_choose asks for the bytes of a version; the text pane shows it
 // when they come, and Enter restores it only then.
-version_choose :: proc "contextless" (index: int) {
+version_choose :: proc "contextless" (index: int) -> bool {
 	note := note_list.note_at(&notes, shown)
 	if index < 0 || index >= version_count || note == nil || !note_session.versions_keys_act(&session) {
-		return
+		return false
 	}
 	serial := request_of_note(.Version, note, version_rows[index].generation, int(max(version_rows[index].bytes, 0))) or {
 		problem_shown = .Busy
-		return
+		return false
 	}
 	version_chosen = index
 	note_session.version_asked(&session, serial)
@@ -689,17 +693,23 @@ version_choose :: proc "contextless" (index: int) {
 	_, _ = text_model.text_load(preview, nil)
 	top_row = 0
 	layout_refresh()
+	return true
 }
 
 // versions_close goes back to the note.
 versions_close :: proc "contextless" () {
+	if session.mode != .Versions do return
 	note_session.versions_closed(&session)
-	if session.mode == .Notes {
-		if problem_shown == .Version_Unreadable {
-			problem_shown = shown_note_problem()
-		}
-		top_row = 0
+	if session.mode != .Notes do return
+	if problem_shown == .Version_Unreadable {
+		problem_shown = shown_note_problem()
+	}
+	layout, hidden_layout = hidden_layout, layout
+	top_row = clamp(note_top_row, 0, max(layout.row_count - visible_rows, 0))
+	if layout.columns != columns {
 		layout_refresh()
+	} else if response.enabled {
+		system.log(.Info, "Response resumed ", u64(layout.byte_count), " row ", u64(top_row))
 	}
 }
 
@@ -817,7 +827,12 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 		}
 		copy(([^]u8)(&version_rows)[:count * size_of(storage.Version)], read_memory()[:count * size_of(storage.Version)])
 		version_count = count
-		version_choose(version_count - 1)
+		note_top_row = top_row
+		layout, hidden_layout = hidden_layout, layout
+		if !version_choose(version_count - 1) {
+			note_session.versions_closed(&session)
+			layout, hidden_layout = hidden_layout, layout
+		}
 	case .Version:
 		note_session.version_done(&session, result.status)
 		if result.status != .Done {
@@ -843,6 +858,7 @@ result_apply :: proc "contextless" (result: ^store_work.Result) {
 			problem_shown = .Not_Kept
 			return
 		}
+		layout, hidden_layout = hidden_layout, layout
 		if restored_note := note_list.note_at(&notes, shown); restored_note != nil {
 			restored_note.generation = result.generation
 			restored_note.write_refused = false

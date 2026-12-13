@@ -93,6 +93,14 @@ before it can use the rows. If cleaning or wrapping runs out of space,
 report the note as too large and keep it locked. An empty editable note
 in place of unread bytes can overwrite the original.
 
+## Returning from a preview
+
+The note keeps its rows and the first visible row while a saved version
+is open. The preview has its own layout. Escape restores the note by
+exchanging the layouts. At the same width, even a long note needs no
+new wrapping. At a different width, recompute the rows around the caret.
+A restore changes the note itself, so it still loads the committed text.
+
 ## The refused forms
 
 - **A commit for each key.** It made a version of each key, 35 for one sentence, and a store that grew at each key. It stays the form of `persistence_check`, whose test needs it.
