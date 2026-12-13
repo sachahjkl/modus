@@ -33,6 +33,7 @@ Dns_Peer_Https :: struct {
 	incoming, outgoing, plaintext: [source_tls.WIRE_SIZE]u8,
 	buffered, matched: int,
 	archive_response: []u8,
+	git_requests, git_responses: [4]string,
 	archive_marker: string,
 	archive_hash, tree_hash: string,
 	build_hash: string,
@@ -146,7 +147,12 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 	if len(peer.https.archive_response) == 0 do return false
 	state := peer.https
 	response := state.archive_response
-	if peer.https_accept_count == 2 {
+	if state.git_requests[0] != "" {
+		index := peer.https_accept_count - 1
+		if index < 0 || index >= len(state.git_requests) do return false
+		expected = state.git_requests[index]
+		response = transmute([]u8)state.git_responses[index]
+	} else if peer.https_accept_count == 2 {
 		expected = "GET /archive" + headers
 	} else if state.scenario == .Redirect || state.scenario == .Foreign_Redirect || state.scenario == .Redirect_Without_Close {
 		head :: "HTTP/1.1 302 Found\r\nLocation: "

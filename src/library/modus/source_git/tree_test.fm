@@ -1,0 +1,152 @@
+#+build !freestanding
+#+build !modus
+#module source_git
+
+#import "modus:contract/blake3"
+#import "modus:contract/store"
+canonical :: #import "modus:contract/tree_hash"
+#import "std:binary/git_pack"
+#import "std:crypto/legacy/sha1"
+#import "std:hash/tree"
+standard :: #import "std:hash/blake3"
+#import "std:memory"
+#import "std:testing"
+
+run_tree_test :: proc() -> int {
+	state: testing.T
+	check_git_tree(&state)
+	check_git_objects(&state)
+	check_git_depth(&state)
+	return state.failed
+}
+
+@(test)
+check_git_tree :: proc(t: ^testing.T) {
+	// git pack-objects --stdout --revs on a commit containing source.
+	commit :: "3adb83c9da1b9751776e0922d6a00ceb1f4702ac"
+	fixture := #load("one_file.pack")
+	pack, copied := memory.make_slice(u8, len(fixture), context.allocator)
+	if !testing.expect(t, copied == .None) do return
+	defer memory.free_slice(pack, context.allocator)
+	copy(pack, fixture)
+	space, allocated := memory.make_slice(u8, 128 * 1024, context.allocator)
+	if !testing.expect(t, allocated == .None) do return
+	defer memory.free_slice(space, context.allocator)
+	zero: blake3.Hash
+	for length in 0 ..< len(pack) {
+		hash, issue := tree_hash(pack[:length], commit, space[:])
+		testing.expect(t, hash == zero && issue == .Pack)
+	}
+	for wrong in ([?]string{"", "f7a636f75a8ca4ab9860dcf4312ddf1e2b65582b", "3adb83c9da1b9751776e0922d6a00ceb1f4702ad"}) {
+		hash, issue := tree_hash(pack, wrong, space[:])
+		testing.expect(t, hash == zero && issue == .Commit)
+	}
+	last := pack[len(pack)-1]
+	pack[len(pack)-1] = ~last
+	damaged, checksum := tree_hash(pack, commit, space)
+	testing.expect(t, checksum == .Pack && damaged == zero)
+	pack[len(pack)-1] = last
+	expected, ok := canonical.file_tree(blake3.hash(transmute([]u8)"modus source\n"))
+	low, high := 0, len(space)
+	for high - low > 1 {
+		middle := low + (high - low) / 2
+		result, problem := tree_hash(pack, commit, space[:middle])
+		if problem == .Space {
+			testing.expect(t, result == zero)
+			low = middle
+		} else {
+			testing.expect(t, problem == .None && result == expected)
+			high = middle
+		}
+	}
+	refused, short := tree_hash(pack, commit, space[:high-1])
+	testing.expect(t, short == .Space && refused == zero)
+	hash, issue := tree_hash(pack, commit, space[:high])
+	testing.expect(t, ok && hash == expected && issue == .None)
+}
+
+// These fixtures enter after pack verification. A single byte names each object.
+test_commit :: proc() -> git_pack.Object {
+	return {kind = .Commit, id = {1}, data = transmute([]u8)"tree 0200000000000000000000000000000000000000\n"}
+}
+
+test_entry :: proc(output: []u8, header: string, id: u8) -> int {
+	copy(output, transmute([]u8)header)
+	start := len(header) + 1
+	output[start] = id
+	return start + sha1.DIGEST_SIZE
+}
+
+@(test)
+check_git_objects :: proc(t: ^testing.T) {
+	space, allocated := memory.make_slice(u8, 128 * 1024, context.allocator)
+	if !testing.expect(t, allocated == .None) do return
+	defer memory.free_slice(space, context.allocator)
+	payload, made := memory.make_slice(u8, 1024 * 1024, context.allocator)
+	if !testing.expect(t, made == .None) do return
+	defer memory.free_slice(payload, context.allocator)
+	payload[len(payload)-1] = 1
+	commit := test_commit()
+	root, child: [64]u8
+	count := test_entry(root[:], "40000 a", 3)
+	count += test_entry(root[count:], "40000 b", 3)
+	objects := [?]git_pack.Object{
+		commit,
+		{kind = .Tree, id = {2}, data = root[:count]},
+		{kind = .Tree, id = {3}},
+		{kind = .Blob, id = {4}, data = payload},
+		{kind = .Blob, id = {4}},
+	}
+	zero: blake3.Hash
+	arena := memory.arena_make(space)
+	duplicate, repeated := walk(objects[:], commit.id, &arena)
+	testing.expect(t, repeated == .Duplicate && duplicate == zero)
+	for header in ([?]string{"120000 x", "160000 x", "100644 x"}) {
+		length := test_entry(child[:], header, 4)
+		objects[2].data = child[:length]
+		arena = memory.arena_make(space)
+		result, problem := walk(objects[:3], commit.id, &arena)
+		expected: Problem = .Kind
+		if header == "100644 x" do expected = .Missing
+		testing.expect(t, result == zero && problem == expected)
+	}
+	objects[3].kind = .Tree
+	arena = memory.arena_make(space)
+	wrong, kind := walk(objects[:4], commit.id, &arena)
+	testing.expect(t, wrong == zero && kind == .Missing)
+	objects[3].kind = .Blob
+	length := test_entry(child[:], "100644 x", 4)
+	length += test_entry(child[length:], "100755 y", 4)
+	objects[2].data = child[:length]
+	digest := standard.hash(payload)
+	files := [?]tree.Entry{{kind = .Object, name = "x", digest = digest}, {kind = .Object, name = "y", digest = digest}}
+	folder, _ := tree.hash_entries(files[:])
+	folders := [?]tree.Entry{{kind = .Tree, name = "a", digest = folder}, {kind = .Tree, name = "b", digest = folder}}
+	expected, _ := tree.hash_entries(folders[:])
+	arena = memory.arena_make(space)
+	actual, issue := walk(objects[:4], commit.id, &arena)
+	testing.expect(t, issue == .None && actual == blake3.Hash(expected))
+}
+
+@(test)
+check_git_depth :: proc(t: ^testing.T) {
+	space, allocated := memory.make_slice(u8, 128 * 1024, context.allocator)
+	if !testing.expect(t, allocated == .None) do return
+	defer memory.free_slice(space, context.allocator)
+	objects: [store.NESTING_LIMIT + 3]git_pack.Object
+	bodies: [store.NESTING_LIMIT + 1][32]u8
+	objects[0] = test_commit()
+	for index in 0 ..< len(bodies) {
+		length := test_entry(bodies[index][:], "40000 d", u8(index + 3))
+		objects[index+1] = {kind = .Tree, id = {u8(index + 2)}, data = bodies[index][:length]}
+	}
+	objects[len(objects)-1] = {kind = .Tree, id = {u8(len(objects))}}
+	arena := memory.arena_make(space)
+	zero: blake3.Hash
+	rejected, problem := walk(objects[:], objects[0].id, &arena)
+	testing.expect(t, rejected == zero && problem == .Path)
+	objects[len(objects)-2].data = nil
+	arena = memory.arena_make(space)
+	actual, issue := walk(objects[:], objects[0].id, &arena)
+	testing.expect(t, actual != zero && issue == .None)
+}

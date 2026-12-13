@@ -17,7 +17,29 @@ run_archive_test :: proc() -> int {
 	state: testing.T
 	check_archive(&state)
 	check_folder_hash(&state)
+	check_blob_cache(&state)
 	return state.failed
+}
+
+@(test)
+check_blob_cache :: proc(t: ^testing.T) {
+	// Equal indices must not alias different byte ranges.
+	data := [3]u8{1, 2, 3}
+	members := [?]Member{
+		{path = "a", data = data[:2]},
+		{path = "b", data = data[1:]},
+		{path = "c", data = data[1:2]},
+		{path = "d", data = nil},
+		{path = "e", data = data[:], object_index = 1},
+	}
+	space: [4096]u8
+	arena := memory.arena_make(space[:])
+	expected, ok := members_hash(&arena, members[:])
+	actual, problem := checked_members_hash(&arena, members[:], 1)
+	testing.expect(t, ok && problem == .None && actual == expected && arena.used == 0)
+	data[0] = 4
+	changed, issue := checked_members_hash(&arena, members[:], 1)
+	testing.expect(t, issue == .None && changed != actual)
 }
 
 @(test)

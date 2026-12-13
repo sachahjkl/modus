@@ -426,6 +426,18 @@ query for that name. The sixth peer ends a redirect without `close_notify`.
 The guest must stop before another DNS query. Each boot ends without
 an archive or a success record.
 
+With Internet access, run `modustool machine git` to verify the
+`lexpkgs` pin. The guest reads the current `main` reference and requests
+the commit from `pins.lex` over Git Smart HTTP version 2. A newer branch
+tip does not change the requested commit. The guest checks the pack,
+reconstructs the objects, and compares the BLAKE3 tree hash with the pin.
+This check accepts regular files, executable files and directories.
+It refuses symbolic links and submodules.
+
+For an offline check, run `modustool machine git_wire`. The test server
+moves the repository before the first POST. It checks all four requests
+and requires the commit from the pin even when the branch names another commit.
+
 For a public test, run `modustool machine github` with Internet access.
 The signed plan grants `https_check` only `github.com:443` and selects
 the Mozilla trust store by hash. The guest fetches `/favicon.ico`,

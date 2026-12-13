@@ -13,7 +13,7 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     formula = {
-      url = "github:sachahjkl/formula/40a9e29c84cb6a145ed57e3d0b5e6e45be06d6ec";
+      url = "github:sachahjkl/formula/fbf62321e04a776246d2129f0c5be518471004b0";
       inputs = {
         nixpkgs.follows = "nixpkgs";
         git-hooks.follows = "git-hooks";
@@ -623,7 +623,7 @@
       '';
     };
 
-    # Both guests use local fixtures so the sandbox needs no Internet access.
+    # The guests use local fixtures so the sandbox needs no Internet access.
     machineConsoleCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-machine-console";
         src = lib.fileset.toSource {
@@ -637,6 +637,7 @@
           export FORMULA_LIBRARY="${formula}/share/formula/library"
           modustool machine console --timeout=60
           modustool machine https --release --timeout=60 --jobs=2
+          modustool machine git_wire --release --timeout=60 --jobs=2
         '';
         installPhase = ''
           mkdir -p $out

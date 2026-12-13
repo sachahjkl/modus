@@ -23,7 +23,6 @@
 // ```
 
 #import "std:memory"
-#import "std:net/http"
 #import "std:strings"
 
 // Maximum size of a smart HTTP `info/refs` response (16 MiB).
@@ -51,7 +50,7 @@ hex_nibble :: proc "contextless" (ch: u8) -> (val: u32, ok: bool) {
 	return 0, false
 }
 
-@(private = "file")
+@(private)
 parse_pkt_len :: proc "contextless" (bytes: []u8, pos: int) -> (length: int, ok: bool) {
 	if pos + 4 > len(bytes) do return 0, false
 	d0, ok0 := hex_nibble(bytes[pos + 0])
@@ -62,7 +61,7 @@ parse_pkt_len :: proc "contextless" (bytes: []u8, pos: int) -> (length: int, ok:
 	return int((d0 << 12) | (d1 << 8) | (d2 << 4) | d3), true
 }
 
-@(private = "file")
+@(private)
 is_hex40 :: proc "contextless" (s: string) -> bool {
 	if len(s) != 40 do return false
 	for ch in transmute([]u8)s {
@@ -243,84 +242,4 @@ resolve_newest_tag :: proc "contextless" (ad: ^Advertisement) -> (commit: string
 		}
 	}
 	return commit, tag_name, found
-}
-
-// Fetches `info/refs?service=git-upload-pack` from `repo_url` over HTTPS/HTTP (following redirects).
-fetch_refs :: proc(repo_url: string, allocator: Allocator = context.allocator) -> (ad: Advertisement, error_message: string, ok: bool) {
-	trimmed := strings.trim_right(repo_url, "/")
-	url_b := strings.builder_make(len(trimmed) + 36, allocator)
-	_, _ = strings.builder_write_string(&url_b, trimmed)
-	_, _ = strings.builder_write_string(&url_b, "/info/refs?service=git-upload-pack")
-	cur_url := strings.to_string(&url_b)
-
-	for _ in 0 ..< 5 {
-		req_headers := [1]http.Header{{name = "User-Agent", value = "git/formula-vendor"}}
-		resp, err := http.http_get(cur_url, http.Client_Options{headers = req_headers[:], max_response_bytes = MAX_REFS_BYTES}, allocator)
-		if err != .None {
-			b := strings.builder_make(0, allocator)
-			_, _ = strings.builder_write_string(&b, "HTTP request to `")
-			_, _ = strings.builder_write_string(&b, cur_url)
-			_, _ = strings.builder_write_string(&b, "` failed")
-			return ad, strings.to_string(&b), false
-		}
-		if resp.status == 301 || resp.status == 302 || resp.status == 303 || resp.status == 307 || resp.status == 308 {
-			loc := ""
-			for h in resp.headers {
-				if strings.equal_fold(h.name, "Location") {
-					loc = h.value
-					break
-				}
-			}
-			if len(loc) == 0 {
-				http.response_destroy(&resp)
-				b := strings.builder_make(0, allocator)
-				_, _ = strings.builder_write_string(&b, "git redirect from `")
-				_, _ = strings.builder_write_string(&b, cur_url)
-				_, _ = strings.builder_write_string(&b, "` is missing a Location header")
-				return ad, strings.to_string(&b), false
-			}
-			if strings.has_prefix(cur_url, "https://") && strings.has_prefix(loc, "http://") {
-				http.response_destroy(&resp)
-				b := strings.builder_make(0, allocator)
-				_, _ = strings.builder_write_string(&b, "refused insecure redirect from `")
-				_, _ = strings.builder_write_string(&b, cur_url)
-				_, _ = strings.builder_write_string(&b, "` to HTTP")
-				return ad, strings.to_string(&b), false
-			}
-			next_url := loc
-			if strings.has_prefix(loc, "/") {
-				scheme_end := strings.index_string(cur_url, "://")
-				if scheme_end >= 0 {
-					after := cur_url[scheme_end + 3:]
-					host_slash := strings.index_byte(after, '/')
-					origin := cur_url if host_slash < 0 else cur_url[:scheme_end + 3 + host_slash]
-					nb := strings.builder_make(len(origin) + len(loc), allocator)
-					_, _ = strings.builder_write_string(&nb, origin)
-					_, _ = strings.builder_write_string(&nb, loc)
-					next_url = strings.to_string(&nb)
-				}
-			} else {
-				next_url, _ = strings.clone(loc, allocator)
-			}
-			http.response_destroy(&resp)
-			cur_url = next_url
-			continue
-		}
-		if resp.status != 200 {
-			b := strings.builder_make(0, allocator)
-			_, _ = strings.builder_write_string(&b, "git server returned HTTP ")
-			_, _ = strings.builder_write_i64(&b, i64(resp.status))
-			_, _ = strings.builder_write_string(&b, " for `")
-			_, _ = strings.builder_write_string(&b, cur_url)
-			_ = strings.builder_write_byte(&b, '`')
-			http.response_destroy(&resp)
-			return ad, strings.to_string(&b), false
-		}
-		return parse_advertisement(resp.body, allocator)
-	}
-	b := strings.builder_make(0, allocator)
-	_, _ = strings.builder_write_string(&b, "too many HTTP redirects while fetching `")
-	_, _ = strings.builder_write_string(&b, repo_url)
-	_ = strings.builder_write_byte(&b, '`')
-	return ad, strings.to_string(&b), false
 }

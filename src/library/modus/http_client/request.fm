@@ -14,10 +14,33 @@ DEFAULT_REDIRECT_LIMIT :: 10
 
 Method :: enum u8 { Get, Post }
 
+GIT_DISCOVERY :: "/info/refs?service=git-upload-pack"
+
+// Discovery can move to a new repository. Subsequent POST redirects
+// can also move the endpoint, without repeating discovery.
+git_post :: proc "contextless" (space: []u8, previous: Request, body: []u8) -> (Request, Problem) {
+	if !previous.git_v2 || len(body) == 0 do return {}, .Body
+	target := previous.target
+	if len(space) < len(target) do return {}, .Space
+	if previous.method == .Get {
+		if !strings.has_suffix(target, GIT_DISCOVERY) do return {}, .Location
+		prefix := target[:len(target) - len(GIT_DISCOVERY)]
+		suffix :: "/git-upload-pack"
+		copy(space, prefix)
+		copy(space[len(prefix):], suffix)
+		target = string(space[:len(prefix) + len(suffix)])
+	} else {
+		copy(space, target)
+		target = string(space[:len(target)])
+	}
+	return {host = previous.host, target = target, method = .Post, body = body, git_v2 = true}, .None
+}
+
 Request :: struct {
 	host: string,
 	target: string,
 	method: Method,
+	git_v2: bool,
 	body: []u8,
 	redirects: uint,
 }
@@ -179,29 +202,71 @@ remove_dot_segments :: proc "contextless" (path: []u8) -> int {
 	return written
 }
 
+@(private)
+git_media_type :: proc "contextless" (method: Method) -> string {
+	switch method {
+	case .Get: return "application/x-git-upload-pack-advertisement"
+	case .Post: return "application/x-git-upload-pack-result"
+	}
+}
+
+git_response_valid :: proc "contextless" (request: Request, response: http.Response) -> bool {
+	if !request.git_v2 || response.status != .Ok do return false
+	found := false
+	for field in response.headers {
+		if !strings.ascii_equal_fold(field.name, "Content-Type") do continue
+		if found || !strings.ascii_equal_fold(field.value, git_media_type(request.method)) do return false
+		found = true
+	}
+	return found
+}
+
+request_size :: proc "contextless" (hosts: []string, request: Request) -> (int, Problem) {
+	_, size, problem := request_format(nil, hosts, request, false)
+	return size, problem
+}
+
 request_write :: proc "contextless" (destination: []u8, hosts: []string, request: Request) -> ([]u8, Problem) {
+	wire, _, problem := request_format(destination, hosts, request, true)
+	return wire, problem
+}
+
+@(private)
+request_format :: proc "contextless" (destination: []u8, hosts: []string, request: Request, write: bool) -> ([]u8, int, Problem) {
 	host, problem := request_check(request, hosts)
-	if problem != .None do return nil, problem
+	if problem != .None do return nil, 0, problem
 	headers := [?]http.Header{
 		{"Host", host},
 		{"Accept-Encoding", "identity"},
 		{"Connection", "close"},
+		{"Git-Protocol", "version=2"},
+		{"Accept", ""},
+		{"Content-Type", "application/x-git-upload-pack-request"},
 		{"Content-Length", ""},
 	}
 	method: http.Method = .Get
-	fields := headers[:3]
+	count := 3
+	if request.git_v2 {
+		headers[4].value = git_media_type(request.method)
+		count += 2
+	}
 	// Decimal digits of a 64-bit byte count.
 	digits: [20]u8
 	if request.method == .Post {
 		method = .Post
-		headers[3].value, _ = strconv.format_int(digits[:], len(request.body))
-		fields = headers[:]
+		if request.git_v2 do count += 1
+		length, _ := strconv.format_int(digits[:], len(request.body))
+		headers[count] = {"Content-Length", length}
+		count += 1
 	}
+	fields := headers[:count]
 	// The serializer can leave a partial message on short output.
 	size := uint(len(http.method_name(method)) + len("  HTTP/1.1\r\n\r\n")) + uint(len(request.target)) + uint(len(request.body))
 	for field in fields do size += uint(len(field.name) + len(": \r\n") + len(field.value))
-	if size > uint(len(destination)) do return nil, .Space
+	if size > uint(max(int)) do return nil, 0, .Space
+	if !write do return nil, int(size), .None
+	if size > uint(len(destination)) do return nil, 0, .Space
 	wire, err := http.write_request(destination, method, request.target, fields, request.body)
-	if err != .None do return nil, .Space
-	return wire, .None
+	if err != .None do return nil, 0, .Space
+	return wire, len(wire), .None
 }

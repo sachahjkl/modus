@@ -414,6 +414,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "fetch", scope = .Session, grants = {.Network}},
 	{name = "name_check", scope = .Session, grants = {.Network}},
 	{name = "https_check", scope = .Session, grants = {.Network}},
+	{name = "git_check", scope = .Session, grants = {.Network, .Image}},
 	// The module file service: its private store is the store `module_files`
 	// of its principal, as a private store has the name of its process,
 	// with the limit with which this service reads it and the tool writes

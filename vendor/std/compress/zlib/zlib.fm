@@ -48,15 +48,16 @@ write_u32_be_at :: proc "contextless" (destination: []u8, offset: int, value: u3
 }
 
 @(private)
-zlib_validate_header :: proc "contextless" (source: []u8) -> compress.Error {
-	if len(source) < 6 do return .Truncated_Input
+zlib_read_header :: proc "contextless" (source: []u8) -> (window_size: int, error: compress.Error) {
+	if len(source) < 6 do return 0, .Truncated_Input
 	compression_method_flags := source[0]
 	flags := source[1]
-	if (compression_method_flags & 0x0F) != 8 do return .Unsupported_Format
-	if (compression_method_flags >> 4) > 7 do return .Invalid_Header
-	if ((u32(compression_method_flags) << 8) | u32(flags)) % 31 != 0 do return .Invalid_Header
-	if (flags & 0x20) != 0 do return .Unsupported_Format
-	return .None
+	if (compression_method_flags & 0x0F) != 8 do return 0, .Unsupported_Format
+	window_code := compression_method_flags >> 4
+	if window_code > 7 do return 0, .Invalid_Header
+	if ((u32(compression_method_flags) << 8) | u32(flags)) % 31 != 0 do return 0, .Invalid_Header
+	if (flags & 0x20) != 0 do return 0, .Unsupported_Format
+	return 1 << (8 + window_code), .None
 }
 
 // Returns a safe upper bound in bytes for compressing `input_size` bytes as an
@@ -118,18 +119,24 @@ compress :: proc(
 	return output[:written], .None
 }
 
-// Decompresses an RFC 1950 Zlib stream from `source` into `destination`, verifying
-// header check bits and the trailing Adler-32 checksum.
+// Decodes the first RFC 1950 stream and counts its header, payload and Adler-32.
+decompress_stream :: proc "contextless" (destination: []u8, source: []u8) -> (written: int, consumed: int, error: compress.Error) {
+	window_size, header_error := zlib_read_header(source)
+	if header_error != .None do return 0, 0, header_error
+
+	decoded_length, payload_size, inflate_error := deflate.decompress_stream(destination, source[2 : len(source) - 4], window_size)
+	if inflate_error != .None do return 0, 0, inflate_error
+
+	expected_adler := read_u32_be_at(source, 2 + payload_size)
+	if hash.adler32(destination[:decoded_length]) != expected_adler do return 0, 0, .Invalid_Checksum
+	return decoded_length, payload_size + 6, .None
+}
+
+// Decodes one RFC 1950 stream and rejects trailing data.
 decompress_into :: proc "contextless" (destination: []u8, source: []u8) -> (written: int, error: compress.Error) {
-	header_error := zlib_validate_header(source)
-	if header_error != .None do return 0, header_error
-
-	decoded_length, inflate_error := deflate.decompress_into(destination, source[2 : len(source) - 4])
-	if inflate_error != .None do return 0, inflate_error
-
-	expected_adler := read_u32_be_at(source, len(source) - 4)
-	actual_adler := hash.adler32(destination[:decoded_length])
-	if actual_adler != expected_adler do return 0, .Invalid_Checksum
+	decoded_length, consumed, stream_error := decompress_stream(destination, source)
+	if stream_error != .None do return 0, stream_error
+	if consumed != len(source) do return 0, .Invalid_Data
 	return decoded_length, .None
 }
 
@@ -141,17 +148,21 @@ decompress :: proc(
 	location := #caller_location,
 ) -> (decompressed: []u8, error: compress.Error) {
 	if allocator.procedure == nil || maximum_output_size < 0 do return nil, .Invalid_Argument
-	header_error := zlib_validate_header(source)
+	window_size, header_error := zlib_read_header(source)
 	if header_error != .None do return nil, header_error
 
-	decoded, inflate_error := deflate.decompress(source[2 : len(source) - 4], maximum_output_size, allocator, location)
+	decoded, payload_size, inflate_error := deflate.decompress_stream_alloc(source[2 : len(source) - 4], maximum_output_size, allocator, location, window_size)
 	if inflate_error != .None do return nil, inflate_error
 
-	expected_adler := read_u32_be_at(source, len(source) - 4)
+	expected_adler := read_u32_be_at(source, 2 + payload_size)
 	actual_adler := hash.adler32(decoded)
 	if actual_adler != expected_adler {
 		memory.free_slice(decoded, allocator, location)
 		return nil, .Invalid_Checksum
+	}
+	if payload_size + 6 != len(source) {
+		memory.free_slice(decoded, allocator, location)
+		return nil, .Invalid_Data
 	}
 	return decoded, .None
 }

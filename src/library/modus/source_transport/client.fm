@@ -47,6 +47,7 @@ Client :: struct {
 	sending: [PLACES]bool,
 	receiving: [PLACES]bool,
 	deadline: u64,
+	ports_used: uint,
 }
 
 wait_reply :: proc "contextless" (client: ^Client, deadline: u64) {
@@ -236,7 +237,7 @@ exchange :: proc "contextless" (
 	roots: []tls.X509_Certificate, handshake: []u8,
 	request: http_client.Request, wire: []u8, consume: Consume, user: rawptr, deadline: u64,
 ) -> Problem {
-	if client == nil || ctx == nil || consume == nil || request.redirects >= datagram.PORT_BLOCK do return .Request
+	if client == nil || ctx == nil || consume == nil || client.ports_used >= datagram.PORT_BLOCK do return .Request
 	client.stream = {}
 	client.unread = nil
 	host, port, object, selected := source_trust.inputs(ctx)
@@ -270,7 +271,8 @@ exchange :: proc "contextless" (
 		client.region = ([^]u8)(address)[:datagram.REGION_PAGES * system.PAGE_SIZE]
 	}
 	// The preceding tuple can still be in TIME_WAIT at the peer.
-	first += u64(request.redirects)
+	first += u64(client.ports_used)
+	client.ports_used += 1
 	if tcp.table_init(&client.table, client.connections[:], client.buffers[:], WINDOW, WINDOW, u32(local), secret).kind != 0 do return .Tcp
 	client.table.port_first, client.table.port_count = u16(first), 1
 	peer, admission := control(client, .Open_Name, first)

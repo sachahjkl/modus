@@ -1072,6 +1072,8 @@ build_desktop_scenario_volume :: proc(
 	archive_test: bool = false,
 	archive_build: bool = false,
 	mozilla: bool = false,
+	git_test: bool = false,
+	git_fixture_tree: string = "",
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1088,6 +1090,7 @@ build_desktop_scenario_volume :: proc(
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
 	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
+	if git_test do desktop_filter = desktop_modules + ",git_check"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1170,6 +1173,11 @@ build_desktop_scenario_volume :: proc(
 		if len(https_roots) != 0 {
 			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
 			owner := "archive_source" if fetch_test || archive_test || archive_build || mozilla else "https_check"
+			if git_test {
+				owner = "git_check"
+				pin_bytes := git_check_pin(arena, git_fixture_tree) or { return "", 0, false }
+				if collections.append(&extra_res, Boot_Image_File{name = "git_pin", data = pin_bytes}) != .None do return "", 0, false
+			}
 			// Two one-block files, their object nodes and the store root.
 			prefix := `owners = [{owner = "console", store_blocks = 5}, {owner = "` if archive_build || mozilla else `owners = [{owner = "`
 			plan = fmt_arena(arena, "{}{}{}{}{}{}{}", prefix, owner, `", network_host = "`, https_host, `", network_port = 443, trust_store = "`, pin, `"}]`) or { return "", 0, false }
@@ -1686,7 +1694,8 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	peer: Dns_Peer
 	dns_peer: ^Dns_Peer
 	roots: []u8
-	isolated_https := opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive" || opts.subcommand == "archive_build" || opts.subcommand == "fetch_file"
+	git_fixture_tree := ""
+	isolated_https := opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive" || opts.subcommand == "archive_build" || opts.subcommand == "fetch_file" || opts.subcommand == "git_wire"
 	if opts.subcommand == "dns" || opts.subcommand == "remote_window" || isolated_https {
 		if !dns_peer_open(&peer) do return false
 		dns_peer = &peer
@@ -1695,14 +1704,18 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if isolated_https {
 		roots = dns_peer_https(dns_peer, scenario) or { return false }
 		if !dns_peer_archive(arena, dns_peer.https, opts.subcommand == "archive_build") do return false
+		if opts.subcommand == "git_wire" {
+			if !git_peer(arena, dns_peer.https) do return false
+			git_fixture_tree = dns_peer.https.tree_hash
+		}
 	}
 	host := "source.test"
-	if opts.subcommand == "github" || opts.subcommand == "mozilla" {
+	if opts.subcommand == "github" || opts.subcommand == "git" || opts.subcommand == "mozilla" {
 		host = "raw.githubusercontent.com" if opts.subcommand == "mozilla" else "github.com"
 		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
 		if len(roots) == 0 do return false
 	}
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, remote_window_test = opts.subcommand == "remote_window", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive", archive_build = opts.subcommand == "archive_build")
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, remote_window_test = opts.subcommand == "remote_window", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive", archive_build = opts.subcommand == "archive_build")
 	if !vok do return false
 	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && opts.subcommand != "archive_build" && opts.subcommand != "fetch_file" do return true
@@ -2398,7 +2411,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
 
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control")
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "git" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2460,6 +2473,23 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if mozilla_guest(arena, &sess, timeout_ms) do return true
 		print_session_failure(arena, "mozilla", &sess)
 		return false
+	}
+	if opts.subcommand == "git" || opts.subcommand == "git_wire" {
+		_ = qemu_session_wait_for(arena, &sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
+		if !qmp_type_ascii_line(arena, &sess, `start("network")`) do return false
+		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:e3841e ", 0, timeout_ms) or { return false }
+		if !qmp_type_ascii_line(arena, &sess, `start("git_check")`) do return false
+		_ = qemu_session_wait_for(arena, &sess, "[git_check] Verified lexpkgs tree ", cursor, timeout_ms) or { print_session_failure(arena, "git", &sess); return false }
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+		if dns_peer != nil {
+			count := len(dns_peer.https.git_requests)
+			if dns_peer.questions != count || dns_peer.all_questions != count || dns_peer.https_accept_count != count ||
+			   dns_peer.https_served_count != count || dns_peer.https_closed_count != count do return false
+			out_str("modustool: [PASS] verified Git relocation, pinned fetch and four authenticated exchanges\n")
+			return true
+		}
+		out_str("modustool: [PASS] verified the pinned lexpkgs tree through Git Smart HTTP v2\n")
+		return true
 	}
 	if opts.subcommand == "github" {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
@@ -3156,6 +3186,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  archive          Update an archive pin and verify it after an offline reboot\n")
 		out_str("  archive_build    Build with a pinned archive and repeat offline\n")
 		out_str("  github           Fetch the public GitHub icon over HTTPS (requires Internet)\n")
+		out_str("  git              Verify the pinned lexpkgs tree over Git Smart HTTP v2 (requires Internet)\n")
+		out_str("  git_wire         Verify a moved Git repository with an isolated TLS peer\n")
 		out_str("  mozilla          Verify the pinned NSS file over public HTTPS\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
@@ -3276,7 +3308,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK
 	case "https":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts, .Redirect) else EXIT_FAILURE
-	case "desktop", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "mozilla":
+	case "desktop", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_wire", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

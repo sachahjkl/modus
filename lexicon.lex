@@ -78,9 +78,9 @@ lexicon {
   keywords      = ["capability", "reproducible", "desktop"],
   source        = here(),
   inputs        = {
-    formula_compiler = github("sachahjkl/formula", path = "src", commit = "40a9e29c84cb6a145ed57e3d0b5e6e45be06d6ec"),
+    formula_compiler = github("sachahjkl/formula", path = "src", commit = "fbf62321e04a776246d2129f0c5be518471004b0"),
     lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
-    std = github("sachahjkl/formula", path = "library", commit = "40a9e29c84cb6a145ed57e3d0b5e6e45be06d6ec"),
+    std = github("sachahjkl/formula", path = "library", commit = "fbf62321e04a776246d2129f0c5be518471004b0"),
     trame = github("sachahjkl/trame", path = "src", commit = "89aead351660a62f1bffe991a212290c12e61188"),
   },
   outputs       = {

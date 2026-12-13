@@ -413,6 +413,24 @@ archive while the response stays alive.
 `modus:source_transport` takes exclusive use of a fresh endpoint for one
 download. Each redirect uses another port of the grant, a fresh TCP
 connection and a fresh TLS stream. Keep one generator and one deadline.
+
+For Git, the download includes discovery, ls-refs and optionally fetch.
+The consumer checks each complete reply after authenticated closure.
+It owns the next POST body separately from the reply. Count ports across
+all three exchanges, including redirects. Restarting the redirect count
+for a POST must not reuse a port still in TIME_WAIT. Reject redirects
+that change a Git POST to GET: an advertisement cannot answer a command.
+
+A pinned checkout needs no live branch. Skip ls-refs unless the caller
+also asks for a branch observation. If that branch disappears, the pin
+still selects the commit. Resolve the upload path from the final discovery
+target. After a method-preserving POST redirect, keep its final target
+for the next command. Release the HTTP pages before decoding the pack.
+
+The isolated peer moves the repository during discovery. It checks all
+four HTTP requests byte for byte. The advertised branch points elsewhere
+so only a request for the pinned commit passes. Compare the resulting
+tree with a host hash of the same single file, independent of Git.
 Wait for authenticated shutdown and release the port before following
 Location. Check the destination before asking for another admission.
 
@@ -443,6 +461,36 @@ port if an answer won the race. It completes both commands in order.
 Outstanding receive buffers belong to the endpoint until process exit.
 
 ### Source requests and redirect decisions
+
+The public Git check takes the lexpkgs pin from the same pins.lex
+as the host. Pass its evaluated field as a resource in the signed test
+image. Verify its address before granting github.com. Fetch the pinned
+commit, even if main has advanced. Compare the tree with the BLAKE3
+pin rather than a second download or a host checkout.
+
+The host-pin check accepts the same files and directories as the host.
+Reject links and submodules in this check. A gitlink is not a blob,
+and a symbolic link cannot silently become a regular file. Both file
+modes map to bytes: modus trees have no executable bit. Resolve each
+entry by its computed Git identifier and expected kind, starting at
+the exact commit. Ignore unrelated objects. A repeated subtree can
+expand into many paths. Charge paths and members to the caller's arena
+before walking further. Use the same component ordering and split
+folder algorithm as archive import.
+
+Use the position in the sorted table of unique Git identifiers as a
+cache key. Hash each referenced blob once, even across shared subtrees.
+Keep the cache in the caller's arena for one immutable walk. Reuse a
+digest only for the same byte range. The archive writer always hashes
+the bytes it sends to storage.
+
+Git discovery and upload-pack use a closed set of HTTP headers.
+Only a Git request sends `Git-Protocol: version=2`. Discovery requests
+the advertisement. A POST sends the upload-pack request media type
+and asks for the result media type. Check a single matching Content-Type
+before decoding packet lines. A server that answers with an HTML page
+cannot supply Git objects. Calculate the wire size from the same fields
+that the request writer uses, including the packet body.
 
 `modus:http_client` makes decisions before the caller opens a connection.
 `request_make` takes an HTTPS address, a method, body bytes and the names

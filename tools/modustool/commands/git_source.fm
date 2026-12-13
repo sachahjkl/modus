@@ -1,0 +1,55 @@
+#module commands
+
+#import "lex:lex_evaluator"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_pins"
+#import "std:memory"
+
+git_check_pin :: proc(arena: ^memory.Arena, fixture_tree: string) -> ([]u8, bool) {
+	source: string
+	address := "https://github.com/sachahjkl/lexpkgs"
+	if fixture_tree == "" {
+		source = read_text_file(arena, PINS_FILE) or_return
+	} else {
+		address = "https://source.test/old"
+		source = fmt_arena(arena, `{}{}{}`, `{lexpkgs = {address = "https://source.test/old", commit = "3adb83c9da1b9751776e0922d6a00ceb1f4702ac", tree = blake3:`, fixture_tree, "}}") or_return
+	}
+	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or_return
+	pools := lex_evaluator.declaration_pools_of_scale(0)
+	space := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or_return
+	if !lex_evaluator.declaration_workspace_carve(ws, space, pools) do return nil, false
+	output := memory.arena_allocate_bytes(arena, declaration_eval.OUTPUT_HEADER_BYTES + lexicon_pins.PIN_OUTPUT_BYTES_MOST) or_return
+	written := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "lexpkgs", {}, output) or_return
+	pin := lexicon_pins.selected_pin(output[:written], "lexpkgs") or_return
+	if lexicon_pins.pin_address(&pin) != address || pin.path_length != 0 || !lexicon_pins.commit_valid(lexicon_pins.pin_commit(&pin)) do return nil, false
+	return output[:written], true
+}
+
+// The peer compares the wire bytes independently of the guest encoder.
+git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
+	pack := read_file_bytes(arena, "src/library/modus/source_git/one_file.pack") or_return
+	if len(pack) != 213 do return false
+	headers :: " HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\nGit-Protocol: version=2\r\nAccept: application/x-git-upload-pack-"
+	discovery :: "/info/refs?service=git-upload-pack" + headers + "advertisement\r\n\r\n"
+	post :: "POST /new/git-upload-pack" + headers + "result\r\nContent-Type: application/x-git-upload-pack-request\r\nContent-Length: "
+	state.git_requests = {
+		"GET /old" + discovery,
+		"GET /new" + discovery,
+		post + "80\r\n\r\n" + "0014command=ls-refs\n0001000csymrefs\n0009peel\n001fref-prefix refs/heads/main\n0000",
+		post + "114\r\n\r\n" + "0012command=fetch\n00010010no-progress\n000ddeepen 1\n0032want 3adb83c9da1b9751776e0922d6a00ceb1f4702ac\n0009done\n0000",
+	}
+	ok :: "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-"
+	result :: ok + "result\r\nConnection: close\r\nContent-Length: "
+	prefix :: result + "235\r\n\r\n000dpackfile\n00da\x01"
+	wire := memory.arena_allocate_bytes(arena, len(prefix) + len(pack) + 4) or_return
+	copy(wire, prefix)
+	copy(wire[len(prefix):], pack)
+	copy(wire[len(prefix)+len(pack):], "0000")
+	state.git_responses = {
+		"HTTP/1.1 301 Moved Permanently\r\nLocation: /new/info/refs?service=git-upload-pack\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+		ok + "advertisement\r\nConnection: close\r\nContent-Length: 48\r\n\r\n" + "000eversion 2\n000cls-refs\n0012fetch=shallow\n0000",
+		result + "65\r\n\r\n" + "003d02a29ae0bdd71d07cd2af48f987c4482ac81f1a6 refs/heads/main\n0000",
+		string(wire),
+	}
+	return true
+}

@@ -1,0 +1,238 @@
+#module git_pack
+
+#import "std:bytes"
+#import "std:compress/zlib"
+#import "std:crypto/legacy/sha1"
+#import "std:memory"
+#import "std:text/strconv"
+
+Kind :: enum u8 {
+	Commit = 1,
+	Tree = 2,
+	Blob = 3,
+	Tag = 4,
+}
+
+Error :: enum {
+	None,
+	Header,
+	Checksum,
+	Storage,
+	Entry,
+	Stream,
+	Delta,
+	Missing_Base,
+}
+
+Object :: struct {
+	offset: int,
+	kind: Kind,
+	id: sha1.Digest,
+	data: []u8,
+}
+
+// One scratch record per entry. Links live only during read.
+Work :: struct {
+	object: ^Object,
+	offset_children: ^Work,
+	reference_bucket: ^Work,
+	next: ^Work,
+}
+
+@(private)
+object_id :: proc "contextless" (object: ^Object) -> sha1.Digest {
+	prefix: string
+	switch object.kind {
+	case .Commit: prefix = "commit "
+	case .Tree: prefix = "tree "
+	case .Blob: prefix = "blob "
+	case .Tag: prefix = "tag "
+	}
+	// A decimal u64 has at most 20 digits.
+	digits: [20]u8
+	size, _ := strconv.format_int(digits[:], len(object.data))
+	separator: [1]u8
+	state := sha1.init_value()
+	sha1.update(&state, transmute([]u8)prefix)
+	sha1.update(&state, transmute([]u8)size)
+	sha1.update(&state, separator[:])
+	sha1.update(&state, object.data)
+	return sha1.final_digest(&state)
+}
+
+@(private)
+apply_delta :: proc "contextless" (object, parent: ^Object, storage: []u8) -> Error {
+	program := object.data
+	if len(program) < 4 do return .Delta
+	base_size, first, base_ok := bytes.uleb128_decode(program)
+	if !base_ok || base_size != u64(len(parent.data)) do return .Delta
+	result_size, second, result_ok := bytes.uleb128_decode(program[first:])
+	if !result_ok do return .Delta
+	if result_size > u64(len(storage)) do return .Storage
+	output := storage[:int(result_size)]
+	cursor := first + second
+	written := 0
+	for cursor < len(program) {
+		command := program[cursor]
+		cursor += 1
+		if command & 128 == 0 {
+			count := int(command)
+			if count == 0 || count > len(program) - cursor || count > len(output) - written do return .Delta
+			_ = memory.bytes_copy(output[written:written + count], program[cursor:cursor + count])
+			cursor += count
+			written += count
+			continue
+		}
+
+		// Seven flags select four little-endian offset bytes and three size bytes.
+		fields := u64(0)
+		for index in u32(0) ..< u32(7) {
+			if command & (u8(1) << index) == 0 do continue
+			if cursor == len(program) do return .Delta
+			fields |= u64(program[cursor]) << (index * 8)
+			cursor += 1
+		}
+		start := fields & 0xffffffff
+		count := fields >> 32
+		if count == 0 do count = 65536
+		if start + count > u64(len(parent.data)) || count > u64(len(output) - written) do return .Delta
+		_ = memory.bytes_copy(output[written:written + int(count)], parent.data[int(start):int(start + count)])
+		written += int(count)
+	}
+	if written != len(output) do return .Delta
+	object.kind = parent.kind
+	object.data = output
+	return .None
+}
+
+@(private)
+offset_base :: proc "contextless" (source: []u8, cursor: ^int, offset: int, earlier: []Work) -> ^Work {
+	distance := 0
+	for {
+		if cursor^ == len(source) do return nil
+		part := source[cursor^]
+		cursor^ += 1
+		low := int(part & 127)
+		if low > offset || distance > (offset - low) / 128 do return nil
+		distance = distance * 128 + low
+		if part & 128 == 0 do break
+		distance += 1
+	}
+	target := offset - distance
+	first := 0
+	last := len(earlier)
+	for first < last {
+		middle := first + (last - first) / 2
+		position := earlier[middle].object.offset
+		if position == target do return &earlier[middle]
+		if position < target {
+			first = middle + 1
+		} else {
+			last = middle
+		}
+	}
+	return nil
+}
+
+@(private)
+bucket :: proc "contextless" (work: []Work, id: sha1.Digest) -> ^^Work {
+	index := u64(bytes.unchecked_get_u32_be(id[:])) % u64(len(work))
+	return &work[int(index)].reference_bucket
+}
+
+// Reads a complete SHA-1 PACK v2. Use disjoint buffers. Supply one object and
+// work record per entry and storage for all inflated entries plus delta results.
+// On success the objects are in pack order and their data refers to storage.
+// On error discard the contents of all three buffers.
+read :: proc "contextless" (pack: []u8, objects: []Object, work: []Work, storage: []u8, storage_used: ^int = nil) -> ([]Object, Error) {
+	if len(pack) < 32 || transmute(string)pack[:4] != "PACK" || bytes.unchecked_get_u32_be(pack[4:]) != 2 do return nil, .Header
+	source := pack[:len(pack) - 20]
+	checksum := sha1.hash_bytes(source)
+	if !memory.bytes_equal(checksum[:], pack[len(source):]) do return nil, .Checksum
+	count := u64(bytes.unchecked_get_u32_be(source[8:]))
+	if count > u64(len(objects)) || count > u64(len(work)) do return nil, .Storage
+	entries := work[:int(count)]
+	for index in 0 ..< len(entries) {
+		entries[index] = Work{object = &objects[index]}
+	}
+
+	ready: ^Work
+	cursor := 12
+	used := 0
+	for index in 0 ..< len(entries) {
+		if cursor == len(source) do return nil, .Entry
+		entry := &entries[index]
+		object := entry.object
+		object.offset = cursor
+		header := source[cursor]
+		cursor += 1
+		size := u64(header & 15)
+		if header & 128 != 0 {
+			high, length, ok := bytes.uleb128_decode(source[cursor:])
+			if !ok || length > 9 || high > 0x0fffffffffffffff do return nil, .Entry
+			size |= high << 4
+			cursor += length
+		}
+		switch (header >> 4) & 7 {
+		case 1, 2, 3, 4:
+			object.kind = Kind((header >> 4) & 7)
+			entry.next = ready
+			ready = entry
+		case 6:
+			parent := offset_base(source, &cursor, object.offset, entries[:index])
+			if parent == nil do return nil, .Entry
+			entry.next = parent.offset_children
+			parent.offset_children = entry
+		case 7:
+			if len(source) - cursor < 20 do return nil, .Entry
+			// Until reconstruction the ID names the requested base.
+			_ = memory.bytes_copy(object.id[:], source[cursor:cursor + 20])
+			cursor += 20
+			head := bucket(entries, object.id)
+			entry.next = head^
+			head^ = entry
+		case:
+			return nil, .Entry
+		}
+		if size > u64(len(storage) - used) do return nil, .Storage
+		object.data = storage[used:used + int(size)]
+		written, consumed, stream_error := zlib.decompress_stream(object.data, source[cursor:])
+		if stream_error != .None || written != int(size) do return nil, .Stream
+		cursor += consumed
+		used += written
+	}
+	if cursor != len(source) do return nil, .Entry
+
+	resolved := 0
+	for ready != nil {
+		parent := ready.object
+		children := ready.offset_children
+		ready = ready.next
+		parent.id = object_id(parent)
+		resolved += 1
+
+		link := bucket(entries, parent.id)
+		for link^ != nil {
+			child := link^
+			if !memory.bytes_equal(child.object.id[:], parent.id[:]) {
+				link = &child.next
+				continue
+			}
+			link^ = child.next
+			child.next = children
+			children = child
+		}
+		for children != nil {
+			child := children
+			children = child.next
+			delta_error := apply_delta(child.object, parent, storage[used:])
+			if delta_error != .None do return nil, delta_error
+			used += len(child.object.data)
+			child.next = ready
+			ready = child
+		}
+	}
+	if resolved != len(entries) do return nil, .Missing_Base
+	if storage_used != nil do storage_used^ = used
+	return objects[:resolved], .None
+}

@@ -74,6 +74,11 @@ The second lookup follows the ACK on the same link. A DNS result alone cannot pr
 The peer never forwards a frame. The host test drives it with the same DHCP and DNS clients as the guest.
 
 The HTTPS machine uses the same link. Its signed image trusts only the peer's test certificate for `source.test`.
+
+The Git wire test uses the same certificate. A 301 moves discovery from
+/old to /new. The peer checks the two GETs and both POSTs, including
+the reference prefix and the exact commit. All four replies use a zero
+DNS TTL and independent TLS connections. The public Git test is opt-in.
 The peer owns the certificate, trust object and record buffers until it closes. The DNS machine needs none of this storage.
 The peer checks the decrypted request across record boundaries. It queues the response and authenticated close before it closes TCP.
 The peer splits the gzip header between chunks. The guest checks the file after TLS shutdown.

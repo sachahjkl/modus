@@ -178,6 +178,7 @@ deflate_reverse_bits :: proc "contextless" (code: u32, bit_count: u32) -> u32 {
 
 @(private)
 Deflate_Bit_Reader :: struct {
+	window_size: int,
 	source:     []u8,
 	position:   int,
 	bit_buffer: u64,
@@ -252,7 +253,14 @@ Deflate_Huffman_Table :: struct {
 }
 
 @(private)
-deflate_huffman_build_decode :: proc "contextless" (table: ^Deflate_Huffman_Table, code_lengths: []u8) -> bool {
+Deflate_Alphabet :: enum {
+	Code_Length,
+	Literal_Length,
+	Distance,
+}
+
+@(private)
+deflate_huffman_build_decode :: proc "contextless" (table: ^Deflate_Huffman_Table, code_lengths: []u8, alphabet: Deflate_Alphabet) -> bool {
 	for index in 0 ..< 16 {
 		table.counts[index] = 0
 	}
@@ -265,9 +273,8 @@ deflate_huffman_build_decode :: proc "contextless" (table: ^Deflate_Huffman_Tabl
 		if length > 15 do return false
 		table.counts[length] += 1
 	}
-	if int(table.counts[0]) == len(code_lengths) {
-		return true
-	}
+	symbol_count := len(code_lengths) - int(table.counts[0])
+	if symbol_count == 0 do return alphabet == .Distance
 
 	remaining := 1
 	for bits in 1 ..= 15 {
@@ -275,6 +282,7 @@ deflate_huffman_build_decode :: proc "contextless" (table: ^Deflate_Huffman_Tabl
 		remaining -= int(table.counts[bits])
 		if remaining < 0 do return false
 	}
+	if remaining > 0 && (alphabet == .Code_Length || symbol_count != 1 || table.counts[1] != 1) do return false
 
 	offsets: [16]u16
 	next_code: [16]u32
@@ -355,11 +363,11 @@ deflate_build_fixed_decode_tables :: proc "contextless" (
 	for symbol in 144 ..< 256 do literal_lengths[symbol] = 9
 	for symbol in 256 ..< 280 do literal_lengths[symbol] = 7
 	for symbol in 280 ..< 288 do literal_lengths[symbol] = 8
-	if !deflate_huffman_build_decode(literal_table, literal_lengths[:]) do return false
+	if !deflate_huffman_build_decode(literal_table, literal_lengths[:], .Literal_Length) do return false
 
 	distance_lengths: [32]u8
 	for symbol in 0 ..< 32 do distance_lengths[symbol] = 5
-	return deflate_huffman_build_decode(distance_table, distance_lengths[:])
+	return deflate_huffman_build_decode(distance_table, distance_lengths[:], .Distance)
 }
 
 // ============================================================================
@@ -1218,7 +1226,7 @@ deflate_parse_dynamic_tables :: proc "contextless" (
 		if !bits_ok do return .Truncated_Input
 		code_lengths[DEFLATE_CODE_LENGTH_ORDER[index]] = u8(bits_value)
 	}
-	if !deflate_huffman_build_decode(code_length_table, code_lengths[:]) do return .Invalid_Data
+	if !deflate_huffman_build_decode(code_length_table, code_lengths[:], .Code_Length) do return .Invalid_Data
 
 	combined_lengths: [320]u8
 	total_symbols := literal_count + distance_count
@@ -1265,8 +1273,8 @@ deflate_parse_dynamic_tables :: proc "contextless" (
 
 	// End-of-block symbol 256 must have a non-zero code length.
 	if combined_lengths[256] == 0 do return .Invalid_Data
-	if !deflate_huffman_build_decode(literal_table, combined_lengths[:literal_count]) do return .Invalid_Data
-	if !deflate_huffman_build_decode(distance_table, combined_lengths[literal_count:total_symbols]) do return .Invalid_Data
+	if !deflate_huffman_build_decode(literal_table, combined_lengths[:literal_count], .Literal_Length) do return .Invalid_Data
+	if !deflate_huffman_build_decode(distance_table, combined_lengths[literal_count:total_symbols], .Distance) do return .Invalid_Data
 	return .None
 }
 
@@ -1297,7 +1305,7 @@ deflate_decode_symbol_lengths :: proc "contextless" (
 		dist += int(extra_value)
 	}
 
-	if dist <= 0 || dist > history_length || dist > DEFLATE_WINDOW_SIZE {
+	if dist <= 0 || dist > history_length || dist > reader.window_size {
 		return 0, 0, .Invalid_Data
 	}
 	return match_len, dist, .None
@@ -1494,7 +1502,7 @@ deflate_decode_huffman_block :: proc "contextless" (
 			bit_cnt -= extra_distance_bits
 		}
 
-		if distance <= 0 || distance > dst_pos || distance > DEFLATE_WINDOW_SIZE {
+		if distance <= 0 || distance > dst_pos || distance > reader.window_size {
 			reader.position = src_pos
 			reader.bit_buffer = bit_buf
 			reader.bit_count = bit_cnt
@@ -1675,7 +1683,7 @@ deflate_decode_huffman_block :: proc "contextless" (
 				bit_cnt -= extra_distance_bits
 			}
 
-			if distance <= 0 || distance > dst_pos || distance > DEFLATE_WINDOW_SIZE {
+			if distance <= 0 || distance > dst_pos || distance > reader.window_size {
 				reader.position = src_pos
 				reader.bit_buffer = bit_buf
 				reader.bit_count = bit_cnt
@@ -1729,11 +1737,14 @@ deflate_decode_huffman_block_writer :: proc(
 
 // Decompresses a raw RFC 1951 Deflate stream from `source` into `destination`,
 // returning both decoded byte count (`written`) and input bytes consumed (`consumed`).
+// Wrappers can limit match distances with `window_size` (1 to 32768 bytes).
 decompress_stream :: proc "contextless" (
 	destination: []u8,
 	source:      []u8,
+	window_size: int = DEFLATE_WINDOW_SIZE,
 ) -> (written: int, consumed: int, error: compress.Error) {
-	reader := Deflate_Bit_Reader{source = source, position = 0}
+	if window_size < 1 || window_size > DEFLATE_WINDOW_SIZE do return 0, 0, .Invalid_Argument
+	reader := Deflate_Bit_Reader{source = source, window_size = window_size}
 	output_cursor := 0
 	literal_table: Deflate_Huffman_Table
 	distance_table: Deflate_Huffman_Table
@@ -1786,18 +1797,21 @@ decompress_into :: proc "contextless" (destination: []u8, source: []u8) -> (writ
 // Decompresses a raw RFC 1951 Deflate stream into newly allocated bytes using
 // `allocator`, returning both the decompressed slice and input bytes consumed.
 // When `maximum_output_size` is positive, rejects inflated outputs larger than that bound.
+// Wrappers can limit match distances with `window_size` (1 to 32768 bytes).
 decompress_stream_alloc :: proc(
 	source:              []u8,
 	maximum_output_size: int = 0,
 	allocator:           Allocator = context.allocator,
 	location := #caller_location,
+	window_size:         int = DEFLATE_WINDOW_SIZE,
 ) -> (decompressed: []u8, consumed: int, error: compress.Error) {
 	if allocator.procedure == nil || maximum_output_size < 0 do return nil, 0, .Invalid_Argument
+	if window_size < 1 || window_size > DEFLATE_WINDOW_SIZE do return nil, 0, .Invalid_Argument
 
 	writer := compress.Byte_Writer{allocator = allocator}
 	defer compress.writer_destroy(&writer, location)
 
-	reader := Deflate_Bit_Reader{source = source, position = 0}
+	reader := Deflate_Bit_Reader{source = source, window_size = window_size}
 	literal_table: Deflate_Huffman_Table
 	distance_table: Deflate_Huffman_Table
 	code_length_table: Deflate_Huffman_Table

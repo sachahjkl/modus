@@ -25,8 +25,20 @@ Download :: struct {
 	redirect_problem: http_client.Problem,
 }
 
+Git_Step :: enum {Discovery, References, Pack}
+
+// The next body must outlive the response arena. An empty body ends
+// the transaction and keeps the current response for the caller.
+Git_Command :: proc "contextless" (user: rawptr, step: Git_Step, reply: []u8) -> (body: []u8, ok: bool)
+
+Git_Transfer :: struct {
+	skip_references: bool,
+	command: Git_Command,
+	user: rawptr,
+}
+
 // The caller gives two empty arenas. The body borrows response until reset.
-download :: proc "contextless" (ctx: ^system.Context, url: string, response, work: ^system.Arena, deadline: u64) -> (result: Download, problem: Problem) {
+download :: proc "contextless" (ctx: ^system.Context, url: string, response, work: ^system.Arena, deadline: u64, git: ^Git_Transfer = nil) -> (result: Download, problem: Problem) {
 	if ctx == nil || response == nil || work == nil || work == response || work.used_bytes != 0 || response.used_bytes != 0 do return {}, .Setup
 	host, port, object, selected := source_trust.inputs(ctx)
 	if !selected || port != 443 do return {}, .Setup
@@ -38,7 +50,11 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	hosts := [1]string{host}
 	request, made := http_client.request_make(target, hosts[:], url, .Get)
 	if made != .None do return {}, .Request
-	fixed :: len("GET  HTTP/1.1\r\nHost: \r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
+	step := Git_Step.Discovery
+	if git != nil {
+		if git.command == nil do return {}, .Setup
+		request.git_v2 = true
+	}
 	roots, sized := system.arena_take(work, source_tls.Certificate, count)
 	if sized != .Succeeded do return {}, .Setup
 	handshake, reserved := system.arena_take(work, u8, source_tls.HANDSHAKE_CAPACITY)
@@ -59,7 +75,9 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	mark := work.used_bytes
 	for {
 		reader := http_client.Response_Reader{scratch = &scratch, sink = collect_body, user = response, allow_redirects = true}
-		wire, allocated := system.arena_take(work, u8, fixed + len(request.target) + len(host))
+		size, measured := http_client.request_size(hosts[:], request)
+		if measured != .None do return {}, .Request
+		wire, allocated := system.arena_take(work, u8, size)
 		if allocated != .Succeeded do return {}, .Setup
 		status := exchange(client, ctx, &generator, roots, handshake, request, wire, http_client.response_receive, &reader, deadline)
 		if status == .Tls {
@@ -73,15 +91,32 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 		}
 		if status != .None do return {}, status
 		if !reader.done || reader.refused do return {}, .Response
+		next: http_client.Request
 		if reader.head.status == .Ok {
-			return {body = response.base[:response.used_bytes], close = reader.close, chunked = reader.chunked}, .None
+			body := response.base[:response.used_bytes]
+			if git == nil do return {body = body, close = reader.close, chunked = reader.chunked}, .None
+			if !http_client.git_response_valid(request, reader.head) do return {}, .Response
+			command, accepted := git.command(git.user, step, body)
+			if !accepted do return {}, .Response
+			if len(command) == 0 do return {body = body, close = reader.close, chunked = reader.chunked}, .None
+			switch step {
+			case .Discovery: step = .Pack if git.skip_references else .References
+			case .References: step = .Pack
+			case .Pack: return {}, .Request
+			}
+			space, reserved_target := system.arena_take(&scratch, u8, len(request.target))
+			if reserved_target != .Succeeded do return {}, .Setup
+			next, made = http_client.git_post(space, request, command)
+			if made != .None do return {redirect_problem = made}, .Request
+		} else {
+			// A relative Location can retain the previous path and query.
+			space, reserved_target := system.arena_take(&scratch, u8, len(request.target) + int(reader.head.consumed) + 1)
+			if reserved_target != .Succeeded do return {}, .Setup
+			next, made = http_client.redirect(space, hosts[:], request, reader.head)
+			if made != .None do return {redirect_problem = made}, .Request
+			if git != nil && next.method != request.method do return {redirect_problem = .Method}, .Request
 		}
-
-		// A relative Location can retain the previous path and query.
-		space, reserved_target := system.arena_take(&scratch, u8, len(request.target) + int(reader.head.consumed) + 1)
-		if reserved_target != .Succeeded do return {}, .Setup
-		next, issue := http_client.redirect(space, hosts[:], request, reader.head)
-		if issue != .None do return {redirect_problem = issue}, .Request
+		system.arena_reset(response)
 		system.arena_reset_to(work, mark)
 		saved, kept := system.arena_take(work, u8, len(next.target))
 		if kept != .Succeeded do return {}, .Setup

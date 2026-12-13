@@ -14,6 +14,7 @@ Member :: struct {
 	path: string,
 	directory: bool,
 	data: []u8,
+	object_index: int,
 }
 
 Archive :: struct {
@@ -110,14 +111,27 @@ unpack :: proc "contextless" (input: []u8, arena: ^memory.Arena, expected: ^Iden
 	memory.arena_reset(arena, mark)
 	members := memory.arena_allocate_slice(arena, Member, count) or { return {}, .Space }
 	if _, read := scan(data, allocator, members); read != .None do return {}, read
+	tree, issue := checked_members_hash(arena, members)
+	if issue != .None do return {}, issue
+	if expected != nil && tree != expected.tree do return {}, .Tree
+	return {bytes = bytes, tree = tree, members = members}, .None
+}
+
+// The caller has validated each member path and charged it to the arena.
+checked_members_hash :: proc(arena: ^memory.Arena, members: []Member, object_count: int = 0) -> (blake3.Hash, Problem) {
 	sort.sort_slice(members, member_before)
-	for index := 1; index < count; index += 1 {
+	for index := 1; index < len(members); index += 1 {
 		previous := members[index - 1]
 		path := members[index].path
 		if path == previous.path do return {}, .Duplicate
 		if !previous.directory && strings.has_prefix(path, previous.path) && path[len(previous.path)] == '/' do return {}, .Parent_File
 	}
-	tree := members_hash(arena, members) or { return {}, .Space }
-	if expected != nil && tree != expected.tree do return {}, .Tree
-	return {bytes = bytes, tree = tree, members = members}, .None
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	walk: Walk
+	if object_count != 0 {
+		walk.blobs = memory.arena_allocate_slice(arena, Blob, object_count) or { return {}, .Space }
+	}
+	tree := members_hash(arena, members, &walk) or { return {}, .Space }
+	return tree, .None
 }

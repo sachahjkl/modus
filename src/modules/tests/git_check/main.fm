@@ -1,0 +1,43 @@
+#module git_check
+
+#import "modus:contract/lexicon_pins"
+#import "modus:source_git"
+#import "modus:system"
+
+refuse :: proc "contextless" (step: string, detail: u64 = 0) -> ! {
+	system.log(.Error, "Git check stopped at ", step, " ", detail)
+	system.stop(.Failed)
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
+	if mapped != .Succeeded do refuse("image")
+	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	resource := system.image_resource_find(image, "git_pin")
+	if resource == nil || !system.image_entry_check(image, nil, resource) do refuse("pin resource")
+	pin := lexicon_pins.selected_pin(image[resource.offset:][:resource.size], "lexpkgs") or { refuse("pin") }
+	budget, known := system.budget_read()
+	if known != .Succeeded do refuse("budget")
+	pages := system.arena_reservation_pages(budget.pages)
+	response, opened := system.arena_create(pages)
+	if opened != .Succeeded do refuse("response")
+	work, created := system.arena_create(pages)
+	if created != .Succeeded do refuse("work")
+	space, reserved := system.arena_create(pages)
+	if reserved != .Succeeded do refuse("pack")
+	commit := lexicon_pins.pin_commit(&pin)
+	transfer, status := source_git.download(ctx, lexicon_pins.pin_address(&pin), "main", commit, &space, &response, &work, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
+	if status != .None do refuse("download", u64(status))
+	if response.committed_pages != 0 do refuse("response memory")
+	if transfer.head[0] != 0 do system.log(.Info, "Git main ", string(transfer.head[:]))
+	system.log(.Info, "Git pack bytes ", u64(len(transfer.pack)))
+	hash, problem := source_git.guest_tree_hash(transfer.pack, commit, &work)
+	if problem != .None do refuse("tree", u64(problem))
+	if hash != pin.tree {
+		system.log(.Error, "Different tree ", system.Hash{bytes = hash[:]})
+		refuse("comparison")
+	}
+	system.log(.Info, "Verified lexpkgs tree ", system.Hash{bytes = hash[:]})
+	system.stop(.Done)
+}

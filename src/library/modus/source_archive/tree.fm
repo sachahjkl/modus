@@ -22,10 +22,29 @@ Writer :: struct {
 }
 
 @(private)
+Blob :: struct {
+	data: []u8,
+	hash: blake3.Hash,
+	ready: bool,
+}
+
+@(private)
 Walk :: struct {
 	writer: Writer,
 	encoded: []u8,
+	blobs: []Blob,
 	refused: bool,
+}
+
+// An index is only a hint. Only an identical immutable slice can reuse a digest.
+@(private)
+blob_hash :: proc "contextless" (walk: ^Walk, member: Member) -> blake3.Hash {
+	if member.object_index < 0 || member.object_index >= len(walk.blobs) do return blake3.hash(member.data)
+	blob := &walk.blobs[member.object_index]
+	if !blob.ready || len(blob.data) != len(member.data) || raw_data(blob.data) != raw_data(member.data) {
+		blob^ = {data = member.data, hash = blake3.hash(member.data), ready = true}
+	}
+	return blob.hash
 }
 
 Prepared :: struct {
@@ -149,7 +168,7 @@ members_hash :: proc "contextless" (arena: ^memory.Arena, members: []Member, out
 				top += 1
 				stack[top] = {name = name, cut = tree_hash.cut_folder_start(&pools)}
 			} else {
-				hash := blake3.hash(member.data)
+				hash := blob_hash(walk, member)
 				if walk.writer.put != nil && !walk.writer.put(walk.writer.data, false, hash, member.data) {
 					walk.refused = true
 					return {}, false

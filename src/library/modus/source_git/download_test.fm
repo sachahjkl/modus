@@ -1,0 +1,30 @@
+#+build !freestanding
+#+build !modus
+#module source_git
+
+#import "modus:system"
+#import "std:strings"
+#import "std:testing"
+
+run_download_test :: proc() -> int {
+	state: testing.T
+	check_missing_branch(&state)
+	return state.failed
+}
+
+@(test)
+check_missing_branch :: proc(t: ^testing.T) {
+	storage: [2 * system.PAGE_SIZE]u8
+	arena := system.Arena{base = raw_data(storage[:]), reserved_pages = 2, committed_pages = 2}
+	state := Transfer{branch = "main", space = &arena}
+	empty := transmute([]u8)"0000"
+	_, moving := command(&state, .References, empty)
+	testing.expect(t, !moving)
+	state.pinned = "3adb83c9da1b9751776e0922d6a00ceb1f4702ac"
+	request, ok := command(&state, .References, empty)
+	testing.expect(t, ok && strings.index_string(string(request), "want " + "3adb83c9da1b9751776e0922d6a00ceb1f4702ac") >= 0)
+	state.branch = ""
+	discovery := transmute([]u8)"000eversion 2\n000cls-refs\n0012fetch=shallow\n0000"
+	direct, pinned := command(&state, .Discovery, discovery)
+	testing.expect(t, pinned && strings.has_prefix(string(direct), "0012command=fetch\n"))
+}

@@ -9,6 +9,8 @@ run_request_test :: proc() -> int {
 	state: testing.T
 	source_request(&state)
 	source_wire(&state)
+	git_wire(&state)
+	git_relocation(&state)
 	source_redirect(&state)
 	source_split_response(&state)
 	return state.failed
@@ -76,6 +78,65 @@ source_wire :: proc(t: ^testing.T) {
 		}
 		output, problem := request_write(wire[:len(expected)], hosts[:], request)
 		testing.expect(t, problem == .None && string(output) == expected)
+	}
+}
+
+@(test)
+git_relocation :: proc(t: ^testing.T) {
+	hosts := [?]string{"site.test"}
+	space, next: [128]u8
+	request := Request{host = "site.test", target = "/old" + GIT_DISCOVERY, method = .Get, git_v2 = true}
+	fields := [?]http.Header{{"Location", "/new" + GIT_DISCOVERY}}
+	head := http.Response{status = .Moved_Permanently, headers = fields[:]}
+	moved, status := redirect(space[:], hosts[:], request, head)
+	testing.expect(t, status == .None)
+	body := transmute([]u8)"0000"
+	post, made := git_post(next[:], moved, body)
+	testing.expect(t, made == .None && post.target == "/new/git-upload-pack" && post.method == .Post)
+	head.status = .Temporary_Redirect
+	fields[0].value = "/moved/upload"
+	target, followed := redirect(space[:], hosts[:], post, head)
+	testing.expect(t, followed == .None && target.method == .Post && string(target.body) == "0000")
+	fetch, ready := git_post(next[:], target, body)
+	testing.expect(t, ready == .None && fetch.target == "/moved/upload" && fetch.redirects == 0)
+	request.target = "/login"
+	_, issue := git_post(space[:], request, body)
+	testing.expect(t, issue == .Location)
+}
+
+@(test)
+git_wire :: proc(t: ^testing.T) {
+	hosts := [?]string{"site.test"}
+	wire: [320]u8
+	request := Request{host = "site.test", target = "/repo", git_v2 = true}
+	fields := [?]http.Header{{"Content-Type", "text/html"}, {"content-type", "application/x-git-upload-pack-result"}}
+	response := http.Response{status = .Ok}
+	shared :: " /repo HTTP/1.1\r\nHost: site.test\r\nAccept-Encoding: identity\r\nConnection: close\r\nGit-Protocol: version=2\r\nAccept: application/x-git-upload-pack-"
+	for expected, index in ([2]string{
+		"GET" + shared + "advertisement\r\n\r\n",
+		"POST" + shared + "result\r\nContent-Type: application/x-git-upload-pack-request\r\nContent-Length: 4\r\n\r\n0000",
+	}) {
+		if index == 1 {
+			request.method = .Post
+			request.body = transmute([]u8)"0000"
+		}
+		size, problem := request_size(hosts[:], request)
+		testing.expect(t, problem == .None && size == len(expected))
+		before := wire
+		_, short := request_write(wire[:len(expected) - 1], hosts[:], request)
+		testing.expect(t, short == .Space && wire == before)
+		bytes, written := request_write(wire[:len(expected)], hosts[:], request)
+		testing.expect(t, written == .None && string(bytes) == expected)
+		response.headers = nil
+		testing.expect(t, !git_response_valid(request, response))
+		response.headers = fields[:1]
+		fields[0].value = "text/html"
+		testing.expect(t, !git_response_valid(request, response))
+		fields[0].value = git_media_type(request.method)
+		response.headers = fields[:]
+		testing.expect(t, !git_response_valid(request, response))
+		response.headers = fields[:1]
+		testing.expect(t, git_response_valid(request, response))
 	}
 }
 
