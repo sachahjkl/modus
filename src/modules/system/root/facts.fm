@@ -496,6 +496,11 @@ Classified_Devices_Full :: struct {
 	capacity: u64,
 }
 
+@(log_fact = "root: the boot image excludes the block device at PCI bus {bus} device {device} function {function}")
+Block_Device_Excluded :: struct {
+	bus, device, function: u64,
+}
+
 // A device service whose device the devices service did not classify,
 // because no devices service answered.
 @(log_fact = "root: no devices service classified the bus: {service} does not start for the device {device} of the bus {bus}")

@@ -108,8 +108,7 @@ Qemu_Session :: struct {
 	running:        bool,
 	exited:         bool,
 	exit_code:      int,
-	com1_log_path:  string,
-	com1_read_off:  int,
+	com1_fd:        i32,
 	com2_in_fd:     i32,
 	com2_out_fd:    i32,
 	com1_log:       strings.Builder,
@@ -156,6 +155,8 @@ create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 }
 
 @(private = "file")
+Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk}
+
 qemu_session_start :: proc(
 	arena: ^memory.Arena,
 	tc: Toolchain,
@@ -166,6 +167,7 @@ qemu_session_start :: proc(
 	memory_mib: string = "1024",
 	scratch_bytes: int = 16 << 20,
 	guest_disk: string = "",
+	disks: Machine_Disks = .Desktop,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -177,11 +179,15 @@ qemu_session_start :: proc(
 	com1_path, _ := join_path(arena, work_dir, "com1.log")
 	_ = os.remove(com1_path)
 	_ = write_text_file(com1_path, "")
-	sess.com1_log_path = com1_path
+	sess.com1_fd = -1
+	log_path, log_ok := cstr_dup(arena, com1_path)
+	if !log_ok do return sess, false
 
 	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
-	if !create_zero_disk(data_disk, 64 << 20) || (len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes)) {
+	usb_boot := disks != .Desktop
+	if (disks != .Usb_Only && !create_zero_disk(data_disk, 64 << 20)) ||
+	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes)) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
 	}
@@ -209,7 +215,9 @@ qemu_session_start :: proc(
 
 	if desktop_mode {
 		_ = collections.append(&qargs, "-vga"); _ = collections.append(&qargs, "std")
-		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-rng-pci,disable-legacy=on,vectors=2,addr=0x13")
+		if !usb_boot {
+			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-rng-pci,disable-legacy=on,vectors=2,addr=0x13")
+		}
 	} else {
 		_ = collections.append(&qargs, "-vga"); _ = collections.append(&qargs, "none")
 	}
@@ -234,16 +242,21 @@ qemu_session_start :: proc(
 		_ = sb_append_str(&b, "if=none,id=boot,format=raw,readonly=on,file=")
 		_ = sb_append_str(&b, volume_path)
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
-		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=boot,bootindex=0")
+		if usb_boot {
+			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "qemu-xhci,id=usb")
+			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-storage,bus=usb.0,drive=boot,removable=on,bootindex=0")
+		} else {
+			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=boot,bootindex=0")
+		}
 	}
-	{
+	if disks != .Usb_Only {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&b, "if=none,id=data,format=raw,file=")
 		_ = sb_append_str(&b, data_disk)
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=data,disable-legacy=on,addr=0x10")
 	}
-	{
+	if !usb_boot {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&b, "if=none,id=scratch,format=raw,file=")
 		if len(guest_disk) > 0 {
@@ -335,6 +348,12 @@ qemu_session_start :: proc(
 	sess.running = true
 	sess.com2_in_fd = in_w
 	sess.com2_out_fd = out_r
+	sess.com1_fd = i32(linux.file_open(log_path, linux.O_RDONLY | linux.O_CLOEXEC, 0))
+	if sess.com1_fd < 0 {
+		sess.failure_reason = "cannot open the COM1 log"
+		qemu_session_close(&sess)
+		return sess, false
+	}
 	return sess, true
 }
 
@@ -381,15 +400,15 @@ qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_m
 		}
 	}
 
-	// Read any newly appended bytes from COM1 log file.
-	mark := memory.arena_mark(arena)
-	if data, rok := read_file_bytes(arena, sess.com1_log_path); rok {
-		if len(data) > sess.com1_read_off {
-			_ = sb_append_bytes(&sess.com1_log, data[sess.com1_read_off:])
-			sess.com1_read_off = len(data)
-		}
+	// Keep the builder's storage alive across polls. Its arena also holds
+	// the bytes of earlier milestones that later checks need to read.
+	chunk: [4096]u8
+	for {
+		n := linux.read_bytes(sess.com1_fd, chunk[:])
+		if n == linux.EINTR do continue
+		if n <= 0 do break
+		_ = sb_append_bytes(&sess.com1_log, chunk[:int(n)])
 	}
-	memory.arena_reset(arena, mark)
 
 	// Non-blocking reap check (`WNOHANG == 1`).
 	if sess.running && !sess.exited {
@@ -504,6 +523,10 @@ qemu_session_close :: proc(sess: ^Qemu_Session) {
 		}
 		sess.running = false
 		sess.exited = true
+	}
+	if sess.com1_fd >= 0 {
+		_ = linux.file_close(sess.com1_fd)
+		sess.com1_fd = -1
 	}
 	if sess.com2_in_fd >= 0 {
 		_ = linux.file_close(sess.com2_in_fd)
@@ -940,6 +963,7 @@ build_desktop_scenario_volume :: proc(
 	jobs: int,
 	clean: bool,
 	rebuild: ^Desktop_Rebuild = nil,
+	no_block_devices: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1019,6 +1043,9 @@ build_desktop_scenario_volume :: proc(
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
 	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
+	if no_block_devices {
+		if collections.append(&extra_res, Boot_Image_File{name = "no_block_devices", data = transmute([]u8)string("1")}) != .None do return "", 0, false
+	}
 	if !append_desktop_resources(arena, &extra_res) do return "", 0, false
 	t_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return "", 0, false }
 	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = t_bytes})
@@ -1613,7 +1640,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	out_str("modustool: [PASS] machine linux: automatic login, uname on hvc0, clean shutdown\n")
 	return true
 }
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "") -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -1631,7 +1658,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -1667,6 +1694,23 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		case: return false
 		}
 		return run_linux_shell(arena, &sess, timeout_ms, check)
+	}
+	if opts.subcommand == "usb" {
+		// Block_Device_Excluded at the test disk's PCI address 00:10.0.
+		excluded := strings.contains(strings.to_string(&sess.com1_log), "[root] #00000000:d12374 n10\r")
+		if excluded != (disks == .Usb_With_Test_Disk) {
+			err_str("modustool: the block device exclusion does not match the test disk at 00:10.0\n")
+			return false
+		}
+		if disks == .Usb_Only do out_str("modustool: [PASS] USB desktop opened the console without a data disk\n")
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()") do return false
+		if _, typed := qemu_session_wait_for(arena, &sess, "[console] #00000000:4a1033 0ai73687574646f776e2829", 0, timeout_ms, max(int)); !typed ||
+		   !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) {
+			print_session_failure(arena, "usb keyboard", &sess)
+			return false
+		}
+		out_str("modustool: [PASS] USB desktop accepted shutdown() from the keyboard\n")
+		return true
 	}
 	if opts.subcommand == "settings" {
 		folder := screenshot_folder(arena) or { return false }
@@ -2103,6 +2147,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
+		out_str("  usb              Build and boot a GPT USB desktop with and without a test disk\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
 		out_str("  linux_chromium <desktop.img> <guest.img>   Verify a local page and keyboard input in Chromium\n")
@@ -2150,6 +2195,30 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		folder :: WORK_MACHINE_DIR + "/linux"
 		if os.make_directory_all(folder) != .None do return EXIT_FAILURE
 		return EXIT_OK if boot_desktop_volume(arena, tc, opts, folder, opts.positional[1], 0, os.monotonic_nanoseconds(), guest_disk = opts.positional[2]) else EXIT_FAILURE
+	case "usb":
+		start := os.monotonic_nanoseconds()
+		folder :: WORK_MACHINE_DIR + "/usb"
+		image := folder + "/modus-usb.img"
+		volume, count, ok := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, no_block_devices = true)
+		if !ok do return EXIT_FAILURE
+		if !usb_desktop_image(arena, image, volume) {
+			err_str("modustool: cannot build or verify the GPT USB image\n")
+			return EXIT_FAILURE
+		}
+		if !boot_desktop_volume(arena, tc, opts, folder, image, count, start, disks = .Usb_Only) do return EXIT_FAILURE
+		test_folder :: folder + "/with_disk"
+		if os.make_directory_all(test_folder) != .None do return EXIT_FAILURE
+		if !boot_desktop_volume(arena, tc, opts, test_folder, image, count, start, disks = .Usb_With_Test_Disk) do return EXIT_FAILURE
+		disk := read_file_bytes(arena, test_folder + "/data_disk.img") or { return EXIT_FAILURE }
+		if len(disk) != 64 << 20 do return EXIT_FAILURE
+		for byte in disk {
+			if byte != 0 {
+				err_str("modustool: the USB desktop wrote to the test disk\n")
+				return EXIT_FAILURE
+			}
+		}
+		out_str("modustool: [PASS] USB desktop left the test disk unchanged\n")
+		return EXIT_OK
 	case "desktop":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":

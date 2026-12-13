@@ -131,6 +131,21 @@ USB and ACPI inventory of this unit before selecting drivers. In particular,
 a firmware keyboard does not prove that the system can read the keyboard
 after it leaves firmware services.
 
+The rehearsal uses a development volume in a single GPT EFI system
+partition. It follows the release layout without using publisher keys.
+The virtual machine sees the image through a read-only USB mass storage
+device on xHCI. It has no data or scratch disk. A VirtIO boot drive can
+hide a dependency on a block service that the laptop does not have.
+The signed image carries a `no_block_devices` resource. Its presence
+excludes block devices from the set that root can grant, even when a disk
+occupies the usual data slot. This also covers a second classification
+after a service restart. A second run attaches a writable test disk and
+checks its contents after shutdown. The firmware rescue entry still
+follows the start policy. It lives in UEFI variables, outside the disk.
+
+The console must open before the test sends a key. This separates failure
+to reach the desktop from failure to accept input.
+
 ## Driver target: `house-desktop`
 
 The known device groups of `house-desktop` make it the reference machine

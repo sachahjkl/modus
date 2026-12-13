@@ -119,6 +119,26 @@ What that loses:
 - **The check of the boot program.** Anyone who can write the USB key can replace the boot program, its public key and its checks. The boot display says "verified by the boot program, which the firmware did not verify".
 - **The seal of the machine key.** The root service refuses `machine_seal()` with Secure Boot off: a replaced boot program could extend PCR 11 with the hash of a correct system description, and a seal would trust it. The disk grants of principal 0 then last across a restart only with a machine passphrase, typed at each start; with none, they last until the machine stops (`PRINCIPALS.md`, "Principal 0 and its machine passphrase").
 
+### USB rehearsal
+
+Build the development image with `nix develop -c modustool machine usb --debug --jobs=2`.
+The command writes `build/tool/work/machine/usb/modus-usb.img`.
+It verifies both GPT tables and compares the EFI partition with the desktop volume.
+OVMF boots the image twice. The second run also checks that root excludes a writable disk at PCI 00:10.0.
+
+This image uses the test signing key. It requires Secure Boot off.
+The signed `no_block_devices` resource prevents root from granting block devices.
+The boot program can add `modus (rescue)` to the firmware boot menu.
+This changes UEFI variables. The development image is for a local test only.
+
+Before the first physical test, record the PCI, USB and ACPI inventory from the installed system.
+The local image is uncompressed. Follow steps 2 and 3 of section 3.
+Use `build/tool/work/machine/usb/modus-usb.img` as the input file.
+Select the USB key in the one-time boot menu.
+Record the last visible boot step, then check whether the console appears.
+If it appears, type `shutdown()`. Record keyboard input separately.
+The virtual test uses a PS/2 keyboard. It does not establish which keyboard the laptop has.
+
 ## 6. A new release
 
 A new release is another system, with another measure in PCR 11. After a principal writes it to the USB key, the TPM does not release a machine key sealed to the release before it: the window of `unlock` asks for the recovery key once, and with Secure Boot on `unlock` seals the key again to the new system.

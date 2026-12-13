@@ -258,6 +258,7 @@ bus_classify_pass :: proc "contextless" () -> (looked_up: int, ok: bool) {
 	bus_count := 1
 	buses_seen[0] = true
 	capacity_told := false
+	no_block_devices := system.image_resource_find(image, "no_block_devices") != nil
 	for next := 0; next < bus_count; next += 1 {
 		bus := buses[next]
 		for device in u32(0) ..< 32 {
@@ -279,6 +280,11 @@ bus_classify_pass :: proc "contextless" () -> (looked_up: int, ok: bool) {
 					}
 					looked_up += 1
 					if !known {
+						break
+					}
+					// The first other disk can otherwise become the data disk.
+					if no_block_devices && entry.role == .Block_Device {
+						system.log_fact(.Info, Block_Device_Excluded{bus = u64(bus), device = u64(device), function = u64(function)})
 						break
 					}
 					if classified_device_count == CLASSIFIED_DEVICE_CAPACITY {

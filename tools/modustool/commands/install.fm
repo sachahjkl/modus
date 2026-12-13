@@ -173,7 +173,41 @@ stream_copy_fd_to_fd :: proc(src_fd: i32, dst_fd: i32, dst_offset: i64, total_by
 	return true
 }
 
-@(private = "file")
+usb_desktop_image :: proc(arena: ^memory.Arena, path, volume: string) -> bool {
+	bytes := read_file_bytes(arena, volume) or { return false }
+	if len(bytes) == 0 || len(bytes) % gpt_disk.GPT_SECTOR_SIZE != 0 do return false
+	seed := blake3.hash(bytes)
+	sectors := u64(len(bytes) / gpt_disk.GPT_SECTOR_SIZE)
+	// The release layout reserves one MiB on each side of the volume.
+	total := 2 * gpt_disk.GPT_ALIGN_SECTORS + sectors
+	specs := [1]gpt_disk.Gpt_Partition_Spec{{
+		type_guid = gpt_disk.GUID_EFI_SYSTEM,
+		unique_guid = derive_install_guid("usb esp", seed),
+		sectors = sectors,
+		name = "MODUS_ESP",
+	}}
+	layout := gpt_disk.gpt_plan_layout(total, derive_install_guid("usb disk", seed), specs[:]) or { return false }
+	disk := memory.arena_allocate_slice(arena, u8, int(total) * gpt_disk.GPT_SECTOR_SIZE) or { return false }
+	start := int(layout.partitions[0].first_lba) * gpt_disk.GPT_SECTOR_SIZE
+	end := len(disk) - int(gpt_disk.GPT_ALIGN_SECTORS) * gpt_disk.GPT_SECTOR_SIZE
+	tail := len(disk) - gpt_disk.GPT_TAIL_BYTES
+	if end - start != len(bytes) do return false
+	memory.bytes_zero(disk[:start])
+	memory.bytes_zero(disk[end:])
+	copy(disk[start:end], bytes)
+	gpt_disk.gpt_write_table_regions(disk[:gpt_disk.GPT_HEAD_BYTES], disk[tail:], layout) or { return false }
+	if os.write_entire_file(path, disk) != .None do return false
+	saved := read_file_bytes(arena, path) or { return false }
+	if len(saved) != len(disk) do return false
+	checked := gpt_disk.gpt_validate_regions(saved[:gpt_disk.GPT_HEAD_BYTES], saved[tail:], total) or { return false }
+	part := checked.partitions[0]
+	if checked.partition_count != 1 || !gpt_disk.gpt_guid_equal(part.type_guid, gpt_disk.GUID_EFI_SYSTEM) ||
+	   part.first_lba != gpt_disk.GPT_ALIGN_SECTORS || part.last_lba + 1 != total - gpt_disk.GPT_ALIGN_SECTORS ||
+	   blake3.hash(saved[start:end]) != seed do return false
+	out_fmt(arena, "modustool: [PASS] {}: both GPT tables and one EFI partition, {} bytes\n", path, len(bytes))
+	return true
+}
+
 derive_install_guid :: proc "contextless" (label: string, seed: blake3.Digest) -> gpt_disk.Gpt_Guid {
 	input: [64]u8
 	lb := transmute([]u8)label
