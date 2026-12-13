@@ -230,9 +230,23 @@ modustool hardware check-intel7265 acer-7265.bundle
 ```
 
 The commands verify both BLAKE3 hashes and decode the initialization
-and runtime sections. The bundle occupies 2,216,932 bytes. The commands
-do not start the radio. The desktop image does not yet include a Wi-Fi service.
+and runtime sections. The bundle occupies 2,216,932 bytes.
 
+To include the Intel startup diagnostic in the development image, run:
+
+```sh
+nix develop -c modustool machine usb acer-7265.bundle --debug --jobs=2
+```
+
+The builder checks the bundle again before signing the image. Without
+the bundle argument, the image omits the diagnostic and the firmware.
+The virtual USB boots test the image without an Intel adapter.
+
+On the Acer, the service requires the matching PCI subsystem, a single
+MSI message and an exclusive IOMMU domain. It checks the firmware again
+before transferring INIT. Look for the `intel_wifi` fact that reports
+`ALIVE` and the selected API. The service then stops the adapter.
+This test does not associate with an access point.
 
 ### First boot on the Acer Swift 3 SF314-54
 

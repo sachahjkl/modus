@@ -1,0 +1,113 @@
+#module iwl7265
+
+#import "base:intrinsics"
+#import "driver:driver_harness"
+
+Receive_Refusal :: enum {
+	None,
+	Pending,
+	Bad_Dma,
+	Registers_Unavailable,
+	Bad_Completion,
+	Bad_Packet,
+	Firmware_Error,
+}
+
+// Linux v6.12 iwlwifi/iwl-fh.h: the smallest legacy ring has 32
+// descriptors. The device takes them in groups of eight. One group
+// suffices for the first notification. Never return it to the device.
+@(private = "file")
+RECEIVE_RING_ORDER :: 5
+@(private = "file")
+RECEIVE_STATUS_OFFSET :: (1 << RECEIVE_RING_ORDER) * size_of(u32)
+@(private = "file")
+RECEIVE_BUFFERS :: 8
+@(private = "file")
+RECEIVE_BUFFER_BYTES :: 4096
+
+// The ring and the aligned status record share the first page.
+RECEIVE_PAGES :: 1 + RECEIVE_BUFFERS
+
+@(private = "file")
+receive_memory_valid :: proc "contextless" (dma: driver_harness.Dma_Memory) -> bool {
+	return driver_harness.dma_memory_valid(dma) &&
+	       dma.virt % RECEIVE_BUFFER_BYTES == 0 &&
+	       dma.size == RECEIVE_PAGES * RECEIVE_BUFFER_BYTES &&
+	       dma.phys + dma.size <= DMA_END
+}
+
+// The caller holds NIC access after reset, before releasing the INIT CPU.
+receive_start :: proc "contextless" (io: driver_harness.Register_IO, dma: driver_harness.Dma_Memory) -> Receive_Refusal {
+	if !receive_memory_valid(dma) {
+		return .Bad_Dma
+	}
+	if io.user == nil || io.write_32 == nil {
+		return .Registers_Unavailable
+	}
+
+	// Reset both copies of the receive pointers before publishing memory.
+	configuration :: 0x1c00
+	write_pointer :: 0x1bc8
+	io.write_32(io.user, configuration, 0)
+	io.write_32(io.user, 0x1c08, 0)
+	io.write_32(io.user, 0x1c10, 0)
+	io.write_32(io.user, 0x1bcc, 0)
+	io.write_32(io.user, write_pointer, 0)
+
+	// A stale completion or packet must not certify a new firmware load.
+	intrinsics.mem_zero(rawptr(dma.virt), int(dma.size))
+	descriptors := ([^]u32)(dma.virt)
+	for index in 0 ..< RECEIVE_BUFFERS {
+		address := dma.phys + u64(index + 1) * RECEIVE_BUFFER_BYTES
+		descriptors[index] = u32(address >> 8)
+	}
+	intrinsics.atomic_thread_fence(.Seq_Cst)
+	io.write_32(io.user, 0x1bc4, u32(dma.phys >> 8))
+	io.write_32(io.user, 0x1bc0, u32((dma.phys + RECEIVE_STATUS_OFFSET) >> 4))
+
+	// Linux v6.12 iwlwifi/pcie/rx.c: 4 KiB buffers, host interrupt,
+	// FIFO credit workaround and the legacy 0x11 timeout to close a
+	// partially filled buffer even when no further packet arrives.
+	enable :: 0x8000_0000 | (RECEIVE_RING_ORDER << 20) | 0x1000 | (0x11 << 4) | 4
+	io.write_32(io.user, configuration, enable)
+	io.write_32(io.user, write_pointer, RECEIVE_BUFFERS)
+	return .None
+}
+
+receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory) -> Receive_Refusal {
+	if !receive_memory_valid(dma) {
+		return .Bad_Dma
+	}
+	// The low twelve bits name the next buffer. Acquire the device's
+	// completion before reading the first buffer, which cannot wrap.
+	status := (^u16)(dma.virt + RECEIVE_STATUS_OFFSET)
+	closed := intrinsics.atomic_load_explicit(status, .Acquire) & 0x0fff
+	if closed == 0 {
+		return .Pending
+	}
+	if closed > RECEIVE_BUFFERS {
+		return .Bad_Completion
+	}
+
+	// Linux v6.12 iwlwifi/iwl-trans.h and fw/api/alive.h: the length
+	// counts the command header and the single-LMAC v3 payload, but
+	// excludes the length word. Queue and reserved bits must be zero.
+	packet := dma.virt + RECEIVE_BUFFER_BYTES
+	length_flags := intrinsics.volatile_load((^u32)(packet))
+	alive_length :: 4 + (4 + 48 + 16)
+	if length_flags & 0x183f_ffff != alive_length {
+		return .Bad_Packet
+	}
+	// Only an unsolicited ALIVE (command 1, legacy group 0) qualifies.
+	header := intrinsics.volatile_load((^u32)(packet + 4))
+	if header & 0x8000_ffff != 0x8000_0001 {
+		return .Bad_Packet
+	}
+	// The v3 LMAC ver_subtype follows status, flags and two version words.
+	// A runtime ALIVE cannot confirm execution of INIT.
+	if intrinsics.volatile_load((^u16)(packet + 8)) != 0xcafe ||
+	   intrinsics.volatile_load((^u8)(packet + 20)) != 9 {
+		return .Firmware_Error
+	}
+	return .None
+}

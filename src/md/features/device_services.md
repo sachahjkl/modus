@@ -291,6 +291,30 @@ ALIVE notification from the adapter can confirm execution of a firmware
 stage. Association and a working network connection require separate tests.
 
 
+The optional Acer image carries the verified bundle and the isolated
+`intel_wifi` process together. Match the subsystem before granting access.
+Keep this diagnostic service separate from the Ethernet provider. It
+has no clients and cannot displace the active network device.
+
+Require an exclusive hardware IOMMU domain before enabling bus mastering.
+The device uses 36-bit DMA addresses. The upper four bits of the transfer
+address share a register with its length. Root waits for a request from
+the service after it maps the queues and verifies the firmware. The
+service retains its mappings until root clears bus master and stops it,
+even if the adapter fails to acknowledge the stop.
+Root also ends the diagnostic if its control ring breaks or the service
+stops responding. A ten-second deadline permits the five-second transfer
+stall and two-second ALIVE waits, with three seconds for setup and shutdown.
+Only the initialization subtype of ALIVE confirms this stage.
+The receive ring and the staging page have disjoint device addresses.
+Prepare the receive ring before loading INIT. Reuse the staging page only
+after the flow handler reports completion. A transfer interrupt is not
+an ALIVE notification. Check the receive descriptor, packet and status
+before reporting startup. Do not send commands or packets until the
+corresponding firmware state has been established. A refused start must
+stop the device before its DMA mappings are released.
+
+
 ## Driver target: `house-desktop`
 
 The known device groups of `house-desktop` make it the reference machine

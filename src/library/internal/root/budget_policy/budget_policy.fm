@@ -62,6 +62,7 @@ SYSTEM_MODULES := [?]string {
 	"image_builder",
 	"input",
 	"inspect",
+	"intel_wifi",
 	"iommu_device",
 	"lexicons",
 	"linux",

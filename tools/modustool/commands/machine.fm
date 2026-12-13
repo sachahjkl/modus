@@ -25,6 +25,7 @@
 #import "modus:contract/plans_recipes"
 #import "modus:contract/modus_source"
 #import "modus:contract/byte_order"
+
 #import "std:bytes"
 #import "std:collections"
 encoding :: #import "std:encoding/base"
@@ -1081,6 +1082,7 @@ build_desktop_scenario_volume :: proc(
 	clean: bool,
 	rebuild: ^Desktop_Rebuild = nil,
 	no_block_devices: bool = false,
+	wifi_bundle: []u8 = nil,
 	persistence_test: bool = false,
 	download_test: bool = false,
 	viewer_test: bool = false,
@@ -1111,6 +1113,10 @@ build_desktop_scenario_volume :: proc(
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
 	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,assistant,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
 	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
+	if len(wifi_bundle) != 0 {
+		if !no_block_devices do return "", 0, false
+		desktop_filter = desktop_modules + ",usb_xhci,usb_hid,intel_wifi"
+	}
 	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
 	if fetch_test do desktop_filter = desktop_modules + ",archive_source"
 	if close_test do desktop_filter = desktop_modules + ",close_unanswered"
@@ -1252,6 +1258,7 @@ build_desktop_scenario_volume :: proc(
 	}
 	if no_block_devices {
 		if collections.append(&extra_res, Boot_Image_File{name = "no_block_devices", data = transmute([]u8)string("1")}) != .None do return "", 0, false
+		if len(wifi_bundle) != 0 && collections.append(&extra_res, Boot_Image_File{name = "intel7265", data = wifi_bundle}) != .None do return "", 0, false
 	}
 	if !append_desktop_resources(arena, &extra_res) do return "", 0, false
 	t_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return "", 0, false }
@@ -3582,7 +3589,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
 		out_str("  refuse_disk <previous.img> <next.img> Check rejection of an incompatible disk\n")
-		out_str("  usb              Check USB input at boot, after reconnection and with a test disk\n")
+		out_str("  usb [bundle]     Check USB input and disk exclusion; optionally include Intel 7265 firmware\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
 		out_str("  linux_chromium <desktop.img> <guest.img>   Verify a local page and keyboard input in Chromium\n")
@@ -3637,7 +3644,12 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		start := os.monotonic_nanoseconds()
 		folder :: WORK_MACHINE_DIR + "/usb"
 		image := folder + "/modus-usb.img"
-		volume, count, ok := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, no_block_devices = true)
+		if len(opts.positional) > 2 do return EXIT_USAGE
+		bundle: []u8
+		if len(opts.positional) == 2 {
+			bundle = intel_wifi_bundle(arena, opts.positional[1]) or { return EXIT_FAILURE }
+		}
+		volume, count, ok := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, no_block_devices = true, wifi_bundle = bundle)
 		if !ok do return EXIT_FAILURE
 		if !usb_desktop_image(arena, image, volume) {
 			err_str("modustool: cannot build or verify the GPT USB image\n")

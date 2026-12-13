@@ -1,0 +1,135 @@
+#+build !freestanding
+#module iwl7265
+
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
+
+#import "std:testing"
+#import "driver:driver_harness"
+
+@(test)
+receive_checks_memory_before_registers :: proc(t: ^testing.T) {
+	injector: driver_harness.Fault_Injector
+	io := driver_harness.fault_injector_io(&injector)
+	size :: RECEIVE_PAGES * 4096
+	storage: [size + 4095]u8
+	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
+	dma := driver_harness.Dma_Memory{virt = address, phys = 0x1000, size = size}
+	first := (^u32)(address)
+	first^ = 0xdead_beef
+	cases := [?]driver_harness.Dma_Memory{
+		{},
+		{0, 0x1000, size},
+		{address + 1, 0x1000, size},
+		{max(uintptr) - 4095, 0x1000, size},
+		{address, 0, size},
+		{address, 0x1001, size},
+		{address, 0x1000, size - 4096},
+		{address, 0x1000, size + 4096},
+		{address, (1 << 36) - size + 4096, size},
+		{address, max(u64) - 4095, size},
+	}
+	for bad in cases {
+		testing.expect(t, receive_start(io, bad) == .Bad_Dma)
+		testing.expect(t, receive_alive(bad) == .Bad_Dma)
+	}
+	missing := io
+	missing.user = nil
+	testing.expect(t, receive_start(missing, dma) == .Registers_Unavailable)
+	missing = io
+	missing.write_32 = nil
+	testing.expect(t, receive_start(missing, dma) == .Registers_Unavailable)
+	testing.expect(t, injector.trace_count == 0 && first^ == 0xdead_beef)
+}
+
+@(test)
+receive_polls_the_first_closed_buffer :: proc(t: ^testing.T) {
+	injector: driver_harness.Fault_Injector
+	io := driver_harness.fault_injector_io(&injector)
+	size :: RECEIVE_PAGES * 4096
+	storage: [size + 4095]u8
+	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
+	dma := driver_harness.Dma_Memory{virt = address, phys = (1 << 36) - size, size = size}
+	for &byte in storage {
+		byte = 0xff
+	}
+	testing.expect(t, receive_start(io, dma) == .None)
+	expected := [?][2]u64{
+		{0x1c00, 0}, {0x1c08, 0}, {0x1c10, 0}, {0x1bcc, 0}, {0x1bc8, 0},
+		{0x1bc4, dma.phys >> 8}, {0x1bc0, (dma.phys + 128) >> 4},
+		{0x1c00, 0x8050_1114}, {0x1bc8, 8},
+	}
+	testing.expect(t, injector.trace_count == len(expected))
+	for pair, index in expected {
+		entry := injector.trace[index]
+		testing.expect(t, entry.is_write && entry.width_bytes == 4 && entry.offset == pair[0] && entry.value == pair[1])
+	}
+
+	// Follow the programmed bus addresses as the device does.
+	ring, ring_ok := driver_harness.dma_phys_to_virt(dma, injector.trace[5].value << 8, 128)
+	status, status_ok := driver_harness.dma_phys_to_virt(dma, injector.trace[6].value << 4, 8)
+	testing.expect(t, ring_ok && status_ok)
+	if !ring_ok || !status_ok {
+		return
+	}
+	descriptors := ([^]u32)(ring)
+	for index in 0 ..< 8 {
+		testing.expect(t, u64(descriptors[index]) << 8 == dma.phys + u64(index + 1) * 4096)
+	}
+	testing.expect(t, descriptors[8] == 0 && descriptors[31] == 0)
+	buffer, ok := driver_harness.dma_phys_to_virt(dma, u64(descriptors[0]) << 8, 4096)
+	testing.expect(t, ok)
+	if !ok {
+		return
+	}
+	packet := ([^]u32)(buffer)
+	closed := (^u16)(status)
+	testing.expect(t, closed^ == 0 && packet[0] == 0 && packet[2] == 0)
+	packet[0] = 72
+	packet[1] = 0x8000_0001
+	packet[2] = 0xcafe
+	testing.expect(t, receive_alive(dma) == .Pending)
+	closed^ = 9
+	testing.expect(t, receive_alive(dma) == .Bad_Completion)
+	closed^ = 0xffff
+	testing.expect(t, receive_alive(dma) == .Bad_Completion)
+	closed^ = 1
+	lengths := [?]u32{0, 4, 71, 73, 120, 0x3fff, 0x4048, 0x10048, 0x5555_0000, max(u32)}
+	for length in lengths {
+		packet[0] = length
+		testing.expect(t, receive_alive(dma) == .Bad_Packet)
+	}
+	packet[0] = 72
+	headers := [?]u32{1, 0x8000_0002, 0x8000_0101, max(u32)}
+	for header in headers {
+		packet[1] = header
+		testing.expect(t, receive_alive(dma) == .Bad_Packet)
+	}
+	packet[1] = 0x8000_0001
+	results := [?]u32{0, 0xdead, 0xcafe_0000, max(u32)}
+	for result in results {
+		packet[2] = result
+		testing.expect(t, receive_alive(dma) == .Firmware_Error)
+	}
+	packet[2] = 0xcafe
+	for subtype in ([?]u32{0, 4, 8, 10, 255}) {
+		packet[5] = subtype
+		testing.expect(t, receive_alive(dma) == .Firmware_Error)
+	}
+	packet[5] = 9
+	testing.expect(t, receive_alive(dma) == .None)
+	closed^ = 8
+	packet[0] |= 0xe000_0000
+	testing.expect(t, receive_alive(dma) == .None)
+	testing.expect(t, receive_start(io, dma) == .None)
+	testing.expect(t, receive_alive(dma) == .Pending)
+	closed^ = 1
+	testing.expect(t, receive_alive(dma) == .Bad_Packet)
+}
+
+run_receive_test :: proc() -> int {
+	state: _ft.T
+	receive_checks_memory_before_registers(&state)
+	receive_polls_the_first_closed_buffer(&state)
+	return state.failed
+}

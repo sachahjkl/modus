@@ -67,6 +67,7 @@ PCI_SUBCLASS_ETHERNET :: u8(0x00)
 PCI_PROG_IF_ETHERNET :: u8(0x00)
 PCI_VENDOR_AMD :: u16(0x1022)
 PCI_DEVICE_INTEL_SUNRISE_POINT_LP_XHCI :: u16(0x9D2F)
+PCI_DEVICE_INTEL_7265 :: u16(0x095a)
 PCI_DEVICE_AMD_MATISSE_XHCI :: u16(0x149C)
 PCI_DEVICE_QEMU_XHCI :: u16(0x000D)
 PCI_CLASS_SERIAL_BUS :: u8(0x0C)
@@ -91,6 +92,7 @@ Device_Class_Role :: enum u32 {
 	Input_Device        = 6,
 	Gpu_Device          = 7,
 	Usb_Host_Controller = 8,
+	Wireless_Device     = 9,
 }
 
 // Commands accepted on the delegated devices service ring.
@@ -379,7 +381,7 @@ device_class_to_system_role :: proc "contextless" (class: Device_Class_Role) -> 
 		return .Input, true
 	case .Gpu_Device:
 		return .Display, true
-	case .Usb_Host_Controller:
+	case .Usb_Host_Controller, .Wireless_Device:
 		return .None, false
 	}
 	return .None, false
@@ -458,6 +460,7 @@ device_identity_table_default :: proc "contextless" () -> (table: Device_Identit
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_INPUT, role = .Input_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_GPU, role = .Gpu_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_INTEL, pci_device_id = PCI_DEVICE_INTEL_SUNRISE_POINT_LP_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_INTEL, pci_device_id = PCI_DEVICE_INTEL_7265, role = .Wireless_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_AMD, pci_device_id = PCI_DEVICE_AMD_MATISSE_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 	}

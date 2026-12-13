@@ -487,6 +487,27 @@ hard_iommu_gate_and_xhci_identities :: proc(t: ^testing.T) {
 	intel_spec, bound, _ := scan_and_bind(&state, &intel, 42)
 	testing.expect_value(t, bound, Devices_Bind_Refusal.None)
 	testing.expect_value(t, intel_spec.role, rd.Device_Class_Role.Usb_Host_Controller)
+
+	wifi := intel
+	wifi.location = {bus = 2, device = 0, function = 0}
+	wifi.pci_device_id = rd.PCI_DEVICE_INTEL_7265
+	wifi.interrupt_vector = 0x55
+	wifi.bars[0] = {base_address = 0xFD30_0000, page_count = 2}
+	wifi.iommu_covered = false
+	wifi.iommu_group_id = 22
+	_, uncovered, _ = scan_and_bind(&state, &wifi, 43)
+	testing.expect_value(t, uncovered, Devices_Bind_Refusal.No_Iommu_Coverage)
+	wifi.iommu_covered = true
+	wifi.shared_iommu_group = true
+	wifi.shared_group_granted = true
+	_, shared, _ = scan_and_bind(&state, &wifi, 43)
+	testing.expect_value(t, shared, Devices_Bind_Refusal.Shared_Group_Split_Refused)
+	testing.expect_value(t, state.counters.active_bindings, u64(3))
+	wifi.shared_iommu_group = false
+	wifi.shared_group_granted = false
+	wifi_spec, accepted, _ := scan_and_bind(&state, &wifi, 43)
+	testing.expect_value(t, accepted, Devices_Bind_Refusal.None)
+	testing.expect_value(t, wifi_spec.role, rd.Device_Class_Role.Wireless_Device)
 }
 
 run_devices_core_test :: proc() -> int {

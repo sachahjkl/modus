@@ -651,7 +651,7 @@ process_service_category :: proc "contextless" (name: string) -> Service_Categor
 		return .Core_System
 	case "compositor", "wm", "shell", "session_bus", "notifications", "terminal", "settings", "monitor":
 		return .Desktop_Shell
-	case "block", "frame", "gpu_device", "input", "sound", "network", "usb_xhci", "usb_hid", "entropy":
+	case "block", "frame", "gpu_device", "input", "sound", "network", "intel_wifi", "usb_xhci", "usb_hid", "entropy":
 		return .Device_Drivers
 	}
 	return .Applications

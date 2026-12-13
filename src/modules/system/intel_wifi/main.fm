@@ -1,0 +1,80 @@
+#module intel_wifi
+
+#import "driver:driver_harness"
+#import "driver:iwl7265"
+#import "driver:pci"
+#import "modus:contract/ring"
+#import "modus:contract/call_outcome"
+#import "modus:system"
+
+@(log_fact = "intel_wifi: INIT firmware API {api} reported ALIVE and the adapter stopped")
+Init_Alive :: struct {api: u64}
+
+@(log_fact = "intel_wifi: the adapter could not start INIT at stage {stage}")
+Init_Refused :: struct {stage: u64}
+
+@(log_fact = "intel_wifi: firmware selection refused at stage {stage}")
+Firmware_Refused :: struct {stage: u64}
+
+now :: proc "contextless" (user: rawptr) -> u64 {
+	return system.nanoseconds()
+}
+
+yield_cpu :: proc "contextless" (user: rawptr) {
+	_ = system.time_entered()
+}
+
+start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) -> iwl7265.Init_Refusal {
+	queues := ctx.handles[pci.GRANT_QUEUES]
+	pages, status := system.memory_size(queues)
+	if status != .Succeeded || pages != iwl7265.DMA_PAGES do return .Bad_Mapping
+	address, mapped := system.memory_map(queues, {.Write})
+	if mapped != .Succeeded do return .Bad_Mapping
+	defer system.memory_unmap(address)
+	physical, given := system.memory_physical(ctx.handles[pci.GRANT_MACHINE], queues)
+	if given != .Succeeded do return .Bad_Mapping
+	registers, opened := system.memory_map(ctx.handles[pci.GRANT_BAR], {.Write}, page_count = iwl7265.BAR_BYTES / system.PAGE_SIZE)
+	if opened != .Succeeded do return .Bad_Mapping
+	defer system.memory_unmap(registers)
+	dma := driver_harness.Dma_Memory{virt = uintptr(address), phys = physical, size = pages * system.PAGE_SIZE}
+	if !iwl7265.dma_valid(dma) do return .Bad_Mapping
+	control, connected := system.ring_open(ctx.handles[iwl7265.SERVICE_RING])
+	if connected != .Succeeded do return .Bad_Mapping
+	defer system.ring_close(&control)
+	if !system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Start)}) do return .Bad_Mapping
+	for {
+		wait := system.wait_begin()
+		if answer, received := system.receive(&control.completions); received {
+			if answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Bad_Mapping
+			break
+		}
+		system.wait_records(&wait, &control.completions)
+		system.wait_end(&wait)
+	}
+	refusal := iwl7265.run_init(driver_harness.mmio_register_io(registers), {now = now, yield_cpu = yield_cpu}, dma, &firmware.image.init)
+	if refusal != .None {
+		system.log_fact(.Error, Init_Refused{stage = u64(refusal)})
+	} else {
+		system.log_fact(.Info, Init_Alive{api = u64(firmware.api)})
+	}
+	// Even a stop timeout must keep both DMA views and the domain alive.
+	// Root clears bus master and stops this process in that order.
+	_ = system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Stop)})
+	for {
+		wait := system.wait_begin()
+		system.wait_end(&wait)
+	}
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	firmware, problem := iwl7265.open_firmware(ctx)
+	if problem != .None {
+		system.log_fact(.Error, Firmware_Refused{stage = u64(problem)})
+		system.stop(.Failed)
+	}
+	refusal := start(ctx, &firmware)
+	iwl7265.close_firmware(&firmware)
+	system.log_fact(.Error, Init_Refused{stage = u64(refusal)})
+	system.stop(.Failed)
+}

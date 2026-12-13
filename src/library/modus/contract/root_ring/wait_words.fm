@@ -25,8 +25,8 @@ ROOT_WAIT_FIXED_WORDS :: 1 + 1 + 2 + 2 + 2 + 2 * ROOT_WAIT_PERSISTED_TABLES
 // the root service waits.
 ROOT_WAIT_WORDS_OF_A_QUEUE :: 2
 
-// The queues of one place: the root ring of its process and the control
-// ring of its network device.
+// A process can hold a ready ring and a request ring. The Intel radio
+// uses its private control ring instead of a root request ring.
 ROOT_WAIT_QUEUES_OF_A_PLACE :: 2
 
 // The queues beside the places: the rings of the delegated wiring service,

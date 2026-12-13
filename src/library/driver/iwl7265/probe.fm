@@ -18,9 +18,9 @@ Probe_Refusal :: enum {
 @(private = "file")
 CSR_HW_REV :: 0x28
 
-probe :: proc "contextless" (config: []u8, registers: driver_harness.Register_IO, extent: u64) -> (api: u32, refusal: Probe_Refusal) {
+configuration_check :: proc "contextless" (config: []u8) -> Probe_Refusal {
 	if len(config) < pci.CONFIGURATION_SIZE {
-		return 0, .Short_Configuration
+		return .Short_Configuration
 	}
 	// Only a type 0 PCI header has the subsystem identity at 0x2c.
 	if byte_order.read_u16_little_endian(config, 0) != pci.VENDOR_INTEL ||
@@ -29,8 +29,13 @@ probe :: proc "contextless" (config: []u8, registers: driver_harness.Register_IO
 	   config[14] & 0x7f != 0 ||
 	   byte_order.read_u16_little_endian(config, 0x2c) != pci.VENDOR_INTEL ||
 	   byte_order.read_u16_little_endian(config, 0x2e) != 0x5010 {
-		return 0, .Wrong_Device
+		return .Wrong_Device
 	}
+	return .None
+}
+
+probe :: proc "contextless" (config: []u8, registers: driver_harness.Register_IO, extent: u64) -> (api: u32, refusal: Probe_Refusal) {
+	if problem := configuration_check(config); problem != .None do return 0, problem
 	if registers.read_32 == nil || registers.user == nil || extent < CSR_HW_REV + size_of(u32) {
 		return 0, .Registers_Unavailable
 	}

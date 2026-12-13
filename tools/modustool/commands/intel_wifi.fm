@@ -15,6 +15,27 @@ read_image :: proc(arena: ^memory.Arena, path: string, expected: int) -> (data: 
 	return data, file_read_exact(file, 0, data)
 }
 
+// Both firmware variants must pass before the image builder signs a bundle.
+intel_wifi_bundle :: proc(arena: ^memory.Arena, path: string) -> (bundle: []u8, ok: bool) {
+	bundle = read_image(arena, path, iwl_firmware.BUNDLE_BYTES) or {
+		err_fmt(arena, "modustool: cannot read {} as an Intel 7265 firmware bundle\n", path)
+		return nil, false
+	}
+	if !intel_wifi_valid(bundle) {
+		err_fmt(arena, "modustool: {} does not contain both pinned Intel 7265 images in the expected format\n", path)
+		return nil, false
+	}
+	return bundle, true
+}
+
+@(private = "file")
+intel_wifi_valid :: proc(bundle: []u8) -> bool {
+	for api in ([?]u32{17, 29}) {
+		if _, refusal := iwl_firmware.load(bundle, api); refusal != .None do return false
+	}
+	return true
+}
+
 cmd_intel_wifi :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	paths := opts.positional
 	target := paths[len(paths) - 1]
@@ -33,18 +54,12 @@ cmd_intel_wifi :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			err_str("modustool: Intel 7265 firmware does not match the pinned BLAKE3 hashes\n")
 			return EXIT_FAILURE
 		}
+		if !intel_wifi_valid(bundle) {
+			err_str("modustool: Intel 7265 firmware sections could not be decoded\n")
+			return EXIT_FAILURE
+		}
 	} else {
-		bundle = read_image(arena, target, iwl_firmware.BUNDLE_BYTES) or {
-			err_fmt(arena, "modustool: cannot read {} as an Intel 7265 firmware bundle\n", target)
-			return EXIT_FAILURE
-		}
-	}
-	for api in ([?]u32{17, 29}) {
-		_, refusal := iwl_firmware.load(bundle, api)
-		if refusal != .None {
-			err_fmt(arena, "modustool: {} does not contain both pinned Intel 7265 images in the expected format\n", target)
-			return EXIT_FAILURE
-		}
+		bundle = intel_wifi_bundle(arena, target) or { return EXIT_FAILURE }
 	}
 	if create {
 		created: string

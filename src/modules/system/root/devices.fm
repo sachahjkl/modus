@@ -15,6 +15,7 @@ op :: #import "modus:contract/operation"
 rd :: #import "modus:contract/root_delegation"
 #import "driver:driver_harness"
 #import "driver:igc"
+#import "driver:iwl7265"
 #import "driver:pci"
 #import "driver:principals"
 #import "modus:random"
@@ -580,6 +581,7 @@ driver_start :: proc "contextless" (
 		return nil, 0, .Nothing_Has_That_Name
 	}
 	group, behind_conventional_bridge := bridge_group_of(place.bus)
+	if kind.role == .Wireless_Device && (behind_conventional_bridge || firmware_memory == 0) do return nil, 0, .Grant_Or_Right_Missing
 	for &item in started {
 		if item.process != 0 && item.is_driver && (item.device == place || (behind_conventional_bridge && item.bridge_group == group)) {
 			return nil, 0, .Wrong_State // One service for one device, and for all the devices behind one conventional bridge.
@@ -869,8 +871,10 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		device_arm_undo(&armed)
 	}
 	intel_xhci := identity == (u32(rd.PCI_DEVICE_INTEL_SUNRISE_POINT_LP_XHCI) << 16 | u32(rd.PCI_VENDOR_INTEL))
+	intel_wifi := identity == (u32(rd.PCI_DEVICE_INTEL_7265) << 16 | u32(rd.PCI_VENDOR_INTEL))
+	single_message := intel_xhci || intel_wifi
 	command := pci.read_16(place, pci.OFFSET_COMMAND)
-	if !intel_xhci {
+	if !single_message {
 		pci.write_16(place, pci.OFFSET_COMMAND, command &~ pci.COMMAND_BUS_MASTER | pci.COMMAND_MEMORY | pci.COMMAND_NO_LINE_INTERRUPT)
 	}
 	configuration: [pci.CONFIGURATION_SIZE / 4]u32
@@ -881,20 +885,25 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	table := pci.capability(bytes[:], .Msi_X)
 	msix, msix_found := pci.msix_layout_parse(bytes[:])
 	msi: pci.Msi_Layout
-	if intel_xhci {
-		if configuration[0] != identity || !xhci.pci_is_xhci_controller(bytes[:]) {
+	if single_message {
+		if configuration[0] != identity ||
+		   intel_xhci && !xhci.pci_is_xhci_controller(bytes[:]) ||
+		   intel_wifi && iwl7265.configuration_check(bytes[:]) != .None {
 			return armed, .Argument_Refused
 		}
 		layout_msi, found := pci.single_msi_layout(bytes[:])
 		if !found {
 			return armed, .Argument_Refused
 		}
-		// Sunrise Point-LP xHCI has a 64 KiB register aperture. Sizing
-		// the BAR disables memory decoding while firmware still owns it.
-		register_bytes :: u64(64 * 1024)
+		// Fixed apertures from the device layouts. Do not write a sizing
+		// mask to BAR0 while the firmware can still own the controller.
+		register_bytes := u64(iwl7265.BAR_BYTES) if intel_wifi else u64(64 * 1024)
 		base := pci.bar_addresses(bytes[:])[0]
 		if command & pci.COMMAND_MEMORY == 0 || base == 0 || base % register_bytes != 0 || base > max(u64) - register_bytes {
 			return armed, .Argument_Refused
+		}
+		if intel_wifi {
+			pci.write_16(place, pci.OFFSET_COMMAND, command &~ pci.COMMAND_BUS_MASTER | pci.COMMAND_NO_LINE_INTERRUPT)
 		}
 		armed.bars[0] = {address = base, size = register_bytes}
 		msi = layout_msi
@@ -927,7 +936,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		!igc.pci_is_intel_ethernet(bytes[:]) {
 		return armed, .Argument_Refused
 	}
-	if !intel_xhci {
+	if !single_message {
 		armed.table_bar = msix.table_bar
 		armed.pending_bar = msix.pba_bar
 	}
@@ -941,7 +950,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	// group_id in facts[2].
 	windows, read_a_range := true, false
 	for bar, index in armed.bars {
-		if bar.size == 0 || (intel_xhci && index != 0) {
+		if bar.size == 0 || (single_message && index != 0) {
 			continue
 		}
 		split := pci.bar_split_excluding_msix(u32(index), bar, msix) or {
@@ -983,10 +992,15 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		system.memory_unmap(address)
 	}
 	queue_pages := u64(pci.QUEUE_PAGES)
-	if intel_xhci {
+	if single_message {
 		if !armed.iommu_covered || armed.iommu_group_id == 0 || armed.shared_iommu_group {
 			return armed, .Wrong_State
 		}
+	}
+	if intel_wifi {
+		queue_pages = iwl7265.DMA_PAGES
+	}
+	if intel_xhci {
 		address := system.memory_map(armed.made[2], {.Write}) or_return
 		defer system.memory_unmap(address)
 		if xhci.take_ownership_and_halt(driver_harness.mmio_register_io(address), armed.bars[0].size, queue_pages = &queue_pages) != .None {
@@ -1012,7 +1026,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		raw_vector = u32((message[1] >> 5) & 0x7FFF) | u32((message[1] >> 2) & 1) << 15
 	}
 	armed.interrupt_vector = raw_vector < op.MESSAGE_CAPACITY ? 64 + raw_vector : raw_vector
-	if intel_xhci {
+	if single_message {
 		wide := msi.data_offset == msi.offset + 12
 		if (!wide && message[1] >> 32 != 0) || message[2] > u64(max(u16)) {
 			return armed, .Argument_Refused
@@ -1042,8 +1056,11 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		control := pci.read_16(place, table + 2)
 		pci.write_16(place, table + 2, control &~ (1 << 14) | 1 << 15)
 	}
-	pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_MEMORY | pci.COMMAND_BUS_MASTER | pci.COMMAND_NO_LINE_INTERRUPT)
-	armed.bus_master_on = true
+	// The radio asks for DMA only after its domain, queues and firmware are ready.
+	if !intel_wifi {
+		pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_MEMORY | pci.COMMAND_BUS_MASTER | pci.COMMAND_NO_LINE_INTERRUPT)
+		armed.bus_master_on = true
+	}
 	// The grants go into the context only once every handle exists: a
 	// failure then leaves no closed handle in the context.
 	system.grant_put(context_grants, layout.interrupt, {armed.made[0], {.Read}})
@@ -1123,7 +1140,7 @@ device_arm_undo :: proc "contextless" (armed: ^Armed_Device) {
 // it to the process.
 device_arm_keep :: proc "contextless" (slot: ^Started, armed: ^Armed_Device) {
 	slot.is_driver = true
-	slot.bus_master_active = true
+	slot.bus_master_active = armed.bus_master_on
 	slot.flr_capable = armed.flr_capable
 	slot.iommu_covered = armed.iommu_covered
 	slot.iommu_group_id = armed.iommu_group_id
@@ -1239,6 +1256,7 @@ first_stop_ask_record :: proc "contextless" (item: ^Started) {
 // Process_Stop and kernel IOMMU teardown) when FLR-capable, then closes the
 // memory of its queues so it returns to the budget.
 driver_end :: proc "contextless" (driver: ^Started) {
+	if driver == wifi_process do wifi_ring_close()
 	if sound_device_started == driver {
 		sound_device_started = nil
 		if sound_client_ring_memory != 0 {

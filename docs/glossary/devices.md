@@ -278,6 +278,16 @@ The design: `src/modules/demonstrations/disk`.
 
 Do not use: scratch disk, test disk.
 
+### ALIVE notification
+
+An ALIVE notification is the first message that a running Intel wireless firmware image sends to its driver.
+
+The Intel 7265 service checks the message in the receive ring after it transfers INIT.
+The end of the transfer alone does not confirm that the adapter ran the firmware.
+See [the device service design](../../src/md/features/device_services.md).
+
+Do not use: connection confirmation, link status.
+
 ### Network device
 
 A network device is a device that sends and receives frames on a link.

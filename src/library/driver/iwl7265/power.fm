@@ -1,0 +1,316 @@
+#module iwl7265
+
+#import "base:intrinsics"
+#import "driver:driver_harness"
+#import "modus:contract/iwl_firmware"
+
+// now returns monotonic nanoseconds and must advance across yields.
+Power_Clock :: struct {
+	user: rawptr,
+	now: proc "contextless" (user: rawptr) -> u64,
+	yield_cpu: proc "contextless" (user: rawptr),
+}
+
+Power_Refusal :: enum {
+	None,
+	Missing_Interface,
+	Device_Removed,
+	Ownership_Timeout,
+	Clock_Timeout,
+	Radio_Disabled,
+	Bad_Staging,
+	Bad_Sections,
+	Transfer_Timeout,
+	Device_Error,
+	Stop_Timeout,
+}
+
+// BAR0 and timing references: Linux v6.12 iwlwifi/iwl-csr.h, iwl-prph.h,
+// iwl-fh.h, pcie/trans.c and iwl-io.c. Only the single-CPU 7000 family
+// uses this path. Keep MAC access across RX setup and the polled boot.
+@(private = "file")
+Power_Port :: struct {
+	io: driver_harness.Register_IO,
+	clock: Power_Clock,
+	refusal: Power_Refusal,
+}
+
+@(private = "file")
+power_port :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock) -> Power_Port {
+	port := Power_Port{io = io, clock = clock}
+	if io.user == nil || io.read_32 == nil || io.write_32 == nil || clock.now == nil || clock.yield_cpu == nil {
+		port.refusal = .Missing_Interface
+	}
+	return port
+}
+
+// A missing device can look like every ready bit set. Latch the first
+// refusal so even a read-modify-write stops before its write.
+@(private = "file")
+power_read :: proc "contextless" (p: ^Power_Port, offset: u64) -> u32 {
+	if p.refusal != .None do return 0
+	value := p.io.read_32(p.io.user, offset)
+	if driver_harness.is_surprise_unplug_32(value) {
+		p.refusal = .Device_Removed
+		return 0
+	}
+	// Intel signals a failed internal bus read with either pattern.
+	switch value & 0xffff_fff0 {
+	case 0xa5a5_a5a0, 0x5a5a_5a50:
+		p.refusal = .Device_Error
+		return 0
+	}
+	return value
+}
+
+@(private = "file")
+power_write :: proc "contextless" (p: ^Power_Port, offset: u64, value: u32) {
+	if p.refusal == .None do p.io.write_32(p.io.user, offset, value)
+}
+
+@(private = "file")
+power_set :: proc "contextless" (p: ^Power_Port, offset: u64, bits: u32) {
+	power_write(p, offset, power_read(p, offset) | bits)
+}
+
+// Format property: the peripheral window takes a 20-bit address and
+// the transfer width minus one in bits 25:24.
+@(private = "file")
+peripheral_write :: proc "contextless" (p: ^Power_Port, address, value: u32) {
+	power_write(p, 0x444, 0x0300_0000 | address)
+	power_write(p, 0x44c, value)
+}
+
+@(private = "file")
+peripheral_change :: proc "contextless" (p: ^Power_Port, address, clear_bits, set_bits: u32) {
+	power_write(p, 0x448, 0x0300_0000 | address)
+	value := power_read(p, 0x450)
+	peripheral_write(p, address, (value &~ clear_bits) | set_bits)
+}
+
+@(private = "file")
+power_delay :: proc "contextless" (p: ^Power_Port, nanoseconds: u64) {
+	if p.refusal != .None do return
+	start := p.clock.now(p.clock.user)
+	for p.clock.now(p.clock.user) - start < nanoseconds {
+		p.clock.yield_cpu(p.clock.user)
+	}
+}
+
+@(private = "file")
+power_wait :: proc "contextless" (p: ^Power_Port, offset: u64, mask, expected: u32, nanoseconds: u64) -> bool {
+	if p.refusal != .None do return false
+	start := p.clock.now(p.clock.user)
+	for {
+		value := power_read(p, offset)
+		if p.refusal != .None do return false
+		if value & mask == expected do return true
+		if p.clock.now(p.clock.user) - start >= nanoseconds do return false
+		p.clock.yield_cpu(p.clock.user)
+	}
+}
+
+@(private = "file")
+power_claim :: proc "contextless" (p: ^Power_Port) {
+	// Plan values: allow the 50 us fast claim first. If management owns
+	// the device, wake it and retry over the 150 ms handover interval.
+	ready :: 0x0040_0000
+	power_set(p, 0, ready)
+	if !power_wait(p, 0, ready, ready, 50_000) && p.refusal == .None {
+		power_set(p, 0x250, 0x8000_0000)
+		power_delay(p, 1_000_000)
+		power_set(p, 0, 0x0800_0000)
+		start := p.clock.now(p.clock.user)
+		for p.refusal == .None {
+			power_set(p, 0, ready)
+			if power_wait(p, 0, ready, ready, 50_000) do break
+			if p.refusal != .None do return
+			if p.clock.now(p.clock.user) - start >= 150_000_000 {
+				p.refusal = .Ownership_Timeout
+				return
+			}
+			power_delay(p, 200_000)
+		}
+	}
+	power_set(p, 0x88, 0x20)
+}
+
+@(private = "file")
+power_reset :: proc "contextless" (p: ^Power_Port) {
+	power_set(p, 0x20, 0x80)
+	// Flush the posted reset before the hardware's 5 ms settling interval.
+	_ = power_read(p, 0x20)
+	power_delay(p, 5_000_000)
+}
+
+@(private = "file")
+power_check_radio :: proc "contextless" (p: ^Power_Port) {
+	control := power_read(p, 0x24)
+	if p.refusal != .None do return
+	if control & 0x0800_0000 == 0 {
+		p.refusal = .Radio_Disabled
+	} else if control & 0x1d != 0x0d {
+		p.refusal = .Clock_Timeout
+	}
+}
+
+power_on :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock) -> Power_Refusal {
+	p := power_port(io, clock)
+	power_claim(&p)
+	power_write(&p, 0x0c, 0)
+	power_reset(&p)
+	power_claim(&p)
+	power_write(&p, 0x0c, 0)
+	power_write(&p, 0x08, 0xffff_ffff)
+	power_write(&p, 0x10, 0xffff_ffff)
+
+	// Disable unstable PCIe L0s transitions and enable wake from L1.
+	power_set(&p, 0x100, 0x2080_0000)
+	power_set(&p, 0x240, 0xffff_0000)
+	power_set(&p, 0, 0x0008_0000)
+	power_set(&p, 0x3c, 2)
+	power_set(&p, 0x24, 4)
+	// Plan values: 25 ms for oscillator startup and 15 ms for MAC access.
+	if !power_wait(&p, 0x24, 1, 1, 25_000_000) {
+		if p.refusal != .None do return p.refusal
+		return .Clock_Timeout
+	}
+	power_set(&p, 0x24, 8)
+	if !power_wait(&p, 0x24, 0x11, 1, 15_000_000) {
+		if p.refusal != .None do return p.refusal
+		return .Clock_Timeout
+	}
+	power_check_radio(&p)
+	peripheral_write(&p, 0x3004, 0x200)
+	// DMA clock startup requires 20 us before the next peripheral access.
+	_ = power_read(&p, 0x24)
+	power_delay(&p, 20_000)
+	peripheral_change(&p, 0x3010, 0, 0x800)
+	peripheral_write(&p, 0x301c, 0x1000_0000)
+	// Select main power and suppress early power-off reset.
+	peripheral_change(&p, 0x300c, 0x0300_0000, 0x0040_0000)
+	// Both firmware PHY_SKU records specify type 0, step 2, dash 1.
+	// The MAC step and dash come from the physical adapter instead.
+	revision := power_read(&p, 0x28)
+	config := power_read(&p, 0)
+	power_write(&p, 0, (config &~ 0xff0f) | 0x9200 | (revision & 15))
+	power_write(&p, 0x5c, 2)
+	power_write(&p, 0x5c, 4)
+	return p.refusal
+}
+
+@(private = "file")
+power_transfer :: proc "contextless" (p: ^Power_Port, destination: u32, source: u64, count: u32) {
+	// Channel 9 is the only TX producer. Discard its stale completion
+	// before publishing the single transfer buffer to the flow handler.
+	power_write(p, 0x1e20, 0)
+	power_write(p, 0x10, 3)
+	power_write(p, 0x08, 0x0800_0000)
+	power_write(p, 0x19c8, destination)
+	power_write(p, 0x1948, u32(source))
+	power_write(p, 0x194c, u32(source >> 32) << 28 | count)
+	power_write(p, 0x1e28, 0x0010_1003)
+	intrinsics.atomic_thread_fence(.Seq_Cst)
+	power_write(p, 0x1e20, 0x8010_0000)
+
+	// Plan value: the firmware loader allows five seconds per DMA transfer.
+	start := p.clock.now(p.clock.user)
+	for {
+		status := power_read(p, 0x08)
+		flow := power_read(p, 0x10)
+		power_check_radio(p)
+		if p.refusal != .None do return
+		if status & 0x2200_0000 != 0 || flow & 0x8000_0000 != 0 {
+			p.refusal = .Device_Error
+			return
+		}
+		if status & 0x0800_0000 != 0 {
+			power_write(p, 0x08, 0x0800_0000)
+			power_write(p, 0x10, 3)
+			intrinsics.atomic_thread_fence(.Acquire)
+			return
+		}
+		if p.clock.now(p.clock.user) - start >= 5_000_000_000 {
+			p.refusal = .Transfer_Timeout
+			return
+		}
+		p.clock.yield_cpu(p.clock.user)
+	}
+}
+
+// Accept only the complete banks of a decoded INIT image. Recheck all
+// destinations before giving the flow handler its first device address.
+@(private = "file")
+power_sections_valid :: proc "contextless" (sections: ^iwl_firmware.Sections) -> bool {
+	if sections == nil || sections.count < 2 || sections.count > len(sections.sections) do return false
+	for section, index in sections.sections[:sections.count] {
+		size := len(section.payload)
+		if size == 0 || size % 4 != 0 do return false
+		switch section.address {
+		case 0: if size > 0x30000 do return false
+		case 0x800000: if size > 0x18000 do return false
+		case 0x40000: if sections.count != 3 || size > 0x10e94 do return false
+		case: return false
+		}
+		for previous in sections.sections[:index] {
+			if previous.address == section.address do return false
+		}
+	}
+	return true
+}
+
+// On a transfer refusal the device can still own the staging page.
+// Keep all DMA mappings until power_off or PCI bus master revocation.
+upload_init :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, staging: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections) -> Power_Refusal {
+	if !driver_harness.dma_memory_valid(staging) || staging.size != 4096 || staging.phys + staging.size > DMA_END do return .Bad_Staging
+	if !power_sections_valid(sections) do return .Bad_Sections
+	p := power_port(io, clock)
+	power_check_radio(&p)
+	if p.refusal != .None do return p.refusal
+	power_set(&p, 0xa8, 0x800f_ffff)
+	power_write(&p, 0x5c, 2)
+	power_write(&p, 0x5c, 2)
+	page := ([^]u8)(staging.virt)[:4096]
+	for section in sections.sections[:sections.count] {
+		// The 7265D aliases the extended code bank through LMPM_CHICK.
+		extended := section.address == 0x40000
+		if extended do peripheral_change(&p, 0x1ff8, 0, 1)
+		for offset := 0; offset < len(section.payload); offset += len(page) {
+			if p.refusal != .None do return p.refusal
+			count := min(len(page), len(section.payload) - offset)
+			copy(page[:count], section.payload[offset:offset+count])
+			power_transfer(&p, section.address + u32(offset), staging.phys, u32(count))
+		}
+		if extended do peripheral_change(&p, 0x1ff8, 1, 0)
+	}
+	power_check_radio(&p)
+	// The caller polls the RX ring for ALIVE with interrupts masked.
+	power_write(&p, 0x20, 0)
+	return p.refusal
+}
+
+power_off :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock) -> Power_Refusal {
+	p := power_port(io, clock)
+	control := power_read(&p, 0x24)
+	power_write(&p, 0x0c, 0)
+	if control & 0x1d == 0x0d {
+		power_write(&p, 0x1e20, 0)
+		power_write(&p, 0x1c00, 0)
+		// Plan value: allow one millisecond to drain RX. Force a bus
+		// master stop even when the receive engine cannot drain.
+		if power_wait(&p, 0x1c44, 0x0100_0000, 0x0100_0000, 1_000_000) {
+			peripheral_write(&p, 0x3008, 0x200)
+			_ = power_read(&p, 0x24)
+			power_delay(&p, 5_000)
+		}
+	}
+	power_write(&p, 0x24, power_read(&p, 0x24) &~ 8)
+	power_set(&p, 0x20, 0x200)
+	// The master-disabled acknowledgement is the DMA lifetime boundary.
+	stopped := power_wait(&p, 0x20, 0x100, 0x100, 100_000)
+	power_reset(&p)
+	power_write(&p, 0x24, power_read(&p, 0x24) &~ 0x0c)
+	if p.refusal != .None do return p.refusal
+	if !stopped do return .Stop_Timeout
+	return .None
+}

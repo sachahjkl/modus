@@ -1013,6 +1013,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// the entropy device when they come (entropy.odin).
 	entropy_service_start()
 	tpm_service_start()
+	intel_wifi_start()
 	if usb_xhci_driver_start() {
 		_ = usb_hid_service_start()
 	}
@@ -1569,6 +1570,8 @@ root_loop_pass :: proc "contextless" () {
 	// its answers in the ring.
 	entropy_answers(&wait)
 	reap()
+	// Reaping can close the diagnostic ring. Register its wait only afterwards.
+	wifi_requests(&wait)
 	// After reap: a pass of settings that stopped lets a window of it start.
 	settings_start_due_step() // text_settings.odin
 	// After reap: the processes of a failed start policy are gone, and the
@@ -1623,7 +1626,7 @@ root_loop_pass :: proc "contextless" () {
 	// read of the entropy device in flight (entropy.odin), the hang
 	// bound of a start policy that runs, and any in-flight request to
 	// the delegated wiring service.
-	system.wait_end(&wait, min(disk_load_deadline(), persisted_tables_deadline(), fresh_bytes_deadline, entropy_read_deadline_time(), start_policy_wake(), wiring_request_deadline(), screen_budgets_drain_wake(), picker_listing_deadline(), wide_grant_deadline, endpoint_deadline))
+	system.wait_end(&wait, min(wifi_deadline, disk_load_deadline(), persisted_tables_deadline(), fresh_bytes_deadline, entropy_read_deadline_time(), start_policy_wake(), wiring_request_deadline(), screen_budgets_drain_wake(), picker_listing_deadline(), wide_grant_deadline, endpoint_deadline))
 }
 
 // control_ring_serve answers the control ring of the compositor: a start
