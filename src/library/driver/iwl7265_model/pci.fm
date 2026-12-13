@@ -32,7 +32,7 @@ doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	tag := byte_order.read_u16_little_endian(bytes, 2)
 	if tag != u16(m.tx_index) || bytes[1] != 0 do return false
 	switch bytes[0] {
-	case 0x51, 0x88, 0x98, 0x6a, 0x6c:
+	case 0x1d, 0x51, 0x88, 0x98, 0x6a, 0x6c:
 		if !accept_command(m, iwl7265.Radio_Command(bytes[0]), bytes[4:]) do return false
 	case:
 		return false
@@ -76,9 +76,9 @@ publish_response :: proc "contextless" (m: ^Adapter) -> bool {
 	m.rx_index = (m.rx_index + 1) & 31
 	(^u16)(status)^ = 32 if m.fault == .Bad_Completion else m.rx_index
 	m.report.responses += 1
-	if m.reply_length != 0 {
-		m.responding = packet[0] == 0xc0
-		if !m.responding do m.reply_length = 0
+	if m.pending == .Configure_Queue {
+		if packet[0] == 0xc1 do m.reply_length = 0
+		m.responding = m.completions_pending > 0 || m.reply_length != 0
 	} else {
 		m.responding = m.report.commands == 4 && m.notification < 9
 		if m.pending == .Passive_Scan do m.responding = packet[0] != 0x6d

@@ -252,10 +252,16 @@ The driver refuses the protected access point on channel 6. The second
 scan finds nothing on channel 11 and clears the previous selection.
 
 The third scan selects the open access point on channel 36 by BSSID.
-The simulated access point checks the authentication and association
-requests. The driver reads both replies from the PCI receive ring.
-Look for `open association AID 42` and `runtime active until explicit stop`.
-This test uses a simulated transmitter. It establishes no IP connection.
+The driver sends authentication and association requests through PCI
+queue 5. The simulated adapter reads each descriptor and passes the
+frame to the access point. The driver must receive both a successful
+transmit completion and a reply from the access point. The simulator
+reverses their order for the second frame.
+
+Look for `2 management TX descriptors`, `2 TX completions`,
+`open association AID 42` and `runtime active until explicit stop`.
+The simulator supplies the station and channel. The physical diagnostic
+does not configure them or transmit frames.
 
 
 To include the Intel startup diagnostic in the development image, run:

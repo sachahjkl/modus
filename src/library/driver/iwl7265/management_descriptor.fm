@@ -1,0 +1,84 @@
+#module iwl7265
+
+#import "driver:driver_harness"
+#import "modus:contract/byte_order"
+
+// The 7265 uses 256 legacy TFDs. One page after the ring holds the
+// command and frame until the radio completes the only outstanding TX.
+@(private = "file")
+MANAGEMENT_BODY :: 256 * 128
+MANAGEMENT_PAGES :: MANAGEMENT_BODY / 4096 + 1
+
+management_descriptor :: proc "contextless" (dma: driver_harness.Dma_Memory, table: []u8, index: u8, frame: []u8) -> bool {
+	if !driver_harness.dma_memory_valid(dma) || dma.virt % 4096 != 0 ||
+	   dma.size != MANAGEMENT_PAGES * 4096 || dma.phys + dma.size > DMA_END ||
+	   len(table) != (256 + 64) * 2 || len(frame) < 30 || len(frame) > MANAGEMENT_BYTES ||
+	   frame[1] != 0 || frame[22] & 15 != 0 do return false
+
+	// Neither the byte counts nor the source frame can share the DMA
+	// destination. Reject overlap before clearing a command or descriptor.
+	end := dma.virt + uintptr(dma.size)
+	counts := uintptr(&table[0])
+	source := uintptr(&frame[0])
+	if counts < end && counts + uintptr(len(table)) > dma.virt ||
+	   source < end && source + uintptr(len(frame)) > dma.virt do return false
+
+	timeout: u16
+	switch frame[0] {
+	case 0xb0:
+		// Only the first open-system transaction comes from the client.
+		if len(frame) != 30 || byte_order.read_u16_little_endian(frame, 24) != 0 ||
+		   byte_order.read_u16_little_endian(frame, 26) != 1 ||
+		   byte_order.read_u16_little_endian(frame, 28) != 0 do return false
+		timeout = 2
+	case 0:
+		// The client sends a named SSID and eight supported rates.
+		name_length := int(frame[29])
+		if name_length < 1 || name_length > 32 || len(frame) != 40 + name_length ||
+		   frame[28] != 0 || frame[30 + name_length] != 1 || frame[31 + name_length] != 8 do return false
+		timeout = 3
+	case:
+		return false
+	}
+
+	// Linux v6.12 fw/api/tx.h: the four-byte command header precedes
+	// iwl_tx_cmd. The firmware writes its retry counts into scratch.
+	address := dma.phys + MANAGEMENT_BODY
+	body := ([^]u8)(dma.virt + MANAGEMENT_BODY)[:60 + len(frame)]
+	for &value in body[:60] do value = 0
+	body[0] = 0x1c
+	body[2] = index
+	body[3] = 5
+	byte_order.write_u16_little_endian(body, 4, u16(len(frame)))
+	byte_order.write_u32_little_endian(body, 8, 8) // Require an ACK.
+	byte_order.write_u32_little_endian(body, 16, 0x400d) // 6 Mbps on antenna A.
+	body[20] = 1
+	byte_order.write_u32_little_endian(body, 44, max(u32))
+	byte_order.write_u32_little_endian(body, 48, u32(address + 12))
+	body[52] = u8((address + 12) >> 32)
+	body[53] = 60
+	body[54] = 15
+	body[55] = 8 // Management TID.
+	byte_order.write_u16_little_endian(body, 56, timeout)
+	copy(body[60:], frame)
+
+	// pcie/tx.c splits the writable prefix, the rest of the command
+	// with the MAC header, and the frame payload into three buffers.
+	descriptor := ([^]u8)(dma.virt + uintptr(index) * 128)[:128]
+	for &value in descriptor do value = 0
+	descriptor[3] = 3
+	lengths := [?]int{20, 64, len(frame) - 24}
+	for length, slot in lengths {
+		offset := 4 + slot * 6
+		byte_order.write_u32_little_endian(descriptor, offset, u32(address))
+		byte_order.write_u16_little_endian(descriptor, offset + 4, (u16(length) << 4) | u16(address >> 32))
+		address += u64(length)
+	}
+
+	// The scheduler counts words including FCS and delimiter. Its
+	// 64-entry window reads past the ring end without wrapping.
+	entry := u16(1 << 12) | u16((len(frame) + 8 + 3) / 4)
+	byte_order.write_u16_little_endian(table, int(index) * 2, entry)
+	if index < 64 do byte_order.write_u16_little_endian(table, (256 + int(index)) * 2, entry)
+	return true
+}

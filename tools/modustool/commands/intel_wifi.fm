@@ -53,13 +53,14 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 		if result.refusal != .None || result.bad_transfer || result.starts != 2 || result.stops != 2 ||
 		   result.scans != 3 || result.networks != 2 || !result.active_after_scan ||
 		   !result.active_association || result.association_id != 42 || result.management_frames != 2 ||
-		   result.descriptors != result.commands || result.responses != 47 ||
+		   result.descriptors != result.commands || result.responses != 50 ||
+		   result.management_descriptors != 2 || result.tx_completions != 2 ||
 		   result.reposts < 2 ||
-		   result.commands != iwl7265_model.COMMANDS + result.scans || result.replayed != iwl7265_model.RECORDS {
+		   result.commands != iwl7265_model.COMMANDS + result.scans + 1 || result.replayed != iwl7265_model.RECORDS {
 			err_fmt(arena, "modustool: Intel 7265 simulation refused API {} at stage {} after {} transfers\n", api, int(result.refusal), result.transfers)
 			return EXIT_FAILURE
 		}
-		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: INIT ALIVE, NVM, calibration, runtime ALIVE, {} records restored, {} DMA transfers ({} bytes), {} PCI commands, {} RX replies, {} RX reposts, {} passive scans, {} access points, open association AID {}, runtime active until explicit stop\n", api, result.replayed, result.transfers, result.bytes, result.descriptors, result.responses, result.reposts, result.scans, result.networks, result.association_id)
+		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: INIT ALIVE, NVM, calibration, runtime ALIVE, {} records restored, {} DMA transfers ({} bytes), {} PCI commands, {} RX replies, {} RX reposts, {} passive scans, {} access points, {} management TX descriptors, {} TX completions, open association AID {}, runtime active until explicit stop\n", api, result.replayed, result.transfers, result.bytes, result.descriptors, result.responses, result.reposts, result.scans, result.networks, result.management_descriptors, result.tx_completions, result.association_id)
 	}
 	return EXIT_OK
 }

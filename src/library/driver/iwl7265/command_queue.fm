@@ -7,7 +7,7 @@
 // buffer, 31 scheduler tables of 320 words and a 4 KiB keep-warm page.
 @(private = "file")
 COMMAND_BODY :: 256 * 128
-@(private = "file")
+@(private)
 COMMAND_TABLE :: COMMAND_BODY + 4096
 @(private = "file")
 COMMAND_KEEP_WARM :: COMMAND_TABLE + ((31 * 320 * 2 + 4095) &~ 4095)
@@ -115,7 +115,7 @@ command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, p
 	if q == nil || q.state != .Ready || len(payload) > 4092 - 4 do return 0, false
 	switch command {
 	case .Init_Complete, .Calibration_Result: return 0, false
-	case .Passive_Scan, .Phy, .Calibration_Data, .Nvm, .Antennas:
+	case .Configure_Queue, .Passive_Scan, .Phy, .Calibration_Data, .Nvm, .Antennas:
 	}
 	body := ([^]u8)(q.dma.virt + COMMAND_BODY)[:4096]
 	body[0] = u8(command)

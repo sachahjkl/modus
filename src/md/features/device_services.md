@@ -415,10 +415,19 @@ network with a visible SSID qualifies. Refuse protected networks without
 sending a request. Do not infer a key exchange or IP connectivity from
 an association identifier.
 
-The simulated medium accepts outgoing 802.11 management frames. It does
-not stand in for a physical transmit queue. The simulated access point
-checks both requests independently and returns PHY and MPDU notifications
-through the PCI receive ring. Accept only the expected peer, station,
+The driver sends management frames through legacy PCI queue five, separate
+from host commands on queue zero. The simulated radio supplies a station
+context on channel 36. It checks the scheduler configuration, reads the
+three transfer buffers from DMA and passes the reconstructed frame to
+the access point. The physical diagnostic has no station context yet.
+
+Only one frame can be outstanding. Publish the byte count and descriptor
+before advancing the write pointer. Keep the buffers until the matching
+successful TX response. A peer response can arrive first. Require both
+within one deadline before advancing to the next exchange. Stop the
+scheduler and drain DMA before releasing memory on any transport fault.
+The access point checks both requests independently and returns PHY and
+MPDU notifications through the PCI receive ring. Accept only the expected peer, station,
 channel, exchange order, success status and valid association identifier.
 A refusal or timeout publishes no association. Stop before reusing a
 session after a transport fault. A successful session stays associated

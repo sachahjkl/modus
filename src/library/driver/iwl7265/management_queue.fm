@@ -1,0 +1,75 @@
+#module iwl7265
+
+#import "base:intrinsics"
+#import "driver:driver_harness"
+#import "modus:contract/byte_order"
+
+// DQA reserves queues 5 through 8 for management. One association uses
+// the first queue, FIFO 3 and the non-data TID (fw/api/txq.h and tx.h).
+@(private = "file")
+MANAGEMENT_QUEUE :: 5
+
+Management_Queue :: struct {
+	dma: driver_harness.Dma_Memory,
+	table: []u8,
+	next: u16,
+	outstanding: bool,
+}
+
+// The station and channel must already exist in firmware. The simulator
+// provisions station one on channel 36. Physical startup has no such grant.
+Management_Context :: struct {
+	station: u8,
+	channel: u16,
+}
+
+@(private)
+management_enable :: proc "contextless" (s: ^Radio_Session, peer: Management_Context) -> Init_Refusal {
+	q := &s.management
+	if s.tx.state != .Ready || len(q.table) != 0 || q.outstanding do return .Transmit
+	// Each byte-count table has 256 words plus 64 duplicate entries.
+	table_bytes :: (256 + 64) * 2
+	table := s.tx.dma.virt + COMMAND_TABLE + MANAGEMENT_QUEUE * table_bytes
+	intrinsics.mem_zero(rawptr(q.dma.virt), int(q.dma.size))
+	intrinsics.atomic_thread_fence(.Seq_Cst)
+	// FH_MEM_CBBC_QUEUE and HBUS_TARG_WRPTR use different address units.
+	s.io.write_32(s.io.user, 0x19d0 + 4 * MANAGEMENT_QUEUE, u32(q.dma.phys >> 8))
+	s.io.write_32(s.io.user, 0x460, MANAGEMENT_QUEUE << 8)
+	// iwl_scd_txq_cfg_cmd: enable without aggregation, window 64, SSN 0.
+	config := [12]u8{0, peer.station, 8, MANAGEMENT_QUEUE, 1, 0, 3, 64, 0, 0, 0, 0}
+	reply, issue := exchange(s, .Configure_Queue, config[:])
+	if issue != .None do return issue
+	if len(reply) != 4 do return .Transmit
+	for value, i in reply {
+		if value != config[i] do return .Transmit
+	}
+	q.table = ([^]u8)(table)[:table_bytes]
+	return .None
+}
+
+@(private)
+management_submit :: proc "contextless" (s: ^Radio_Session, frame: []u8) -> bool {
+	q := &s.management
+	if q.outstanding || len(q.table) == 0 do return false
+	if !management_descriptor(q.dma, q.table, u8(q.next), frame) do return false
+	q.outstanding = true
+	intrinsics.atomic_thread_fence(.Seq_Cst)
+	s.io.write_32(s.io.user, 0x460, MANAGEMENT_QUEUE << 8 | (u32(q.next) + 1) & 255)
+	return true
+}
+
+// A single-frame iwl_tx_resp_v3 has 36 fixed bytes, one status entry
+// and the next 12-bit scheduler sequence. The header uses only 8 index bits.
+@(private)
+management_complete :: proc "contextless" (q: ^Management_Queue, packet: []u8) -> bool {
+	if !q.outstanding || len(packet) != 4 + 36 + 4 + 4 || packet[0] != 0x1c || packet[1] != 0 ||
+	   packet[2] != u8(q.next) || packet[3] != MANAGEMENT_QUEUE || packet[4] != 1 ||
+	   packet[37] != 0x18 || packet[40] != 1 do return false
+	// agg_tx_status echoes the TX command sequence, not the next SSN.
+	if byte_order.read_u16_little_endian(packet, 42) != MANAGEMENT_QUEUE << 8 | u16(packet[2]) do return false
+	next := (q.next + 1) & 0xfff
+	if byte_order.read_u32_little_endian(packet, 44) & 0xfff != u32(next) do return false
+	q.next = next
+	q.outstanding = false
+	return true
+}

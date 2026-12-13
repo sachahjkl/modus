@@ -1,0 +1,91 @@
+#+build !freestanding
+#module iwl7265_model
+
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "driver:driver_harness"
+
+@(private = "file")
+expect_refusal :: proc(t: ^testing.T, dma: driver_harness.Dma_Memory, table: []u8, index: u8) {
+	frame, ok := decode_management(dma, table, index)
+	testing.expect(t, !ok && len(frame) == 0)
+}
+
+@(test)
+management_descriptor :: proc(t: ^testing.T) {
+	// Place the last byte at the 36-bit limit. Pin the wire bytes without
+	// using the station encoder, including the high address nibble.
+	size :: 9 * 4096
+	raw := _rt.heap_alloc(size)
+	defer _rt.heap_free(raw)
+	memory := ([^]u8)(raw)[:size]
+	for &value in memory do value = 0
+	dma := driver_harness.Dma_Memory{virt = uintptr(raw), phys = (1 << 36) - size, size = size}
+	page := memory[0x8000:]
+	table: [640]u8
+	indices := [4]u8{0, 63, 64, 255}
+	for index in indices {
+		offset := 128 * int(index)
+		tfd := memory[offset:offset + 128]
+		copy(tfd, []u8{
+			0,0,0,3, 0,0xf0,0xff,0xff,0x4f,1,
+			0x14,0xf0,0xff,0xff,0x0f,4, 0x54,0xf0,0xff,0xff,0x6f,0,
+		})
+		copy(page, []u8{
+			0x1c,0,index,5, 30,0,0,0, 8,0,0,0, 0,0,0,0,
+			0x0d,0x40,0,0, 1,0,0,0,
+		})
+		copy(page[44:], []u8{
+			0xff,0xff,0xff,0xff, 12,0xf0,0xff,0xff, 15,60,15,8, 2,0,0,0, 0xb0,
+		})
+		entry := 2 * int(index)
+		table[entry], table[entry + 1] = 10, 0x10
+		if index < 64 {
+			expect_refusal(t, dma, table[:], index)
+			copy(table[512 + entry:], table[entry:entry + 2])
+		}
+		expect_refusal(t, dma, table[:639], index)
+		expect_refusal(t, dma, memory[4096:4096 + 640], index)
+		bad := dma
+		bad.phys += 4096
+		expect_refusal(t, bad, table[:], index)
+		bad = dma
+		bad.size -= 4096
+		expect_refusal(t, bad, table[:], index)
+
+		// Redirect the payload to the header, then corrupt each field alone.
+		tfd[16] = 0x14
+		expect_refusal(t, dma, table[:], index)
+		tfd[16] = 0x54
+		fields := [3][]u8{tfd, page[:60], table[entry:entry + 2]}
+		for bytes in fields {
+			for _, i in bytes {
+				bytes[i] ~= 1
+				expect_refusal(t, dma, table[:], index)
+				bytes[i] ~= 1
+			}
+		}
+		page[5] = 0xff
+		expect_refusal(t, dma, table[:], index)
+		page[5] = 0
+		page[4] = 24
+		expect_refusal(t, dma, table[:], index)
+		page[4] = 30
+		frame, ok := decode_management(dma, table[:], index)
+		testing.expect(t, ok && len(frame) == 30 && &frame[0] == &page[60])
+
+		page[60] = 0
+		expect_refusal(t, dma, table[:], index)
+		page[56], page[4], tfd[20], tfd[21] = 3, 43, 0x3f, 1
+		table[entry] = 13
+		if index < 64 do table[512 + entry] = 13
+		frame, ok = decode_management(dma, table[:], index)
+		testing.expect(t, ok && len(frame) == 43 && &frame[0] == &page[60])
+	}
+}
+
+run_management_descriptor_test :: proc() -> int {
+	t: testing.T
+	management_descriptor(&t)
+	return t.failed
+}

@@ -23,7 +23,7 @@ queue_regions :: proc(t: ^testing.T, dma: driver_harness.Dma_Memory) {
 	sequence, ok := iwl7265.command_send(&q, .Nvm, []u8{0,0,0,0,42,0,6,0})
 	testing.expect(t, ok && sequence == 255 && m.tx_index == 0 && m.responding && !m.report.bad_transfer)
 
-	staging := tx.phys + tx.size
+	staging := dma.phys + dma.size - system.PAGE_SIZE
 	m.registers[0x1bc8 / 4] = 24
 	m.registers[0x1bc0 / 4] = u32((dma.phys + 128) >> 4)
 	m.registers[0x1bc4 / 4] = u32(dma.phys >> 8)
@@ -32,7 +32,7 @@ queue_regions :: proc(t: ^testing.T, dma: driver_harness.Dma_Memory) {
 	testing.expect(t, m.report.bad_transfer && m.report.responses == 0)
 
 	// A valid copy outside the command page must still be refused.
-	copy(([^]u8)(tx.virt + uintptr(tx.size))[:12], ([^]u8)(tx.virt + 0x8000)[:12])
+	copy(([^]u8)(dma.virt + uintptr(dma.size) - system.PAGE_SIZE)[:12], ([^]u8)(tx.virt + 0x8000)[:12])
 	m.tx_index = 255
 	m.report.commands = 0
 	(^u32)(tx.virt + 255 * 128 + 4)^ = u32(staging)
@@ -55,7 +55,7 @@ radio_lifetime :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 	testing.expect(t, s.state == .Ready && m.running && m.report.starts == 2 && m.report.stops == 1)
 	m.stop_during_scan = &s
 	s.selected = {bssid = {2,0,0,0,0,2}, infrastructure = true, channel = 36, length = 3}
-	link := iwl7265.Management_Link{user = &m, send = management_send}
+	link := iwl7265.Management_Context{station = 1, channel = 36}
 	testing.expect(t, iwl7265.associate_open(&s, link, s.selected.bssid) == .Configuration)
 	testing.expect(t, s.state == .Ready && m.running && m.report.management_frames == 0)
 	results: [2]iwl7265.Network
@@ -107,7 +107,11 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		{.Authentication_Refused, .Authentication, 2}, {.Association_Refused, .Association, 2},
 		{.Association_Silent, .Command_Timeout, 2}, {.Wrong_Peer, .Association, 2},
 		{.Wrong_Channel, .Receive, 2}, {.Invalid_Aid, .Association, 2},
-		{.Bad_Checksum, .Command_Timeout, 2}, {.Send_Refused, .Command, 2},
+		{.Bad_Checksum, .Command_Timeout, 2}, {.Send_Refused, .Transmit, 2},
+		{.Queue_Refused, .Transmit, 2}, {.Tx_Missing, .Command_Timeout, 2},
+		{.Tx_Index, .Transmit, 2}, {.Tx_Queue, .Transmit, 2}, {.Tx_Sequence, .Transmit, 2},
+		{.Tx_Short, .Transmit, 2}, {.Tx_Duplicate, .Transmit, 2},
+		{.Tx_Frame_Tag, .Transmit, 2},
 		{.Bad_Address, .Configuration, 1}, {.Bad_Nvm, .Configuration, 1},
 		{.Short_Nvm, .Configuration, 1}, {.No_Band, .Configuration, 1},
 		{.Radio_Disabled, .Radio_Disabled, 1}, {.Duplicate, .Calibration, 1},
@@ -124,6 +128,9 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		testing.expect(t, !result.bad_transfer && result.radio.version == 0 && result.radio.records == 0)
 		testing.expect(t, !result.active_association && result.association_id == 0)
 		if item.fault == .Authentication_Refused do testing.expect(t, result.management_frames == 1)
+		if item.fault == .Queue_Refused do testing.expect(t, result.management_descriptors == 0)
+		if item.fault == .Send_Refused do testing.expect(t, result.management_frames == 0)
+		if item.fault == .Tx_Missing do testing.expect(t, result.management_frames == 2 && result.tx_completions == 1)
 	}
 	short := simulate(&image, dma, storage[:STORAGE_BYTES-1])
 	testing.expect(t, short.refusal == .Calibration && short.starts == 1 && short.stops == 1)
@@ -132,8 +139,9 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	testing.expect(t, result.starts == 2 && result.stops == 2 && !result.bad_transfer)
 	testing.expect(t, result.active_after_scan && result.scans == 3 && result.networks == 2)
 	testing.expect(t, result.active_association && result.association_id == 42 && result.management_frames == 2)
-	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 16 && result.replayed == 7)
-	testing.expect(t, result.descriptors == 16 && result.responses == 47 && result.reposts >= 3)
+	testing.expect(t, result.management_descriptors == 2 && result.tx_completions == 2)
+	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 17 && result.replayed == 7)
+	testing.expect(t, result.descriptors == 17 && result.responses == 50 && result.reposts >= 3)
 	testing.expect(t, result.radio.address == ([6]u8{2,0x11,0x22,0x33,0x44,0x55}) && result.radio.version == 0xc11 && result.radio.records == 7)
 
 	// API 29 uses different triggers and a third bank in both stages.
@@ -144,7 +152,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	revision := simulate(&image, dma, storage[:])
 	testing.expect_value(t, revision.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !revision.bad_transfer && revision.transfers == 8 && revision.bytes == 8216)
-	testing.expect(t, revision.commands == 16 && revision.replayed == 7 && revision.stops == 2)
+	testing.expect(t, revision.commands == 17 && revision.replayed == 7 && revision.stops == 2)
 }
 
 run_startup_test :: proc() -> int {

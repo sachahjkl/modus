@@ -16,6 +16,7 @@ Fault :: enum {
 	Scan_Channel, Scan_No_Reply, Scan_Full,
 	Authentication_Refused, Association_Refused, Association_Silent, Wrong_Peer,
 	Wrong_Channel, Invalid_Aid, Bad_Checksum, Send_Refused,
+	Queue_Refused, Tx_Missing, Tx_Index, Tx_Queue, Tx_Sequence, Tx_Frame_Tag, Tx_Short, Tx_Duplicate,
 }
 
 Report :: struct {
@@ -29,6 +30,8 @@ Report :: struct {
 	networks: int,
 	active_after_scan: bool,
 	management_frames: int,
+	management_descriptors: int,
+	tx_completions: int,
 	association_id: u16,
 	active_association: bool,
 	descriptors: int,
@@ -48,6 +51,10 @@ Adapter :: struct {
 	fault: Fault,
 	report: Report,
 	access_point: Access_Point,
+	management_reset: bool,
+	management_enabled: bool,
+	management_index: u8,
+	completions_pending: int,
 	// The longer fixture reply is a 24-byte header, six fixed bytes and ten rate bytes.
 	management_reply: [40]u8,
 	reply_length: int,
@@ -187,7 +194,9 @@ radio_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 		if m.sram_address == SCHEDULER_BASE + 0x604 do m.context_ready = value != 0
 		m.sram_address += 4
 	case 0x460:
-		if m.scheduler[0x254 / 4] != 0 || value != 0 {
+		if value >> 8 == 5 {
+			if !management_doorbell(m, value) do m.report.bad_transfer = true
+		} else if m.scheduler[0x254 / 4] != 0 || value != 0 {
 			if !doorbell(m, value) do m.report.bad_transfer = true
 		}
 	case 0x1bc8:
@@ -206,6 +215,8 @@ radio_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 		if value & 0x80 != 0 {
 			r[0x20 / 4] = 1
 			m.scheduler = {}
+			m.management_reset, m.management_enabled = false, false
+			m.management_index, m.completions_pending = 0, 0
 			m.tx_index, m.rx_index = 0, 0
 			m.context_ready, m.responding = false, false
 		}

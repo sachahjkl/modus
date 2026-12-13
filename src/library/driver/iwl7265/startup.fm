@@ -9,7 +9,7 @@ Request :: enum u32 { Start = 1, Stop = 2 }
 
 // The flow handler owns one staging page until each transfer completes.
 // The receive ring can remain active throughout the transfer.
-DMA_PAGES :: RECEIVE_PAGES + COMMAND_PAGES + 1
+DMA_PAGES :: RECEIVE_PAGES + COMMAND_PAGES + MANAGEMENT_PAGES + 1
 // The legacy flow handler represents address bits 35:32 above the length.
 DMA_END :: 1 << 36
 
@@ -35,6 +35,7 @@ Init_Refusal :: enum {
 	Scan,
 	Results_Full,
 	Authentication,
+	Transmit,
 	Association,
 	Stop,
 }
@@ -47,7 +48,9 @@ run_stage :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Cl
 	rx := driver_harness.Dma_Memory{virt = dma.virt, phys = dma.phys, size = rx_bytes}
 	tx_bytes :: COMMAND_PAGES * system.PAGE_SIZE
 	tx := driver_harness.Dma_Memory{virt = dma.virt + rx_bytes, phys = dma.phys + rx_bytes, size = tx_bytes}
-	staging := driver_harness.Dma_Memory{virt = tx.virt + tx_bytes, phys = tx.phys + tx_bytes, size = system.PAGE_SIZE}
+	management_bytes :: MANAGEMENT_PAGES * system.PAGE_SIZE
+	session.management = Management_Queue{dma = {virt = tx.virt + tx_bytes, phys = tx.phys + tx_bytes, size = management_bytes}}
+	staging := driver_harness.Dma_Memory{virt = tx.virt + tx_bytes + management_bytes, phys = tx.phys + tx_bytes + management_bytes, size = system.PAGE_SIZE}
 	power := power_on(io, clock)
 	if power == .Ownership_Timeout || power == .Device_Removed do return .Power
 	refusal = .Power

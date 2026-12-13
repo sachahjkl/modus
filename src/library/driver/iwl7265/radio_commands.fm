@@ -8,6 +8,7 @@
 Radio_Command :: enum u8 {
 	Init_Complete = 0x04,
 	Passive_Scan = 0x51,
+	Configure_Queue = 0x1d,
 	Phy = 0x6a,
 	Calibration_Result = 0x6b,
 	Calibration_Data = 0x6c,
@@ -24,6 +25,7 @@ Radio_Session :: struct {
 	io: driver_harness.Register_IO,
 	clock: Power_Clock,
 	tx: Command_Queue,
+	management: Management_Queue,
 	rx: Receive_Queue,
 	config: iwl_firmware.Radio_Config,
 	store: Calibration_Store,
@@ -64,7 +66,7 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 		if tag & 0x8000 == 0 {
 			if answered || tag != sequence || packet[0] != u8(command) do return nil, .Command
 			if !command_complete(&s.tx, sequence) do return nil, .Command
-			if command == .Nvm do return body, .None
+			if command == .Nvm || command == .Configure_Queue do return body, .None
 			if len(body) != 0 do return nil, .Command
 			answered = true
 		} else {

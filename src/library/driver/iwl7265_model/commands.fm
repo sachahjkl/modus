@@ -55,6 +55,9 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 		m.report.replayed += 1
 	case COMMANDS, COMMANDS + 1, COMMANDS + 2:
 		if command != .Passive_Scan || !scan_request(m, payload) do return false
+	case COMMANDS + 3:
+		if command != .Configure_Queue || !m.management_reset || m.report.scans != 3 ||
+		   !same(payload, []u8{0,1,8,5,1,0,3,64,0,0,0,0}) do return false
 	case:
 		return false
 	}
@@ -68,12 +71,24 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	m.packet = {}
 	p := m.packet[:]
+	if m.completions_pending > 0 && (m.report.management_descriptors == 1 || m.reply_length == 0) {
+		return transmit_response(m, p), true
+	}
 	if m.reply_length != 0 do return management_packet(m, p), true
 	p[0] = u8(m.pending)
 	byte_order.write_u16_little_endian(p, 2, m.sequence)
 	if m.fault == .Wrong_Sequence do p[2] += 1
 	if m.fault == .Wrong_Command do p[0] = 0xff
 	if m.pending == .Passive_Scan do return scan_response(m, p), true
+	if m.pending == .Configure_Queue {
+		copy(p[4:], []u8{0,1,8,5})
+		if m.fault == .Queue_Refused {
+			p[7] = 4
+		} else {
+			m.management_enabled = true
+		}
+		return p[:8], true
+	}
 	switch m.report.commands {
 	case 1:
 		copy(p[4:], []u8{42,0,6,0,0,0,0,0, 0x11,2,0x33,0x22,0x55,0x44})

@@ -3,18 +3,11 @@
 #import "driver:iwl7265"
 #import "modus:contract/byte_order"
 
-// Outbound frames cross the simulated medium. Replies have to traverse
-// the same DMA descriptors, completion counter and parser as beacons.
+// Only a frame reconstructed from a validated DMA descriptor reaches
+// the simulated medium. The model has a station on channel 36.
 @(private)
-management_send :: proc "contextless" (user: rawptr, channel: u16, frame: []u8) -> bool {
-	m := (^Adapter)(user)
-	if m.fault == .Send_Refused do return false
-	if !m.running || m.responding || m.report.starts != 2 || m.report.stops != 1 ||
-	   m.report.scans != 3 || m.reply_length != 0 {
-		m.report.bad_transfer = true
-		return false
-	}
-	reply, ok := access_point_reply(&m.access_point, channel, frame, m.management_reply[:])
+access_point_receive :: proc "contextless" (m: ^Adapter, frame: []u8) -> bool {
+	reply, ok := access_point_reply(&m.access_point, 36, frame, m.management_reply[:])
 	if !ok {
 		m.report.bad_transfer = true
 		return false
@@ -54,7 +47,7 @@ exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Sessi
 	// Refresh the selection after the empty scan. Only the second access
 	// point with this name offers an open infrastructure network.
 	target := [6]u8{2,0,0,0,0,2}
-	link := iwl7265.Management_Link{user = m, send = management_send}
+	link := iwl7265.Management_Context{station = 1, channel = 36}
 	if iwl7265.associate_open(s, link, target) != .Configuration do return .Association
 	results: [2]iwl7265.Network
 	found, problem := iwl7265.discover(s, []u16{6,36}, results[:], &target)

@@ -1,0 +1,143 @@
+#+build !freestanding
+#module iwl7265
+
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
+
+#import "driver:driver_harness"
+#import "std:testing"
+
+@(test)
+management_descriptor_checks_before_writing :: proc(t: ^testing.T) {
+	size :: 9 * 4096
+	storage: [size + 4095]u8
+	for &value in storage do value = 0xaa
+	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
+	dma := driver_harness.Dma_Memory{address, 0x1000, size}
+	table: [641]u8
+	buffer: [MANAGEMENT_BYTES + 1]u8
+	station := [6]u8{2, 1, 2, 3, 4, 5}
+	network := Network{bssid = {4, 6, 7, 8, 9, 10}, channel = 36, infrastructure = true, length = 32}
+	network.ssid[31] = 1
+	frame, ok := management_request(buffer[:], .Authenticate, station, network)
+	testing.expect(t, ok)
+	cases := [?]driver_harness.Dma_Memory{
+		{}, {address + 1, 0x1000, size}, {address, 1, size},
+		{address, 0x1000, size - 4096}, {address, 0x1000, size + 4096},
+		{address, (1 << 36) - size + 4096, size}, {address, max(u64) - 4095, size},
+	}
+	for bad in cases {
+		testing.expect(t, !management_descriptor(bad, table[:640], 0, frame))
+	}
+	table_lengths := [?]int{0, 1, 639, 641}
+	for offset in ([?]uintptr{0, 0x8000, size - 640}) {
+		alias := ([^]u8)(address + offset)[:640]
+		testing.expect(t, !management_descriptor(dma, alias, 0, frame))
+	}
+	for length in table_lengths {
+		testing.expect(t, !management_descriptor(dma, table[:length], 0, frame))
+	}
+	offsets := [?]int{0, 1, 22, 24, 26, 28}
+	for offset in offsets {
+		frame[offset] += 1
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, frame))
+		frame[offset] -= 1
+	}
+	testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:31]))
+	request, associated := management_request(buffer[:], .Associate, station, network)
+	testing.expect(t, associated && len(request) == MANAGEMENT_BYTES)
+	for end in 0 ..< MANAGEMENT_BYTES {
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:end]))
+	}
+	testing.expect(t, !management_descriptor(dma, table[:640], 0, buffer[:]))
+	name_lengths := [?]u8{0, 33, 255}
+	for length in name_lengths {
+		request[29] = length
+		testing.expect(t, !management_descriptor(dma, table[:640], 0, request))
+	}
+	for value in storage do testing.expect(t, value == 0xaa)
+	for value in table do testing.expect(t, value == 0)
+}
+
+@(test)
+management_descriptor_encodes_legacy_buffers :: proc(t: ^testing.T) {
+	size :: 9 * 4096
+	storage: [size + 4095]u8
+	address := (uintptr(&storage[0]) + 4095) &~ uintptr(4095)
+	dma := driver_harness.Dma_Memory{address, (1 << 36) - size, size}
+	station := [6]u8{2, 1, 2, 3, 4, 5}
+	network := Network{bssid = {4, 6, 7, 8, 9, 10}, channel = 36, infrastructure = true, length = 32}
+	network.ssid[0] = 1
+	buffer: [MANAGEMENT_BYTES]u8
+	indices := [?]u8{0, 63, 64, 255}
+	for index in indices {
+		for &value in storage do value = 0xaa
+		table: [640]u8
+		step := Management_Step.Authenticate
+		timeout: u8 = 2
+		count: u8 = 10
+		if index == 63 || index == 255 {
+			step = .Associate
+			timeout = 3
+			count = 20
+			if index == 255 {
+				network.length = 1
+				count = 13
+			}
+		}
+		frame, ok := management_request(buffer[:], step, station, network)
+		testing.expect(t, ok && management_descriptor(dma, table[:], index, frame))
+		expected: [640]u8
+		expected[int(index)*2] = count
+		expected[int(index)*2 + 1] = 0x10
+		if index < 64 {
+			expected[512 + int(index)*2] = count
+			expected[513 + int(index)*2] = 0x10
+		}
+		testing.expect(t, table == expected)
+		// The last legal command page starts at 0xf_ffff_f000.
+		descriptor := [?]u8{
+			0, 0, 0, 3,
+			0, 0xf0, 0xff, 0xff, 0x4f, 1,
+			20, 0xf0, 0xff, 0xff, 0x0f, 4,
+			84, 0xf0, 0xff, 0xff, u8((len(frame)-24)*16 + 15), u8((len(frame)-24)/16),
+		}
+		slot := ([^]u8)(address + uintptr(index)*128)[:128]
+		for value, offset in descriptor do testing.expect(t, slot[offset] == value)
+		for value in slot[len(descriptor):] do testing.expect(t, value == 0)
+		header := [?]u8{
+			0x1c, 0, index, 5, u8(len(frame)), 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0,
+			0x0d, 0x40, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+			0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255,
+			12, 0xf0, 255, 255, 15, 60, 15, 8, timeout, 0, 0, 0,
+		}
+		body := ([^]u8)(address + 0x8000)[:4096]
+		for value, offset in header do testing.expect(t, body[offset] == value)
+		for value, offset in frame do testing.expect(t, body[60 + offset] == value)
+		testing.expect(t, body[60 + len(frame)] == 0xaa)
+	}
+}
+
+@(test)
+completion_keeps_unmatched_buffer :: proc(t: ^testing.T) {
+	// Final TFD and final scheduler sequence wrap together.
+	q := Management_Queue{next = 4095, outstanding = true}
+	reply: [48]u8
+	reply[0], reply[2], reply[3], reply[4] = 0x1c, 255, 5, 1
+	reply[37], reply[40], reply[42], reply[43] = 0x18, 1, 255, 5
+	for offset in ([?]int{0,1,2,3,4,37,40,42,43,44,45}) {
+		reply[offset] ~= 1
+		testing.expect(t, !management_complete(&q, reply[:]) && q.outstanding && q.next == 4095)
+		reply[offset] ~= 1
+	}
+	testing.expect(t, management_complete(&q, reply[:]) && !q.outstanding && q.next == 0)
+	testing.expect(t, !management_complete(&q, reply[:]) && q.next == 0)
+}
+
+run_management_descriptor_test :: proc() -> int {
+	state: _ft.T
+	management_descriptor_checks_before_writing(&state)
+	management_descriptor_encodes_legacy_buffers(&state)
+	completion_keeps_unmatched_buffer(&state)
+	return state.failed
+}

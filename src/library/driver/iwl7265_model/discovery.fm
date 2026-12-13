@@ -88,7 +88,7 @@ exercise_discovery :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session
 		if network.privacy != (network.channel == 6) || network.length != 3 || !same(network.ssid[:3], []u8{'l','a','b'}) do return .Scan
 	}
 	m.report.networks = len(found)
-	link := iwl7265.Management_Link{user = m, send = management_send}
+	link := iwl7265.Management_Context{station = 1, channel = 36}
 	if iwl7265.associate_open(s, link, protected) != .Configuration || m.report.management_frames != 0 do return .Association
 	m.report.scans += 1
 	empty, problem := iwl7265.discover(s, []u16{11}, scratch)

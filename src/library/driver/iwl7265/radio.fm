@@ -115,6 +115,7 @@ shutdown_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
 	s.association_id = 0
 	drained := command_stop(&s.tx, s.clock)
 	if power_off(s.io, s.clock) != .None || !drained do return .Stop
+	s.management = {}
 	s.state = .Idle
 	return .None
 }
