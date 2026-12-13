@@ -1,0 +1,105 @@
+#module source_tls
+
+#import "std:net/tls"
+
+// RFC 8446 section 5.2 includes padding and the authentication tag.
+WIRE_SIZE :: tls.RECORD_HEADER_SIZE + tls.MAX_CIPHERTEXT_SIZE
+
+// Keep the stream at one address. Advance outbound and plaintext by the
+// accepted prefixes only. Both slices borrow the storage below.
+Stream :: struct {
+	client:     tls.Client_State,
+	outbound:   []u8,
+	plaintext:  []u8,
+	terminal:   tls.Tls_Error,
+	incoming:   [WIRE_SIZE]u8,
+	buffered:   int,
+	outgoing:   [WIRE_SIZE]u8,
+	opened:     [tls.MAX_CIPHERTEXT_SIZE - tls.AUTH_TAG_SIZE]u8,
+}
+
+// Supply a fresh stream for each connection.
+begin :: proc "contextless" (
+	stream: ^Stream,
+	host: string,
+	now_unix: i64,
+	entropy: [64]u8,
+	object: []u8,
+	roots: []tls.X509_Certificate,
+	handshake: []u8,
+) -> Refusal {
+	if stream == nil || stream.client.phase != .Initial do return .Client
+	refusal := start(&stream.client, host, now_unix, entropy, object, roots, handshake)
+	if refusal != .None do return refusal
+	hello, status := tls.client_write_client_hello(&stream.client, stream.outgoing[:])
+	if status != .None {
+		stream.terminal = status
+		return .Client
+	}
+	stream.outbound = hello
+	return .None
+}
+
+pending :: proc "contextless" (stream: ^Stream) -> bool {
+	return len(stream.outbound) != 0 || len(stream.plaintext) != 0
+}
+
+// Retry the unaccepted suffix after draining both outputs. A short
+// record stays in the stream until the next call.
+receive :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Error) {
+	if stream == nil || stream.client.phase == .Initial do return 0, .Invalid_Argument
+	if stream.terminal != .None do return 0, stream.terminal
+	if pending(stream) do return 0, .None
+	used := 0
+	for {
+		total, framed := tls.record_peek_length(stream.incoming[:stream.buffered])
+		if framed == .Incomplete {
+			if used == len(input) do break
+			if total == 0 do total = tls.RECORD_HEADER_SIZE
+			count := min(total - stream.buffered, len(input) - used)
+			copy(stream.incoming[stream.buffered:total], input[used:used + count])
+			stream.buffered += count
+			used += count
+			continue
+		}
+		if framed != .None {
+			stream.terminal = framed
+			return used, framed
+		}
+		connected := stream.client.phase == .Connected
+		result, opened := tls.client_process_record(&stream.client, stream.incoming[:total], stream.outgoing[:], stream.opened[:])
+		stream.buffered = 0
+		if opened != .None {
+			if opened == .Closed && !connected do opened = .Unexpected_Message
+			stream.terminal = opened
+			return used, opened
+		}
+		stream.outbound = result.response
+		stream.plaintext = result.application_data
+		break
+	}
+	return used, .None
+}
+
+// A zero count with no error means the caller must drain output or
+// continue the handshake before it can send more of the request.
+send :: proc "contextless" (stream: ^Stream, input: []u8) -> (int, tls.Tls_Error) {
+	if stream == nil || stream.client.phase == .Initial do return 0, .Invalid_Argument
+	if stream.terminal != .None do return 0, stream.terminal
+	if pending(stream) || stream.client.phase != .Connected || len(input) == 0 do return 0, .None
+	count := min(len(input), tls.MAX_PLAINTEXT_SIZE)
+	record, status := tls.client_write_application_data(&stream.client, stream.outgoing[:], input[:count])
+	if status != .None {
+		stream.terminal = status
+		return 0, status
+	}
+	stream.outbound = record
+	return count, .None
+}
+
+// Call only after offering all transport bytes, including the final read.
+end_input :: proc "contextless" (stream: ^Stream) -> tls.Tls_Error {
+	if stream == nil || stream.client.phase == .Initial do return .Invalid_Argument
+	if stream.terminal == .None do stream.terminal = .Transport_Error
+	return stream.terminal
+}

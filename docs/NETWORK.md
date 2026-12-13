@@ -331,6 +331,14 @@ The test refuses a matching common name with a different DNS alternative
 name. It then sends a request from `modus:http_client` through the TLS
 session and checks the decrypted HTTP/1.1 bytes.
 
+Use `source_tls.begin` with a fresh `Stream` at a fixed address. Drain
+`outbound` to TCP and `plaintext` to HTTP. Advance each slice only by
+the number of bytes accepted. Pass incoming bytes to `receive` and
+the request to `send`. Keep the unconsumed suffix for the next call.
+After the final transport bytes, call `end_input`. Only `Closed`
+indicates an authenticated end. A TCP disconnect without a TLS
+`close_notify` returns `Transport_Error`.
+
 Use `request_make` to check a GET or POST against the granted hosts.
 Pass its host spelling to TLS. Use `request_write` to encode the request.
 The client requests identity encoding and closes after one response.

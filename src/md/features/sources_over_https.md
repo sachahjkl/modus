@@ -235,6 +235,21 @@ uses zero to skip time checks, so zero must not reach it. The caller
 owns the scratch certificates and handshake buffer until the connection
 ends. Refuse setup before touching the client if any input is missing.
 
+The caller owns one stationary stream per connection. Start its client
+before sending ClientHello. Formula's blocking transport cannot suspend a
+write on the network ring. Instead, use its record length check and TLS
+state machine. Keep at most one incoming record, one outgoing record and
+one authenticated plaintext fragment. Their sizes follow RFC 8446 section 5.
+Allow room for padding when opening a record.
+
+The caller advances each output slice only by the bytes accepted by TCP
+or HTTP. While either slice has bytes, accept no new input. This keeps
+Finished ahead of the request and prevents a retry from advancing the
+record sequence twice. Report the exact input prefix accepted. Leave
+coalesced records with the caller. A transport end without authenticated
+close_notify is premature, even at a record boundary. Keep the first
+terminal result and the peer alert for the caller.
+
 ### Source requests and redirect decisions
 
 `modus:http_client` makes decisions before the caller opens a connection.

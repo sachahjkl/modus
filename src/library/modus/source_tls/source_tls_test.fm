@@ -4,6 +4,7 @@
 
 #import "modus:trust_store"
 #import "modus:http_client"
+#import "std:crypto/aes"
 #import "std:net/tls"
 #import "std:testing"
 
@@ -107,46 +108,194 @@ source_session :: proc(t: ^testing.T) {
 	testing.expect(t, start(&client, "source.test", now, client_entropy, nil, scratch[:], handshake[:]) == .Trust_Store)
 	testing.expect(t, client.current_unix_time == 17)
 
-	for host in ([2]string{"other.test", "source.test"}) {
-		server: tls.Server_State
-		testing.expect(t, start(&client, host, now, client_entropy, object, scratch[:], handshake[:]) == .None)
-		testing.expect(t, tls.server_init(&server, server_entropy, seed, cert, "http/1.1") == .None)
-		outbound, inbound, plain: [4096]u8
-		hello, write_status := tls.client_write_client_hello(&client, outbound[:])
-		testing.expect(t, write_status == .None)
-		flight, server_status := tls.server_process_record(&server, hello, inbound[:], plain[:])
-		testing.expect(t, server_status == .None)
-		testing.expect(t, transmute(string)server.client_sni[:server.client_sni_length] == host)
-		remaining := flight.response
-		status: tls.Tls_Error
-		finished: []u8
-		for len(remaining) > 0 {
-			result, err := tls.client_process_record(&client, remaining, outbound[:], plain[:])
-			status = err
-			if status != .None do break
-			if result.consumed <= 0 {
-				testing.expect(t, false)
-				return
-			}
-			remaining = remaining[result.consumed:]
-			if len(result.response) > 0 do finished = result.response
-		}
-		if host == "other.test" {
-			testing.expect(t, status == .Bad_Certificate && client.phase != .Connected && len(finished) == 0)
-			continue
-		}
-		testing.expect(t, status == .None && client.phase == .Connected && client.negotiated_version == .Tls_1_3)
-		_, finish_status := tls.server_process_record(&server, finished, inbound[:], plain[:])
-		testing.expect(t, finish_status == .None && server.phase == .Connected)
-		hosts := [?]string{host}
-		target: [len("/source")]u8
-		request, made := http_client.request_make(target[:], hosts[:], "https://SOURCE.test/source", .Get)
-		testing.expect(t, made == .None && request.host == host)
-		wire, encoded := http_client.request_write(plain[:], hosts[:], request)
-		testing.expect(t, encoded == .None)
-		record, sent := tls.client_write_application_data(&client, outbound[:], wire)
-		received, opened := tls.server_process_record(&server, record, inbound[:], plain[:])
-		expected :: "GET /source HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
-		testing.expect(t, sent == .None && opened == .None && transmute(string)received.application_data == expected)
+	oversized := [6]u8{22, 3, 3, 255, 255, 0}
+	for cut in 0 ..= tls.RECORD_HEADER_SIZE {
+		stream: Stream
+		if !testing.expect(t, begin(&stream, "source.test", now, client_entropy, object, scratch[:], handshake[:]) == .None) do return
+		stream.outbound = nil
+		used, status := receive(&stream, oversized[:cut])
+		terminal := tls.Tls_Error.Transport_Error
+		if cut == tls.RECORD_HEADER_SIZE do terminal = .Record_Overflow
+		testing.expect(t, used == cut && status == (.Record_Overflow if cut == tls.RECORD_HEADER_SIZE else .None))
+		check_terminal(t, &stream, terminal)
 	}
+
+	early_close: Stream
+	if !testing.expect(t, begin(&early_close, "source.test", now, client_entropy, object, scratch[:], handshake[:]) == .None) do return
+	early_close.outbound = nil
+	alert := [7]u8{21, 3, 3, 0, 2, 1, 0}
+	consumed, refused := receive(&early_close, alert[:])
+	testing.expect(t, consumed == len(alert) && refused == .Unexpected_Message)
+	check_terminal(t, &early_close, .Unexpected_Message)
+
+	for scenario in Session_Case {
+		stream: Stream
+		server: tls.Server_State
+		host := "other.test" if scenario == .Wrong_Host else "source.test"
+		if !testing.expect(t, begin(&stream, host, now, client_entropy, object, scratch[:], handshake[:]) == .None) do return
+		if !testing.expect(t, tls.server_init(&server, server_entropy, seed, cert, "http/1.1") == .None) do return
+		check_exchange(t, &stream, &server, host, scenario)
+	}
+}
+
+Session_Case :: enum { Wrong_Host, Alert, Damaged, Truncated, Missing_Close, Record_Limit, Padded, Fragmented, Coalesced }
+
+// The TLS writer emits no padding. Seal a single byte with enough zero
+// padding to fill the entire receive buffer before the reader strips it.
+check_padded_record :: proc(t: ^testing.T, stream: ^Stream, keys: ^tls.Traffic_Keys) {
+	if !testing.expect(t, keys.cipher_suite == .Tls_Aes_128_Gcm_Sha256) do return
+	record: [WIRE_SIZE]u8
+	header := record[:tls.RECORD_HEADER_SIZE]
+	header[0] = u8(tls.Content_Type.Application_Data)
+	header[1], header[2] = 3, 3 // TLS 1.3 uses the legacy record version 0x0303.
+	header[3], header[4] = u8(tls.MAX_CIPHERTEXT_SIZE >> 8), u8(tls.MAX_CIPHERTEXT_SIZE & 255)
+	body := record[len(header):WIRE_SIZE - tls.AUTH_TAG_SIZE]
+	body[0], body[1] = 'x', u8(tls.Content_Type.Application_Data)
+	key: aes.Key_128
+	for i in 0 ..< len(key) do key[i] = keys.key[i]
+	// The first application record uses the IV unchanged (RFC 8446 section 5.3).
+	if !testing.expect(t, keys.sequence_number == 0) do return
+	tag, sealed := aes.gcm_seal_128(body, key, keys.iv, header, body)
+	if !testing.expect(t, sealed == .None) do return
+	for i in 0 ..< len(tag) do record[len(header) + len(body) + i] = tag[i]
+	count, status := receive(stream, record[:])
+	testing.expect(t, status == .None && count == len(record) && transmute(string)stream.plaintext == "x")
+}
+
+check_terminal :: proc(t: ^testing.T, stream: ^Stream, expected: tls.Tls_Error) {
+	testing.expect(t, end_input(stream) == expected && !pending(stream))
+	extra := [1]u8{1}
+	read_count, read_status := receive(stream, extra[:])
+	write_count, write_status := send(stream, extra[:])
+	testing.expect(t, read_count == 0 && read_status == expected)
+	testing.expect(t, write_count == 0 && write_status == expected && !pending(stream))
+}
+
+check_exchange :: proc(t: ^testing.T, stream: ^Stream, server: ^tls.Server_State, host: string, scenario: Session_Case) {
+	inbound: [2 * WIRE_SIZE]u8
+	plain: [WIRE_SIZE]u8
+	flight, server_status := tls.server_process_record(server, stream.outbound, inbound[:], plain[:])
+	if !testing.expect(t, server_status == .None && transmute(string)server.client_sni[:server.client_sni_length] == host) do return
+	stream.outbound = stream.outbound[1:]
+	blocked, waiting := receive(stream, flight.response)
+	testing.expect(t, blocked == 0 && waiting == .None)
+	stream.outbound = nil
+	remaining := flight.response
+	for len(remaining) > 0 {
+		piece := remaining
+		if scenario == .Fragmented do piece = piece[:1]
+		count, status := receive(stream, piece)
+		if scenario == .Wrong_Host && status != .None {
+			testing.expect(t, status == .Bad_Certificate && stream.client.phase != .Connected)
+			check_terminal(t, stream, .Bad_Certificate)
+			return
+		}
+		if !testing.expect(t, status == .None && count > 0 && count <= len(piece)) do return
+		remaining = remaining[count:]
+	}
+	if !testing.expect(t, scenario != .Wrong_Host && stream.client.phase == .Connected && stream.client.negotiated_version == .Tls_1_3) do return
+	_, finish_status := tls.server_process_record(server, stream.outbound, inbound[:], plain[:])
+	if !testing.expect(t, finish_status == .None && server.phase == .Connected) do return
+	if scenario == .Padded {
+		stream.outbound = nil
+		check_padded_record(t, stream, &server.write_keys)
+		return
+	}
+	if scenario == .Record_Limit {
+		stream.outbound = nil
+		payload: [tls.MAX_PLAINTEXT_SIZE + 1]u8
+		for i in 0 ..< len(payload) do payload[i] = u8(i)
+		offset := 0
+		for offset < len(payload) {
+			accepted, sent := send(stream, payload[offset:])
+			if !testing.expect(t, sent == .None && accepted == min(len(payload) - offset, tls.MAX_PLAINTEXT_SIZE)) do return
+			result, opened := tls.server_process_record(server, stream.outbound, inbound[:], plain[:])
+			if !testing.expect(t, opened == .None && transmute(string)result.application_data == transmute(string)payload[offset:offset + accepted]) do return
+			stream.outbound = nil
+			echo, sealed := tls.server_write_application_data(server, inbound[:], result.application_data)
+			consumed, received := receive(stream, echo)
+			testing.expect(t, sealed == .None && received == .None && consumed == len(echo))
+			testing.expect(t, transmute(string)stream.plaintext == transmute(string)result.application_data)
+			stream.plaintext = nil
+			offset += accepted
+		}
+		return
+	}
+
+	hosts := [?]string{host}
+	target: [len("/source")]u8
+	request, made := http_client.request_make(target[:], hosts[:], "https://SOURCE.test/source", .Get)
+	testing.expect(t, made == .None && request.host == host)
+	wire, encoded := http_client.request_write(plain[:], hosts[:], request)
+	testing.expect(t, encoded == .None)
+	early, early_status := send(stream, wire)
+	testing.expect(t, early == 0 && early_status == .None)
+	stream.outbound = nil
+	sent, status := send(stream, wire)
+	if !testing.expect(t, status == .None && sent == len(wire)) do return
+	retry, retry_status := send(stream, wire)
+	testing.expect(t, retry == 0 && retry_status == .None)
+	received, opened := tls.server_process_record(server, stream.outbound, inbound[:], plain[:])
+	expected :: "GET /source HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+	if !testing.expect(t, opened == .None && transmute(string)received.application_data == expected) do return
+	stream.outbound = nil
+
+	if scenario == .Alert {
+		alert := [2]u8{u8(tls.Alert_Level.Fatal), u8(tls.Alert_Description.Access_Denied)}
+		record, sealed := tls.record_encrypt(inbound[:], &server.write_keys, .Alert, alert[:])
+		count, refusal := receive(stream, record)
+		testing.expect(t, sealed == .None && count == len(record) && refusal == .Alert_Received && stream.client.last_alert == .Access_Denied)
+		check_terminal(t, stream, .Alert_Received)
+		return
+	}
+	header :: "HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n"
+	first, sealed := tls.server_write_application_data(server, inbound[:], transmute([]u8)string(header))
+	if !testing.expect(t, sealed == .None) do return
+	if scenario == .Damaged {
+		first[len(first) - 1] = ~first[len(first) - 1]
+		count, refusal := receive(stream, first)
+		testing.expect(t, count == len(first) && refusal == .Bad_Record_Mac)
+		check_terminal(t, stream, .Bad_Record_Mac)
+		return
+	}
+	if scenario == .Truncated {
+		count, partial := receive(stream, first[:len(first) - 1])
+		testing.expect(t, count == len(first) - 1 && partial == .None)
+		check_terminal(t, stream, .Transport_Error)
+		return
+	}
+	second, body_status := tls.server_write_application_data(server, inbound[len(first):], transmute([]u8)string("data"))
+	if !testing.expect(t, body_status == .None) do return
+	response := inbound[:len(first) + len(second)]
+	if scenario != .Missing_Close {
+		close_record, close_status := tls.server_write_close_notify(server, inbound[len(response):])
+		if !testing.expect(t, close_status == .None) do return
+		response = inbound[:len(response) + len(close_record)]
+	}
+	prefix := 0
+	if scenario == .Fragmented {
+		for prefix < len(first) - 1 {
+			used, partial := receive(stream, response[prefix:prefix + 1])
+			if !testing.expect(t, used == 1 && partial == .None && !pending(stream)) do return
+			prefix += used
+		}
+	}
+	count, read_status := receive(stream, response[prefix:])
+	count += prefix
+	if !testing.expect(t, count == len(first) && read_status == .None && transmute(string)stream.plaintext == header) do return
+	stream.plaintext = stream.plaintext[1:]
+	held, held_status := receive(stream, response[count:])
+	testing.expect(t, held == 0 && held_status == .None && transmute(string)stream.plaintext == header[1:])
+	stream.plaintext = nil
+	body_count, body_read := receive(stream, response[count:])
+	testing.expect(t, body_count == len(second) && body_read == .None && transmute(string)stream.plaintext == "data")
+	stream.plaintext = nil
+	if scenario == .Missing_Close {
+		check_terminal(t, stream, .Transport_Error)
+		return
+	}
+	last := response[count + body_count:]
+	end_count, closed := receive(stream, last)
+	testing.expect(t, end_count == len(last) && closed == .Closed)
+	check_terminal(t, stream, .Closed)
 }
