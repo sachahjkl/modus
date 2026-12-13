@@ -327,6 +327,27 @@ restored records. The service stops the adapter after the test.
 Physical startup on the Acer remains unverified.
 This test does not associate with an access point.
 
+### Use Wi-Fi without a data disk
+
+Choose an access point that advertises WPA2-Personal with CCMP.
+Use its exact SSID, BSSID and channel. For example:
+
+```sh
+nix develop -c modustool machine usb acer-7265.bundle lab 02:00:00:00:00:02 36 --release --jobs=2
+```
+
+The signed image contains the public network selection and both firmware
+images. It gives no block device to the system. The virtual machine uses
+a public test passphrase and checks that the console receives no text.
+
+On the laptop, check the network name in the Wi-Fi window.
+Enter the passphrase on a local keyboard. Use 8 to 63 printable ASCII
+characters. To skip Wi-Fi, leave the field empty and press Enter.
+Only the derived key goes to the root service. It lasts for this boot.
+The first network request starts association. The prompt does not
+confirm that the access point accepted the key. An access point that
+also advertises WPA3 can have an unsupported security announcement.
+
 ### Build a Wi-Fi desktop
 
 Use a machine with a persistent machine key. Prepare a profile with

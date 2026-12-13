@@ -15,23 +15,86 @@ Profile :: struct {
 	pmk:     [32]u8,
 }
 
+// The signed selector contains only the public prefix of the profile.
+Selector :: struct {
+	ssid:    [32]u8,
+	length:  u8,
+	bssid:   [6]u8,
+	channel: u16,
+}
+
+SELECTOR_BYTES :: 32 + 1 + 6 + 2
 @(private)
-PLAIN_BYTES :: 32 + 1 + 6 + 2 + 32
+PLAIN_BYTES :: SELECTOR_BYTES + 32
 @(private)
 TAG_OFFSET :: aead.XIV_SIZE + PLAIN_BYTES
 SEALED_BYTES :: TAG_OFFSET + aead.TAG_SIZE
 
-valid :: proc "contextless" (profile: ^Profile) -> bool {
-	if profile == nil || profile.length == 0 || int(profile.length) > len(profile.ssid) do return false
-	if crypto.is_zero_constant_time(profile.ssid[profile.length:]) != 1 ||
-	   profile.bssid[0] & 1 != 0 || profile.bssid == {} ||
-	   crypto.is_zero_constant_time(profile.pmk[:]) != 0 do return false
+@(private)
+network_valid :: proc "contextless" (network: Selector) -> bool {
+	if network.length == 0 || int(network.length) > len(network.ssid) do return false
+	if crypto.is_zero_constant_time(network.ssid[network.length:]) != 1 ||
+	   network.bssid[0] & 1 != 0 || network.bssid == {} do return false
 
 	// The Intel station uses 20 MHz channels on either band, without channel 14.
-	channel := profile.channel
+	channel := network.channel
 	return (channel >= 1 && channel <= 13) ||
 	       (channel % 4 == 0 && ((channel >= 36 && channel <= 64) || (channel >= 100 && channel <= 144))) ||
 	       (channel % 4 == 1 && channel >= 149 && channel <= 165)
+}
+
+@(private)
+profile_network :: proc "contextless" (profile: ^Profile) -> Selector {
+	return Selector{profile.ssid, profile.length, profile.bssid, profile.channel}
+}
+
+valid :: proc "contextless" (profile: ^Profile) -> bool {
+	return profile != nil && network_valid(profile_network(profile)) &&
+	       crypto.is_zero_constant_time(profile.pmk[:]) == 0
+}
+
+@(private)
+selector_valid :: proc "contextless" (selector: Selector) -> bool {
+	if !network_valid(selector) do return false
+	// The unlock window displays the SSID as text. A sealed profile can use binary names.
+	for value in selector.ssid[:selector.length] {
+		if value < 32 || value > 126 do return false
+	}
+	return true
+}
+
+@(private)
+write_network :: proc "contextless" (network: Selector, output: []u8) {
+	copy(output[:32], network.ssid[:])
+	output[32] = network.length
+	copy(output[33:39], network.bssid[:])
+	byte_order.write_u16_little_endian(output, 39, network.channel)
+}
+
+@(private)
+read_network :: proc "contextless" (input: []u8) -> Selector {
+	network: Selector
+	copy(network.ssid[:], input[:32])
+	network.length = input[32]
+	copy(network.bssid[:], input[33:39])
+	network.channel = byte_order.read_u16_little_endian(input, 39)
+	return network
+}
+
+selector_encode :: proc "contextless" (selector: ^Selector, output: []u8) -> bool {
+	if selector == nil || len(output) != SELECTOR_BYTES do return false
+	candidate := selector^
+	if !selector_valid(candidate) do return false
+	write_network(candidate, output)
+	return true
+}
+
+selector_decode :: proc "contextless" (input: []u8, selector: ^Selector) -> bool {
+	if selector == nil || len(input) != SELECTOR_BYTES do return false
+	candidate := read_network(input)
+	if !selector_valid(candidate) do return false
+	selector^ = candidate
+	return true
 }
 
 @(private)
@@ -54,11 +117,8 @@ seal :: proc "contextless" (machine: ^[32]u8, nonce: [24]u8, profile: ^Profile, 
 	defer aead.reset(&cipher)
 	plain: [PLAIN_BYTES]u8
 	defer crypto.zero_explicit(&plain, size_of(plain))
-	copy(plain[:32], profile.ssid[:])
-	plain[32] = profile.length
-	copy(plain[33:39], profile.bssid[:])
-	byte_order.write_u16_little_endian(plain[:], 39, profile.channel)
-	copy(plain[41:], profile.pmk[:])
+	write_network(profile_network(profile), plain[:SELECTOR_BYTES])
+	copy(plain[SELECTOR_BYTES:], profile.pmk[:])
 	context = Context{}
 	copy(output[:aead.XIV_SIZE], nonce[:])
 	aead.seal(&cipher, output[aead.XIV_SIZE:TAG_OFFSET], output[TAG_OFFSET:], nonce[:], nil, plain[:])
@@ -80,11 +140,12 @@ open :: proc "contextless" (machine: ^[32]u8, input: []u8, profile: ^Profile) ->
 	if !aead.open(&cipher, plain[:], nonce, nil, record[aead.XIV_SIZE:TAG_OFFSET], record[TAG_OFFSET:]) do return false
 	candidate: Profile
 	defer crypto.zero_explicit(&candidate, size_of(candidate))
-	copy(candidate.ssid[:], plain[:32])
-	candidate.length = plain[32]
-	copy(candidate.bssid[:], plain[33:39])
-	candidate.channel = byte_order.read_u16_little_endian(plain[:], 39)
-	copy(candidate.pmk[:], plain[41:])
+	network := read_network(plain[:SELECTOR_BYTES])
+	candidate.ssid = network.ssid
+	candidate.length = network.length
+	candidate.bssid = network.bssid
+	candidate.channel = network.channel
+	copy(candidate.pmk[:], plain[SELECTOR_BYTES:])
 	if !valid(&candidate) do return false
 	profile^ = candidate
 	return true

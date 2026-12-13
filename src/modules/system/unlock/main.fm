@@ -130,6 +130,7 @@
 #import "modus:interface"
 #import "driver:keyboard_layout"
 #import "driver:principals"
+#import "modus:wpa2"
 #import "modus:random"
 #import "modus:storage"
 #import "modus:contract/root_ring"
@@ -204,6 +205,7 @@ text_words_now, text_words_before: [4096 / 4]u32 // Four-byte aligned for Draw_T
 drawing: interface.Window_Drawing
 
 Mode :: enum {
+	Wifi,
 	Unlock, // The passphrase of the principal of the file.
 	Create_First, // The passphrase of a new principal.
 	Create_Again, // The same passphrase again.
@@ -2891,6 +2893,9 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		label = "New account  "
 		prompt = "Again  "
 		enter_name = "Create"
+	case .Wifi:
+		label, subject = "Wi-Fi", string(wifi_target.ssid[:wifi_target.length])
+		enter_name = "Connect; empty: skip"
 	case .Machine_Unlock:
 		label, subject = "Machine passphrase", ""
 		enter_name = "Unlock; empty: skip"
@@ -3035,7 +3040,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	case .Machine_Recovery, .Principal_Recovery:
 		end := interface.draw_text(table, x, FIELD_Y + 4, string(typed[:typed_count]), graphics.colors.text)
 		interface.draw_rectangle(table, end + 2, FIELD_Y + 4, 2, 16, graphics.colors.text)
-	case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Machine_Create_First, .Machine_Create_Again, .Machine_Reseal_First, .Machine_Reseal_Again, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Done:
+	case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_First, .Machine_Create_Again, .Machine_Reseal_First, .Machine_Reseal_Again, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Done:
 		// Recessed dark passphrase field with dots and cursor.
 		field_w := max(120, WIDTH - x - 16)
 		field_border := session_ui.state == .Idle ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
@@ -3145,6 +3150,16 @@ enter :: proc "contextless" (window: ^display.Window) {
 		message, message_failed = "Deriving the key.", false
 		draw(window)
 		passphrase_try()
+	case .Wifi:
+		if typed_count != 0 && !wpa2.passphrase_valid(typed[:typed_count]) {
+			erase(typed[:])
+			typed_count = 0
+			message, message_failed = "Use 8 to 63 printable ASCII characters.", true
+			return
+		}
+		mode = .Done
+		// The submission after the event loop consumes and erases the bytes.
+		return
 	case .Machine_Unlock:
 		// Enter with nothing skips the machine passphrase: the machine runs,
 		// and the disk grants of principal 0 stay absent.
@@ -3278,7 +3293,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 				mode = .Machine_Create_Again
 			case .Machine_Reseal_First:
 				mode = .Machine_Reseal_Again
-			case .Unlock, .Create_Again, .Machine_Unlock, .Machine_Create_Again, .Machine_Recovery, .Machine_Reseal_Again, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
+			case .Unlock, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_Again, .Machine_Recovery, .Machine_Reseal_Again, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
 				// A new passphrase after a recovery or in a change: the
 				// other first modes are above.
 				mode = .New_Passphrase_Again
@@ -3296,7 +3311,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 			first_mode = .New_Passphrase_First
 		case .Machine_Reseal_Again:
 			first_mode = .Machine_Reseal_First
-		case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
+		case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
 			// The creation of a named principal starts again at its first mode.
 		}
 		if string(first[:first_count]) != string(typed[:typed_count]) {
@@ -3321,7 +3336,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 				} else {
 					principal_reseal()
 				}
-			case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
+			case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
 				// The second passphrase of the creation of a named principal.
 				create()
 			}
@@ -3588,6 +3603,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Refused)
 	}
 	ok: bool
+	if ctx.values[principals.VALUE_MODE] == u64(principals.Unlock_Mode.Unlock) && wifi_requested() {
+		mode = .Wifi
+		message = "Type the Wi-Fi passphrase for this session."
+		if ctx.handles[system.GRANT_DISPLAY] == 0 do system.stop(.Refused)
+		if client, ok = storage.open(ctx); ok do display.fonts_map_from_storage(&client)
+		unlock_window(ctx)
+	}
 	if client, ok = storage.open(ctx); !ok {
 		system.log_fact(.Info, No_Store{})
 		system.stop(.Failed)
@@ -3824,12 +3846,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	work = {bytes = ([^]u8)(address), count = 0, capacity = principals.DERIVATION_MEMORY_KIBIBYTES * 1024}
 	display.fonts_map_from_storage(&client)
 	sessions_load_from_system(ctx)
-	window, opened := display.open(ctx, WIDTH, HEIGHT, "unlock")
+	unlock_window(ctx)
+}
+
+unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
+	title := "wifi" if mode == .Wifi else "unlock"
+	window, opened := display.open(ctx, WIDTH, HEIGHT, title)
 	if !opened {
 		system.stop(.Failed)
 	}
 	active_window = &window
-	session_mode_send(&window)
+	if mode == .Wifi do system.log_fact(.Info, Wifi_Prompt{})
+	if mode != .Wifi do session_mode_send(&window)
 	for mode != .Done {
 		// A press on an item of the action bar runs its key, as the key
 		// does; the next turn draws what it changed.
@@ -3887,6 +3915,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 		}
 	}
+	if wifi_target.length != 0 && typed_count != 0 do wifi_submit()
 	system.stop(.Done)
 }
 

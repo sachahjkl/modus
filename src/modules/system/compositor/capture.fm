@@ -239,6 +239,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 		}
 		damage_bar()
 	case .Remote_Key:
+		if unlock_keyboard != nil do return
 		code, character_word, pressed, modifiers := record.values[0], record.values[1], record.values[2], record.values[3]
 		if capture.client != index || code == 0 || code > REMOTE_KEY_CODE_LIMIT || pressed > 1 || modifiers > u64(display.MODIFIER_SHIFT | display.MODIFIER_CONTROL) {
 			capture_refuse(client, "a key out of its range, or with no capture face")
@@ -280,6 +281,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 		}
 		screen_of_memory_resize(client, record.values[0], record.values[1]) // screen_of_memory.odin
 	case .Remote_Pointer:
+		if unlock_keyboard != nil do return
 		x, y, buttons := record.values[0], record.values[1], record.values[2]
 		// A pointer that a viewer sent before a change of the size of a
 		// screen of memory reached it can name a place of the old size: it

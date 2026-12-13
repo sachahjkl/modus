@@ -1156,6 +1156,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				case powerbox_and_wide_grant_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3])):
 					// Trusted powerbox modal or Ctrl+Shift+Escape wide-grant revocation always takes priority.
 					window_switcher_cancel()
+				case unlock_keyboard != nil:
+					if window_shown(unlock_keyboard) do send(unlock_keyboard, .Key, record.values)
 				case close_prompt_key(u32(record.values[0]), record.values[2] != 0):
 				case pointer_lock_key(u32(record.values[0]), record.values[2] != 0, u32(record.values[3]), record.values):
 					// Pointer-locked window: Super or Ctrl+Shift+Escape releases lock; other keys bypass desktop shortcuts.
@@ -1604,6 +1606,7 @@ window_leave :: proc "contextless" (index: int) {
 	client := &clients[index]
 	close_prompt_remove(client)
 	was_unlock_created := client.created && is_unlock_client(client)
+	if unlock_keyboard == client do unlock_keyboard = nil
 	// The window leaves the bound of a wide grant and the screen: its id
 	// is never given again, so no later window takes its place there.
 	wide_grant_window_closed(client) // wide_grant_screen.odin
@@ -1650,7 +1653,12 @@ window_leave :: proc "contextless" (index: int) {
 			window_grants_window_closed(system.name_of(client.title[:])) // powerbox_dialog.odin
 		}
 		if was_unlock_created {
-			tiling_on_unlock_closed(index) // tiling_shell.fm
+			if system.name_of(client.title[:]) == "unlock" {
+				tiling_on_unlock_closed(index) // tiling_shell.fm
+			} else {
+				// A Wi-Fi prompt does not begin a new desktop session.
+				damage_whole_screen()
+			}
 		}
 	}
 }
@@ -1808,6 +1816,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	opened[opened_count] = index
 	opened_count += 1
 	if is_unlock {
+		if client.local_input_only && client.exclude_from_capture do unlock_keyboard = client
 		damage_whole_screen()
 	} else {
 		damage_window(client)
@@ -1992,7 +2001,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	if close_prompt_pointer(pressed, released) {
 		return
 	}
-	if pressed || right_pressed {
+	if unlock_keyboard == nil && (pressed || right_pressed) {
 		taskbar_preview_press(pointer_x, pointer_y) // A press outside the preview of the bar closes it.
 	}
 
@@ -2002,6 +2011,10 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	}
 	if wide_grant_screen_pointer(pressed) || wide_grant_mark_pointer(pressed) { // wide_grant_screen.odin
 		// The screen and the mark of a wide grant take the pointer.
+		return
+	}
+	if unlock_keyboard != nil {
+		if window_shown(unlock_keyboard) do window_pointer_input(unlock_keyboard, held, wheel)
 		return
 	}
 	if palette_is_open() {
@@ -2291,25 +2304,28 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	// and while a button is down. A minimized window, and a window of
 	// another workspace, has no surface on the screen: it receives none.
 	if order_count > 0 && window_shown(&clients[order[order_count - 1]]) {
-		client := &clients[order[order_count - 1]]
-		// One event more when the pointer leaves the surface: the process
-		// then draws at rest what the pointer was over (a scroll bar).
-		// Held drags only continue outside the surface when the press started
-		// over the surface, so bar/frame/overlay clicks never leak here.
-		x, y, on_surface := surface_point(client, pointer_x, pointer_y)
-		over := on_surface || (held && client.pointer_over)
-		if over || client.pointer_over {
-			// The notches go only with a pointer over the surface: not
-			// while a held button sends the pointer from outside it, and
-			// not in the event that says that the pointer left.
-			notches := on_surface ? wheel_to_client : 0
-			if on_surface && buttons != 0 {
-				client.last_pointer_input_ms = system.time()
-			}
-			send(client, .Pointer, {0 = u64(i64(x)), 1 = u64(i64(y)), 2 = u64(buttons), 3 = u64(i64(notches))})
-		}
-		client.pointer_over = on_surface || (buttons != 0 && client.pointer_over)
+		window_pointer_input(&clients[order[order_count - 1]], held, wheel_to_client)
 	}
+}
+
+window_pointer_input :: proc "contextless" (client: ^Client, held: bool, wheel_to_client: int) {
+	// One event more when the pointer leaves the surface: the process
+	// then draws at rest what the pointer was over (a scroll bar).
+	// Held drags only continue outside the surface when the press started
+	// over the surface, so bar/frame/overlay clicks never leak here.
+	x, y, on_surface := surface_point(client, pointer_x, pointer_y)
+	over := on_surface || (held && client.pointer_over)
+	if over || client.pointer_over {
+		// The notches go only with a pointer over the surface: not
+		// while a held button sends the pointer from outside it, and
+		// not in the event that says that the pointer left.
+		notches := on_surface ? wheel_to_client : 0
+		if on_surface && buttons != 0 {
+			client.last_pointer_input_ms = system.time()
+		}
+		send(client, .Pointer, {0 = u64(i64(x)), 1 = u64(i64(y)), 2 = u64(buttons), 3 = u64(i64(notches))})
+	}
+	client.pointer_over = on_surface || (buttons != 0 && client.pointer_over)
 }
 
 // frame_has_title_buttons reports whether a window renders floating min/max/close buttons.
@@ -2374,8 +2390,13 @@ window_content_box :: proc "contextless" (client: ^Client) -> (win_x, win_y, con
 	return
 }
 
+// The console can finish opening behind a modal login card.
+unlock_keyboard: ^Client
+
 is_unlock_client :: proc "contextless" (client: ^Client) -> bool {
-	return client != nil && system.name_of(client.title[:]) == "unlock"
+	if client == nil do return false
+	title := system.name_of(client.title[:])
+	return title == "unlock" || (title == "wifi" && client.local_input_only && client.exclude_from_capture)
 }
 
 raise_client :: proc "contextless" (index: int) {

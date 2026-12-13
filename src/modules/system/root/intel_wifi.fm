@@ -9,6 +9,8 @@ rd :: #import "modus:contract/root_delegation"
 #import "modus:system"
 #import "modus:contract/frame"
 #import "modus:wifi_profile"
+#import "modus:contract/root_ring"
+#import "driver:principals"
 
 DRIVER_INTEL_WIFI :: Driver{"intel_wifi", .Wireless_Device, ring.CAPACITY, iwl7265.SERVICE_RING, true}
 
@@ -20,12 +22,12 @@ wifi_profile_memory: system.Handle
 wifi_profile_address: rawptr
 
 wifi_configured :: proc "contextless" () -> bool {
-	return system.image_resource_find(image, "intel_wifi_profile") != nil
+	return system.image_resource_find(image, "intel_wifi_profile") != nil || wifi_diskless()
 }
 
 // A principal service restart removes the authority to use its key.
 wifi_profile_forget :: proc "contextless" () {
-	if wifi_profile_memory == 0 do return
+	if wifi_profile_memory == 0 || wifi_diskless() do return
 	if wifi_process != nil do started_process_stop(wifi_process)
 	#secure (^wifi_profile.Profile)(wifi_profile_address)^ = {}
 	system.memory_unmap(wifi_profile_address)
@@ -41,7 +43,12 @@ wifi_profile_open :: proc "contextless" (key: ^[32]u8) {
 	sealed := image[resource.offset:][:resource.size]
 	profile: wifi_profile.Profile
 	defer { #secure profile = {} }
+	if wifi_diskless() do return
 	if !wifi_profile.open(key, sealed, &profile) do return
+	wifi_profile_publish(&profile)
+}
+
+wifi_profile_publish :: proc "contextless" (profile: ^wifi_profile.Profile) {
 	memory, status := system.memory_create(1)
 	if status != .Succeeded do return
 	address, mapped := system.memory_map(memory, {.Write})
@@ -49,8 +56,44 @@ wifi_profile_open :: proc "contextless" (key: ^[32]u8) {
 		system.close(memory)
 		return
 	}
-	(^wifi_profile.Profile)(address)^ = profile
+	(^wifi_profile.Profile)(address)^ = profile^
 	wifi_profile_memory, wifi_profile_address = memory, address
+}
+
+wifi_diskless :: proc "contextless" () -> bool {
+	return system.image_resource_find(image, "wifi_selector") != nil
+}
+
+// An empty request reads the signed selector. The only write carries
+// exactly one PMK and an explicit submit word. Never return key bytes.
+wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -> call_outcome.Call_Outcome {
+	kind := u32(root_ring.Root_Command.Wifi_Profile)
+	defer { #secure values^ = {} }
+	if item != find("unlock") || unlock_run.mode != .Unlock || unlock_run.stage != .Running ||
+	   wifi_profile_memory != 0 || !wifi_diskless() || system.image_resource_find(image, "intel_wifi_profile") != nil ||
+	   system.image_resource_find(image, "no_block_devices") == nil {
+		return root_ring.refuse(answer, .Wrong_State, kind, .State, .Principals)
+	}
+	resource := system.image_resource_find(image, "wifi_selector")
+	selector: wifi_profile.Selector
+	if !system.image_entry_check(image, &image_checks, resource) ||
+	   !wifi_profile.selector_decode(image[resource.offset:][:resource.size], &selector) {
+		return root_ring.refuse(answer, .Data_Damaged, kind, .Damaged, .Records)
+	}
+	if values^ == {} {
+		#assert(wifi_profile.SELECTOR_BYTES <= size_of([7]u64))
+		copy(([^]u8)(answer)[:wifi_profile.SELECTOR_BYTES], image[resource.offset:][:resource.size])
+		return .Succeeded
+	}
+	profile := wifi_profile.Profile{ssid = selector.ssid, length = selector.length, bssid = selector.bssid, channel = selector.channel}
+	defer { #secure profile = {} }
+	copy(profile.pmk[:], ([^]u8)(values)[:size_of(profile.pmk)])
+	if values[4] != 1 || values[5] != 0 || values[6] != 0 || !wifi_profile.valid(&profile) {
+		return root_ring.refuse(answer, .Argument_Refused, kind, .Bad_Value, .None, 1)
+	}
+	wifi_profile_publish(&profile)
+	if wifi_profile_memory == 0 do return root_ring.refuse(answer, .Callee_Unavailable, kind, .State, .Principals)
+	return .Succeeded
 }
 
 wifi_deadline :: proc "contextless" () -> u64 {
@@ -112,7 +155,7 @@ intel_wifi_start :: proc "contextless" () {
 
 wifi_start :: proc "contextless" (configured: bool) -> (^Started, system.Handle, call_outcome.Call_Outcome) {
 	if wifi_process != nil || configured != wifi_configured() do return nil, 0, .Wrong_State
-	if configured && (wifi_profile_memory == 0 || !machine_key_held()) do return nil, 0, .Grant_Or_Right_Missing
+	if configured && (wifi_profile_memory == 0 || (!wifi_diskless() && !machine_key_held())) do return nil, 0, .Grant_Or_Right_Missing
 	if len(image_file_checked("intel_wifi")) == 0 do return nil, 0, .Nothing_Has_That_Name
 	frames: system.Handle
 	if configured {

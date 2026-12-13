@@ -1089,6 +1089,7 @@ build_desktop_scenario_volume :: proc(
 	no_block_devices: bool = false,
 	wifi_bundle: []u8 = nil,
 	wifi_record: []u8 = nil,
+	wifi_selector: []u8 = nil,
 	persistence_test: bool = false,
 	download_test: bool = false,
 	viewer_test: bool = false,
@@ -1266,6 +1267,12 @@ build_desktop_scenario_volume :: proc(
 		if collections.append(&extra_res, Boot_Image_File{name = "no_block_devices", data = transmute([]u8)string("1")}) != .None do return "", 0, false
 	}
 	if len(wifi_bundle) != 0 && collections.append(&extra_res, Boot_Image_File{name = "intel7265", data = wifi_bundle}) != .None do return "", 0, false
+	if len(wifi_selector) != 0 {
+		selector: wifi_profile.Selector
+		if !no_block_devices || len(wifi_bundle) == 0 || len(wifi_record) != 0 ||
+		   !wifi_profile.selector_decode(wifi_selector, &selector) do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File{name = "wifi_selector", data = wifi_selector}) != .None do return "", 0, false
+	}
 	if len(wifi_record) != 0 {
 		if no_block_devices || len(wifi_bundle) == 0 do return "", 0, false
 		if collections.append(&extra_res, Boot_Image_File{name = "intel_wifi_profile", data = wifi_record}) != .None do return "", 0, false
@@ -2659,7 +2666,7 @@ usb_attach_inputs :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
 }
 
 usb_hotplug_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
-	if !usb_attach_inputs(arena, sess) || !usb_mouse_check(arena, sess) do return false
+	if !usb_mouse_check(arena, sess) do return false
 	cursor := len(strings.to_string(&sess.com1_log))
 	if !qmp_type_ascii_line(arena, sess, "70") do return false
 	_ = machine_fact(arena, sess, "[console] #", "02i3730", cursor, sess.keyboard_timeout_ms) or {
@@ -3090,6 +3097,22 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return false
 	}
 	if opts.subcommand == "usb" {
+		if disks == .Usb_Hotplug && !usb_attach_inputs(arena, &sess) do return false
+		if len(opts.positional) == 5 {
+			cursor := qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 77696669", 0, timeout_ms) or { print_session_failure(arena, "Wi-Fi prompt", &sess); return false }
+			// Use only a public fixture. A console that took the keys must fail the test.
+			skip := disks == .Usb_With_Test_Disk
+			if !qmp_type_ascii_line(arena, &sess, "" if skip else "testwifi") do return false
+			_ = machine_fact(arena, &sess, "[root] #", "01i01i756e6c6f636b", cursor, timeout_ms) or { return false }
+			log := strings.to_string(&sess.com1_log)
+			if strings.contains(log, "7465737477696669") || strings.contains(log, "testwifi") do return false
+			if strings.contains(log, "[unlock] #00000000:501ce5") == skip do return false
+			if skip {
+				out_str("modustool: [PASS] empty Wi-Fi input left the session without a profile\n")
+			} else {
+				out_str("modustool: [PASS] local Wi-Fi prompt submitted a session profile without console input\n")
+			}
+		}
 		// Block_Device_Excluded at the test disk's PCI address 00:10.0.
 		excluded := strings.contains(strings.to_string(&sess.com1_log), "[root] #00000000:d12374 n10\r")
 		if excluded != (disks == .Usb_With_Test_Disk) {
@@ -3677,18 +3700,40 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		start := os.monotonic_nanoseconds()
 		folder :: WORK_MACHINE_DIR + "/usb"
 		image := folder + "/modus-usb.img"
-		if len(opts.positional) > 2 do return EXIT_USAGE
+		if len(opts.positional) > 2 && len(opts.positional) != 5 do return EXIT_USAGE
+		selector_bytes: [wifi_profile.SELECTOR_BYTES]u8
+		public_network: []u8
+		if len(opts.positional) == 5 {
+			ssid, bssid, channel := opts.positional[2], opts.positional[3], opts.positional[4]
+			selector: wifi_profile.Selector
+			if len(ssid) > len(selector.ssid) || len(bssid) != 17 || len(channel) == 0 || len(channel) > 3 do return EXIT_USAGE
+			selector.length = u8(copy(selector.ssid[:], transmute([]u8)ssid))
+			for &value, index in selector.bssid {
+				at := index * 3
+				high, first := cache_serve_hex_nibble(bssid[at])
+				low, second := cache_serve_hex_nibble(bssid[at+1])
+				if !first || !second || (index != 0 && bssid[at-1] != ':') do return EXIT_USAGE
+				value = high << 4 | low
+			}
+			for digit in channel {
+				if digit < '0' || digit > '9' do return EXIT_USAGE
+				selector.channel = selector.channel * 10 + u16(digit - '0')
+			}
+			if !wifi_profile.selector_encode(&selector, selector_bytes[:]) do return EXIT_USAGE
+			public_network = selector_bytes[:]
+		}
 		bundle: []u8
-		if len(opts.positional) == 2 {
+		if len(opts.positional) >= 2 {
 			bundle = intel_wifi_bundle(arena, opts.positional[1]) or { return EXIT_FAILURE }
 		}
-		volume, count, ok := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, no_block_devices = true, wifi_bundle = bundle)
+		volume, count, ok := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, no_block_devices = true, wifi_bundle = bundle, wifi_selector = public_network)
 		if !ok do return EXIT_FAILURE
 		if !usb_desktop_image(arena, image, volume) {
 			err_str("modustool: cannot build or verify the GPT USB image\n")
 			return EXIT_FAILURE
 		}
 		if !boot_desktop_volume(arena, tc, opts, folder, image, count, start, disks = .Usb_Only) do return EXIT_FAILURE
+
 		hotplug_folder :: folder + "/hotplug"
 		if os.make_directory_all(hotplug_folder) != .None do return EXIT_FAILURE
 		if !boot_desktop_volume(arena, tc, opts, hotplug_folder, image, count, start, disks = .Usb_Hotplug) do return EXIT_FAILURE

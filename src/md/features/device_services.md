@@ -479,9 +479,23 @@ A signed intel_wifi_profile resource selects the Intel provider for the
 network service. It contains only authenticated ciphertext. Derive a
 separate wrapping key from the opened machine key. Refuse a damaged
 profile instead of falling back to Ethernet or an open association.
-No profile keeps the bounded boot diagnostic. The profile fixes the
+Without a profile or selector, keep the bounded boot diagnostic.
+A persistent profile fixes the
 channel, SSID, BSSID and PMK. Only the isolated driver receives a private
 read-only profile page. Generate the station nonce from fresh entropy.
+
+A diskless image has no machine key. Sign only a public SSID, BSSID and
+channel in a separate selector. Require the no_block_devices resource.
+Never accept both a selector and a sealed profile. Only the local,
+capture-excluded unlock window can supply the session PMK. Derive it
+from the typed WPA2 passphrase and signed SSID. Do not send the
+passphrase to root or store either secret in the image. An empty entry
+leaves networking off. Keep the PMK only for this boot.
+
+A console can finish opening after the unlock window. Its place in the
+window order must not redirect local keys while the login card covers
+the desktop. Route keys to the local, capture-excluded unlock client
+before ordinary window shortcuts. A title alone grants no priority.
 
 Start the configured provider on demand for the network service. Give
 the driver a private control ring distinct from the frame ring. Open

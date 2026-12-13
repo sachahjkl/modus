@@ -37,7 +37,7 @@ Four_Way :: struct {
 
 
 
-// Descriptor version two requires HMAC-SHA1. Both keys fit in one block.
+// WPA2 passphrases and descriptor version two keys fit in one SHA-1 block.
 @(private)
 eapol_mac :: proc "contextless" (key, message: []u8) -> sha1.Digest {
 	pad: [sha1.BLOCK_SIZE]u8
@@ -45,15 +45,56 @@ eapol_mac :: proc "contextless" (key, message: []u8) -> sha1.Digest {
 	for value, index in key do pad[index] = value
 	for &value in pad do value ~= 0x36
 	inner := sha1.init_value()
+	defer { #secure inner = {} }
 	sha1.update(&inner, pad[:])
 	sha1.update(&inner, message)
 	digest := sha1.final_digest(&inner)
 	defer { #secure digest = {} }
 	for &value in pad do value ~= 0x36 ~ 0x5c
 	outer := sha1.init_value()
+	defer { #secure outer = {} }
 	sha1.update(&outer, pad[:])
 	sha1.update(&outer, digest[:])
 	return sha1.final_digest(&outer)
+}
+
+passphrase_valid :: proc "contextless" (passphrase: []u8) -> bool {
+	// WPA2 accepts printable ASCII passphrases. The selected SSID is binary.
+	if len(passphrase) < 8 || len(passphrase) > 63 do return false
+	for value in passphrase {
+		if value < 0x20 || value > 0x7e do return false
+	}
+	return true
+}
+
+derive_pmk :: proc "contextless" (passphrase, ssid: []u8, output: ^[32]u8) -> bool {
+	if output == nil || !passphrase_valid(passphrase) || len(ssid) < 1 || len(ssid) > 32 do return false
+
+	// PBKDF2 appends a big-endian block number. Only its low byte varies
+	// across the two SHA-1 blocks of a WPA2 key.
+	salt: [32 + 4]u8
+	for value, index in ssid do salt[index] = value
+	key: [32]u8
+	defer { #secure key = {} }
+	digest, next: sha1.Digest
+	defer { #secure digest = {} }
+	defer { #secure next = {} }
+	for block in 0 ..< 2 {
+		salt[len(ssid) + 3] = u8(block + 1)
+		digest = eapol_mac(passphrase, salt[:len(ssid) + 4])
+		offset := block * sha1.DIGEST_SIZE
+		count := min(sha1.DIGEST_SIZE, len(key) - offset)
+		// WPA2 fixes the iteration count at 4096, including the first digest.
+		for iteration in 0 ..< 4096 {
+			if iteration != 0 {
+				next = eapol_mac(passphrase, digest[:])
+				digest = next
+			}
+			for index in 0 ..< count do key[offset + index] ~= digest[index]
+		}
+	}
+	output^ = key
+	return true
 }
 
 @(private)

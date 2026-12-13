@@ -649,6 +649,8 @@ Root_Command :: enum u32 {
 	// values[0] lends a read-only Development_Console through the root ring.
 	// The answer gives Read on the process and Read and Write on its startup ring.
 	Start_Development_Console = 49,
+	// Unlock reads the public selector or supplies the session PMK.
+	Wifi_Profile = 50,
 }
 
 // The kind of a Grants_Read query, in values[0].
@@ -1080,6 +1082,7 @@ ROOT_COMMAND_SENDERS := [Root_Command]Root_Command_Sender {
 	.Nickname_Move          = .Root_Ring,
 	.Machine_Passphrase     = .Root_Ring,
 	.Machine_Key            = .Principals,
+	.Wifi_Profile           = .Principals,
 	.Disk_Grant_Persistence = .Root_Ring,
 	.Debug_Store            = .Debugger,
 	.Machine_Seal           = .Root_Ring,
@@ -1570,6 +1573,7 @@ root_command_names := [Root_Command]string {
 	.Nickname_Move          = "Nickname_Move",
 	.Machine_Passphrase     = "Machine_Passphrase",
 	.Machine_Key            = "Machine_Key",
+	.Wifi_Profile           = "Wifi_Profile",
 	.Disk_Grant_Persistence = "Disk_Grant_Persistence",
 	.Debug_Store            = "Debug_Store",
 	.Machine_Seal           = "Machine_Seal",
@@ -1626,6 +1630,7 @@ root_first_argument_names := [Root_Command]string {
 	.Nickname_Move          = "name",
 	.Machine_Passphrase     = "name",
 	.Machine_Key            = "name",
+	.Wifi_Profile           = "profile",
 	.Disk_Grant_Persistence = "name",
 	.Debug_Store            = "name",
 	.Machine_Seal           = "name",
@@ -1683,6 +1688,7 @@ root_second_argument_names := [Root_Command]string {
 	.Nickname_Move          = "hash",
 	.Machine_Passphrase     = "",
 	.Machine_Key            = "",
+	.Wifi_Profile           = "",
 	.Disk_Grant_Persistence = "setting",
 	.Debug_Store            = "",
 	.Machine_Seal           = "",

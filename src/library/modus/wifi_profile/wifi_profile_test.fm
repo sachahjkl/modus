@@ -12,6 +12,58 @@ seal :: wifi_profile.seal
 open :: wifi_profile.open
 
 @(test)
+selector_refusals_and_wire_format :: proc(t: ^testing.T) {
+	source := wifi_profile.Selector{length = 1, channel = 36}
+	source.ssid[0] = 65
+	source.bssid[0] = 2
+	expected: [41]u8
+	expected[0] = 65
+	expected[32] = 1
+	expected[33] = 2
+	expected[39] = 36
+	buffer: [wifi_profile.SELECTOR_BYTES + 1]u8
+	buffer[0] = 255
+	before := buffer
+	record := buffer[:wifi_profile.SELECTOR_BYTES]
+	result := wifi_profile.Selector{channel = 165}
+	original := result
+	testing.expect(t, !wifi_profile.selector_encode(nil, record))
+	testing.expect(t, !wifi_profile.selector_decode(expected[:], nil))
+	testing.expect(t, !wifi_profile.selector_encode(&source, buffer[:]))
+	testing.expect(t, !wifi_profile.selector_encode(&source, record[1:]))
+	testing.expect(t, !wifi_profile.selector_decode(expected[1:], &result))
+	oversized := buffer
+	copy(oversized[:], expected[:])
+	testing.expect(t, !wifi_profile.selector_decode(oversized[:], &result))
+	for value in ([?]u8{0, 31, 127, 128, 255}) {
+		bad := source
+		bad.ssid[0] = value
+		testing.expect(t, !wifi_profile.selector_encode(&bad, record))
+		damaged := expected
+		damaged[0] = value
+		testing.expect(t, !wifi_profile.selector_decode(damaged[:], &result))
+	}
+	for change in ([?][2]u8{{1, 65}, {32, 0}, {32, 33}, {32, 255}, {33, 0}, {33, 3}, {39, 14}, {40, 1}}) {
+		damaged := expected
+		damaged[change[0]] = change[1]
+		testing.expect(t, !wifi_profile.selector_decode(damaged[:], &result))
+	}
+	testing.expect(t, buffer == before)
+	testing.expect(t, result == original)
+	testing.expect(t, wifi_profile.selector_encode(&source, record))
+	testing.expect(t, buffer == oversized)
+	testing.expect(t, wifi_profile.selector_decode(record, &result))
+	testing.expect(t, result == source)
+	source.length = 32
+	for index in 0..<len(source.ssid) do source.ssid[index] = 32
+	source.ssid[31] = 126
+	source.channel = 165
+	testing.expect(t, wifi_profile.selector_encode(&source, record))
+	testing.expect(t, wifi_profile.selector_decode(record, &result))
+	testing.expect(t, result == source)
+}
+
+@(test)
 profile_refusals_and_round_trip :: proc(t: ^testing.T) {
 	machine, wrong, zero: [32]u8
 	machine[0] = 1

@@ -1,0 +1,40 @@
+#module unlock
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/root_ring"
+#import "modus:system"
+#import "modus:wifi_profile"
+#import "modus:wpa2"
+
+wifi_target: wifi_profile.Selector
+
+@(log_fact = "unlock: the local Wi-Fi passphrase window is open")
+Wifi_Prompt :: struct {}
+
+@(log_fact = "unlock: the Wi-Fi profile is ready for this session")
+Wifi_Ready :: struct {}
+
+wifi_requested :: proc "contextless" () -> bool {
+	query: [7]u64
+	answer, received := root_command(.Wifi_Profile, &query)
+	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return false
+	return wifi_profile.selector_decode(([^]u8)(&answer.values)[:wifi_profile.SELECTOR_BYTES], &wifi_target)
+}
+
+
+
+// The event loop has ended. Never derive a key while drawing a frame.
+wifi_submit :: proc "contextless" () {
+	pmk: [32]u8
+	ok := wpa2.derive_pmk(typed[:typed_count], wifi_target.ssid[:wifi_target.length], &pmk)
+	erase(typed[:])
+	typed_count = 0
+	if !ok do system.stop(.Failed)
+	values := [7]u64{4 = 1}
+	copy(([^]u8)(&values)[:len(pmk)], pmk[:])
+	erase(pmk[:])
+	answer, received := root_command(.Wifi_Profile, &values)
+	erase(([^]u8)(&values)[:size_of(values)])
+	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do system.stop(.Failed)
+	system.log_fact(.Info, Wifi_Ready{})
+}
