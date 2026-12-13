@@ -36,6 +36,7 @@ SYSTEM_HEADROOM_MIN_PAGES :: u64(32_768)
 // or principal 0's live plan, never hardcoded here.
 @(rodata)
 SYSTEM_MODULES := [?]string {
+	"archive_source",
 	"assemble",
 	"block",
 	"boot",
