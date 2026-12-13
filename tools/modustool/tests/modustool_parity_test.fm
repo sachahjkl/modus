@@ -11,6 +11,7 @@
 #collection sysmod "../../../src/modules/system"
 
 #import "../commands"
+#import "../commands/module_program"
 #import "modus:contract/chosen_values"
 #import "modus:contract/plan_values"
 #import "modus:system"
@@ -550,6 +551,66 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect_value(t, commands.read_u64_le(tree, e2 + 16), u64(len(desk_slice[2].data)))
 }
 
+test_compact_process_floor :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	decoys := [?]string{
+		`example :: "; entry :: proc() {}"; // ; entry :: proc() {}`,
+		`outer :: proc() { a := "}"; entry :: proc() {} }`,
+		`outer :: proc() {
+entry :: proc() {}
+MODULE_BUDGET :: system.Stated_Budget{threads = 99}
+}`,
+	}
+	empty, _ := module_program.scan_module_exports_and_records(arena, decoys[:], nil)
+	ignored := module_program.scan_module_floor_spec(arena, decoys[:], false)
+	testing.expect_value(t, len(empty), 0)
+	testing.expect_value(t, ignored.threads, u64(0))
+
+	nested := [?]string{`@(export) outer :: proc() { entry :: proc() -> int { return 1 } }`}
+	outer, _ := module_program.scan_module_exports_and_records(arena, nested[:], nil)
+	testing.expect_value(t, len(outer), 1)
+	if len(outer) != 1 do return
+	testing.expect_value(t, outer[0].link_name, "outer")
+	testing.expect_value(t, outer[0].return_type, "")
+
+	layouts := [?]string{
+		`#module counter; #import "modus:system"; PAGES :: 17; MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = PAGES, threads = 3}; MODULE_START_OBJECTS :: [?]system.Start_Object{PAGES, 5}; MODULE_START_BUDGETS :: [?]u64{7, PAGES}; @(export, link_name = "entry") run :: proc "c" (ctx: ^system.Context) -> ! { system.stop(.Done); }`,
+		`#module counter
+#import "modus:system"
+PAGES :: 17
+MODULE_BUDGET :: system.Stated_Budget{
+	working_memory_pages = PAGES, // start with the stated pages
+	threads = 3,
+}
+MODULE_START_OBJECTS :: [?]system.Start_Object{PAGES, 5}
+MODULE_START_BUDGETS :: [?]u64{7, PAGES}
+@(export, link_name = "entry")
+run :: proc "c" (
+	ctx: ^system.Context,
+) -> ! {
+	system.stop(.Done)
+}`,
+	}
+	compact := ""
+	for layout, index in layouts {
+		sources := [?]string{layout}
+		exports, records := module_program.scan_module_exports_and_records(arena, sources[:], nil)
+		testing.expect_value(t, len(exports), 1)
+		if len(exports) != 1 do return
+		testing.expect_value(t, exports[0].proc_name, "run")
+		testing.expect_value(t, exports[0].link_name, "entry")
+		floor := module_program.scan_module_floor_spec(arena, sources[:], false)
+		testing.expect_value(t, floor.threads, u64(3))
+		program := module_program.generate_module_build_fm(arena, {name = "counter", form = "Process"}, "counter", exports, nil, floor, nil, records)
+		testing.expect(t, strings.contains(program, "has_floor = true"))
+		testing.expect(t, strings.contains(program, "floor_total_pages: u64 = u64(17)"))
+		testing.expect(t, strings.contains(program, "floor_start_obj_pages += op.memory_cost(u64(17))"))
+		testing.expect(t, strings.contains(program, "floor_start_obj_pages += op.memory_cost(u64(5))"))
+		testing.expect(t, strings.contains(program, "floor_start_obj_pages + u64(24)"))
+		if index == 0 do compact = program
+		testing.expect(t, program == compact)
+	}
+}
+
 test_floor_spec_scanner :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	// Verify MODULE_BUDGET + wiring_derived scanning on real Modus system modules.
 	console_spec := commands.scan_module_floor_spec(arena, "src/modules/system/console", "console")
@@ -589,6 +650,7 @@ run_modustool_fm_all :: proc() -> int {
 	run_one_fm(&t, &arena, test_cache_server_loopback_http)
 	run_one_fm(&t, &arena, test_machine_cli_and_encoders)
 	run_one_fm(&t, &arena, test_desktop_resources_and_image_tree)
+	run_one_fm(&t, &arena, test_compact_process_floor)
 	run_one_fm(&t, &arena, test_floor_spec_scanner)
 	return t.failed
 }

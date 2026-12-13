@@ -258,6 +258,20 @@ The guest builder stays for the recipes of tier 1: a module recipe compiles with
 
 ## The frequent tasks
 
+The desktop builds a process from its private source tree and an explicit catalog hash.
+Each retry of evaluation must add an object to the immutable input set. A stalled request ends the build.
+The memory object format and the caller's budget constrain each transfer. Check the returned length against the actual allocation.
+The offline test changes one log message, builds twice and starts both modules from the same disk name.
+
+### Build an edited module from the desktop
+
+A fresh desktop can use the catalog tree of its image by its exact hash.
+The test writes a declaration and Formula source through the console.
+It builds the default recipe, delivers the module under a separate disk
+name and starts that name with the returned hash. A second edit must
+produce a different module and run the changed code. The host supplies
+no compiled copy of either test module.
+
 | Task | Expression |
 |---|---|
 | Check that the tool builds itself to the same bytes | `recipes.build(modus.tool_self_check)` |

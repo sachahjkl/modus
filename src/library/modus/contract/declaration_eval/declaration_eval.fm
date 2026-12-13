@@ -30,6 +30,8 @@
 // Their first 8 bytes are zero.
 
 // Format property: zero(8) + entry_count(4) + flags(4) + here_hash(32) + hash_seed(8).
+// Format property: the bundle stores byte offsets and lengths as u32.
+BUNDLE_BYTES_MOST :: 0xffff_ffff
 BUNDLE_HEADER_BYTES :: 56
 // Format property: kind(1) + pad(3) + path_off(4) + path_len(4) + content_off(4) + content_len(4) + hash(32) + pad(4).
 BUNDLE_ENTRY_BYTES :: 56
@@ -250,7 +252,7 @@ bundle_write :: proc "contextless" (
 		}
 		total += u64(len(entry.content))
 	}
-	if total > u64(max(u32)) {
+	if total > BUNDLE_BYTES_MOST {
 		return 0, .Buffer_Too_Small
 	}
 	table_end := int(u64(BUNDLE_HEADER_BYTES) + table_bytes)
@@ -603,6 +605,7 @@ Output_Writer :: struct {
 
 output_writer_start :: proc "contextless" (buffer: []u8, header: Output_Header) -> (writer: Output_Writer) {
 	writer.buffer = buffer
+	writer.written = OUTPUT_HEADER_BYTES
 	if len(buffer) < OUTPUT_HEADER_BYTES {
 		writer.overflow = true
 		return writer
@@ -614,44 +617,38 @@ output_writer_start :: proc "contextless" (buffer: []u8, header: Output_Header) 
 	byte_order.write_u32_little_endian(buffer, 12, header.steps_taken)
 	byte_order.write_u32_little_endian(buffer, 16, header.line)
 	byte_order.write_u32_little_endian(buffer, 20, header.column)
-	writer.written = OUTPUT_HEADER_BYTES
 	return writer
 }
 
-output_write_u8 :: proc "contextless" (output_writer: ^Output_Writer, value: u8) {
-	if output_writer.overflow || output_writer.written + 1 > len(output_writer.buffer) {
-		output_writer.overflow = true
-		return
+// Keep measuring the canonical result after the first short write.
+output_space :: proc "contextless" (writer: ^Output_Writer, count: int) -> (offset: int, fits: bool) {
+	offset = writer.written
+	writer.written += count
+	if writer.written > len(writer.buffer) {
+		writer.overflow = true
+		return offset, false
 	}
-	output_writer.buffer[output_writer.written] = value
-	output_writer.written += 1
+	return offset, true
+}
+
+output_write_u8 :: proc "contextless" (writer: ^Output_Writer, value: u8) {
+	offset := output_space(writer, 1) or { return }
+	writer.buffer[offset] = value
 }
 
 output_write_u32 :: proc "contextless" (writer: ^Output_Writer, value: u32) {
-	if writer.overflow || writer.written + 4 > len(writer.buffer) {
-		writer.overflow = true
-		return
-	}
-	byte_order.write_u32_little_endian(writer.buffer, writer.written, value)
-	writer.written += 4
+	offset := output_space(writer, 4) or { return }
+	byte_order.write_u32_little_endian(writer.buffer, offset, value)
 }
 
 output_write_i64 :: proc "contextless" (writer: ^Output_Writer, value: i64) {
-	if writer.overflow || writer.written + 8 > len(writer.buffer) {
-		writer.overflow = true
-		return
-	}
-	byte_order.write_u64_little_endian(writer.buffer, writer.written, u64(value))
-	writer.written += 8
+	offset := output_space(writer, 8) or { return }
+	byte_order.write_u64_little_endian(writer.buffer, offset, u64(value))
 }
 
-output_write_bytes :: proc "contextless" (output_writer: ^Output_Writer, bytes: []u8) {
-	if output_writer.overflow || len(bytes) > len(output_writer.buffer) - output_writer.written {
-		output_writer.overflow = true
-		return
-	}
-	copy(output_writer.buffer[output_writer.written:], bytes)
-	output_writer.written += len(bytes)
+output_write_bytes :: proc "contextless" (writer: ^Output_Writer, bytes: []u8) {
+	offset := output_space(writer, len(bytes)) or { return }
+	copy(writer.buffer[offset:], bytes)
 }
 
 output_write_string :: proc "contextless" (writer: ^Output_Writer, text: string) {
@@ -744,10 +741,7 @@ output_write_described_head :: proc "contextless" (writer: ^Output_Writer) {
 output_write_refusal :: proc "contextless" (buffer: []u8, failure_kind: Failure_Kind, steps_taken, line, column: u32, detail: string) -> (written: int, ok: bool) {
 	writer := output_writer_start(buffer, {status = .Refused, failure_kind = failure_kind, steps_taken = steps_taken, line = line, column = column})
 	output_write_string(&writer, detail)
-	if writer.overflow {
-		return 0, false
-	}
-	return writer.written, true
+	return writer.written, !writer.overflow
 }
 
 // Sequential reader over a canonical output buffer.

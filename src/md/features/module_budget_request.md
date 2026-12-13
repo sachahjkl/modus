@@ -123,6 +123,8 @@ Plan rows set per-module elastic ceilings (`pages` or `share_parts` of machine R
 
 ### The floor is counted whole
 
+The host and native builders must recognize the same process entry regardless of line breaks. Formula permits a module declaration, imports, export attributes and the procedure on one line. Export discovery and floor calculation use the same module boundaries. Only module declarations supply the entry, integer constants, budget, start objects and child budgets. Separators inside literals, comments and procedure bodies cannot introduce declarations. A line break inside an export signature does not end the signature. Missing the entry omits both the export and its counted floor. The starter still refuses a file without a usable floor.
+
 - **System modules (`src/modules/system/*`).** Keep the full counted `Floor` (module, load, threads, window, screen, `MODULE_START_OBJECTS`, `PACKAGE_START_OBJECTS`, `MODULE_START_BUDGETS`, children, wiring, and given object page tables) and the build-time proof that the default start list boots inside a 1 GiB machine.
 - **Applications, demonstrations, tests, and disk modules.** Use a mechanical load floor computed from the binary (module segments, initial stack, context page, own log ring, and load page tables). `MODULE_START_OBJECTS`, `PACKAGE_START_OBJECTS`, and `system.ready()` peak checks are optional for non-system modules because their working memory grows elastically above `reserved = load_floor`.
 

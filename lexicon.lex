@@ -35,14 +35,13 @@ let
   listed = (description, field_name) => given(description, field_name) |> flat_map((names) => names),
   // Each import and each child is the entry module of the recipe of that
   // module, a first-level input; the outside source is the tree of its folder.
-  modules_for = (mode) =>
-  let module_recipe = (item) =>
+  module_recipe = (item, source, mode, modules) =>
   let description = item.description in
   module_build(from_entries(flat_map([
     [
       { name = "compiler", value = subtree(here(), "vendor/formula_compiler") },
       { name = "standard_library", value = subtree(here(), "vendor/std") },
-      { name = "module", value = subtree(here(), item.folder) },
+      { name = "module", value = source },
       { name = "library", value = subtree(here(), "src/library") },
       { name = "runtime", value = subtree(here(), "src/runtime") },
       { name = "tool", value = subtree(here(), "tools/modustool") },
@@ -57,8 +56,12 @@ let
       value = subtree(here(), "src/outside/" + name)
     }),
   ], (list) => list))),
-  modules = from_entries(map(module_items, (item) => { name = item.description.name, value = module_recipe(item) })),
-  in modules,
+  modules_for = (mode) =>
+  let recipes = from_entries(map(module_items, (item) => {
+    name = item.description.name,
+    value = module_recipe(item, subtree(here(), item.folder), mode, recipes),
+  })),
+  in recipes,
   modules = modules_for("debug"),
   release_modules = modules_for("release"),
   trust_store_for = (catalog_modules) => recipe(catalog_modules.nss_builder.module, { source = file_tree(mozilla.bytes) }),
@@ -90,6 +93,12 @@ lexicon {
       mozilla = mozilla,
       trust_store = trust_store_for(modules),
       release_trust_store = trust_store_for(release_modules),
+      formula = {
+        module = (source, description) => module_recipe({
+          folder = "src/modules/applications/" + description.name,
+          description = description,
+        }, source, "debug", modules),
+      },
       c = {
         builder = modules.c_builder,
         compiler = modules.c_compiler,

@@ -14,6 +14,7 @@
 module :: #import "modus:contract/module"
 #import "modus:contract/modus_source"
 #import "modus:contract/object_cache"
+operation :: #import "modus:contract/operation"
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/tree_hash"
 #import "modus:disk_process"
@@ -28,15 +29,11 @@ RECIPES_TREE_DEPTH_MOST :: 32
 // Inline capacity: one storage.list page per directory scan step.
 RECIPES_LIST_PAGE_ROWS :: 64
 RECIPES_LIST_PAGE_NAMES :: 4096
-// Bounds for arena-backed console declaration_eval bundles and Tree_Absent fetches.
-RECIPES_BUNDLE_ENTRIES_MOST :: 2048
-RECIPES_BUNDLE_ARENA_RESERVE_PAGES :: 1024
-RECIPES_TREE_FETCH_ROUNDS_MOST :: 1024
+// Each result crosses the call boundary in one memory object.
+RECIPES_TRANSFER_BYTES :: u64(operation.MEMORY_PAGE_LIMIT) * system.PAGE_SIZE
+// Small results fit on the first call. Larger ones report their exact size.
 RECIPES_OBJECT_FETCH_FIRST_PAGES :: 4
-RECIPES_OBJECT_FETCH_BYTES_MOST :: u64(4 * 1024 * 1024)
-// Inline capacity for console declaration_eval output staging.
 RECIPES_EVAL_OUTPUT_FIRST_PAGES :: 16
-RECIPES_EVAL_OUTPUT_BYTES_MOST :: u64(256 * 1024)
 
 @(private = "file")
 recipes_entry_pool: [RECIPES_INGEST_POOL_CAPACITY]tree_hash.Tree_Entry
@@ -395,9 +392,21 @@ recipes_read_small_store_file :: proc "contextless" (client: ^storage.Client, sa
 	return string(dst), true
 }
 
-// recipes_collect_lex_entries recursively gathers all .lex files under place
-// (root and nested subdirectories) into entries, failing if the lexicon
-// exceeds RECIPES_BUNDLE_ENTRIES_MOST files or arena space.
+// Only records occupy this reservation. Paths and contents have their own arena.
+recipes_bundle_entries :: proc "contextless" (table: ^system.Arena) -> []declaration_eval.Bundle_Input_Entry {
+	return ([^]declaration_eval.Bundle_Input_Entry)(table.base)[:table.used_bytes / size_of(declaration_eval.Bundle_Input_Entry)]
+}
+
+recipes_bundle_append :: proc "contextless" (table: ^system.Arena, entry: declaration_eval.Bundle_Input_Entry) -> bool {
+	slot, status := system.arena_take(table, declaration_eval.Bundle_Input_Entry, 1)
+	if status != .Succeeded {
+		_ = fail("recipes.build_lexicon: the console budget cannot hold the declaration bundle table")
+		return false
+	}
+	slot[0] = entry
+	return true
+}
+
 @(private = "file")
 recipes_collect_lex_entries :: proc "contextless" (
 	client: ^storage.Client,
@@ -406,8 +415,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 	prefix: string,
 	depth: int,
 	arena: ^system.Arena,
-	entries: []declaration_eval.Bundle_Input_Entry,
-	bundle_count: ^int,
+	table: ^system.Arena,
 ) -> bool {
 	if depth > RECIPES_TREE_DEPTH_MOST {
 		_ = fail("recipes.build_lexicon: directory nesting exceeds ", i64(RECIPES_TREE_DEPTH_MOST), " levels")
@@ -461,7 +469,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 					_ = fail("recipes.build_lexicon: cannot open subtree ", string(sub_path_buf[:at]))
 					return false
 				}
-				sub_ok := recipes_collect_lex_entries(client, sandbox, sub_place, string(sub_path_buf[:at]), depth + 1, arena, entries, bundle_count)
+				sub_ok := recipes_collect_lex_entries(client, sandbox, sub_place, string(sub_path_buf[:at]), depth + 1, arena, table)
 				_ = storage.close_tree(client, sub_place)
 				recipes_storage_sync(client, sandbox)
 				if !sub_ok {
@@ -486,10 +494,6 @@ recipes_collect_lex_entries :: proc "contextless" (
 				if !declaration_eval.declaration_path_valid(string(path_buf[:rel_len])) {
 					continue
 				}
-				if bundle_count^ >= len(entries) {
-					_ = fail("recipes.build_lexicon: lexicon has more than ", i64(len(entries)), " bundle entries")
-					return false
-				}
 				path_raw, path_status := system.arena_push(arena, u64(rel_len), 1)
 				if path_status != .Succeeded {
 					_ = fail("recipes.build_lexicon: declaration files exceed bundle arena")
@@ -500,12 +504,11 @@ recipes_collect_lex_entries :: proc "contextless" (
 				content := recipes_read_small_store_file(client, sandbox, place, entry_name, arena) or {
 					return false
 				}
-				entries[bundle_count^] = {
+				if !recipes_bundle_append(table, {
 					kind    = .File_Path,
 					path    = string(path_slice),
 					content = content,
-				}
-				bundle_count^ += 1
+				}) do return false
 			case .Release, .None:
 			}
 		}
@@ -567,7 +570,9 @@ recipes_image_modus_source :: proc "contextless" () -> (bytes: []u8, hdr: modus_
 // recipes_append_modus_source_objects appends every reached source object from
 // modus_source into entries as zero-copy slices into the read-only boot image.
 @(private = "file")
-recipes_append_modus_source_objects :: proc "contextless" (ms_bytes: []u8, ms_hdr: modus_source.Header, entries: []declaration_eval.Bundle_Input_Entry, bundle_count: ^int) -> bool {
+recipes_append_modus_source_objects :: proc "contextless" (ms_bytes: []u8, ms_hdr: modus_source.Header, table: ^system.Arena) -> bool {
+	// Validation guarantees unique keys within modus_source.
+	previous := recipes_bundle_entries(table)
 	for idx in 0 ..< int(ms_hdr.object_count) {
 		obj := modus_source.object_at(ms_bytes, idx) or {
 			return false
@@ -579,19 +584,14 @@ recipes_append_modus_source_objects :: proc "contextless" (ms_bytes: []u8, ms_hd
 		case .Blob:
 			entry_kind = .Blob
 		}
-		if recipes_bundle_has_object(entries[:bundle_count^], entry_kind, obj.hash) {
+		if recipes_bundle_has_object(previous, entry_kind, obj.hash) {
 			continue
 		}
-		if bundle_count^ >= len(entries) {
-			_ = fail("recipes.build_lexicon: bundle exceeded ", i64(len(entries)), " entries while loading modus_source")
-			return false
-		}
-		entries[bundle_count^] = {
+		if !recipes_bundle_append(table, {
 			kind    = entry_kind,
 			hash    = obj.hash,
 			content = string(obj.bytes),
-		}
-		bundle_count^ += 1
+		}) do return false
 	}
 	return true
 }
@@ -603,8 +603,7 @@ recipes_append_modus_source_objects :: proc "contextless" (ms_bytes: []u8, ms_hd
 recipes_fetch_bundle_object :: proc "contextless" (
 	absent_hash: blake3.Hash,
 	arena: ^system.Arena,
-	entries: []declaration_eval.Bundle_Input_Entry,
-	bundle_count: ^int,
+	table: ^system.Arena,
 ) -> bool {
 	if !recipes_ensure_connected() {
 		return false
@@ -616,12 +615,13 @@ recipes_fetch_bundle_object :: proc "contextless" (
 		{kind = .Integer, integer = 1},
 		{},
 	}
-	size_val, obj_mem, fetch_ok := program_call_with_room("recipes.fetch_object", fetch_args[:], 2, RECIPES_OBJECT_FETCH_FIRST_PAGES, RECIPES_OBJECT_FETCH_BYTES_MOST)
+	size_val, obj_mem, fetch_ok := program_call_with_room("recipes.fetch_object", fetch_args[:], 2, RECIPES_OBJECT_FETCH_FIRST_PAGES, RECIPES_TRANSFER_BYTES)
 	if !fetch_ok {
 		return false
 	}
 	defer system.close(obj_mem)
-	if size_val.integer < 0 || u64(size_val.integer) > RECIPES_OBJECT_FETCH_BYTES_MOST {
+	pages, measured := system.memory_size(obj_mem)
+	if measured != .Succeeded || size_val.integer < 0 || u64(size_val.integer) > pages * system.PAGE_SIZE {
 		_ = fail("recipes.build_lexicon: fetched object size is out of range")
 		return false
 	}
@@ -648,10 +648,6 @@ recipes_fetch_bundle_object :: proc "contextless" (
 			return false
 		}
 	}
-	if bundle_count^ >= len(entries) {
-		_ = fail("recipes.build_lexicon: bundle exceeded ", i64(len(entries)), " entries")
-		return false
-	}
 	dst_slice: []u8
 	if obj_len > 0 {
 		dst_ptr, push_status := system.arena_push(arena, u64(obj_len), 1)
@@ -662,12 +658,11 @@ recipes_fetch_bundle_object :: proc "contextless" (
 		dst_slice = ([^]u8)(dst_ptr)[:obj_len]
 		copy(dst_slice, raw)
 	}
-	entries[bundle_count^] = {
+	if !recipes_bundle_append(table, {
 		kind    = entry_kind,
 		hash    = absent_hash,
 		content = string(dst_slice),
-	}
-	bundle_count^ += 1
+	}) do return false
 	return true
 }
 
@@ -678,6 +673,10 @@ recipes_bundle_encode_memory :: proc "contextless" (entries: []declaration_eval.
 	need := u64(declaration_eval.BUNDLE_HEADER_BYTES) + u64(len(entries)) * u64(declaration_eval.BUNDLE_ENTRY_BYTES)
 	for entry in entries {
 		need += u64(len(entry.path)) + u64(len(entry.content))
+	}
+	if need > declaration_eval.BUNDLE_BYTES_MOST {
+		_ = fail("recipes.build_lexicon: the declaration bundle exceeds the format size")
+		return 0, 0, false
 	}
 	pages := max(u64(1), (need + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 	created := program_memory(pages, nil) or {
@@ -729,9 +728,10 @@ recipes_evaluate_bundle :: proc "contextless" (source, path: string, bundle_mem:
 		{kind = .Integer, integer = i64(bundle_len)},
 		{},
 	}
-	size, mem, evaluated := program_call_with_room("__declaration_eval.evaluate", args[:], 4, RECIPES_EVAL_OUTPUT_FIRST_PAGES, RECIPES_EVAL_OUTPUT_BYTES_MOST)
+	size, mem, evaluated := program_call_with_room("__declaration_eval.evaluate", args[:], 4, RECIPES_EVAL_OUTPUT_FIRST_PAGES, RECIPES_TRANSFER_BYTES)
 	if !evaluated do return
-	if size.integer <= 0 || u64(size.integer) > RECIPES_EVAL_OUTPUT_BYTES_MOST {
+	pages, measured := system.memory_size(mem)
+	if measured != .Succeeded || size.integer <= 0 || u64(size.integer) > pages * system.PAGE_SIZE {
 		system.close(mem)
 		_ = fail("recipes.build_lexicon: declaration_eval returned an out-of-range byte count")
 		return
@@ -776,9 +776,10 @@ recipes_git_matches :: proc "contextless" (result: Value, pin: ^lexicon_pins.Pin
 @(private = "file")
 recipes_load_input :: proc "contextless" (
 	name: string, git: bool, bundle_mem: system.Handle, bundle_len: int,
-	arena: ^system.Arena, entries: []declaration_eval.Bundle_Input_Entry, count: ^int,
+	arena: ^system.Arena, table: ^system.Arena,
 ) -> bool {
-	for entry in entries[:count^] {
+	entries := recipes_bundle_entries(table)
+	for entry in entries {
 		if entry.kind != .File_Path || entry.path != "pins.lex" do continue
 		mem, addr, output, evaluated := recipes_evaluate_bundle(entry.content, name, bundle_mem, bundle_len)
 		if !evaluated do return false
@@ -795,7 +796,7 @@ recipes_load_input :: proc "contextless" (
 			_ = fail("recipes.build_lexicon: cannot read the pin for ", name, " in pins.lex")
 			return false
 		}
-		if recipes_bundle_has_hash(entries[:count^], pin.tree) {
+		if recipes_bundle_has_hash(entries, pin.tree) {
 			_ = fail("recipes.build_lexicon: declaration_eval requested the same tree again for ", name)
 			return false
 		}
@@ -809,7 +810,7 @@ recipes_load_input :: proc "contextless" (
 		if git {
 			_ = recipes_fetch_git_command(args[:])
 			if failed do return false
-			return recipes_fetch_bundle_object(pin.tree, arena, entries, count)
+			return recipes_fetch_bundle_object(pin.tree, arena, table)
 		}
 		bytes, _ := pin.bytes.?
 		archive_hex: [64]u8
@@ -822,7 +823,7 @@ recipes_load_input :: proc "contextless" (
 			_ = fail("recipes.build_lexicon: the archive reference does not match the pin for ", name)
 			return false
 		}
-		return recipes_fetch_bundle_object(pin.tree, arena, entries, count)
+		return recipes_fetch_bundle_object(pin.tree, arena, table)
 	}
 	_ = fail("recipes.build_lexicon: the root lexicon has no pins.lex")
 	return false
@@ -849,19 +850,25 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		recipes_storage_sync(&client, sandbox)
 	}
 
-	bundle_arena, arena_status := system.arena_create(RECIPES_BUNDLE_ARENA_RESERVE_PAGES)
+	bounds, budget_status := system.budget_read_pages()
+	if budget_status != .Succeeded {
+		_ = fail("recipes.build_lexicon: cannot read the console budget")
+		return
+	}
+	reserve := system.arena_reservation_pages(max(bounds.reserved, bounds.limit))
+	bundle_arena, arena_status := system.arena_create(reserve)
 	if arena_status != .Succeeded {
 		_ = fail("recipes.build_lexicon: cannot create declaration bundle arena")
 		return
 	}
 	defer system.arena_end(&bundle_arena)
 
-	entries_ptr, entries_status := system.arena_push(&bundle_arena, u64(RECIPES_BUNDLE_ENTRIES_MOST) * u64(size_of(declaration_eval.Bundle_Input_Entry)), align_of(declaration_eval.Bundle_Input_Entry))
-	if entries_status != .Succeeded {
-		_ = fail("recipes.build_lexicon: cannot allocate declaration bundle entry table")
+	table_arena, table_status := system.arena_create(reserve)
+	if table_status != .Succeeded {
+		_ = fail("recipes.build_lexicon: cannot reserve the declaration bundle table")
 		return
 	}
-	entries := ([^]declaration_eval.Bundle_Input_Entry)(entries_ptr)[:RECIPES_BUNDLE_ENTRIES_MOST]
+	defer system.arena_end(&table_arena)
 
 	lexicon_lex := recipes_read_small_store_file(&client, sandbox, root_place, "lexicon.lex", &bundle_arena) or {
 		if !failed {
@@ -872,8 +879,7 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 
 	// A declaration reads no catalog of the machine: a lexicon reads the
 	// catalog of its input modus (src/md/features/lexicon_inputs.md).
-	bundle_count := 0
-	if !recipes_collect_lex_entries(&client, sandbox, root_place, "", 0, &bundle_arena, entries, &bundle_count) {
+	if !recipes_collect_lex_entries(&client, sandbox, root_place, "", 0, &bundle_arena, &table_arena) {
 		return
 	}
 
@@ -901,9 +907,15 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		}
 	}
 
-	evaluated := false
-	for _ in 0 ..< RECIPES_TREE_FETCH_ROUNDS_MOST {
-		bundle_mem, bundle_len, bundle_ok := recipes_bundle_encode_memory(entries[:bundle_count], here_hash)
+	previous_count := -1
+	for {
+		count := len(recipes_bundle_entries(&table_arena))
+		if count <= previous_count {
+			_ = fail("recipes.build_lexicon: evaluation requested an input that added no object")
+			return
+		}
+		previous_count = count
+		bundle_mem, bundle_len, bundle_ok := recipes_bundle_encode_memory(recipes_bundle_entries(&table_arena), here_hash)
 		if !bundle_ok {
 			return
 		}
@@ -921,7 +933,6 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 			eval_mem = round_mem
 			eval_addr = round_addr
 			eval_bytes = round_bytes
-			evaluated = true
 			break
 		}
 		if header.failure_kind == .Archive_Absent || header.failure_kind == .Git_Absent {
@@ -932,7 +943,7 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 				_ = fail("recipes.build_lexicon: the source request has no usable input name")
 				return
 			}
-			if !recipes_load_input(name, header.failure_kind == .Git_Absent, bundle_mem, bundle_len, &bundle_arena, entries, &bundle_count) do return
+			if !recipes_load_input(name, header.failure_kind == .Git_Absent, bundle_mem, bundle_len, &bundle_arena, &table_arena) do return
 			continue
 		}
 		if header.failure_kind == .Tree_Absent {
@@ -944,21 +955,21 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 				_ = fail("recipes.build_lexicon: lexicon.lex evaluation reported Tree_Absent without a blake3 hash")
 				return
 			}
-			if recipes_bundle_has_hash(entries[:bundle_count], absent_hash) {
+			if recipes_bundle_has_hash(recipes_bundle_entries(&table_arena), absent_hash) {
 				_ = fail("recipes.build_lexicon: declaration_eval repeatedly requested object blake3:", hex_text(absent_hash[:]))
 				return
 			}
 			if has_ms && !modus_source_loaded {
 				_, in_ms := modus_source.find_object_any_kind(ms_bytes, absent_hash)
 				if absent_hash == ms_hdr.source_tree_root || in_ms {
-					if !recipes_append_modus_source_objects(ms_bytes, ms_hdr, entries, &bundle_count) {
+					if !recipes_append_modus_source_objects(ms_bytes, ms_hdr, &table_arena) {
 						return
 					}
 					modus_source_loaded = true
 					continue
 				}
 			}
-			if !recipes_fetch_bundle_object(absent_hash, &bundle_arena, entries, &bundle_count) {
+			if !recipes_fetch_bundle_object(absent_hash, &bundle_arena, &table_arena) {
 				return
 			}
 			continue
@@ -966,10 +977,6 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		system.memory_unmap(round_addr)
 		system.close(round_mem)
 		_ = fail("recipes.build_lexicon: lexicon.lex evaluation refused at line ", i64(header.line), ", column ", i64(header.column))
-		return
-	}
-	if !evaluated {
-		_ = fail("recipes.build_lexicon: lexicon.lex exceeded ", i64(RECIPES_TREE_FETCH_ROUNDS_MOST), " tree object fetch rounds")
 		return
 	}
 

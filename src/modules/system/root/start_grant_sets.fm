@@ -419,7 +419,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// console. It starts nothing: this service checks the hash of each file
 	// that a principal starts (docs/MODULE_CONTRACT.md, "A module from a
 	// disk"). It starts when a principal connects to it.
-	{name = "module_files", scope = .Session, grants = {.Store, .Network, .Serve}, terms = {on_demand = true}},
+	{name = "module_files", scope = .Session, grants = {.Store, .Network, .Serve}, terms = {on_demand = true, optional_network = true}},
 	// A listen grant of UDP: QUIC in the process, the module cryptography
 	// through its imports.
 	{name = "quic_echo", scope = .Session, grants = {.Network}},

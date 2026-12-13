@@ -3,6 +3,7 @@
 #import "std:collections"
 #import "std:format"
 #import "std:hash/blake3"
+#import "std:lang/lexer"
 #import "std:memory"
 #import "std:strings"
 operation :: #import "modus:contract/operation"
@@ -415,16 +416,16 @@ scan_module_records :: proc(arena: ^memory.Arena, texts: []string) -> []Discover
 }
 
 // A rights set in system.Lent opens a brace inside the parameter list.
-export_body_start :: proc(line: string, depth: ^int) -> bool {
+export_signature_part :: proc(line: string, depth: ^int) -> (string, bool) {
 	for i in 0 ..< len(line) {
 		switch line[i] {
 		case '(': depth^ += 1
 		case ')': depth^ -= 1
 		case '{':
-			if depth^ == 0 do return true
+			if depth^ == 0 do return line[:i], true
 		}
 	}
-	return false
+	return line, false
 }
 
 find_matching_paren :: proc(s: string, open_idx: int) -> int {
@@ -634,6 +635,31 @@ is_ident_char :: proc "contextless" (ch: u8) -> bool {
 	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_'
 }
 
+// Keep brace bodies intact so their local declarations never reach either scanner.
+// The export reader joins signature lines up to the opening brace.
+module_lines :: proc(arena: ^memory.Arena, text: string) -> []string {
+	allocator := memory.arena_allocator(arena)
+	list := lexer.tokenize(text, allocator) or { return nil }
+	rows := collections.array_make(string, 0, allocator)
+	start, end := 0, 0
+	brace_depth := 0
+	for token in list.tokens {
+		at := int(token.start)
+		separator := token.kind == .Semicolon || token.kind == .End_Of_File
+		if brace_depth == 0 && start < end && (separator || strings.contains(text[end:at], "\n") ||
+		    (text[start] == '@' && text[end-1] == ')' && token.kind == .Identifier)) {
+			_ = collections.append(&rows, text[start:end])
+			start = end
+		}
+		if token.kind == .Left_Brace do brace_depth += 1
+		if token.kind == .Right_Brace && brace_depth > 0 do brace_depth -= 1
+		if separator do continue
+		if start == end do start = at
+		end = at + int(token.length)
+	}
+	return collections.to_slice(&rows)
+}
+
 scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_texts: []string) -> ([]Discovered_Export, []Discovered_Record) {
 	records := scan_module_records(arena, texts)
 	arr := collections.array_make(Discovered_Export, 0, memory.arena_allocator(arena))
@@ -647,7 +673,8 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_text
 
 	for text in texts {
 
-		lines := split_by_byte(arena, text, '\n') or { continue }
+		if !strings.contains(text, "export") && !strings.contains(text, "entry") do continue
+		lines := module_lines(arena, text)
 		// Resolve imported record names in the file that declares the export.
 		if strings.contains(text, "modus:contract/plans_recipes") {
 			for line in lines {
@@ -671,7 +698,7 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_text
 		pending_link := ""
 		attributes := ""
 		for line, line_idx in lines {
-trimmed := strings.trim_space(strip_line_comment(line))
+			trimmed := strings.trim_space(strip_line_comment(line))
 			if len(trimmed) == 0 || strings.has_prefix(trimmed, "//") do continue
 			if strings.has_prefix(trimmed, "@(") {
 				if strings.contains(trimmed, "export") {
@@ -712,24 +739,24 @@ trimmed := strings.trim_space(strip_line_comment(line))
 							if !has_export(&arr, link) {
 								cl_link, _ := memory.arena_clone_string(arena, link)
 								cl_proc, _ := memory.arena_clone_string(arena, pname)
-								sig_text := after
 								depth := 0
-								if !export_body_start(sig_text, &depth) {
+								sig_text, complete := export_signature_part(after, &depth)
+								if !complete {
 									sb := strings.builder_make(0, memory.arena_allocator(arena))
 									_ = sb_append_str(&sb, after)
 									for k := line_idx + 1; k < len(lines); k += 1 {
-next_t := strings.trim_space(strip_line_comment(lines[k]))
-										if len(next_t) == 0 || strings.has_prefix(next_t, "//") do continue
+										next_t := strings.trim_space(strip_line_comment(lines[k]))
+										if len(next_t) == 0 do continue
+										part, done := export_signature_part(next_t, &depth)
 										_ = sb_append_str(&sb, " ")
-										_ = sb_append_str(&sb, next_t)
-										if export_body_start(next_t, &depth) do break
+										_ = sb_append_str(&sb, part)
+										if done do break
 									}
 									sig_text = strings.to_string(&sb)
 								}
 
 								metadata := collections.array_make(Parameter_Metadata, 0, memory.arena_allocator(arena))
 								_, result, _ := strings.cut(sig_text, "->")
-								result, _, _ = strings.cut_byte(result, '{')
 								ptypes, pnames, pdirs, precs, rights, rtype, rrec, has_err := parse_export_signature(arena, sig_text, records, attributes, &metadata)
 								if len(ptypes) == 0 do collections.clear(&metadata)
 								for &info in collections.to_slice(&metadata) {
@@ -920,17 +947,21 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, texts: []string, root_ring:
 	spec: Module_Floor_Spec
 
 	consts := collections.map_make(string, u64, 0, memory.arena_allocator(arena))
-	sources := collections.array_make(string, 0, memory.arena_allocator(arena))
+	resources := collections.array_make(string, 0, memory.arena_allocator(arena))
+	uses_wire := false
 
-	// Pass 1: read all non-test `.fm` sources and collect package-level integer literal constants.
+	// Resolve resource references only after collecting constants from all files.
 	for text in texts {
-		_ = collections.append(&sources, text)
-
-		lines := split_by_byte(arena, text, '\n') or { continue }
-		for line in lines {
-			if len(line) == 0 || line[0] == ' ' || line[0] == '\t' do continue
-			code := strings.trim_space(strip_line_comment(line))
-			if len(code) == 0 do continue
+		if strings.contains(text, "Root_Command.Wire") ||
+		   strings.contains(text, "Wire_Step.List_Page") ||
+		   strings.contains(text, "Wire_Step.Apply") ||
+		   strings.contains(text, "(.Wire") {
+			uses_wire = true
+		}
+		for code in module_lines(arena, text) {
+			if strings.has_prefix(code, "MODULE_") {
+				_ = collections.append(&resources, code)
+			}
 			dc := strings.index_string(code, "::")
 			if dc <= 0 do continue
 			lhs := strings.trim_space(code[:dc])
@@ -952,79 +983,37 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, texts: []string, root_ring:
 
 	start_objs := collections.array_make(u64, 0, memory.arena_allocator(arena))
 	start_buds := collections.array_make(u64, 0, memory.arena_allocator(arena))
-	uses_wire := false
 
-	// Pass 2: parse MODULE_BUDGET, MODULE_START_OBJECTS, MODULE_START_BUDGETS, and Wire calls.
-	for text in collections.to_slice(&sources) {
-		if strings.contains(text, "Root_Command.Wire") ||
-		   strings.contains(text, "Wire_Step.List_Page") ||
-		   strings.contains(text, "Wire_Step.Apply") ||
-		   strings.contains(text, "(.Wire") {
-			uses_wire = true
-		}
-
-		// Scan top-level declarations line by line using byte offsets into `text`.
-		pos := 0
-		for pos < len(text) {
-			nl := strings.index_byte(text[pos:], '\n')
-			line_end := pos + nl if nl >= 0 else len(text)
-			line := text[pos:line_end]
-			if len(line) > 0 && line[0] != ' ' && line[0] != '\t' {
-				if strings.has_prefix(line, "MODULE_BUDGET") &&
-				   len(line) > len("MODULE_BUDGET") && !is_ident_char(line[len("MODULE_BUDGET")]) {
-					if body, bok := extract_brace_body(arena, text, pos); bok {
-						items, iok := split_by_byte(arena, body, ',')
-						if iok {
-							for item in items {
-								it := strings.trim_space(item)
-								if len(it) == 0 do continue
-								eq := strings.index_byte(it, '=')
-								if eq <= 0 do continue
-								fk := strings.trim_space(it[:eq])
-								fv := strings.trim_space(it[eq + 1:])
-								if val, vok := resolve_budget_atom(&consts, fv); vok {
-									switch fk {
-									case "working_memory_pages": spec.working_memory_pages = val
-									case "processes":            spec.processes = val
-									case "threads":              spec.threads = val
-									case "window_width":         spec.window_width = val
-									case "window_height":        spec.window_height = val
-									case "window_least_width":   spec.window_least_width = val
-									case "window_least_height":  spec.window_least_height = val
-									case "screen_pictures":      spec.screen_pictures = val
-									case "wiring_pages":         spec.wiring_pages = val
-									}
-								}
-							}
-						}
-					}
-				} else if strings.has_prefix(line, "MODULE_START_OBJECTS") &&
-				   len(line) > len("MODULE_START_OBJECTS") && !is_ident_char(line[len("MODULE_START_OBJECTS")]) {
-					if body, bok := extract_brace_body(arena, text, pos); bok {
-						items, iok := split_by_byte(arena, body, ',')
-						if iok {
-							for item in items {
-								if val, vok := resolve_budget_atom(&consts, item); vok {
-									_ = collections.append(&start_objs, val)
-								}
-							}
-						}
-					}
-				} else if strings.has_prefix(line, "MODULE_START_BUDGETS") &&
-				   len(line) > len("MODULE_START_BUDGETS") && !is_ident_char(line[len("MODULE_START_BUDGETS")]) {
-					if body, bok := extract_brace_body(arena, text, pos); bok {
-						items, iok := split_by_byte(arena, body, ',')
-						if iok {
-							for item in items {
-								if val, vok := resolve_budget_atom(&consts, item); vok {
-									_ = collections.append(&start_buds, val)
-								}
-							}
-						}
-					}
+	for line in collections.to_slice(&resources) {
+		name, _, found := strings.cut_byte(line, ':')
+		if !found do continue
+		name = strings.trim_space(name)
+		if name != "MODULE_BUDGET" && name != "MODULE_START_OBJECTS" && name != "MODULE_START_BUDGETS" do continue
+		body := extract_brace_body(arena, line, 0) or { continue }
+		items := split_by_byte(arena, body, ',') or { continue }
+		for item in items {
+			if name == "MODULE_BUDGET" {
+				field, value, assigned := strings.cut_byte(item, '=')
+				if !assigned do continue
+				val := resolve_budget_atom(&consts, value) or { continue }
+				switch strings.trim_space(field) {
+				case "working_memory_pages": spec.working_memory_pages = val
+				case "processes":            spec.processes = val
+				case "threads":              spec.threads = val
+				case "window_width":         spec.window_width = val
+				case "window_height":        spec.window_height = val
+				case "window_least_width":   spec.window_least_width = val
+				case "window_least_height":  spec.window_least_height = val
+				case "screen_pictures":      spec.screen_pictures = val
+				case "wiring_pages":         spec.wiring_pages = val
+				}
+			} else if val, ok := resolve_budget_atom(&consts, item); ok {
+				if name == "MODULE_START_OBJECTS" {
+					_ = collections.append(&start_objs, val)
+				} else {
+					_ = collections.append(&start_buds, val)
 				}
 			}
-			pos = line_end + 1
 		}
 	}
 

@@ -314,6 +314,45 @@ lexicon {
 }
 ```
 
+### A Formula module from an editable tree
+
+In a lexicon with a pinned `modus` input, set `outputs.default` to this recipe:
+
+```lex
+modus.catalog.formula.module(here(), {
+  name = "counter",
+  form = .Callable,
+  about = "Counts items in a list.",
+})
+```
+
+Put the Formula files for `#module counter` beside `lexicon.lex`. The first argument selects the source tree. The second gives the module description. The catalog supplies the debug build settings and the toolchain trees. An edit changes the recipe hash.
+
+On an image with the matching Formula builder, catalog inputs, declaration evaluator and module store, run `lexicons.install("counter")`. This builds the recipe and delivers its `module` entry. Installation does not start a process.
+
+### Build and run a process offline
+
+Boot the desktop image from `modustool machine development` with a fresh data disk.
+Replace `HASH` with the catalog hash that the command prints.
+In the desktop console, enter each line separately:
+
+```lex
+connect("storage")
+connect("module_files")
+storage.write(0,"lexicon.lex","let modus = declaration(blake3:HASH) in lexicon { outputs = { default = modus.catalog.formula.module(here(), { name = \"counter\", form = .Process, about = \"Reports a count.\" }) } }")
+storage.write(0,"main.fm","#module counter; #import \"modus:system\"; @(export, link_name = \"entry\") entry :: proc \"c\" (ctx: ^system.Context) -> ! { system.log(.Info, \"count one\"); system.stop(.Done); }")
+built = recipes.build_lexicon("console","build_only")
+built
+start_from_disk("counter",recipes.deliver_module(built.output,"module","counter"))
+```
+
+Check the system log for `[counter] count one`.
+Change `one` to `two` in the line that writes `main.fm`.
+Repeat that line and the last three lines.
+Check that the output hash changes and the log shows `[counter] count two`.
+
+### Lexicon names and inputs
+
 The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lexicon"):
 
 - **The name of an input** gives the value of the input: the lexicon that its pin names, whose value is its outputs. `gt.window_app` reads the output `window_app` of the lexicon of the pin of `gt`; `gt.outputs` is refused with `Outputs_Read`.
@@ -372,6 +411,7 @@ Three separated services hold least authority (`src/library/modus/contract/plans
   - Console commands:
     - `recipes.ingest_tree(store)` freezes a principal store into canonical content-addressed objects inside `recipes` and returns its 64-hex BLAKE3 tree hash for `here()`.
     - `recipes.build_lexicon(lexicon)` (or `recipes.build_lexicon(lexicon, mode)`) ingests a lexicon store, evaluates `lexicon.lex` `outputs.default` in a zero-grant `declaration_eval` call host, registers the recipe, and builds or substitutes it, returning a `Lexicon_Build` record (`outcome`, `recipe`, `output`). Optional `mode` text is `"prefer_cache"` (default), `"build_only"`, `"cache_only"`, or `"verify"` (builds locally and compares byte-for-byte with a signed cache realisation, refusing when no signed realisation exists).
+    - The console grows the declaration bundle table within its memory budget. The call host needs room for a private copy of the bundle and the evaluation workspace.
     - `recipes.provenance(recipe_hash)` queries `recipes.realisations()` for a 64-hex recipe hash and returns a `Provenance` record (`origin`, `output`, `signer`).
     - `recipes.deliver_module(output_hash, entry, nickname)` reads a verified built or cached module from `recipes` (direct blob when `entry` is `""`, or a named entry of a tree output such as `"module"`), validates its module format, and stores it in `module_files` under `nickname`.
     - `recipes.collect_garbage()` runs mark-and-sweep garbage collection over `recipes`'s private store.

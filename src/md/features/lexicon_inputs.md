@@ -322,6 +322,10 @@ percent-escape checks. A pin cannot authorize an unusable request.
 
 ### The evaluation reads the trees that it reaches
 
+The console keeps the bundle table in a separate arena. It grows in place as files, boot objects and fetched objects arrive. Paths and fetched bytes use another arena so they cannot interrupt the table. Both commit pages from the console budget. The validated boot table already has unique keys. Only entries from before the import can overlap it.
+
+The bundle uses 32-bit byte offsets. A catalog contains many files and binary objects, so the text limit for one declaration cannot bound the bundle. The console pays for the encoded bytes. The call host pays for a private copy and the evaluation workspace.
+
 The evaluator reports a missing object as `Tree_Absent` with its hash. Two exceptions identify a forced input of the root lexicon by its exact name. For `Archive_Absent`, the declared address must match the pin and both hashes must be nonzero.
 
 For `Git_Absent`, only a genuine `git` or `github` call with an explicit branch or tag and no `path` argument can request a fetch. The four fields of the pin bind the exact HTTPS address and reference to a nonzero commit and tree. Other pin forms can still supply local trees. The evaluator never fetches a source.

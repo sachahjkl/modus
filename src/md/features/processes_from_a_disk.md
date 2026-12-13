@@ -1,5 +1,10 @@
 # Processes from a disk
 
+Local delivery and listing need only the store. Without a network device,
+module_files serves local calls without allocating TCP buffers. Only receive
+requires an endpoint. This lets a desktop build and run a module offline.
+Allocate the TCP table on the first receive. Local delivery pays no TCP startup floor, even on a machine with a network device.
+
 ## Purpose
 
 A developer adds a module to a machine with no new boot image. The module file is an object in a store of the storage service. The delegated service `disk_processes` reads it; the root service checks it and starts it as a process. Such a process is a disk process ([`docs/glossary/code.md`](../../../docs/glossary/code.md), "Disk process").

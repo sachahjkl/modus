@@ -23,6 +23,7 @@
 #import "../site/foundation"
 #import "boot_image"
 #import "modus:contract/plans_recipes"
+#import "modus:contract/modus_source"
 #import "std:collections"
 encoding :: #import "std:encoding/base"
 #import "std:hash/blake3"
@@ -732,6 +733,10 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 			case '<': qkey = "comma"; shifted = true
 			case '&': qkey = "7"; shifted = true
 			case '$': qkey = "4"; shifted = true
+			case '#': qkey = "3"; shifted = true
+			case '^': qkey = "6"; shifted = true
+			case '!': qkey = "1"; shifted = true
+			case '@': qkey = "2"; shifted = true
 			case '?': qkey = "slash"; shifted = true
 			case '=': qkey = "equal"
 			case '+': qkey = "equal"; shifted = true
@@ -1073,6 +1078,7 @@ build_desktop_scenario_volume :: proc(
 	archive_test: bool = false,
 	archive_build: bool = false,
 	mozilla: bool = false,
+	development: ^string = nil,
 	git_test: bool = false,
 	git_fixture_tree: string = "",
 	tag_fixture: bool = false,
@@ -1093,6 +1099,7 @@ build_desktop_scenario_volume :: proc(
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
 	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
+	if development != nil do desktop_filter = desktop_modules + ",module_files,declaration_eval"
 	if git_test do desktop_filter = desktop_modules + ",git_check"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
@@ -1167,6 +1174,13 @@ build_desktop_scenario_volume :: proc(
 	r_bytes, ok2 := encode_start_list_v6(arena, rescue_rows[:])
 	if !ok1 || !ok2 do return "", 0, false
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	if development != nil {
+		catalog := catalog_source(arena, tc) or { return "", 0, false }
+		header := modus_source.header_read(catalog.data) or { return "", 0, false }
+		development^ = blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
+		out_fmt(arena, "modustool: development catalog hash: {}\n", development^)
+		if collections.append(&extra_res, catalog) != .None do return "", 0, false
+	}
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
 	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
 	if name_test || len(https_roots) != 0 || close_test || growth_test {
@@ -1186,8 +1200,7 @@ build_desktop_scenario_volume :: proc(
 				pin_bytes := git_check_pin(arena, git_fixture_tree) or { return "", 0, false }
 				if collections.append(&extra_res, Boot_Image_File{name = "git_pin", data = pin_bytes}) != .None do return "", 0, false
 			}
-			// Two one-block files, their object nodes and the store root.
-			prefix := `owners = [{owner = "console", store_blocks = 5}, {owner = "` if archive_build || mozilla else `owners = [{owner = "`
+			prefix :: `owners = [{owner = "`
 			plan = fmt_arena(arena, "{}{}{}{}{}{}{}", prefix, owner, `", network_host = "`, https_host, `", network_port = 443, trust_store = "`, pin, `"}]`) or { return "", 0, false }
 			if collections.append(&extra_res, Boot_Image_File{name = "trust_store", data = https_roots}) != .None do return "", 0, false
 		}
@@ -1709,6 +1722,7 @@ archive_result :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns
 run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, scenario: Https_Case = .Valid, tagged := false) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
+	if opts.subcommand == "development" do work_dir = WORK_MACHINE_DIR + "/development"
 	peer: Dns_Peer
 	dns_peer: ^Dns_Peer
 	roots: []u8
@@ -1736,7 +1750,8 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
 		if len(roots) == 0 do return false
 	}
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, remote_window_test = opts.subcommand == "remote_window", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	catalog_hash: string
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, development = &catalog_hash if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, remote_window_test = opts.subcommand == "remote_window", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -1747,7 +1762,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 		return true
 	}
-	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer) do return false
+	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer, catalog_hash = catalog_hash) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && !source_build && opts.subcommand != "fetch_file" && opts.subcommand != "git_pin" do return true
 	if source_build {
 		for item in ([3]Archive_Build_Case{.Wrong_Bytes, .Wrong_Tree, .Valid}) {
@@ -2411,7 +2426,7 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 	return EXIT_OK
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, store_bytes: int = 0, cached_archive: ^Dns_Peer_Https = nil) -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, catalog_hash: string = "", store_bytes: int = 0, cached_archive: ^Dns_Peer_Https = nil) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -2427,6 +2442,8 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
+	// Use the compiler budget of the native desktop for a development build.
+	if catalog_hash != "" do memory_mib = "26624"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
 	// QMP acknowledges injection before the guest drains the controller.
@@ -2570,6 +2587,11 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			out_str("modustool: [PASS] verified pinned source after collection and reboot without a network adapter\n")
 		}
 		return true
+	}
+	if opts.subcommand == "development" {
+		if development_check(arena, &sess, catalog_hash, timeout_ms) do return true
+		print_session_failure(arena, "development", &sess)
+		return false
 	}
 	if dns_peer != nil {
 		_ = qemu_session_wait_for(arena, &sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
@@ -3235,6 +3257,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  store_growth     Measure store growth and release on two disk sizes\n")
+		out_str("  development      Edit, build and run a disk module twice in the desktop console\n")
 		out_str("  browser          Check offline navigation, history and form values with the desktop keyboard\n")
 		out_str("  viewer /absolute/viewer viewer-public-key --out=new-directory   Check two view-only connections to a fresh desktop\n")
 		out_str("  viewer_control /absolute/viewer viewer-public-key --out=new-directory   Check remote input on a disposable memory screen\n")
@@ -3379,7 +3402,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		if !run_machine_desktop(arena, tc, opts) do return EXIT_FAILURE
 		out_str("modustool: checking an annotated tag with the same name as the branch\n")
 		return EXIT_OK if run_machine_desktop(arena, tc, opts, tagged = true) else EXIT_FAILURE
-	case "desktop", "store_growth", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_wire", "git_build", "mozilla":
+	case "desktop", "development", "store_growth", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_wire", "git_build", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

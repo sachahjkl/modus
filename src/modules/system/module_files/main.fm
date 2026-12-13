@@ -58,18 +58,17 @@
 #import "modus:tcp"
 #import "modus:web"
 
-// The TCP send and receive buffers of the four connections, allocated before
-// ready; the tool counts the module, its load and its thread. A file passes
-// in pieces of WRITE_PIECE bytes, so its size costs no memory.
-MODULE_START_OBJECTS :: [?]system.Start_Object{BUFFER_PAGES}
+// Local delivery needs no TCP buffers. The first download opens the table.
+local_address: u32
+local_port: u16
+table_ready: bool
 
 // The connections at one time: one for the call that runs, and the ones
 // that wait in TIME-WAIT after earlier calls.
 CAPACITY :: 4
 SEND_SIZE :: 64 * 1024
 RECEIVE_SIZE :: 32 * 1024
-BUFFER_PAGES :: 96
-#assert(BUFFER_PAGES == CAPACITY * (SEND_SIZE + RECEIVE_SIZE) / system.PAGE_SIZE)
+BUFFER_PAGES :: (CAPACITY * (SEND_SIZE + RECEIVE_SIZE) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 
 // The datagram region: 256 places of 2048 bytes. Places 0 to 95 receive
 // segments; the others hold segments to send.
@@ -268,6 +267,9 @@ network_failure :: proc "contextless" (error: ^errors.Error_Record, outcome: cal
 // leaves the file before under the nickname.
 fetch :: proc "contextless" (path: string, name: string, error: ^errors.Error_Record) -> (size: int, hash: blake3.Hash, outcome: call_outcome.Call_Outcome) {
 	deadline := system.time() + disk_process.LOAD_DEADLINE_MILLISECONDS
+	if !table_ready {
+		if opened := tcp_open(path, error); opened != .Succeeded do return 0, {}, opened
+	}
 	index, connect_error := tcp.connect(&table, remote_address, remote_port, system.nanoseconds() / 1000)
 	if connect_error.kind != 0 {
 		return 0, {}, network_failure(error, .Callee_Busy, .Full, .Connections, path, "the table of connections has no free record")
@@ -515,6 +517,9 @@ receive :: proc "c" (nickname: ^string, path: ^string, result: ^[]u8, error: ^er
 	if !caller_allowed() {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
+	if remote_address == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
+	}
 	name_copy: [disk_process.NAME_LIMIT]u8
 	name, name_failure := nickname_check(nickname, &name_copy, .Make, error)
 	if name_failure != .Succeeded {
@@ -655,6 +660,41 @@ list :: proc "c" (result: ^[]Module_File_Row, error: ^errors.Error_Record) -> (o
 	return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store)
 }
 
+tcp_open :: proc "contextless" (path: string, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+	// The buffers of the connections: memory of this process, which gives
+	// the library all the memory that it uses.
+	buffer_memory, buffer_status := system.memory_create(BUFFER_PAGES, error = error)
+	if buffer_status != .Succeeded {
+		return buffer_status
+	}
+	defer system.close(buffer_memory)
+	buffers, buffers_status := system.memory_map(buffer_memory, {.Write}, error = error)
+	if buffers_status != .Succeeded {
+		return buffers_status
+	}
+	// The secret of the initial sequence numbers (RFC 6528): 32 bytes of
+	// the generator of this process (docs/RANDOMNESS.md).
+	secret: [32]u8
+	random.fill(&process_generator, secret[:])
+	if table_error := tcp.table_init(&table, connections[:], ([^]u8)(buffers)[:BUFFER_PAGES * system.PAGE_SIZE], SEND_SIZE, RECEIVE_SIZE, local_address, secret); table_error.kind != 0 {
+		system.memory_unmap(buffers)
+		return network_failure(error, .Callee_Unavailable, .Refused, .Connection, path, "the connection table refused its memory")
+	}
+	secret = {}
+	table.port_first = local_port
+	table.port_count = datagram.PORT_BLOCK
+	for place in 0 ..< RECEIVE_PLACES {
+		post(u32(place))
+	}
+	for place in RECEIVE_PLACES ..< PLACE_COUNT {
+		free_places[free_count] = u32(place)
+		free_count += 1
+	}
+	system.wake_reader(&endpoint.commands)
+	table_ready = true
+	return .Succeeded
+}
+
 // The entry of module_files: it opens its service, its store and its endpoint,
 // then serves the calls of the console and the timers of TCP until the
 // machine stops.
@@ -679,6 +719,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("no store: the root service gave no connection to the store module_files")
 	}
 	staging_objects_remove()
+	if ctx.handles[datagram.GRANT_RING] == 0 {
+		for {
+			wait := system.wait_begin()
+			system.service_run(&service)
+			system.service_wait(&wait, &service)
+			system.wait_end(&wait, system.WAIT_FOREVER)
+		}
+	}
 	status: call_outcome.Call_Outcome
 	if endpoint, status = system.ring_open(ctx.handles[datagram.GRANT_RING]); status != .Succeeded {
 		fail("no endpoint: the process has no grant of the network")
@@ -706,41 +754,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("the grant is not a client grant of TCP")
 	}
 	remote_address, remote_port = grant.address, grant.port
-	// The buffers of the connections: memory of this process, which gives
-	// the library all the memory that it uses.
-	buffer_memory, buffer_status := system.memory_create(BUFFER_PAGES)
-	if buffer_status != .Succeeded {
-		fail("no memory for the buffers of the connections")
-	}
-	buffers, buffers_status := system.memory_map(buffer_memory, {.Write})
-	if buffers_status != .Succeeded {
-		fail("no memory for the buffers of the connections")
-	}
-	// The secret of the initial sequence numbers (RFC 6528): 32 bytes of
-	// the generator of this process (docs/RANDOMNESS.md).
-	secret: [32]u8
-	random.fill(&process_generator, secret[:])
-	if table_error := tcp.table_init(&table, connections[:], ([^]u8)(buffers)[:BUFFER_PAGES * system.PAGE_SIZE], SEND_SIZE, RECEIVE_SIZE, u32(info.values[0]), secret); table_error.kind != 0 {
-		fail("the connection table refused its memory")
-	}
-	secret = {}
-	table.port_first = u16(info.values[1])
-	table.port_count = datagram.PORT_BLOCK
-	for place in 0 ..< RECEIVE_PLACES {
-		post(u32(place))
-	}
-	for place in RECEIVE_PLACES ..< PLACE_COUNT {
-		free_places[free_count] = u32(place)
-		free_count += 1
-	}
-	system.wake_reader(&endpoint.commands)
+	local_address = u32(info.values[0])
+	local_port = u16(info.values[1])
 	address_buffer: [16]u8
 	address_writer := system.Writer{buffer = address_buffer[:]}
 	network.address_write(&address_writer, remote_address)
 	system.log_fact(.Info, Serving{principal = store_principal, remote_port = u64(remote_port), remote_address = value_kinds.text_field(system.written(&address_writer), ADDRESS_FIELD_BYTES)})
 	for {
 		wait := system.wait_begin()
-		deadline, _ := network_step()
+		deadline := u64(max(u64))
+		if table_ready {
+			deadline, _ = network_step()
+		}
 		system.service_run(&service)
 		if !ring.empty(&endpoint.completions) {
 			continue

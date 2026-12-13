@@ -1,0 +1,45 @@
+#+build !freestanding
+#module console
+
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:system"
+
+// Two bytes give each blob a distinct payload across the old 2048-entry boundary.
+BUNDLE_TEST_COUNT :: 4096
+@(private = "file")
+bundle_test_table: [BUNDLE_TEST_COUNT]declaration_eval.Bundle_Input_Entry
+@(private = "file")
+bundle_test_payload: [BUNDLE_TEST_COUNT][2]u8
+@(private = "file")
+bundle_test_bytes: [declaration_eval.BUNDLE_HEADER_BYTES + BUNDLE_TEST_COUNT * (declaration_eval.BUNDLE_ENTRY_BYTES + 2)]u8
+
+run_recipes_bundle_tests :: proc() -> int {
+	t: testing.T
+	pages := u64(size_of(bundle_test_table)) / system.PAGE_SIZE
+	table := system.Arena{base = ([^]u8)(raw_data(bundle_test_table[:])), reserved_pages = pages, committed_pages = pages}
+	testing.expect_value(&t, len(recipes_bundle_entries(&table)), 0)
+	for &payload, index in bundle_test_payload {
+		payload = {u8(index), u8(index >> 8)}
+		testing.expect(&t, recipes_bundle_append(&table, {kind = .Blob, hash = blake3.hash(payload[:]), content = string(payload[:])}))
+	}
+	failed = false
+	testing.expect(&t, !recipes_bundle_append(&table, {kind = .Blob}))
+	testing.expect(&t, failed && failure.sentence_count > 0)
+	failed = false
+	failure = {}
+	entries := recipes_bundle_entries(&table)
+	testing.expect_value(&t, len(entries), BUNDLE_TEST_COUNT)
+	written, issue := declaration_eval.bundle_write(bundle_test_bytes[:], entries)
+	testing.expect_value(&t, issue, declaration_eval.Bundle_Refusal.None)
+	testing.expect_value(&t, written, len(bundle_test_bytes))
+	testing.expect_value(&t, declaration_eval.bundle_validate(bundle_test_bytes[:]), declaration_eval.Bundle_Refusal.None)
+	indices := [?]int{0, 2047, 2048, BUNDLE_TEST_COUNT - 1}
+	for index in indices {
+		payload := bundle_test_payload[index][:]
+		content, found := declaration_eval.bundle_lookup_object(bundle_test_bytes[:], .Blob, blake3.hash(payload))
+		testing.expect(&t, found && string(content) == string(payload))
+	}
+	return t.failed
+}

@@ -1,0 +1,47 @@
+#module commands
+
+#import "std:memory"
+#import "std:strings"
+
+development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, catalog_hash: string, timeout_ms: i64) -> bool {
+	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
+	declaration := fmt_arena(arena, "{}{}{}", `storage.write(0,"lexicon.lex","let modus = declaration(blake3:`, catalog_hash, `) in lexicon { outputs = { default = modus.catalog.formula.module(here(), { name = \"counter\", form = .Process, about = \"Reports a count.\" }) } }")`) or { return false }
+	for line in ([3]string{`connect("storage")`, `connect("module_files")`, declaration}) {
+		if !qmp_type_ascii_line(arena, sess, line) do return false
+	}
+	previous_output, previous_module := "", ""
+	for value in ([2]string{"one", "two"}) {
+		source := fmt_arena(arena, "{}{}{}", `storage.write(0,"main.fm","#module counter; #import \"modus:system\"; @(export, link_name = \"entry\") entry :: proc \"c\" (ctx: ^system.Context) -> ! {  system.log(.Info, \"count `, value, `\");  system.stop(.Done); }")`) or { return false }
+		for line in ([2]string{source, `built = recipes.build_lexicon("console","build_only")`}) {
+			if !qmp_type_ascii_line(arena, sess, line) do return false
+		}
+		cursor = qemu_session_wait_for(arena, sess, "[builder] generated counter ", cursor, timeout_ms) or { return false }
+		if !qmp_type_ascii_line(arena, sess, "built") do return false
+		cursor = qemu_session_wait_for(arena, sess, "[console]   outcome  built", cursor, timeout_ms) or { return false }
+		start := qemu_session_wait_for(arena, sess, "[console]   output   ", cursor, timeout_ms, max(int)) or { return false }
+		end := qemu_session_wait_for(arena, sess, "\r", start, timeout_ms, max(int)) or { return false }
+		output := strings.to_string(&sess.com1_log)[start:end-1]
+		if len(output) != 64 || output == previous_output {
+			sess.failure_reason = "the edited source did not produce a new output tree"
+			return false
+		}
+		previous_output = output
+		if !qmp_type_ascii_line(arena, sess, `start_from_disk("counter",recipes.deliver_module(built.output,"module","counter"))`) do return false
+		marker := fmt_arena(arena, "[counter] count {}\r", value) or { return false }
+		cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
+		stop := qemu_session_wait_for(arena, sess, "[root] #00000000:21c2dd 01i01i636f756e746572", cursor, timeout_ms, max(int)) or { return false }
+		// The compact log encodes the module hash before the name in the start fact.
+		started := qemu_session_wait_for(arena, sess, "[root] #00000000:087d70 ", end, timeout_ms, max(int)) or { return false }
+		name := qemu_session_wait_for(arena, sess, "636f756e746572\r", started, timeout_ms, max(int)) or { return false }
+		digest := strings.to_string(&sess.com1_log)[started:name-len("636f756e746572\r")]
+		if name > stop || digest == "" || digest == previous_module {
+			sess.failure_reason = "the second start did not load a new module"
+			return false
+		}
+		previous_module = digest
+		cursor = stop
+		out_fmt(arena, "modustool: [PASS] built and ran counter: {}, output {}\n", value, output)
+	}
+	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) do return false
+	return qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+}

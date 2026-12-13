@@ -778,7 +778,7 @@ declaration_evaluate_to_buffer :: proc "contextless" (
 		return declaration_eval.output_write_refusal(output, ser_err, ws.evaluation.steps, 0, 0, "")
 	}
 	if writer.overflow {
-		return 0, false
+		return writer.written, false
 	}
 	// Update header steps_taken to include serialization steps.
 	hdr := declaration_eval.output_writer_start(output[:declaration_eval.OUTPUT_HEADER_BYTES], {

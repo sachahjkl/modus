@@ -19,7 +19,6 @@ contract :: #import "modus:contract/declaration_eval"
 
 SOURCE_BYTES_MOST :: lex_parser.DECLARATION_TEXT_BYTES_MOST
 FIELD_PATH_BYTES_MOST :: 256
-BUNDLE_BYTES_MOST :: 16 * 1024 * 1024
 
 ARGUMENT_SOURCE :: 1
 ARGUMENT_FIELD_PATH :: 2
@@ -99,8 +98,8 @@ evaluate :: proc "c" (
 	if path_count > 0 && path_bytes == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, ARGUMENT_FIELD_PATH, i64(path_count), FIELD_PATH_BYTES_MOST)
 	}
-	if bundle_size < 0 || u64(bundle_size) > BUNDLE_BYTES_MOST {
-		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, ARGUMENT_BUNDLE_SIZE, bundle_size, BUNDLE_BYTES_MOST)
+	if bundle_size < 0 || u64(bundle_size) > contract.BUNDLE_BYTES_MOST {
+		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, ARGUMENT_BUNDLE_SIZE, bundle_size, contract.BUNDLE_BYTES_MOST)
 	}
 	bundle_count := u64(bundle_size)
 	if bundle_count > 0 {
@@ -194,7 +193,7 @@ evaluate :: proc "c" (
 		scale = next
 	}
 	if !ok {
-		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, ARGUMENT_OUTPUT, i64(output_cap), i64(output_cap))
+		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, ARGUMENT_OUTPUT, i64(output_cap), i64(written))
 	}
 	intrinsics.mem_copy_non_overlapping(raw_data(memory), raw_data(output_staging), written)
 

@@ -1,0 +1,75 @@
+#module formula_recipe_test
+
+#collection modus "../../../src/library/modus"
+#collection lex "../../../src/library/lex"
+#collection internal "../../../src/library/internal"
+#collection sysmod "../../../src/modules/system"
+
+#import "../commands"
+#import "lex:lex_evaluator"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/modus_source"
+pr :: #import "modus:contract/plans_recipes"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+
+run_formula_recipe :: proc() -> int {
+	t: testing.T
+	editable_module(&t)
+	return t.failed
+}
+
+@(test)
+editable_module :: proc(t: ^testing.T) {
+	// Match the catalog probe's evaluator pools. Reserve scratch space for
+	// the repository directory index and the encoded declaration trees.
+	pools := lex_evaluator.declaration_pools_of_scale(2)
+	size := lex_evaluator.declaration_workspace_bytes(pools)
+	arena := os.arena_reserve(size + (256 << 20)) or { testing.expect(t, false, "reserve catalog workspace"); return }
+	defer os.arena_release(arena)
+	alloc := memory.arena_allocator(&arena)
+	source := commands.Catalog_Source{arena = &arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
+	tree: commands.Search_Tree
+	tree.root = commands.catalog_folder(&source, "") or { testing.expect(t, false, "read recipe trees"); return }
+	file := commands.catalog_encode(&source, tree.root) or { testing.expect(t, false, "encode catalog"); return }
+	tree.bytes = file.data
+	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = tree.root, loader = {data = &tree, load_object = commands.search_object, load_path = commands.search_path}}
+	ws := memory.arena_allocate(&arena, lex_evaluator.Declaration_Workspace) or { testing.expect(t, false, "allocate evaluator"); return }
+	storage := memory.arena_allocate_bytes(&arena, size, 64) or { testing.expect(t, false, "allocate pools"); return }
+	if !testing.expect(t, lex_evaluator.declaration_workspace_carve(ws, storage, pools), "prepare evaluator") do return
+	program :: `let
+	  modus = declaration(here()),
+	  make = (folder) => modus.catalog.formula.module(subtree(here(), folder), { name = "edited", form = .Callable, about = "Test" }),
+	in {
+	  absent = make("src/modules/libraries/no_such_module"),
+	  before = make("src/modules/libraries/math"),
+	  after = make("src/modules/libraries/calendar"),
+	  original = modus.catalog.modules.agenda,
+	}`
+	evaluation: [pr.MAX_RECIPE_ARG_BYTES]u8
+	names: pr.Entry_Name_Table
+	spec: pr.Recipe_Spec
+	before: [32]u8
+	for field in ([?]string{"absent", "before", "after", "original"}) {
+		length := lex_evaluator.declaration_evaluate_to_buffer(ws, program, field, config, evaluation[:]) or { testing.expect(t, false, "evaluate Formula recipe"); return }
+		header, reader, issue := declaration_eval.output_read_header(evaluation[:length])
+		if !testing.expect(t, issue == .None, "read declaration result") do return
+		if field == "absent" {
+			reason, _ := declaration_eval.output_read_string(&reader)
+			testing.expect(t, header.status != .Ok && header.failure_kind == .Import_Not_Found && reason == "src/modules/libraries/no_such_module", "refuse an absent source tree")
+			continue
+		}
+		spec.entry_names = &names
+		hash := pr.recipe_spec_of_output(evaluation[:length], &spec) or { testing.expect(t, false, "read Formula recipe"); return }
+		testing.expect(t, spec.builder_hash == pr.module_builder_hash() && spec.output_kind == .Tree, "use the native builder")
+		if field == "original" {
+			testing.expect(t, spec.input_count == 7, "the catalog recipe also takes the calendar dependency")
+			continue
+		}
+		testing.expect(t, spec.input_count == 6, "use the six module trees")
+		if field == "before" do before = hash
+		if field == "after" do testing.expect(t, hash != before, "an edit changes the recipe identity")
+	}
+}

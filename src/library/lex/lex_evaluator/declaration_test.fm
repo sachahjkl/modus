@@ -293,6 +293,19 @@ declaration_bounds_and_recursion :: proc(t: ^testing.T) {
   p = [o, o], q = [p, p], r = [q, q], s = [r, r], t = [s, s]
 in t`
 	dag_out, _ := memory.arena_allocate_bytes(arena, 64 * 1024)
+	// Four copies share one source literal. The serialized list exceeds 16 pages by one byte.
+	prefix :: "let s = \""
+	suffix :: "\" in [s, s, s, s]"
+	literal_bytes := (len(dag_out) + 1 - declaration_eval.OUTPUT_HEADER_BYTES - 5) / 4 - 5
+	source_bytes, _ := memory.arena_allocate_bytes(arena, len(prefix) + literal_bytes + len(suffix))
+	copy(source_bytes, transmute([]u8)string(prefix))
+	for i in 0 ..< literal_bytes do source_bytes[len(prefix) + i] = 'x'
+	copy(source_bytes[len(prefix) + literal_bytes:], transmute([]u8)string(suffix))
+	needed, fits := declaration_evaluate_to_buffer(ws, string(source_bytes), "", {stack_bytes = DECL_TEST_STACK}, dag_out)
+	testing.expect(t, !fits && needed == len(dag_out) + 1)
+	exact, _ := memory.arena_allocate_bytes(arena, len(dag_out) + 1)
+	actual, complete := declaration_evaluate_to_buffer(ws, string(source_bytes), "", {stack_bytes = DECL_TEST_STACK}, exact)
+	testing.expect(t, complete && actual == len(exact))
 	dag_len, dag_ok := declaration_evaluate_to_buffer(ws, dag_src, "", {budget = 10_000, stack_bytes = DECL_TEST_STACK}, dag_out)
 	testing.expect(t, dag_ok && dag_len >= declaration_eval.OUTPUT_HEADER_BYTES)
 	dag_hdr, _, dag_hdr_err := declaration_eval.output_read_header(dag_out[:dag_len])

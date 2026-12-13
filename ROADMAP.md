@@ -11,8 +11,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 - **Install from the desktop onto a granted disk.** Choose a real destination, exclude the boot medium and verify the data read back from disk. [Design](src/md/features/disk_installer.md)
 
-- **A development cycle inside modus.** Edit, build, test and restart a module from the desktop without a host tool. [Design](src/md/features/bootstrap.md)
-
 - **Boot images as recipes over the module recipes.** Each boot image is a recipe over the module recipes that its placement selects, described in `images.lex` in place of the table of the tool, so an image is named by what it holds and rebuilt only when one of its modules changes. [Design](src/md/features/module_descriptions.md)
 - **Development modules from the catalog.** `development = { modules = [modus.catalog.modules.host.module] }` gives `lexicons.enter` the module that the entry of a recipe names, which the service `recipes` realises first. [Design](src/md/features/lexicon_inputs.md)
 - **Signed realisations of each module of a release.** Each release puts one signed realisation for each module of its release boot image on `cache.modus.systems`, and the running system holds the realisations of its own modules, so a machine takes one module by substitution with no network to its own release, and a change of one module re-signs only that module and its importers. [Design](src/md/features/module_descriptions.md)
