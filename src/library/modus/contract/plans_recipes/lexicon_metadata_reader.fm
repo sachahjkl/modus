@@ -82,7 +82,7 @@ read_subjects_value :: proc "contextless" (reader: ^declaration_eval.Output_Read
 }
 
 @(private = "file")
-read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out_entries: []lexicon_metadata.Keyword_Entry, detail: ^Lexicon_Refusal_Detail) -> (count: int, refusal: Lexicon_Refusal) {
+read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out_entries: []lexicon_metadata.Keyword_Entry, detail: ^Lexicon_Refusal_Detail, search: ^Search_Fields = nil) -> (count: int, refusal: Lexicon_Refusal) {
 	tag := declaration_eval.output_read_tag(reader) or {
 		return 0, .Bad_Evaluation
 	}
@@ -114,6 +114,9 @@ read_keywords_list :: proc "contextless" (reader: ^declaration_eval.Output_Reade
 			}
 		}
 		seen[index] = word
+		if search != nil {
+			search.keywords[index] = word
+		}
 		if index < len(out_entries) {
 			copy(out_entries[index].bytes[:], word)
 			out_entries[index].length = u8(len(word))
@@ -418,14 +421,21 @@ read_vulnerabilities_list :: proc "contextless" (
 	return int(n), has_affected, .None
 }
 
-// lexicon_metadata_field_read reads and validates one lexicon-level metadata
-// field from reader into meta.
-@(private)
+// Strings borrow the canonical evaluation. Only dotted paths need new bytes.
+Search_Fields :: struct {
+	about: string,
+	subjects: module.Subjects,
+	keywords: [lexicon_metadata.KEYWORDS_MOST]string,
+	deprecated: bool,
+}
+
+// Read one lexicon-level metadata field into the requested views.
 lexicon_metadata_field_read :: proc "contextless" (
 	field_name: string,
 	reader: ^declaration_eval.Output_Reader,
 	meta: ^lexicon_metadata.Lexicon_Metadata,
 	detail: ^Lexicon_Refusal_Detail,
+	search: ^Search_Fields = nil,
 ) -> (handled: bool, refusal: Lexicon_Refusal) {
 	switch field_name {
 	case "about":
@@ -440,6 +450,9 @@ lexicon_metadata_field_read :: proc "contextless" (
 		if meta != nil {
 			copy(meta.about_bytes[:], val)
 			meta.about_length = u8(len(val))
+		}
+		if search != nil {
+			search.about = val
 		}
 		return true, .None
 	case "license":
@@ -563,13 +576,16 @@ lexicon_metadata_field_read :: proc "contextless" (
 		if meta != nil {
 			meta.subjects = subjects
 		}
+		if search != nil {
+			search.subjects = subjects
+		}
 		return true, .None
 	case "keywords":
 		entries: []lexicon_metadata.Keyword_Entry
 		if meta != nil {
 			entries = meta.keywords[:]
 		}
-		count := read_keywords_list(reader, entries, detail) or ref {
+		count := read_keywords_list(reader, entries, detail, search) or ref {
 			return true, ref
 		}
 		if meta != nil {
@@ -577,6 +593,7 @@ lexicon_metadata_field_read :: proc "contextless" (
 		}
 		return true, .None
 	case "deprecated":
+		if search != nil do search.deprecated = true
 		return true, read_lexicon_deprecated(reader, meta, detail)
 	}
 	return false, .None
@@ -584,7 +601,6 @@ lexicon_metadata_field_read :: proc "contextless" (
 
 // output_description_record_read validates one description record attached by
 // described(value, description) and fills summary / vulnerabilities when given.
-@(private)
 output_description_record_read :: proc "contextless" (
 	reader: ^declaration_eval.Output_Reader,
 	output_name: string,
@@ -593,6 +609,7 @@ output_description_record_read :: proc "contextless" (
 	detail: ^Lexicon_Refusal_Detail,
 	path_data: rawptr = nil,
 	on_path: proc "contextless" (data: rawptr, kind: Metadata_Path_Kind, path: string) -> bool = nil,
+	search: ^Search_Fields = nil,
 ) -> (vuln_count: int, refusal: Lexicon_Refusal) {
 	tag, tag_ref := declaration_eval.output_read_tag(reader)
 	if tag_ref != .None || tag != .Record {
@@ -626,6 +643,9 @@ output_description_record_read :: proc "contextless" (
 			if summary != nil {
 				copy(summary.about_bytes[:], val)
 				summary.about_length = u8(len(val))
+			}
+			if search != nil {
+				search.about = val
 			}
 			has_about = true
 		case "documentation":
@@ -698,8 +718,11 @@ output_description_record_read :: proc "contextless" (
 			if summary != nil {
 				summary.subjects = subjects
 			}
+			if search != nil {
+				search.subjects = subjects
+			}
 		case "keywords":
-			if _, ref := read_keywords_list(reader, nil, detail); ref != .None {
+			if _, ref := read_keywords_list(reader, nil, detail, search); ref != .None {
 				return 0, ref
 			}
 		case "category":
@@ -724,6 +747,9 @@ output_description_record_read :: proc "contextless" (
 			}
 			if summary != nil {
 				summary.deprecated = true
+			}
+			if search != nil {
+				search.deprecated = true
 			}
 		case "vulnerabilities":
 			vc, affected, ref := read_vulnerabilities_list(reader, out_vulns, detail)

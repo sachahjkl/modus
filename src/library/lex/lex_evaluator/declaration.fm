@@ -131,8 +131,31 @@ Declaration_Binding_Kind :: enum u8 {
 	Lex_Source = 5,
 }
 
+// A call through an input can build an output, but its description belongs
+// to this tree. Reading that description must not require loading the input.
+@(private)
+description_skip_argument :: proc "contextless" (data: rawptr, name: string, slot: int, chunk_id: u16, node: lex_parser.Node_Index) -> bool {
+	if name == "recipe" || name == "module_build" do return true
+	if name != "described" || slot != 0 do return false
+	ws := (^Declaration_Workspace)(data)
+	tree := ws.evaluation.chunks[chunk_id].tree
+	if tree == nil do return false
+	expression := lex_parser.node_at(tree, node)
+	if expression == nil || expression.kind != .Call do return false
+	callee := lex_parser.node_text(tree, node)
+	for i in 0 ..< len(callee) {
+		if callee[i] != '.' do continue
+		declaration := decl_chunk_declaration(ws, chunk_id)
+		if declaration < 0 do return false
+		input, ok := decl_has_input(ws, declaration, callee[:i])
+		return ok && input
+	}
+	return false
+}
+
 // Configuration for one declaration evaluation. Zero values pick defaults.
 Declaration_Config :: struct {
+	descriptions_only: bool,
 	loader:          Declaration_Loader,
 	bindings:        []Declaration_Binding,
 	has_here:        bool,
@@ -196,6 +219,7 @@ Declaration_Pool :: enum u8 {
 // arrays). All AST, bytecode, VM, and import pools are carved from caller
 // memory via declaration_workspace_carve.
 Declaration_Workspace :: struct {
+	descriptions_only: bool,
 	trees:               []lex_parser.Syntax_Tree,
 	tree_count:          int,
 	nodes:               []lex_parser.Ast_Node,
@@ -641,7 +665,9 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 		fact_name_value = decl_host_fact_name_value,
 		values_add      = decl_host_values_add,
 	}
+	if config.descriptions_only do host.skip_argument = description_skip_argument
 	evaluation_start_with_pools(&ws.evaluation, &ws.trees[0], .Declaration, host, ws.vm_pools, budget, stack_bytes, depth_limit)
+	ws.descriptions_only = config.descriptions_only
 	ws.evaluation.profile = config.profile
 	ws.evaluation.trace_log = config.trace_log
 	ws.compile_cache = config.compile_cache
@@ -781,7 +807,15 @@ declaration_serialize_value :: proc "contextless" (ws: ^Declaration_Workspace, v
 // ---- Step-charged canonical serialization (defeats exponential DAG DoS).
 
 @(private)
-serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: ^declaration_eval.Output_Writer, value: Value, depth: int, strip_descriptions: bool = false) -> declaration_eval.Failure_Kind {
+search_field :: proc "contextless" (name: string) -> bool {
+	return name == "outputs" || name == "about" || name == "keywords" || name == "subjects" || name == "deprecated"
+}
+
+@(private)
+Search_Position :: enum { Value, Lexicon, Outputs }
+
+@(private)
+serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: ^declaration_eval.Output_Writer, value: Value, depth: int, strip_descriptions: bool = false, position: Search_Position = .Value) -> declaration_eval.Failure_Kind {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
 		return .Depth_Bound_Reached
 	}
@@ -876,7 +910,12 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 	case .Record_Literal, .Record_With:
 		// An input value is written as its reference, never as the forced
 		// outputs of its lexicon, which can hold functions.
-		if referenced := decl_reference_of_value(ws, value); referenced >= 0 {
+		if referenced := decl_reference_of_value(ws, value); referenced >= 0 && position != .Outputs {
+			// An exported declaration contributes its own metadata. Its
+			// outputs record must not expand the same reference again.
+			if ws.descriptions_only {
+				return serialize_value_into(ws, writer, ws.declarations[referenced].lexicon, depth + 1)
+			}
 			return decl_reference_serialize(ws, writer, referenced, depth)
 		}
 		// Record_Shape fields are ALREADY sorted in strict ascending UTF-8 byte
@@ -887,11 +926,19 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		record_shape_dep(&ws.evaluation, value, shape_id)
 		shape := &ws.evaluation.shapes[shape_id]
 		fcount := int(shape.field_count)
+		fields := ws.evaluation.shape_fields[int(shape.fields_off):int(shape.fields_off) + fcount]
+		project := position == .Lexicon && ws.descriptions_only
+		if project {
+			// Search never forces inputs, development or unrelated metadata.
+			for sym in fields {
+				if !search_field(lex_parser.sym_text(&ws.evaluation.interner, sym)) do fcount -= 1
+			}
+		}
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(writer, u32(fcount))
-		for i in 0 ..< fcount {
-			sym := ws.evaluation.shape_fields[int(shape.fields_off) + i]
+		for sym in fields {
 			fname := lex_parser.sym_text(&ws.evaluation.interner, sym)
+			if project && !search_field(fname) do continue
 			declaration_eval.output_write_string(writer, fname)
 			tref := lazy_record_lookup_thunk(&ws.evaluation, value, sym) or {
 				return .Field_Unknown
@@ -899,7 +946,8 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			fval := vm_force_thunk(&ws.evaluation, tref, 0, lex_parser.NO_NODE) or {
 				return decl_result_from_refusal(ws).failure_kind
 			}
-			serialize_value_into(ws, writer, fval, depth + 1, strip_descriptions) or err {
+			child := Search_Position.Outputs if project && fname == "outputs" else Search_Position.Value
+			serialize_value_into(ws, writer, fval, depth + 1, strip_descriptions, child) or err {
 				return err
 			}
 		}
@@ -916,11 +964,11 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		if idx < 0 || idx >= ws.evaluation.tagged_record_count {
 			return .Unserializable_Value
 		}
-		if !decl_lexicon_check(ws, value) {
+		if !ws.descriptions_only && !decl_lexicon_check(ws, value) {
 			return decl_result_from_refusal(ws).failure_kind
 		}
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Lexicon))
-		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1, strip_descriptions)
+		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1, strip_descriptions, .Lexicon)
 	case .Described:
 		idx := int(value.data)
 		if idx < 0 || idx >= ws.evaluation.described_count {
@@ -935,7 +983,14 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			return err
 		}
 		return serialize_value_into(ws, writer, entry.description, depth + 1, false)
-	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Function:
+	case .None, .Function:
+		if ws.descriptions_only {
+			declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Record))
+			declaration_eval.output_write_u32(writer, 0)
+			return .None
+		}
+		return .Unserializable_Value
+	case .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum:
 		return .Unserializable_Value
 	case .Enum_Set:
 		return .Unserializable_Value
@@ -1544,6 +1599,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "recipe", {})
 			return {}, false
 		}
+		if ws.descriptions_only do return {}, true
 		// The builder is a module file, or the output entry of a recipe.
 		builder_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
 		builder_hash: blake3.Hash
@@ -1573,6 +1629,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "module_build", {})
 			return {}, false
 		}
+		if ws.descriptions_only do return {}, true
 		args_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
 		if !is_lazy_record(args_vm.kind) {
 			decl_host_fail(ws, .Type_Error, "module_build", {})

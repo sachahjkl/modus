@@ -6,11 +6,12 @@ _rt :: #import "base:runtime"
 #import "lex:lex_evaluator"
 #import "modus:contract/blake3"
 #import "modus:contract/lexicon_metadata"
+#import "modus:lexicon_search"
 mod :: #import "modus:contract/module"
 pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
-eval_lexicon_source :: proc(t: ^testing.T, source: string, out_buf: []u8) -> []u8 {
+eval_lexicon_source :: proc(t: ^testing.T, source: string, out_buf: []u8, descriptions_only := false) -> []u8 {
 	ws := (^lex_evaluator.Declaration_Workspace)(_rt.heap_alloc(size_of(lex_evaluator.Declaration_Workspace)))
 	defer _rt.heap_free(ws)
 	ws^ = {}
@@ -22,9 +23,65 @@ eval_lexicon_source :: proc(t: ^testing.T, source: string, out_buf: []u8) -> []u
 	ok := lex_evaluator.declaration_workspace_carve(ws, aligned[:ws_bytes], pools)
 	testing.expect(t, ok)
 	here := blake3.hash(transmute([]u8)string("meta-test-tree"))
-	written, fits := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "", {has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}, out_buf)
+	written, fits := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "", {descriptions_only = descriptions_only, has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}, out_buf)
 	testing.expect(t, fits)
 	return out_buf[:written]
+}
+
+@(test)
+search_reads_descriptions_without_building :: proc(t: ^testing.T) {
+	buffer: [MAX_LEXICON_EVALUATION_BYTES]u8
+	outputs: [10]lexicon_search.Search_Output
+	owners: [2]pr.Search_Fields
+	paths, scratch: [MAX_LEXICON_EVALUATION_BYTES]u8
+	hits: [10]lexicon_search.Match
+	index := lexicon_search.Search_Index{outputs = outputs[:], owners = owners[:], paths = paths[:], scratch = scratch[:]}
+	source := `let
+	  alias = described(recipe(missing_builder, assert(false, "forced", {})), { about = "Draws pictures.", keywords = ["bitmap"] }),
+	in lexicon {
+	  about = "A toolkit.", license = "MIT",
+	  development = missing_development,
+	  outputs = {
+	    image = described(1, { about = "Old.", deprecated = {reason = "Use images.", replaced_by = "images"} }),
+	    images = described(2, { about = "New.", subjects = .Graphics }),
+	    z = alias, a = alias,
+	    viewer = described({ image = alias }, { about = "Shows an image." }),
+	    child = described(lexicon { about = "Nested.", license = "MIT", outputs = {
+	      draw = described(3, { about = "Draws." }),
+	    }, keywords = ["inner"] }, { about = "A child." }),
+	  },
+	}`
+	evaluation := eval_lexicon_source(t, source, buffer[:], true)
+	testing.expect_value(t, lexicon_search.search_index_read(&index, evaluation[:len(evaluation) - 1]), pr.Lexicon_Refusal.Bad_Evaluation)
+	index.paths = paths[:1]
+	testing.expect_value(t, lexicon_search.search_index_read(&index, evaluation), pr.Lexicon_Refusal.Buffer_Too_Small)
+	testing.expect_value(t, index.count, 0)
+	index.paths = paths[:]
+	testing.expect_value(t, lexicon_search.search_index_read(&index, evaluation), pr.Lexicon_Refusal.None)
+	if index.count != 8 { testing.expect_value(t, index.count, 8); return }
+	_, fits := lexicon_search.rank(&index, "image", hits[:7])
+	testing.expect(t, !fits)
+	for query in ([?]string{"   ", "bitmap missing", "inner toolkit"}) {
+		count, ok := lexicon_search.rank(&index, query, hits[:])
+		testing.expect(t, ok && count == 0)
+	}
+	count, ok := lexicon_search.rank(&index, "  ImAgE ", hits[:])
+	testing.expect(t, ok && count == 4)
+	if count != 4 do return
+	for path, i in ([?]string{"viewer.image", "images", "viewer", "image"}) {
+		testing.expect_value(t, hits[i].output.path, path)
+	}
+	count, ok = lexicon_search.rank(&index, "BITMAP toolkit", hits[:])
+	testing.expect(t, ok && count == 3)
+	if count != 3 do return
+	for path, i in ([?]string{"a", "z", "viewer.image"}) {
+		testing.expect_value(t, hits[i].output.path, path)
+		testing.expect_value(t, hits[i].score, 5)
+	}
+	count, ok = lexicon_search.rank(&index, "inner", hits[:])
+	testing.expect(t, ok && count == 1 && hits[0].output.path == "child.draw")
+	count, ok = lexicon_search.rank(&index, "imgs graphics", hits[:])
+	testing.expect(t, ok && count == 1 && hits[0].score == 9)
 }
 
 @(test)

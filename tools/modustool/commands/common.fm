@@ -59,6 +59,7 @@ Cli_Command :: enum u8 {
 	Install,
 	Store_List,
 	Store_Export,
+	Lex,
 	Pins,
 }
 
@@ -563,6 +564,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Store_List
 	case "store-export":
 		opts.command = .Store_Export
+	case "lex":
+		opts.command = .Lex
 	case "pins":
 		opts.command = .Pins
 	case:

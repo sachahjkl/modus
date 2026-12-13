@@ -1287,6 +1287,20 @@ modustool c-self-host [--libraries]
 
 The host tests `chibicc_builds_itself_to_the_same_bytes` and `chibicc_compiles_upstream_c_libraries_and_refuses_bad_inputs` run these chains in a temporary folder.
 
+## Search a lexicon
+
+Run `modustool lex search <folder> <words>`. For example, run
+`modustool lex search . collatz` to find `lexicons.collatz.default`.
+The command reads `lexicon.lex` or, if absent, `project.lex`. It reads
+local Lex files for imports. It skips symbolic links, `.git` and `build`.
+It needs no package build or network access.
+
+Each word must match the name, a subject, a keyword or a description.
+An exact name ranks above a prefix. Deprecated outputs come last.
+The command prints the paths and descriptions on standard output.
+It reports the output count, match count and elapsed time on standard error.
+An empty result is a successful search.
+
 ## The pins of the repository
 
 The external sources of the system are declared in `lexicon.lex` and pinned in `pins.lex`, at the root of the repository. Nix fetches each pinned tree for the build. The design is in `src/md/infrastructure/host_pins.md`.

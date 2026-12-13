@@ -378,6 +378,7 @@ Three separated services hold least authority (`src/library/modus/contract/plans
     - `lexicons.new(name)` creates a lexicon with its own store (Read and Write).
     - `lexicons.load(tree_name, lexicon_evaluation, pins_evaluation)` loads a lexicon from canonical `declaration_eval` outputs.
     - `lexicons.pins(name)` lists the pinned inputs of a loaded lexicon (`Pin_Row` table).
+    - `lexicons.search(name, words)` searches the outputs of a loaded lexicon. Each row gives the dotted path, description, subjects, keywords and deprecation flag. Each word must match. Deprecated outputs come last.
     - `lexicons.update(name, input, target)` updates one named pin to a `Pin_Target` tree hash and returns the changed line diff, update summary, and new canonical `pins.lex` bytes.
     - `lexicons.build_recipe(name)` returns the `Recipe_Head` and `Recipe_Input_Row` table for a loaded lexicon's pinned inputs.
     - `lexicons.status()` and `lexicons.active_console_count()` inspect service counters.
@@ -564,6 +565,7 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | Install a lexicon module into `module_files` in one step | `lexicons.install("db_browser")`, `lexicons.install("db_browser", "verify")` |
 | Create a lexicon, compile a C file in it, and run its `main` export | `lexicons.new("hello")`, `build("hello", "hello.c")`, `run("hello")` |
 | List pins of a loaded lexicon (after `connect("lexicons")`) | `lexicons.pins("hello")` |
+| Find the outputs of a loaded lexicon by subject and keyword | `lexicons.search("hello", "graphics bitmap")` |
 | Start a boot-image module or installed disk process | `start("notes")`, `start("db_browser", "<hash>")`, `start("db_browser")` |
 | Show all commands or help on one name | `help()`, `help("start")`, `help("let")` |
 | Leave an active child lexicon console | `exit()` |

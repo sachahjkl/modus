@@ -1,0 +1,123 @@
+#module commands
+
+#import "std:collections"
+#import "std:memory"
+#import "modus:contract/blake3"
+#import "modus:contract/modus_source"
+#import "modus:contract/tree_hash"
+#import "std:os"
+#import "lex:lex_evaluator"
+#import "modus:contract/declaration_eval"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:lexicon_search"
+
+Search_Tree :: struct {
+	bytes: []u8,
+	root: blake3.Hash,
+}
+
+search_object :: proc "contextless" (data: rawptr, kind: tree_hash.Tree_Entry_Kind, hash: blake3.Hash) -> ([]u8, bool) {
+	tree := (^Search_Tree)(data)
+	return modus_source.find_object(tree.bytes, .Blob if kind == .Object else .Tree_Node, hash)
+}
+
+search_path :: proc "contextless" (data: rawptr, path: string) -> (string, bool) {
+	tree := (^Search_Tree)(data)
+	source, entry := lex_evaluator.tree_file_read({data = data, load_object = search_object}, tree.root, path)
+	return source, entry.lookup == .Found
+}
+
+cmd_lex :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	if opts.subcommand != "search" || len(opts.positional) < 3 {
+		err_str("usage: modustool lex search <folder> <words>\n")
+		return 1
+	}
+	start := os.monotonic_nanoseconds()
+	folder := opts.positional[1]
+	tree: Search_Tree
+	catalog := Catalog_Source{arena = arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, memory.arena_allocator(arena))}
+	tree.root = catalog_folder(&catalog, folder) or {
+		err_fmt(arena, "modustool: cannot read the Lex files under {}\n", folder)
+		return 1
+	}
+	file := catalog_encode(&catalog, tree.root) or { return 1 }
+	tree.bytes = file.data
+	name := LEXICON_FILE
+	source, found := search_path(&tree, name)
+	if !found {
+		name = "project.lex"
+		source, found = search_path(&tree, name)
+	}
+	if !found {
+		err_fmt(arena, "modustool: no lexicon.lex or project.lex in {}\n", folder)
+		return 1
+	}
+	path := join_path(arena, folder, name) or { return 1 }
+	words := opts.positional[2]
+	for word in opts.positional[3:] {
+		words = fmt_arena(arena, "{} {}", words, word) or { return 1 }
+	}
+	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or { return 1 }
+	config := lex_evaluator.Declaration_Config{
+		descriptions_only = true, has_here = true, here_hash = tree.root,
+		loader = {data = &tree, load_object = search_object, load_path = search_path},
+	}
+	scale := lex_evaluator.declaration_scale_of_text(u64(len(source)))
+	size := max(len(source), declaration_eval.OUTPUT_HEADER_BYTES)
+	evaluation: []u8
+	mark := memory.arena_mark(arena)
+	for {
+		memory.arena_reset(arena, mark)
+		pools := lex_evaluator.declaration_pools_of_scale(scale)
+		storage := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or {
+			err_fmt(arena, "modustool: no space for the declaration workspace of {}\n", path)
+			return 1
+		}
+		if !lex_evaluator.declaration_workspace_carve(ws, storage, pools) do return 1
+		evaluation = memory.arena_allocate_bytes(arena, size, 8) or {
+			err_str("modustool: no space for the Lex descriptions\n")
+			return 1
+		}
+		written, ok := lex_evaluator.declaration_evaluate_to_buffer(ws, source, "", config, evaluation)
+		if next, grow := lex_evaluator.declaration_scale_after(ws, scale); grow {
+			scale = next
+			continue
+		}
+		if ok {
+			evaluation = evaluation[:written]
+			break
+		}
+		size *= 2
+	}
+	header, reader, issue := declaration_eval.output_read_header(evaluation)
+	if issue != .None || header.status != .Ok {
+		detail, _ := declaration_eval.output_read_string(&reader)
+		err_fmt(arena, "modustool: cannot read descriptions in {} at {}:{}: {} {}\n", path, header.line, header.column, header.failure_kind, detail)
+		return 1
+	}
+	index: lexicon_search.Search_Index
+	// Every described value and lexicon contains at least a tag and a record header.
+	capacity := len(evaluation) / 6
+	index.outputs = memory.arena_allocate_slice(arena, lexicon_search.Search_Output, capacity) or { return 1 }
+	index.owners = memory.arena_allocate_slice(arena, pr.Search_Fields, capacity) or { return 1 }
+	index.scratch = memory.arena_allocate_bytes(arena, len(evaluation), 1) or { return 1 }
+	path_bytes := len(evaluation)
+	for {
+		index.paths = memory.arena_allocate_bytes(arena, path_bytes, 1) or { return 1 }
+		refusal := lexicon_search.search_index_read(&index, evaluation)
+		if refusal == .None do break
+		if refusal != .Buffer_Too_Small {
+			err_fmt(arena, "modustool: cannot index {}: {}\n", path, refusal)
+			return 1
+		}
+		path_bytes *= 2
+	}
+	matches := memory.arena_allocate_slice(arena, lexicon_search.Match, index.count) or { return 1 }
+	count := lexicon_search.rank(&index, words, matches) or { return 1 }
+	elapsed := os.monotonic_nanoseconds() - start
+	for hit in matches[:count] {
+		out_fmt(arena, "{}{}\t{}\n", hit.output.path, " (deprecated)" if hit.deprecated else "", hit.output.fields.about)
+	}
+	err_fmt(arena, "modustool: {} outputs, {} matches, {}\n", index.count, count, format_duration_ms(arena, elapsed))
+	return 0
+}

@@ -4572,6 +4572,9 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 		switch sarg.kind {
 		case .Refused:
 		case .Expr:
+			if callee == .Host && untyped && eval.host.skip_argument != nil && eval.host.skip_argument(eval.host.data, name, slot, frame.chunk_id, sarg.val_node) {
+				break
+			}
 			parent_frame := &eval.frames[frame.ip]
 			eoff, elen, eok := capture_upvals(eval, parent_frame, frame.chunk_id, sarg.proto_id, sarg.val_node)
 			if !eok {

@@ -41,7 +41,7 @@ new_pins_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 // caller_principal gives the principal of the caller of the export that
 // runs. When acts is true it refuses a caller that does not act for it: a
 // load and an update change what the principal builds.
-@(private = "file")
+@(private)
 caller_principal :: proc "contextless" (acts: bool, error: ^errors.Error_Record) -> (principal: u64, failure: call_outcome.Call_Outcome, ok: bool) {
 	connection := system.service_caller()
 	if connection == nil {
@@ -60,7 +60,7 @@ caller_principal :: proc "contextless" (acts: bool, error: ^errors.Error_Record)
 }
 
 // name_copy copies a Text argument once into place and gives its bytes.
-@(private = "file")
+@(private)
 name_copy :: proc "contextless" (text: ^string, place: []u8, argument: i64, error: ^errors.Error_Record) -> (name: []u8, failure: call_outcome.Call_Outcome, ok: bool) {
 	if text == nil {
 		failure, _ = call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, argument)
@@ -98,7 +98,7 @@ bytes_copy :: proc "contextless" (bytes: ^system.Bytes_To_Read, place: []u8, arg
 
 // lexicon_refusal_fail writes the error record of a refusal of the lexicons
 // contract, with the refusal as the value found.
-@(private = "file")
+@(private)
 lexicon_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal: pr.Lexicon_Refusal, argument: i64) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	found := i64(refusal)
 	switch refusal {

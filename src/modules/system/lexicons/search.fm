@@ -1,0 +1,93 @@
+#module lexicons_service
+
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/lexicon_metadata"
+module :: #import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:lexicon_search"
+#import "modus:system"
+#import "internal:lexicons/lexicons_core"
+
+// Even the smallest description includes the described tag, its value,
+// a record header, the name "about" and a nonempty Text. Each lexicon
+// needs at least its tag and a record header.
+SEARCH_OUTPUTS :: LEXICON_EVALUATION_BYTES_MOST / 22
+SEARCH_OWNERS :: LEXICON_EVALUATION_BYTES_MOST / 6
+
+// The service serializes calls. The cache owns its bytes so that replacing
+// a loaded lexicon never invalidates a borrowed string during a search.
+Search_Cache :: struct {
+	ready: bool,
+	key: blake3.Hash,
+	evaluation, scratch: [LEXICON_EVALUATION_BYTES_MOST]u8,
+	outputs: [SEARCH_OUTPUTS]lexicon_search.Search_Output,
+	owners: [SEARCH_OWNERS]pr.Search_Fields,
+	paths: [SEARCH_OUTPUTS * len(lexicon_search.Lexicon_Search_Row{}.path)]u8,
+	index: lexicon_search.Search_Index,
+	matches: [SEARCH_OUTPUTS]lexicon_search.Match,
+}
+
+search_cache: Search_Cache
+search_words: [LEXICON_EVALUATION_BYTES_MOST]u8
+
+search_prepare :: proc "contextless" (cache: ^Search_Cache, evaluation: []u8) -> pr.Lexicon_Refusal {
+	key := blake3.hash(evaluation)
+	if cache.ready && cache.key == key do return .None
+	cache.ready = false
+	copy(cache.evaluation[:], evaluation)
+	cache.index = {outputs = cache.outputs[:], owners = cache.owners[:], paths = cache.paths[:], scratch = cache.scratch[:]}
+	lexicon_search.search_index_read(&cache.index, cache.evaluation[:len(evaluation)]) or_return
+	cache.key, cache.ready = key, true
+	return .None
+}
+
+// Search the outputs of a loaded lexicon. Each word must match a name,
+// subject, keyword or description. Deprecated outputs come last.
+@(export, link_name = "search")
+search :: proc "c" (lexicon_name, words: ^string, result: ^[]lexicon_search.Lexicon_Search_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	principal, failure, allowed := caller_principal(false, error)
+	if !allowed do return failure, 0
+	name, name_failure, name_ok := name_copy(lexicon_name, copied_lexicon_name[:], 1, error)
+	if !name_ok do return name_failure, 0
+	query, query_failure, query_ok := name_copy(words, search_words[:], 2, error)
+	if !query_ok do return query_failure, 0
+	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
+		return lexicon_refusal_fail(error, refusal, 1)
+	}
+	start := system.nanoseconds()
+	cache := &search_cache
+	search_prepare(cache, lexicon.evaluation[:lexicon.evaluation_length]) or refusal {
+		return lexicon_refusal_fail(error, refusal, 1)
+	}
+	count := lexicon_search.rank(&cache.index, string(query), cache.matches[:]) or {
+		return lexicon_refusal_fail(error, .Buffer_Too_Small, 1)
+	}
+	for hit in cache.matches[:count] {
+		if len(hit.output.path) > len(lexicon_search.Lexicon_Search_Row{}.path) do return lexicon_refusal_fail(error, .Buffer_Too_Small, 1)
+	}
+	for hit, i in cache.matches[:min(count, len(result^))] {
+		row: lexicon_search.Lexicon_Search_Row
+		copy(row.path[:], hit.output.path)
+		fields := &hit.output.fields
+		copy(row.about[:], fields.about)
+		at := 0
+		for subject in module.Subject {
+			if subject in fields.subjects {
+				if at > 0 { row.subjects[at] = ' '; at += 1 }
+				at += copy(row.subjects[at:], lexicon_metadata.subject_lower_name(subject))
+			}
+		}
+		at = 0
+		for keyword in fields.keywords {
+			if keyword == "" do break
+			if at > 0 { row.keywords[at] = ' '; at += 1 }
+			at += copy(row.keywords[at:], keyword)
+		}
+		row.deprecated = hit.deprecated
+		result[i] = row
+	}
+	system.log(.Info, "Search outputs ", u64(cache.index.count), " ns ", system.nanoseconds() - start)
+	return .Succeeded, i64(count)
+}

@@ -161,6 +161,21 @@ lexicon {
 
 ### The search
 
+The index borrows names and descriptions from one immutable evaluation.
+A new evaluation replaces the index, even if the principal reuses the
+name. Pin changes alone do not change the descriptions. A record adds
+its field names to the dotted path. Only a described value adds a result.
+Two paths to the same value stay distinct. A nested lexicon supplies
+its own search fields, irrespective of the order of its fields.
+Search never descends into a recipe argument or a list. For a host
+search, the evaluator projects the declaration to descriptions. The VM
+leaves the arguments of the recipe constructors unevaluated. The
+projection is private to search and cannot serve as a build input.
+When a description needs local imports or directory names, the host
+supplies a tree of Lex files rooted at the selected folder. It excludes
+generated files in build, version control data and symbolic links. A
+package search must not read the contents of unrelated documents.
+
 `lexicons.search(lexicon, words)` gives a Table: for each output that matches, its path, its about sentence, its subjects, its keywords and whether it is deprecated, best first.
 
 - **What it reads.** The outputs of the lexicon, at each depth of records, and the outputs of each lexicon among them. It does not follow `inputs`: what a lexicon gives is its outputs, and a lexicon that offers an input re-exports it. For each output, its name, its subjects, its keywords and its about sentence, and the subjects, the keywords and the about sentence of its lexicon.
@@ -219,4 +234,6 @@ Built:
 - Lexicon and first-level output validation in `plans_recipes.lexicon_declaration_of_evaluation` (requiring `about`, `license`, and `described` on every first-level output while refusing unknown fields such as `version` or `maintainers`), plus the metadata fields on `lexicon.lex` and the repository application lexicons (`collatz`, `db_browser`, `store_explorer`).
 - `lexicons.inputs` export returning lexicon `about`/`license`, pinned inputs with source provenance, and described outputs; console completion showing each output's `about` sentence beside its name; and `modustool sbom` reading Modus's `about`/`license` from root `lexicon.lex` plus `modustool sbom lexicon <folder>` writing a CycloneDX 1.6 document with VEX statements and path/`Mark_Not_Square` verification.
 
-Left: layer 2 (`lexicons.search`, its index, and `modustool lex search`) and enforcing `accepted_vulnerabilities` inside `recipes.build` and `plans.apply`.
+- The host and the service share `modus:lexicon_search`. The service checks the caller before each lookup. It keeps one index keyed by the hash of the canonical evaluation. The cache owns its bytes.
+
+Left: enforce `accepted_vulnerabilities` inside `recipes.build` and `plans.apply`.

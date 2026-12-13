@@ -13,6 +13,7 @@ Catalog_Source :: struct {
 	arena: ^memory.Arena,
 	objects: collections.Array(modus_source.Object_Entry),
 	roots: []string,
+	declarations_only: bool,
 }
 
 catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool) {
@@ -23,7 +24,12 @@ catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool
 	for item in items {
 		path := join_path(arena, folder, item.name) or { return {}, false }
 		if len(folder) == 0 do path = item.name
-		keep := false
+		keep := source.declarations_only
+		if source.declarations_only {
+			if item.type == .Symlink || item.type == .Other do continue
+			if item.is_dir && (item.name == ".git" || item.name == "build") do continue
+			if !item.is_dir && !strings.has_suffix(item.name, ".lex") do continue
+		}
 		for root in source.roots {
 			if path == root || (len(path) > len(root) && path[len(root)] == '/' && strings.has_prefix(path, root)) ||
 			   (len(root) > len(path) && root[len(path)] == '/' && strings.has_prefix(root, path)) {
@@ -62,6 +68,11 @@ catalog_source :: proc(arena: ^memory.Arena) -> (Boot_Image_File, bool) {
 	roots := [?]string{"lexicon.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0"}
 	source := Catalog_Source{arena = arena, roots = roots[:], objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
 	root := catalog_folder(&source, "") or { return {}, false }
+	return catalog_encode(&source, root)
+}
+
+catalog_encode :: proc(source: ^Catalog_Source, root: [32]u8) -> (Boot_Image_File, bool) {
+	arena := source.arena
 	objects := collections.to_slice(&source.objects)
 	less :: proc(a, b: modus_source.Object_Entry) -> bool {
 		if a.kind != b.kind do return u8(a.kind) < u8(b.kind)
@@ -80,6 +91,6 @@ catalog_source :: proc(arena: ^memory.Arena) -> (Boot_Image_File, bool) {
 		err_fmt(arena, "modustool: cannot encode catalog: {}\n", u32(issue))
 		return {}, false
 	}
-	out_fmt(arena, "modustool: catalog: {} raw objects, {} bytes\n", count, size)
+	if !source.declarations_only do out_fmt(arena, "modustool: catalog: {} raw objects, {} bytes\n", count, size)
 	return {name = modus_source.RESOURCE_NAME, data = data}, true
 }

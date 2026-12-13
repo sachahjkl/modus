@@ -1,0 +1,101 @@
+#module lexicon_search
+
+#import "modus:contract/lexicon_metadata"
+module :: #import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:line_editor"
+
+Match :: struct {
+	output: ^Search_Output,
+	score: int,
+	deprecated: bool,
+}
+
+@(private = "file")
+lower :: proc "contextless" (byte: u8) -> u8 {
+	return byte + 32 if byte >= 'A' && byte <= 'Z' else byte
+}
+
+@(private = "file")
+equal :: proc "contextless" (a, b: string) -> bool {
+	if len(a) != len(b) do return false
+	for i in 0 ..< len(a) {
+		if lower(a[i]) != lower(b[i]) do return false
+	}
+	return true
+}
+
+@(private = "file")
+word_byte :: proc "contextless" (byte: u8) -> bool {
+	return byte >= 128 || byte == '_' || byte >= '0' && byte <= '9' || lower(byte) >= 'a' && lower(byte) <= 'z'
+}
+
+@(private = "file")
+field_weight :: proc "contextless" (fields: ^pr.Search_Fields, word: string) -> int {
+	for subject in module.Subject {
+		if subject in fields.subjects && equal(word, lexicon_metadata.subject_lower_name(subject)) do return 8
+	}
+	for keyword in fields.keywords {
+		if keyword == "" do break
+		if equal(word, keyword) do return 4
+	}
+	start := 0
+	for i in 0 ..= len(fields.about) {
+		if i == len(fields.about) || !word_byte(fields.about[i]) {
+			if equal(word, fields.about[start:i]) do return 2
+			start = i + 1
+		}
+	}
+	return 0
+}
+
+@(private = "file")
+weight :: proc "contextless" (item: ^Search_Output, word: string) -> int {
+	if len(word) <= len(item.name) && equal(word, item.name[:len(word)]) {
+		return 32 if len(word) == len(item.name) else 16
+	}
+	if best := field_weight(&item.fields, word); best != 0 do return best
+	if field_weight(item.owner, word) != 0 do return 1
+	if _, _, matched := line_editor.fuzzy_match_scalar(word, item.name); matched do return 1
+	return 0
+}
+
+@(private = "file")
+score :: proc "contextless" (item: ^Search_Output, words: string) -> int {
+	total, start := 0, 0
+	for i in 0 ..= len(words) {
+		if i != len(words) && words[i] != ' ' do continue
+		if i > start {
+			points := weight(item, words[start:i])
+			if points == 0 do return 0
+			total += points
+		}
+		start = i + 1
+	}
+	return total
+}
+
+@(private = "file")
+before :: proc "contextless" (a, b: Match) -> bool {
+	if a.deprecated != b.deprecated do return !a.deprecated
+	if a.score != b.score do return a.score > b.score
+	if len(a.output.path) != len(b.output.path) do return len(a.output.path) < len(b.output.path)
+	return a.output.path < b.output.path
+}
+
+rank :: proc "contextless" (index: ^Search_Index, words: string, matches: []Match) -> (count: int, ok: bool) {
+	if len(matches) < index.count do return 0, false
+	for &item in index.outputs[:index.count] {
+		points := score(&item, words)
+		if points == 0 do continue
+		hit := Match{output = &item, score = points, deprecated = item.fields.deprecated || item.owner.deprecated}
+		at := count
+		for at > 0 && before(hit, matches[at - 1]) {
+			matches[at] = matches[at - 1]
+			at -= 1
+		}
+		matches[at] = hit
+		count += 1
+	}
+	return count, true
+}

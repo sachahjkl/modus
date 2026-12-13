@@ -405,6 +405,7 @@ Command_Signature :: struct {
 
 // Host callbacks for console mode and declaration loader hooks.
 Evaluation_Host :: struct {
+	skip_argument: proc "contextless" (data: rawptr, name: string, slot: int, chunk_id: u16, node: lex_parser.Node_Index) -> bool,
 	data:            rawptr,
 	name_value:      proc "contextless" (data: rawptr, name: string) -> (value: Host_Value, ok: bool),
 	command_find:    proc "contextless" (data: rawptr, name: string) -> (signature: Command_Signature, found: bool),
