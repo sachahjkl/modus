@@ -26,6 +26,13 @@ development_console_checks_the_session_and_top_level_spec :: proc(t: ^testing.T)
 	console.spec.parent_console_id = 0
 	console.spec.store_count = 1
 	console.spec.stores[0], _ = lexicon_development_store_make("source", .Read_Write)
+	console.parent_connection = 1
+	testing.expect(t, !development_console_valid(&console, 7))
+	console.spec.stores[0], _ = lexicon_development_store_make("console", .Read_Only)
+	testing.expect(t, development_console_valid(&console, 7))
+	console.parent_connection = u64(max(u32)) + 1
+	testing.expect(t, !development_console_valid(&console, 7))
+	console.parent_connection = 0
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.spec.store_count = 0
 	testing.expect(t, development_console_valid(&console, 7))

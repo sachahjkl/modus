@@ -87,6 +87,7 @@ Start_Work :: struct {
 	edit_target_page:     system.Handle,
 	development_console:  system.Handle,
 	development_start:    system.Handle,
+	parent_connection:    u64,
 	// Where a refusal writes its error record: the completion of the
 	// command that asked for the start, or a record of the start alone. A
 	// start that this one starts first writes there too.
@@ -102,7 +103,7 @@ Start_Work :: struct {
 // receives the error record of a refusal, which the step that refuses
 // writes with the outcome; hold keeps the process before its first
 // instruction for a debugger.
-start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, asker: ^Started = nil, premade_wiring: ^Premade_Start_Wiring = nil, place: ^^Started = nil, refusal: ^[7]u64 = nil, store_override: string = "", store_limit_override: u64 = 0, edit_target_page: system.Handle = 0, hold: Start_Hold = .None, development_console, development_start: system.Handle = 0) -> call_outcome.Call_Outcome {
+start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, asker: ^Started = nil, premade_wiring: ^Premade_Start_Wiring = nil, place: ^^Started = nil, refusal: ^[7]u64 = nil, store_override: string = "", store_limit_override: u64 = 0, edit_target_page: system.Handle = 0, hold: Start_Hold = .None, development_console, development_start: system.Handle = 0, parent_connection: u64 = 0) -> call_outcome.Call_Outcome {
 	own_refusal: [7]u64
 	work := Start_Work {
 		name                 = name,
@@ -114,6 +115,7 @@ start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, 
 		edit_target_page     = edit_target_page,
 		development_console  = development_console,
 		development_start    = development_start,
+		parent_connection    = parent_connection,
 		refusal              = refusal != nil ? refusal : &own_refusal,
 		hold                 = hold,
 	}
@@ -272,6 +274,12 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 			return start_refuse(work, .Operation_Unsupported, .Unsupported, .Terminal)
 		}
 		work.start_grant_set = {scope = .Session, grants = {.Terminal, .Image}}
+		if work.parent_connection != 0 {
+			if .Data_Disk not_in machine_parts {
+				return start_refuse(work, .Grant_Or_Right_Missing, .No_Grant, .Stores, 1)
+			}
+			work.start_grant_set.grants += {.Store}
+		}
 	}
 	install_target: block.Device_Identifier
 	if system.image_resource_find(image, "install_target") != nil {
@@ -539,6 +547,9 @@ start_context_build :: proc "contextless" (work: ^Start_Work) -> call_outcome.Ca
 	// Build from an empty context so a new ordinary console grant cannot leak here.
 	if work.development_console != 0 {
 		if outcome := start_view_give(work); outcome != .Succeeded do return outcome
+		if work.parent_connection != 0 {
+			if outcome := start_store_give(work); outcome != .Succeeded do return outcome
+		}
 		start_handles_of_the_start_grant_set_give(work)
 		start_grant_put(work, .Log, log_grant(work.start_grant_set))
 		system.grant_put(&work.grants, system.GRANT_DEVELOPMENT_CONSOLE, {work.development_console, {.Read}})
@@ -687,7 +698,7 @@ start_store_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_
 	storage_service: ^Started
 	outcome: call_outcome.Call_Outcome
 	open_refusal: [7]u64
-	_, storage_service, work.store_ring, work.store_region, outcome = connection_open(work.slot, role_holder_name(.Storage), fonts_only ? &open_refusal : work.refusal, u32(root_ring.Root_Command.Start), store_override = work.store_override, store_limit_override = work.store_limit_override, fonts_only = fonts_only)
+	_, storage_service, work.store_ring, work.store_region, outcome = connection_open(work.slot, role_holder_name(.Storage), fonts_only ? &open_refusal : work.refusal, u32(root_ring.Root_Command.Start), fonts_only = fonts_only, store_start = work)
 	if outcome != .Succeeded {
 		if fonts_only {
 			return .Succeeded

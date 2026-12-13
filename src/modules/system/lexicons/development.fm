@@ -83,7 +83,7 @@ development_reap :: proc "contextless" () {
 }
 
 @(private = "file")
-development_start :: proc "contextless" (child: ^lexicons_core.Child_Console_Context, spec: ^pr.Lexicon_Development_Spec, error: ^errors.Error_Record) -> (system.Handle, call_outcome.Call_Outcome) {
+development_start :: proc "contextless" (child: ^lexicons_core.Child_Console_Context, spec: ^pr.Lexicon_Development_Spec, parent_connection: u64, error: ^errors.Error_Record) -> (system.Handle, call_outcome.Call_Outcome) {
 	if late_start_tag != 0 do return 0, .Callee_Busy
 	requests, opened := system.ring_open(resolver_root, receive_handles = true)
 	if opened != .Succeeded do return 0, system.own_operation_outcome(opened)
@@ -96,6 +96,7 @@ development_start :: proc "contextless" (child: ^lexicons_core.Child_Console_Con
 	if mapped != .Succeeded do return 0, system.own_operation_outcome(mapped)
 	record := (^pr.Development_Console)(address)
 	record.console_id = child.console_id
+	record.parent_connection = parent_connection
 	record.depth = child.depth
 	record.spec = spec^
 	system.memory_unmap(address)
@@ -139,7 +140,9 @@ enter :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> (outco
 	principal, failure, allowed := caller_principal(true, error)
 	if !allowed do return failure, 0
 	caller := system.service_caller()
-	if caller == nil || caller.grant & isolated.CALLER_AMOUNT_MASK != u64(pr.Lexicon_Caller.Image_Console) || caller.grant & isolated.CALLER_READS_ONLY != 0 {
+	if caller == nil do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
+	parent_connection, image_console := pr.image_console_connection(caller.grant & isolated.CALLER_AMOUNT_MASK)
+	if !image_console || caller.grant & isolated.CALLER_READS_ONLY != 0 {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
 	}
 	name, name_failure, name_ok := name_copy(lexicon_name, copied_lexicon_name[:], 1, error)
@@ -153,7 +156,8 @@ enter :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> (outco
 		if resolution.outcome != .Succeeded do return resolution.outcome, 0
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
-	if spec.store_count != 0 do return lexicon_refusal_fail(error, .Store_Rights_Exceeded, 1)
+	if spec.store_count == 0 do parent_connection = 0
+	if !pr.development_store_valid(&spec, parent_connection) do return lexicon_refusal_fail(error, .Store_Rights_Exceeded, 1)
 	// The parent can already isolate exactly the files in its boot image.
 	held := spec.modules[:spec.module_count]
 	for &requested in held {
@@ -167,12 +171,12 @@ enter :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> (outco
 		requested = binding
 	}
 	development_reap()
-	child, _, refusal := lexicons_core.enter_lexicon_session(&service_state, &spec, nil, held)
+	child, _, refusal := lexicons_core.enter_lexicon_session(&service_state, &spec, spec.stores[:spec.store_count], held)
 	if refusal != .None do return lexicon_refusal_fail(error, refusal, 1)
 	for &slot, index in service_state.consoles {
 		if !slot.active || slot.console_id != child.console_id do continue
 		start_error: errors.Error_Record
-		process, started := development_start(&child, &spec, &start_error)
+		process, started := development_start(&child, &spec, parent_connection, &start_error)
 		if started != .Succeeded {
 			_, _ = lexicons_core.exit_lexicon_with_report(&service_state, child.console_id, principal)
 			if start_error.kind != 0 {

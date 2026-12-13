@@ -3,6 +3,7 @@
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
 pr :: #import "modus:contract/plans_recipes"
+#import "modus:storage"
 #import "modus:system"
 #import "modus:contract/ring"
 #import "modus:contract/root_ring"
@@ -14,11 +15,52 @@ development_loading: u32
 development_host: []u8
 
 development_context_valid :: proc "contextless" (child: ^pr.Development_Console) -> bool {
-	if child.console_id == 0 || child.depth != 1 || child.spec.parent_console_id != 0 || child.spec.store_count != 0 {
+	if !pr.development_console_valid(child, child.spec.principal) do return false
+	if child.spec.store_count == 0 do return true
+	for &requested in child.spec.modules[:child.spec.module_count] {
+		if string(requested.name_bytes[:requested.name_length]) == "storage" do return false
+	}
+	return true
+}
+
+development_grants_valid :: proc "contextless" (grants: ^system.Context, store: bool) -> bool {
+	for handle, slot in grants.handles[:op.CONTEXT_LOG] {
+		required := slot == system.GRANT_IMAGE || slot == system.GRANT_DEVELOPMENT_CONSOLE ||
+		            slot == system.GRANT_DEVELOPMENT_START || slot == system.GRANT_TERMINAL_RING || slot == system.GRANT_TERMINAL_TEXT
+		if slot == storage.GRANT_RING || slot == storage.GRANT_REGION || slot == storage.GRANT_SERVICE {
+			required = store
+		}
+		if (handle != 0) != required do return false
+	}
+	return (grants.values[storage.VALUE_FILE_SIZE] != 0) == store && grants.values[system.GRANT_VALUE_STORAGE_FONTS_ONLY] == 0
+}
+
+development_storage_open :: proc "contextless" () -> bool {
+	sandbox, number := sandbox_free()
+	if sandbox == nil do return false
+	kind, rights, _ := system.handle_state(ctx.handles[storage.GRANT_SERVICE])
+	if kind != .Process || rights != {.Read} do return false
+	client, ok := storage.open(ctx)
+	if !ok do return false
+	file := client.file
+	callable := callable_count(file)
+	if callable == 0 || command_count + callable + record_command_count(file) > COMMAND_CAPACITY ||
+	   len(names) - names_count < names_needed_for(file, "storage", false) {
+		storage.detach(&client)
 		return false
 	}
-	refusal, _ := pr.lexicon_development_spec_validate_structure(&child.spec)
-	return refusal == .None
+	// The sandbox owns the mappings until the connection ends.
+	sandbox^ = {
+		name          = "storage",
+		service       = true,
+		process       = client.service,
+		ring_memory   = client.ring_memory,
+		ring          = client.calls,
+		region_memory = client.region_memory,
+		region        = client.region,
+	}
+	commands_add(file, sandbox.name, number, 0)
+	return true
 }
 
 // The declaration can use aliases. Only the image identifies the executable
@@ -61,12 +103,6 @@ development_commands :: proc "contextless" () {
 }
 
 development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
-	for handle, slot in ctx.handles[:op.CONTEXT_LOG] {
-		if handle != 0 && slot != system.GRANT_IMAGE && slot != system.GRANT_DEVELOPMENT_CONSOLE &&
-		   slot != system.GRANT_DEVELOPMENT_START && slot != system.GRANT_TERMINAL_RING && slot != system.GRANT_TERMINAL_TEXT {
-			return 0, false
-		}
-	}
 	memory := ctx.handles[system.GRANT_DEVELOPMENT_CONSOLE]
 	kind, rights, _ := system.handle_state(memory)
 	pages, size_status := system.memory_size(memory)
@@ -80,7 +116,7 @@ development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
 	}
 	defer system.memory_unmap(address)
 	child := (^pr.Development_Console)(address)
-	if !development_context_valid(child) {
+	if !development_context_valid(child) || !development_grants_valid(ctx, child.spec.store_count == 1) {
 		return 0, false
 	}
 	image_memory = ctx.handles[system.GRANT_IMAGE]
@@ -98,6 +134,7 @@ development_start :: proc "contextless" () -> (modules: u64, ok: bool) {
 	if !resolved do return 0, false
 	development_host = host
 	development_commands()
+	if child.spec.store_count == 1 && !development_storage_open() do return 0, false
 	for &requested in child.spec.modules[:child.spec.module_count] {
 		entry := system.image_entry_of(image, requested.module_hash)
 		name := system.name_of(entry.name[:])

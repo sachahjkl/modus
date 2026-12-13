@@ -248,7 +248,7 @@ archive_caller :: proc "contextless" (caller: ^Started) -> source_trust.Archive_
 // blocks of its start grant set. Each service: the principal of the session of the
 // caller, and the flag that the caller acts for that principal (the manual
 // gives what runs only to such a caller).
-grant_for :: proc "contextless" (caller: ^Started, service: ^Started) -> u64 {
+grant_for :: proc "contextless" (caller: ^Started, service: ^Started, serial: u32 = 0) -> u64 {
 	// Recheck the role on each Grant, including a change of holder.
 	if system.name_of(service.name[:]) == "archive_source" {
 		return isolated.caller_grant_make(u64(archive_caller(caller)), caller.principal, false)
@@ -318,6 +318,9 @@ grant_for :: proc "contextless" (caller: ^Started, service: ^Started) -> u64 {
 		if (.Store in start_grant_set.grants && .Store not_in caller.revoked) || (is_role_holder(system.name_of(caller.name[:]), .Display) && .Data_Disk in machine_parts) {
 			amount = store_blocks_planned(role_policy.store_name_of_module(&role_holder_names, system.name_of(caller.name[:])), start_grant_set)
 		}
+		if caller.development_console {
+			return isolated.caller_grant_make(amount, caller.principal, false) | isolated.CALLER_READS_ONLY
+		}
 		grant := isolated.caller_grant_make(amount, caller.principal, acts)
 		// The grant to erase versions is a right over the private store: it
 		// goes with the store.
@@ -334,7 +337,8 @@ grant_for :: proc "contextless" (caller: ^Started, service: ^Started) -> u64 {
 		if acts && system.name_of(caller.name[:]) == "console" && .Image in start_grant_set.grants && .Image not_in caller.revoked {
 			kind = .Image_Console
 		}
-		return isolated.caller_grant_make(u64(kind), caller.principal, acts)
+		amount := plans_recipes.lexicon_caller_amount(kind, u64(serial) if kind == .Image_Console else 0)
+		return isolated.caller_grant_make(amount, caller.principal, acts)
 	}
 	if is_role_holder(service_name, .Recipes) && is_role_holder(system.name_of(caller.name[:]), .Lexicons) {
 		return isolated.caller_grant_make(u64(plans_recipes.Recipe_Caller.Lexicon_Resolver), caller.principal, acts)
@@ -374,6 +378,8 @@ log_grant :: proc "contextless" (start_grant_set: Start_Grant_Set) -> system.Gra
 // A process that this service started.
 Started :: struct {
 	development_console: bool,
+	parent_lexicons: ^Connection,
+	parent_storage: ^Connection,
 	process:         system.Handle, // 0: the slot is free.
 	client:          system.Handle, // The ring of the process, as the compositor names it.
 	// The generation of the Client_Add of the client, in its tag: a Stop of
@@ -541,14 +547,30 @@ Connection :: struct {
 }
 
 connection_serial: u32
+connection_serial_wrapped: bool
 
 connection_serial_next :: proc "contextless" () -> u32 {
-	connection_serial += 1
-	if connection_serial == 0 {
-		connection_serial = 1
+	for {
+		if connection_serial == max(u32) {
+			connection_serial = 0
+			connection_serial_wrapped = true
+		}
+		connection_serial += 1
+		if !connection_serial_wrapped do return connection_serial
+
+		// A parent connection can outlive a full cycle of ring tags.
+		// There are fewer live connections than nonzero tags.
+		taken := false
+		for &connection in connections {
+			if connection.caller != nil && connection.serial == connection_serial {
+				taken = true
+				break
+			}
+		}
+		if !taken do return connection_serial
 	}
-	return connection_serial
 }
+
 
 // The blocks of the store of a line history. The file of a history has 8
 // blocks at most (line_editor.HISTORY_FILE_SIZE_LIMIT, 32 KiB): with the
@@ -567,7 +589,7 @@ connection_grant :: proc "contextless" (connection: ^Connection) -> u64 {
 	if connection.client.place != 0 {
 		return client_connection_grant(connection.caller, connection.client)
 	}
-	return grant_for(connection.caller, connection.service)
+	return grant_for(connection.caller, connection.service, connection.serial)
 }
 
 // The connections that this service holds: each client of each service,
@@ -2131,6 +2153,7 @@ revoke_grant :: proc "contextless" (caller: ^Started, tag: u32, name: string, gr
 	if which not_in item.granted {
 		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Grants, 2), false
 	}
+	defer if outcome == .Succeeded && (which == .Store || which == .Image || which == .Acts_For_Principal) do development_children_stop(item)
 	handle: system.Handle
 	switch which {
 	case .Store:
@@ -2737,7 +2760,13 @@ connection_read_only_trees :: proc "contextless" (caller: ^Started, out: ^[READ_
 // It gives the call ring and the call region: give them to the caller,
 // then close them. A refusal writes its record in refusal, with the
 // command kind as its operation.
-connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: ^[7]u64, kind: u32, history := false, client: Client_Grant = {}, store_override: string = "", store_limit_override: u64 = 0, fonts_only := false) -> (free: ^Connection, service: ^Started, ring_memory, region_memory: system.Handle, outcome: call_outcome.Call_Outcome) {
+connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: ^[7]u64, kind: u32, history := false, client: Client_Grant = {}, fonts_only := false, store_start: ^Start_Work = nil) -> (free: ^Connection, service: ^Started, ring_memory, region_memory: system.Handle, outcome: call_outcome.Call_Outcome) {
+	store_override: string
+	store_limit_override: u64
+	if store_start != nil && !caller.development_console {
+		store_override = store_start.store_override
+		store_limit_override = store_start.store_limit_override
+	}
 	// Session-scope services run per principal (with that principal's own
 	// encrypted store); machine-scope services accept named-principal callers
 	// only when they appear in the closed joint_process_names list.
@@ -2790,6 +2819,12 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	used := 0
 	if is_role_holder(system.name_of(service.name[:]), .Storage) {
 		storage_completions_drain(service)
+		// A pending Client_Closed can remove the parent's last storage ring.
+		if caller.development_console {
+			if store_start == nil || !development_store_bind(caller, store_start.asker, store_start.parent_connection) {
+				return nil, nil, 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, u32(root_ring.Root_Command.Start_Development_Console), .No_Grant, .Stores, 1)
+			}
+		}
 		script_fonts_publish_to_storage()
 	}
 	used_for_client_rows := 0
@@ -2900,6 +2935,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		return nil, nil, 0, 0, kernel_refused(refusal, kind, status)
 	}
 	caller_name := transmute([4]u64)store_name
+	serial := connection_serial_next()
 	grant: u64 = switch {
 	case is_storage_service && fonts_only:
 		// Zero blocks, principal 0, no Acts_For_Principal, read-only: the
@@ -2912,10 +2948,9 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	case client.place != 0:
 		client_connection_grant(caller, client)
 	case:
-		grant_for(caller, service)
+		grant_for(caller, service, serial)
 	}
 	is_storage := is_storage_service
-	serial := connection_serial_next()
 	if !system.send(&service.service.commands, ring.Record{kind = u32(isolated.Service_Command.Connect), tag = serial, values = {0 = u64(in_service_ring), 1 = u64(in_service_region), 2 = caller_name[0], 3 = caller_name[1], 4 = caller_name[2], 5 = caller_name[3], 6 = grant}}) {
 		system.close(ring_memory)
 		system.close(region_memory)
@@ -3025,6 +3060,7 @@ connection_closed_by_service :: proc "contextless" (service: ^Started, ring_hand
 		}
 		persisted_table_connection_ended(&connection)
 		picker_listing_connection_ended(&connection)
+		development_connection_ended(&connection)
 		if debug_store.connection == &connection {
 			debug_store = {}
 		}
@@ -3058,6 +3094,7 @@ disconnect :: proc "contextless" (connection: ^Connection) {
 	}
 	persisted_table_connection_ended(connection)
 	picker_listing_connection_ended(connection)
+	development_connection_ended(connection)
 	if debug_store.connection == connection {
 		debug_store = {}
 	}

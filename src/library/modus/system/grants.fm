@@ -70,7 +70,7 @@ GRANT_TERMINAL_TEXT :: 4 // Memory: the text region of a terminal.
 // value 1.
 GRANT_SERVICE :: 5 // Memory: the service ring. The root service names each connection of a caller on it.
 GRANT_DEVELOPMENT_CONSOLE :: 5 // Read-only development record. A development console cannot serve.
-GRANT_DEVELOPMENT_START :: 7 // Private startup ring in a child with no store.
+GRANT_DEVELOPMENT_START :: 10 // Private startup ring in a child with no replacement table.
 // The handle 6 of a process with the grant Terminal, and of its terminal:
 // the terminal ring (package terminal).
 GRANT_TERMINAL_RING :: 6 // Memory: the terminal ring.

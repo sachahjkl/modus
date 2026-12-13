@@ -754,6 +754,7 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 			case '_': qkey = "minus"; shifted = true
 			case '*': qkey = "8"; shifted = true
 			case '\\': qkey = "backslash"
+			case '|': qkey = "backslash"; shifted = true
 			case '[': qkey = "bracket_left"
 			case ']': qkey = "bracket_right"
 			case '{': qkey = "bracket_left"; shifted = true

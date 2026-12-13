@@ -372,7 +372,13 @@ In the child, run `math.power(7, 5)`. The result is `16807`.
 Run `exit()` to close the terminal and return to the parent.
 In the parent, run `lexicons.active_console_count()`. After the only child exits, the count is zero.
 
-This path accepts installed modules and no store grants. It refuses missing entries and duplicate files.
+To read the parent's private store, add `stores = [store("console", .Read)]` beside `modules` in the development record.
+In a quoted console string, escape each inner quote as `\"`.
+Load the declaration again. Enter the child and run `storage.read(0,"lexicon.lex")`.
+The child can read the files of the console store. It cannot change them or open another store.
+If the parent loses its store connection, the child stops.
+
+This path accepts installed modules. It refuses missing entries and duplicate files.
 The child cannot start a process by name, connect to a service, or read the parent's command history.
 
 ### Lexicon names and inputs

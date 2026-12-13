@@ -266,6 +266,16 @@ boot_image_realisations_skip_top_level_build_only_and_serve_output_entries :: pr
 	testing.expect_value(t, top_cache.signer_public_key, [32]u8{})
 	prov, has_prov := query_provenance(state, cb_recipe)
 	testing.expect(t, has_prov && prov.origin == .Boot_Image)
+
+	// Source imports can evict the output before its realisation.
+	for i in 0 ..< len(state.objects) {
+		hash := table.c_builder_module
+		hash[0], hash[1] = u8(i & 255), u8(i >> 8)
+		store_local_object(state, hash, .Blob, 1)
+	}
+	restored, refusal := development_blob(state, cb_recipe, "module")
+	testing.expect_value(t, refusal, pr.Recipe_Refusal.None)
+	testing.expect_value(t, restored, table.c_builder_module)
 	testing.expect_value(t, harness.fetches, 0)
 
 	// 3. Outer recipe (like collatz) in Build_Only resolves its builder and input

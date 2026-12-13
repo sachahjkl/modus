@@ -202,8 +202,28 @@ Lexicon_Development_Spec :: struct {
 	stores:            [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 }
 
+// The low byte names the caller. The next 32 bits hold the serial of
+// the parent connection. The amount field has 46 bits.
+lexicon_caller_amount :: proc "contextless" (kind: Lexicon_Caller, serial: u64) -> u64 {
+	return serial << 8 | u64(kind)
+}
+
+image_console_connection :: proc "contextless" (amount: u64) -> (serial: u64, ok: bool) {
+	serial = amount >> 8
+	return serial, serial <= u64(max(u32)) && amount == lexicon_caller_amount(.Image_Console, serial)
+}
+
+development_store_valid :: proc "contextless" (spec: ^Lexicon_Development_Spec, serial: u64) -> bool {
+	if spec.store_count == 0 do return serial == 0
+	if spec.store_count != 1 || serial == 0 || serial > u64(max(u32)) do return false
+	store := &spec.stores[0]
+	rights, known := plan_store_rights_of_word(store.rights_word)
+	return known && rights == .Read_Only && int(store.name_length) == len("console") && string(store.name_bytes[:store.name_length]) == "console"
+}
+
 // The root service copies this record at offset zero before it checks the pins.
 Development_Console :: struct {
+	parent_connection: u64,
 	console_id: u64,
 	depth:      u32,
 	spec:       Lexicon_Development_Spec,
@@ -212,7 +232,7 @@ Development_Console :: struct {
 development_console_valid :: proc "contextless" (console: ^Development_Console, principal: u64) -> bool {
 	if console == nil || console.console_id == 0 || console.depth != 1 do return false
 	spec := &console.spec
-	if spec.principal != principal || spec.parent_console_id != 0 || spec.store_count != 0 do return false
+	if spec.principal != principal || spec.parent_console_id != 0 || !development_store_valid(spec, console.parent_connection) do return false
 	refusal, _ := lexicon_development_spec_validate_structure(spec)
 	return refusal == .None
 }

@@ -23,7 +23,15 @@ The root ring is the border between the root service and each process that asks 
 **The development console.** Only the running boot service for the active Lexicons role can request this start for its own principal.
 Its Connect grant carries the command but cannot authorize it alone. The root service checks the role against the live service slot.
 It copies the lent record before validation because another mapping can still write the original.
-The copy identifies one top-level console and pins its modules by boot image name and hash. No store crosses this boundary.
+The copy identifies one top-level console and pins its modules by boot image name and hash.
+An image console's grant to Lexicons carries its connection serial, even if it opens storage later. The serial identifies the parent. It grants no store access.
+The serial is a nonzero 32-bit ring tag. After wraparound, root skips tags that still identify live connections.
+For a store request, root matches that serial to a live image console connected to the requesting Lexicons service.
+It checks the principal and the parent's current private storage connection again. A history connection does not count.
+The child receives a fresh read-only connection to the console store for that principal. Root derives the name from the child.
+The storage service handle has no Give. The child cannot act for the principal or erase versions.
+The child depends on the parent's private store connection and Lexicons connection. If either ends or the parent loses the grant, root stops the child.
+Root tracks both connection slots until they close. A committed change of either role holder ends access. A refused change leaves the child running.
 The console receives its desktop terminal, the read-only image and the read-only copy in the otherwise unused service slot.
 It can write its own output to the system log. It cannot read the log or pass that right to an isolated module.
 When the child stops, root closes its terminal too. Leaving the final lines on screen would keep keyboard focus away from the parent.

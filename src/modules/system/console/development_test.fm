@@ -5,6 +5,8 @@
 #import "modus:contract/blake3"
 info :: #import "modus:contract/boot_info"
 pr :: #import "modus:contract/plans_recipes"
+#import "modus:system"
+#import "modus:storage"
 
 run_development_tests :: proc() -> int {
 	t: testing.T
@@ -23,13 +25,53 @@ run_development_tests :: proc() -> int {
 	testing.expect(&t, !development_context_valid(&child))
 	child.spec.parent_console_id = 0
 	child.spec.store_count = 1
-	child.spec.stores[0], _ = pr.lexicon_development_store_make("source", .Read_Write)
+	child.parent_connection = 1
+	child.spec.stores[0], _ = pr.lexicon_development_store_make("source", .Read_Only)
 	testing.expect(&t, !development_context_valid(&child))
+	child.spec.stores[0], _ = pr.lexicon_development_store_make("console", .Read_Write)
+	testing.expect(&t, !development_context_valid(&child))
+	child.spec.stores[0].rights_word = 0xffffffffffffffff
+	testing.expect(&t, !development_context_valid(&child))
+	child.spec.stores[0], _ = pr.lexicon_development_store_make("console", .Read_Only)
+	child.spec.store_count = 2
+	child.spec.stores[1], _ = pr.lexicon_development_store_make("source", .Read_Only)
+	testing.expect(&t, !development_context_valid(&child))
+	child.spec.store_count = 1
+	child.spec.modules[1], _ = pr.lexicon_development_module_make("storage", blake3.Hash{2})
+	testing.expect(&t, !development_context_valid(&child))
+	child.spec.modules[1], _ = pr.lexicon_development_module_make("numbers", blake3.Hash{2})
+	testing.expect(&t, development_context_valid(&child))
 	child.spec.store_count = 0
+	child.parent_connection = 0
 	child.spec.module_count = pr.MAX_DEVELOPMENT_MODULES + 1
 	testing.expect(&t, !development_context_valid(&child))
 	child.spec.module_count = 2
 	testing.expect(&t, development_context_valid(&child))
+
+	grants: system.Context
+	for slot in ([?]int{system.GRANT_IMAGE, system.GRANT_DEVELOPMENT_CONSOLE, system.GRANT_DEVELOPMENT_START, system.GRANT_TERMINAL_RING, system.GRANT_TERMINAL_TEXT}) {
+		grants.handles[slot] = system.Handle(slot + 1)
+	}
+	testing.expect(&t, !development_grants_valid(&grants, true))
+	testing.expect(&t, development_grants_valid(&grants, false))
+	for slot in ([?]int{storage.GRANT_RING, storage.GRANT_REGION, storage.GRANT_SERVICE}) {
+		grants.handles[slot] = system.Handle(slot + 1)
+		testing.expect(&t, !development_grants_valid(&grants, false))
+	}
+	testing.expect(&t, !development_grants_valid(&grants, true))
+	grants.values[storage.VALUE_FILE_SIZE] = 1
+	for slot in ([?]int{storage.GRANT_RING, storage.GRANT_REGION, storage.GRANT_SERVICE, system.GRANT_DEVELOPMENT_START}) {
+		grants.handles[slot] = 0
+		testing.expect(&t, !development_grants_valid(&grants, true))
+		grants.handles[slot] = system.Handle(slot + 1)
+	}
+	grants.handles[0] = 1
+	testing.expect(&t, !development_grants_valid(&grants, true))
+	grants.handles[0] = 0
+	grants.values[system.GRANT_VALUE_STORAGE_FONTS_ONLY] = 1
+	testing.expect(&t, !development_grants_valid(&grants, true))
+	grants.values[system.GRANT_VALUE_STORAGE_FONTS_ONLY] = 0
+	testing.expect(&t, development_grants_valid(&grants, true))
 
 	// A matching name cannot stand in for the requested hash. A matching
 	// table hash cannot stand in for the bytes of a damaged host.
@@ -47,6 +89,9 @@ run_development_tests :: proc() -> int {
 
 	development_console = true
 	development_commands()
+	ended := Sandbox{name = "storage", service = true}
+	testing.expect(&t, sandbox_start(&ended) == .Wrong_State && ended.process == 0)
+	testing.expect(&t, command_known("storage.read") == nil)
 	testing.expect(&t, command_count == 2 && command_find("help") != nil && command_find("exit") != nil)
 	for name in ([?]string{"connect", "start", "load", "history_clear", "shutdown", "monitor.processes"}) {
 		testing.expect(&t, command_known(name) == nil)
