@@ -494,6 +494,10 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 }
 
 cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	return run_test_cases(arena, opts, discover_all_tests(arena, opts.test_filter))
+}
+
+run_test_cases :: proc(arena: ^memory.Arena, opts: Cli_Options, cases: []Test_Case) -> int {
 	t_total := os.monotonic_nanoseconds()
 	tc := discover_toolchain(arena)
 	if len(tc.formula_bin) == 0 {
@@ -501,7 +505,6 @@ cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 
-	cases := discover_all_tests(arena, opts.test_filter)
 	if len(cases) == 0 {
 		if len(opts.test_filter) > 0 {
 			err_fmt(arena, "modustool: test: 0 *_test.fm suites matched filter `{}`\n", opts.test_filter)

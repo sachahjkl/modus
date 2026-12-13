@@ -1,0 +1,97 @@
+#module remote_display
+
+Viewer_Frame_Phase :: enum {
+	Ready,
+	Receiving,
+	Awaiting_Take,
+}
+
+// A stream owns one receiver. Discard it and its unpublished pixels on close.
+Viewer_Session :: struct {
+	started: bool,
+	screen: Screen,
+	serial: u64,
+	phase: Viewer_Frame_Phase,
+	missing_pixels: u32,
+	pieces_left: u32,
+	bytes_left: u64,
+	echo: Input_Echo_Tracker,
+}
+
+// A short output buffer must leave the acknowledgement pending.
+viewer_frame_take :: proc "contextless" (session: ^Viewer_Session, out: []u8) -> (bytes: []u8, ok: bool) {
+	if session.phase != .Awaiting_Take do return nil, false
+	bytes, ok = record_write(out, .Viewer_Frame_Taken, Viewer_Frame_Taken_Body{session.serial})
+	if ok do session.phase = .Ready
+	return
+}
+
+// The caller keeps the same coverage bits from frame start to frame end.
+// The screen limits keep the pixel count inside u32.
+viewer_receive :: proc "contextless" (session: ^Viewer_Session, wire: []u8, sent_count: u64, pixels: []u32, coverage: []u8) -> (record: Service_Record, problem: Record_Problem) {
+	header, ok := header_read(wire)
+	if !ok do return {}, .Wrong_Length
+	record, problem = service_record_check(header, wire[RECORD_HEADER_SIZE:], session.screen)
+	if problem != .None do return {}, problem
+
+	if !session.started {
+		if record.kind != .Service_Start do return {}, .Bad_Field
+		session.started = true
+		return record, .None
+	}
+	if session.screen.width == 0 && record.kind != .Screen_Size do return {}, .Bad_Field
+	if session.phase == .Receiving && record.kind != .Screen_Piece && record.kind != .Viewer_Frame_End do return {}, .Bad_Field
+
+	switch record.kind {
+	case .None, .Viewer_Frame_Taken, .Screen_Piece_Request, .Key, .Pointer, .Session_Start, .Screen_Size_Ask:
+		return {}, .Wrong_Direction
+	case .Service_Start:
+		return {}, .Bad_Field
+	case .Screen_Size:
+		session.screen = {record.screen_size.width, record.screen_size.height}
+		session.missing_pixels = session.screen.width * session.screen.height
+	case .Viewer_Frame_Start:
+		start := record.viewer_frame_start
+		if session.phase != .Ready do return {}, .Bad_Field
+		if start.serial != session.serial + 1 || start.screen_piece_count == 0 do return {}, .Bad_Field
+		needed := int((session.missing_pixels + 7) / 8)
+		if needed > len(coverage) do return {}, .Past_Bound
+		if input_echo_check(&session.echo, start.input_echo_count, sent_count) != .None do return {}, .Bad_Field
+		for i in 0 ..< needed do coverage[i] = 0
+		session.phase = .Receiving
+		session.pieces_left = start.screen_piece_count
+		session.bytes_left = start.bytes
+	case .Screen_Piece:
+		if session.phase != .Receiving || session.pieces_left == 0 do return {}, .Bad_Field
+		count := int(record.screen_piece.width * record.screen_piece.height)
+		if u64(len(wire)) > session.bytes_left || count > len(pixels) do return {}, .Past_Bound
+		if screen_piece_decode(record.coded, pixels[:count]) != .None do return {}, .Bad_Field
+		if session.missing_pixels != 0 {
+			piece := record.screen_piece
+			if u32(count) > session.missing_pixels || (u32(count) == session.missing_pixels && session.pieces_left > 1) do return {}, .Bad_Field
+			if int((session.screen.width * session.screen.height + 7) / 8) > len(coverage) do return {}, .Past_Bound
+			// Check the entire piece before changing any bit.
+			for y in piece.y ..< piece.y + piece.height {
+				first := y * session.screen.width + piece.x
+				for i in first ..< first + piece.width {
+					if coverage[i / 8] & (u8(1) << (i % 8)) != 0 do return {}, .Bad_Field
+				}
+			}
+			for y in piece.y ..< piece.y + piece.height {
+				first := y * session.screen.width + piece.x
+				for i in first ..< first + piece.width do coverage[i / 8] |= u8(1) << (i % 8)
+			}
+			session.missing_pixels -= u32(count)
+		}
+		session.pieces_left -= 1
+		session.bytes_left -= u64(len(wire))
+	case .Viewer_Frame_End:
+		if session.phase != .Receiving || session.pieces_left != 0 || session.missing_pixels != 0 || record.viewer_frame_end.serial != session.serial + 1 do return {}, .Bad_Field
+		session.phase = .Awaiting_Take
+		session.serial = record.viewer_frame_end.serial
+	case .Pointer_Warp:
+		if input_echo_check(&session.echo, record.pointer_warp.input_echo_count, sent_count) != .None do return {}, .Bad_Field
+	case .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Screen_Size_Refused:
+	}
+	return record, .None
+}

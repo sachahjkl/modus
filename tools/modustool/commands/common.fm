@@ -43,6 +43,7 @@ Cli_Command :: enum u8 {
 	Run,
 	Bench,
 	Test,
+	Remote_Session,
 	Site,
 	Self_Test,
 	Sbom,
@@ -537,6 +538,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Bench
 	case "test":
 		opts.command = .Test
+	case "remote-session":
+		opts.command = .Remote_Session
 	case "site":
 		opts.command = .Site
 	case "self-test":
