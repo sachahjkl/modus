@@ -44,7 +44,7 @@ The test compares the BLAKE3 hash of all 1,668,153 bytes of `seed.hex2` with the
 
 For the native build, bridge compiles `src/bootstrap/seed/stage.fm1` with the pinned compiler sources. The native linker adds `src/bootstrap/seed/seed.hex2`. This seed module reads the pinned Formula source files by relative path and compiles `src/bootstrap`.
 
-The test checks the BLAKE3 hash of all 6,078,464 output bytes against the host build. The machine does not execute this Linux bootstrap binary.
+The test checks the BLAKE3 hash of all 6,074,368 output bytes against the host build. The machine does not execute this Linux bootstrap binary. To reproduce the reference, run `bash bootstrap/linux/bootstrap.sh` in the pinned Formula tree. Hash `build/bootstrap/stages/bootstrap` with `b3sum`.
 
 To build the native bootstrap compiler, `hex2` links the stage entry. Seed adds code, constants, globals and relocations. The resulting module compiles the Formula driver from a closed table of sources. The driver uses debug mode in both machine configurations.
 
