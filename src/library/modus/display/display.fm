@@ -947,6 +947,7 @@ MODIFIER_ALT :: 4 // The bit set while the left Alt key is down. The right Alt k
 
 BUTTON_LEFT :: 1 // The bit of `Event.buttons` set while the left button is down.
 BUTTON_RIGHT :: 2 // The bit set while the right button is down.
+BUTTON_MIDDLE :: 4 // The bit set while the middle button is down.
 
 // The largest logical width and height of a surface: a window as wide as a
 // screen of 8K at the scale 1. It is a bound of the words of the ring; the

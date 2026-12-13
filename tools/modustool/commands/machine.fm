@@ -266,6 +266,7 @@ qemu_session_start :: proc(
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "qemu-xhci,id=usb")
 			if disks == .Usb_Only {
 				_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-kbd,bus=usb.0")
+				_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-mouse,bus=usb.0")
 			}
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-storage,bus=usb.0,drive=boot,removable=on,bootindex=0")
 		} else {
@@ -2248,7 +2249,18 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			err_str("modustool: the block device exclusion does not match the test disk at 00:10.0\n")
 			return false
 		}
-		if disks == .Usb_Only do out_str("modustool: [PASS] USB desktop opened the console without a data disk\n")
+		if disks == .Usb_Only {
+			out_str("modustool: [PASS] USB desktop opened the console without a data disk\n")
+			offset := len(strings.to_string(&sess.com1_log))
+			if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"x","value":48}},{"type":"rel","data":{"axis":"y","value":24}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
+			// From (768,432) to (816,456), then back. The second press needs the first release.
+			offset = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:786dd0 3003lc801\r", offset, timeout_ms) or { print_session_failure(arena, "USB mouse", &sess); return false }
+			if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+			if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"x","value":-48}},{"type":"rel","data":{"axis":"y","value":-24}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
+			_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:786dd0 g03lb001\r", offset, timeout_ms) or { print_session_failure(arena, "USB mouse return", &sess); return false }
+			out_str("modustool: [PASS] USB mouse moved both ways and released between presses\n")
+			if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false
 		if _, typed := qemu_session_wait_for(arena, &sess, "[console] #00000000:4a1033 0ai73687574646f776e2829", 0, timeout_ms, max(int)); !typed ||
 		   !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) {

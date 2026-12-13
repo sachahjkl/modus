@@ -180,6 +180,14 @@ The design: `src/md/features/device_services.md`.
 
 Do not use: device interface, HAL, ioctl.
 
+### USB HID ring
+
+The USB HID ring carries physical key transitions and mouse packets from the HID service to the input service.
+
+A mouse packet keeps the buttons, relative motion and wheel together. Only the input service writes to the compositor input ring.
+
+Do not use: USB keyboard ring.
+
 ### Timed stream
 
 A timed stream is a class protocol whose records carry the time at which their content must reach the device: the samples of sound, later the frames of a video.

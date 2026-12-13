@@ -1,4 +1,4 @@
-// The input service combines the PS/2 controller, USB keyboard and
+// The input service combines the PS/2 controller, USB HID devices and
 // virtio tablet into one stream of input records for the compositor.
 //
 // **What it is for.** It shows that a driver is a process, not a part of
@@ -49,7 +49,7 @@
 // **What it does not prove.** It works with the PS/2 controller that QEMU
 // emulates, with two keyboard layouts (src/library/driver/keyboard_layout);
 // AltGr, the right Alt key, gives the third level of the layout of France.
-// The HID service supplies USB boot keyboard transitions.
+// The HID service supplies boot keyboard transitions and mouse packets.
 #module input
 
 #import "modus:contract/call_outcome"
@@ -279,14 +279,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		controller_start()
 	}
 	tablet_device_open(ctx)
-	keyboard: ring.Ring
+	hid: ring.Ring
 	if .Usb_Keyboard in fixed_addresses.ranges_mapped(&ctx.values) {
-		keyboard = ring.open(rawptr(uintptr(fixed_addresses.USB_KEYBOARD_ADDRESS)), ring.PAGE_COUNT) or {
+		hid = ring.open(rawptr(uintptr(fixed_addresses.USB_KEYBOARD_ADDRESS)), ring.PAGE_COUNT) or {
 			system.log_fact(.Info, No_Ring{})
 			system.stop(.Failed)
 		}
 	}
-	if !controller_present && keyboard.head == nil {
+	if !controller_present && hid.head == nil {
 		if !tablet_active {
 			// No controller and no tablet: the stop is a refusal, which no
 			// start policy restarts, since neither comes back.
@@ -312,7 +312,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if controller_clock.paused && state & ps2_controller.STATUS_OUTPUT_FULL == 0 {
 				controller_resume(&controller_clock, system.nanoseconds())
 			}
-			source := next_keyboard(&keyboard, state, last_keyboard) or {
+			source := next_keyboard(&hid, state, last_keyboard) or {
 				break
 			}
 			from_mouse := source == .Ps2 && state & ps2_controller.STATUS_MOUSE != 0
@@ -320,7 +320,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			needed := u32(0)
 			switch source {
 			case .Usb:
-				needed = usb_deliver(&keyboard, choice, system.nanoseconds())
+				needed = usb_deliver(&hid, choice, system.nanoseconds())
 			case .Ps2:
 				needed = room_missing(choice, from_mouse)
 			}
@@ -342,7 +342,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 		}
-		if keyboard.head != nil && !held do system.wait_records(&wait, &keyboard.commands)
+		if hid.head != nil && !held do system.wait_records(&wait, &hid.commands)
 		if held != held_before {
 			held_before = held
 			if held {
@@ -404,11 +404,25 @@ controller_start :: proc "contextless" () {
 pointer_backlog_send :: proc "contextless" () {
 	for {
 		waiting := key_path.pointer_backlog_first(&pointer_backlog) or_break
-		if !system.send(&output.commands, pointer_record(waiting)) {
+		if !pointer_send(.Ps2, pointer_record(waiting)) {
 			break
 		}
 		key_path.pointer_backlog_remove_first(&pointer_backlog)
 	}
+}
+
+Pointer_Source :: enum { Usb, Ps2, Tablet }
+pointer_buttons: [Pointer_Source]u64
+
+// Commit the source state only when the compositor can see the transition.
+pointer_send :: proc "contextless" (source: Pointer_Source, record: ring.Record) -> bool {
+	combined := record
+	for other in Pointer_Source {
+		if other != source do combined.values[2] |= pointer_buttons[other]
+	}
+	if !system.send(&output.commands, combined) do return false
+	pointer_buttons[source] = record.values[2]
+	return true
 }
 
 pointer_record :: proc "contextless" (pointer: key_path.Pointer_Packet) -> ring.Record {
@@ -470,16 +484,36 @@ keyboard_byte :: proc "contextless" (value: u8, choice: settings.Choice, now: u6
 	keyboard_transition(.Ps2, code, pressed, choice, now, hold_time)
 }
 
-usb_deliver :: proc "contextless" (keyboard: ^ring.Ring, choice: settings.Choice, now: u64) -> u32 {
+usb_deliver :: proc "contextless" (hid: ^ring.Ring, choice: settings.Choice, now: u64) -> u32 {
+	// Reserve for the largest possible key expansion before removing a record.
 	if needed := room_missing(choice, false); needed != 0 do return needed
-	if event, got := system.receive_erasing(&keyboard.commands); got {
+	event := system.receive_erasing(&hid.commands) or { return 0 }
+	kind := enum_word.member_of_word(usb_hid.Hid_Device_Kind, u64(event.kind)) or { return 0 }
+	switch kind {
+	case .None:
+		return 0
+	case .Boot_Keyboard:
 		usb_key(event, choice, now)
+	case .Boot_Mouse:
+		for value in event.values[:usb_hid.BOOT_MOUSE_REPORT_WHEEL_BYTES] {
+			if value > u64(max(u8)) do return 0
+		}
+		// HID counts Y down and wheel notches away from the user.
+		packet := key_path.Pointer_Packet{
+			buttons = event.values[0],
+			motion_x = i64(i8(event.values[1])),
+			motion_y = i64(i8(event.values[2])),
+			wheel = -i64(i8(event.values[3])) * display.WHEEL_TOWARD_THE_END,
+		}
+		if !pointer_send(.Usb, pointer_record(key_path.pointer_packet_apply_settings(packet, choice))) {
+			system.stop(.Failed)
+		}
 	}
 	return 0
 }
 
 usb_key :: proc "contextless" (event: ring.Record, choice: settings.Choice, now: u64) {
-	action := enum_word.member_of_word(usb_hid.Key_Action, u64(event.kind)) or { return }
+	action := enum_word.member_of_word(usb_hid.Key_Action, event.values[2]) or { return }
 	code := usb_hid.keyboard_position(event.values[0]) or { return }
 	switch action {
 	case .None: return
@@ -583,7 +617,7 @@ mouse_byte :: proc "contextless" (value: u8) {
 	moved = key_path.pointer_packet_apply_settings(moved, choice_now())
 	// A packet that waits goes first. With none, the ring takes this one,
 	// or it is the first one that waits.
-	if pointer_backlog.count == 0 && system.send(&output.commands, pointer_record(moved)) {
+	if pointer_backlog.count == 0 && pointer_send(.Ps2, pointer_record(moved)) {
 		return
 	}
 	if !key_path.pointer_backlog_add(&pointer_backlog, moved) {
@@ -703,7 +737,7 @@ tablet_record :: proc "contextless" (event: tablet.Tablet_Event) -> ring.Record 
 // the oldest first, while the ring has room.
 tablet_backlog_send :: proc "contextless" () {
 	send_record :: proc "contextless" (_: rawptr, event: tablet.Tablet_Event) -> bool {
-		return system.send(&output.commands, tablet_record(event))
+		return pointer_send(.Tablet, tablet_record(event))
 	}
 	_ = tablet.tablet_backlog_drain(&tablet_backlog, nil, send_record)
 }
@@ -728,7 +762,7 @@ tablet_poll :: proc "contextless" () {
 			reposted = true
 			if used.length >= virtio_input.EVENT_SIZE {
 				if event, ready, _ := tablet.tablet_state_feed(&tablet_state, raw); ready {
-					if tablet_backlog.count == 0 && system.send(&output.commands, tablet_record(event)) {
+					if tablet_backlog.count == 0 && pointer_send(.Tablet, tablet_record(event)) {
 						continue
 					}
 					if !tablet.tablet_backlog_add(&tablet_backlog, event) {

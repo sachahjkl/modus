@@ -1,7 +1,7 @@
 // Least-privilege user-space USB HID boot-protocol class device service
 // (src/md/features/device_services.md).
 //
-// The HID service uses an isolated device grant. It writes keyboard
+// The HID service uses isolated device grants. It writes physical input
 // transitions to input and has no access to the compositor ring.
 #module usb_hid_service
 
@@ -20,7 +20,7 @@ usb_ring: ring.Ring
 usb_service_process: system.Handle
 usb_tag: u32
 keyboard_state: usb_hid.Keyboard_State
-keyboard_output: ring.Ring
+hid_output: ring.Ring
 mouse_state: usb_hid.Mouse_State
 
 @(private = "file")
@@ -84,67 +84,87 @@ usb_control :: proc "contextless" (
 }
 
 @(private = "file")
-decode_and_log_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw: []u8) -> int {
+send_input :: proc "contextless" (record: ring.Record) {
+	for !system.send(&hid_output.commands, record) {
+		wait := system.wait_begin()
+		system.wait_room_for(&wait, &hid_output.commands, 1)
+		system.wait_end(&wait)
+	}
+}
+
+deliver_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw: []u8) {
 	switch kind {
 	case .None:
-		return 0
+		return
 	case .Boot_Keyboard:
 		read_at := system.nanoseconds()
 		events: [usb_hid.MAX_KEYBOARD_EVENTS]usb_hid.Keyboard_Event
-		n := usb_hid.keyboard_parse_report(&keyboard_state, raw, events[:]) or {
-			return 0
-		}
+		n := usb_hid.keyboard_parse_report(&keyboard_state, raw, events[:]) or { return }
 		for i in 0 ..< n {
-			ev := events[i]
-			record := ring.Record{kind = u32(ev.action), values = {0 = u64(ev.keycode), 1 = read_at}}
-			for !system.send(&keyboard_output.commands, record) {
-				wait := system.wait_begin()
-				system.wait_room_for(&wait, &keyboard_output.commands, 1)
-				system.wait_end(&wait)
-			}
+			event := events[i]
+			send_input({kind = u32(kind), values = {0 = u64(event.keycode), 1 = read_at, 2 = u64(event.action)}})
 		}
-		return n
 	case .Boot_Mouse:
 		events: [usb_hid.MAX_MOUSE_EVENTS]usb_hid.Mouse_Event
-		n := usb_hid.mouse_parse_report(&mouse_state, raw, events[:]) or {
-			return 0
-		}
-		for i in 0 ..< n {
-			ev := events[i]
-			switch ev.kind {
-			case .None:
-			case .Button:
-				system.log_fact(.Info, Mouse_Button_Fact{
-					button = u64(ev.button),
-					action = action_field(ev.action),
-				})
-			case .Motion:
-				system.log_fact(.Info, Mouse_Motion_Fact{
-					dx = i64(ev.dx),
-					dy = i64(ev.dy),
-				})
-			case .Wheel:
-				system.log_fact(.Info, Mouse_Wheel_Fact{
-					wheel = i64(ev.wheel),
-				})
-			}
-		}
-		return n
+		n := usb_hid.mouse_parse_report(&mouse_state, raw, events[:]) or { return }
+		if n == 0 do return
+		// Keep the full button mask with the motion that changed it.
+		wheel := len(raw) == usb_hid.BOOT_MOUSE_REPORT_WHEEL_BYTES ? raw[3] : u8(0)
+		send_input({kind = u32(kind), values = {0 = u64(raw[0]), 1 = u64(raw[1]), 2 = u64(raw[2]), 3 = u64(wheel)}})
 	}
-	return 0
 }
 
-@(private = "file")
-wait_for_host_stop :: proc "contextless" () -> ! {
-	for {
-		if system.answer_wait_of(system.time(), system.WAIT_FOREVER, usb_service_state()) == .Stopped {
-			system.log_fact(.Info, Service_Stopped_Host{})
-			system.stop(.Done)
+Endpoint :: struct {
+	token: u64,
+	slot: u8,
+	dci: u8,
+}
+
+bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.Record) -> (endpoint: Endpoint, bound: bool) {
+	port := u8(device.values[1])
+	number := u8(device.values[4] >> 48)
+	configuration := u8(device.values[4] >> 56)
+	dci := u8(device.values[5] >> 16)
+	packet_size := u16(device.values[5] >> 24)
+	interval := u8(device.values[5] >> 40)
+	if dci < 3 || packet_size == 0 do return {}, false
+	grant := usb_call(.Open_Device_Grant, {0 = u64(port)}) or { return {}, false }
+	token := grant.values[0]
+	defer {
+		if !bound {
+			_, _ = usb_call(.Close_Device_Grant, {0 = token})
 		}
-		wait := system.wait_begin()
-		next := system.time() + POLL_INTERVAL_MILLISECONDS * 5
-		system.wait_end(&wait, next)
 	}
+	slot := u8(grant.values[1])
+	bit := usb.dci_bit(dci) or { return {}, false }
+	if u32(grant.values[3]) & bit == 0 do return {}, false
+
+	if configuration != 0 {
+		_, accepted := usb_control(token, slot, usb.setup_set_configuration(configuration))
+		if !accepted do return {}, false
+	}
+	_, boot := usb_control(token, slot, usb_hid.setup_set_protocol(number, .Boot))
+	if !boot do return {}, false
+	_, _ = usb_control(token, slot, usb_hid.setup_set_idle(number, 0, 0))
+
+	// Do not publish a held key or button until its release can arrive.
+	initial, have_initial := usb_control(token, slot, usb_hid.setup_get_report(number, .Input, 0, usb_hid.boot_report_length(kind)))
+	_, configured := usb_call(.Configure_Interrupt_In, {
+		0 = token, 1 = u64(slot), 2 = u64(dci), 3 = u64(packet_size), 4 = u64(interval),
+	})
+	if !configured do return {}, false
+	system.log_fact(.Info, Device_Bound{
+		kind = kind_field(kind), port = u64(port), slot = u64(slot),
+		vendor = u64(u16(device.values[3])), product = u64(u16(device.values[3] >> 16)),
+		dci = u64(dci),
+	})
+	if have_initial {
+		buf: [usb.INLINE_TRANSFER_BYTES]u8
+		_, count := usb.payload_unpack(initial.values, &buf)
+		deliver_report(kind, buf[:count])
+	}
+	bound = true
+	return {token, slot, dci}, bound
 }
 
 @(export, link_name = "entry")
@@ -161,8 +181,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("cannot open USB class ring")
 	}
 	usb_service_process = ctx.handles[usb.GRANT_SERVICE]
-	if keyboard_output, ring_status = system.ring_open(ctx.handles[usb.GRANT_KEYBOARD]); ring_status != .Succeeded {
-		fail("cannot open the keyboard ring")
+	if hid_output, ring_status = system.ring_open(ctx.handles[usb.GRANT_KEYBOARD]); ring_status != .Succeeded {
+		fail("cannot open the HID input ring")
 	}
 
 	info_reply, info_ok := usb_call(.Controller_Info)
@@ -171,129 +191,42 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	device_count := info_reply.values[3]
 
-	// Locate the first enumerated USB HID Boot Protocol keyboard or mouse.
-	found_kind: usb_hid.Hid_Device_Kind
-	found_port: u8
-	found_vendor: u16
-	found_product: u16
-	found_iface_number: u8
-	found_config_value: u8
-	found_intr_dci: u8
-	found_intr_mps: u16
-	found_intr_interval: u8
-
+	endpoints: [usb_hid.Hid_Device_Kind]Endpoint
+	bound := false
 	for idx in u64(0) ..< device_count {
-		dev_reply := usb_call(.List_Device, {0 = idx}) or {
-			continue
-		}
-		iface_class := u8((dev_reply.values[4] >> 24) & 0xFF)
-		iface_subclass := u8((dev_reply.values[4] >> 32) & 0xFF)
-		iface_protocol := u8((dev_reply.values[4] >> 40) & 0xFF)
-		kind := usb_hid.classify_interface_codes(iface_class, iface_subclass, iface_protocol) or {
-			continue
-		}
-		if found_kind != .None && kind != .Boot_Keyboard do continue
-		found_kind = kind
-		found_port = u8(dev_reply.values[1] & 0xFF)
-		found_vendor = u16(dev_reply.values[3] & 0xFFFF)
-		found_product = u16((dev_reply.values[3] >> 16) & 0xFFFF)
-		found_iface_number = u8((dev_reply.values[4] >> 48) & 0xFF)
-		found_config_value = u8((dev_reply.values[4] >> 56) & 0xFF)
-		found_intr_dci = u8((dev_reply.values[5] >> 16) & 0xFF)
-		found_intr_mps = u16((dev_reply.values[5] >> 24) & 0xFFFF)
-		found_intr_interval = u8((dev_reply.values[5] >> 40) & 0xFF)
-		if kind == .Boot_Keyboard do break
+		device := usb_call(.List_Device, {0 = idx}) or_continue
+		codes := device.values[4]
+		kind := usb_hid.classify_interface_codes(u8(codes >> 24), u8(codes >> 32), u8(codes >> 40)) or_continue
+		if endpoints[kind].dci != 0 do continue
+		endpoint := bind_device(kind, device) or_continue
+		endpoints[kind] = endpoint
+		bound = true
 	}
-
-	if found_kind == .None {
+	if !bound {
 		system.log_fact(.Info, No_Hid_Device{devices = device_count})
-		system.ready()
-		wait_for_host_stop()
 	}
-
-	// Mint an isolated per-USB-device endpoint grant token for this single device.
-	grant_reply, grant_ok := usb_call(.Open_Device_Grant, {0 = u64(found_port)})
-	if !grant_ok {
-		fail("cannot open isolated USB device endpoint grant")
-	}
-	token := grant_reply.values[0]
-	slot_id := u8(grant_reply.values[1] & 0xFF)
-	allowed_dci_mask := u32(grant_reply.values[3] & 0xFFFF_FFFF)
-
-	system.log_fact(.Info, Device_Bound{
-		kind    = kind_field(found_kind),
-		port    = u64(found_port),
-		slot    = u64(slot_id),
-		token   = token,
-		vendor  = u64(found_vendor),
-		product = u64(found_product),
-		dci     = u64(found_intr_dci),
-	})
-
-	// Configure the USB HID device strictly through its isolated endpoint grant token.
-	if found_config_value != 0 {
-		_, _ = usb_control(token, slot_id, usb.setup_set_configuration(found_config_value))
-	}
-	_, _ = usb_control(token, slot_id, usb_hid.setup_set_protocol(found_iface_number, .Boot))
-	_, _ = usb_control(token, slot_id, usb_hid.setup_set_idle(found_iface_number, 0, 0))
-
-	// Configure the granted Interrupt-IN endpoint when present in allowed_dci_mask.
-	intr_configured := false
-	if found_intr_dci >= 3 && found_intr_mps > 0 {
-		if bit, bit_ok := usb.dci_bit(found_intr_dci); bit_ok && (allowed_dci_mask & bit) != 0 {
-			_, cfg_ok := usb_call(.Configure_Interrupt_In, {
-				0 = token,
-				1 = u64(slot_id),
-				2 = u64(found_intr_dci),
-				3 = u64(found_intr_mps),
-				4 = u64(found_intr_interval),
-			})
-			intr_configured = cfg_ok
-		}
-	}
-
-	// Read and decode one initial boot report over EP0 GET_REPORT.
-	report_len := usb_hid.boot_report_length(found_kind)
-	if rep_reply, rep_ok := usb_control(token, slot_id, usb_hid.setup_get_report(found_iface_number, .Input, 0, report_len)); rep_ok {
-		buf: [usb.INLINE_TRANSFER_BYTES]u8
-		_, inline_count := usb.payload_unpack(rep_reply.values, &buf)
-		decoded := 0
-		if inline_count > 0 {
-			decoded = decode_and_log_report(found_kind, buf[:inline_count])
-		}
-		system.log_fact(.Info, Initial_Report{
-			bytes        = u64(inline_count),
-			events       = u64(decoded),
-			interrupt_in = intr_configured ? 1 : 0,
-		})
-	}
-
 	system.ready()
 
-	// Calm non-blocking polling loop over the granted Interrupt-IN endpoint.
 	for {
 		if system.answer_wait_of(system.time(), system.WAIT_FOREVER, usb_service_state()) == .Stopped {
 			system.log_fact(.Info, Service_Stopped_Host{})
 			system.stop(.Done)
 		}
-		if intr_configured {
-			poll_reply, poll_ok := usb_call(.Interrupt_In_Poll, {
-				0 = token,
-				1 = u64(slot_id),
-				2 = u64(found_intr_dci),
-			})
-			if poll_ok && poll_reply.values[0] > 0 {
-				buf: [usb.INLINE_TRANSFER_BYTES]u8
-				_, inline_count := usb.payload_unpack(poll_reply.values, &buf)
-				if inline_count > 0 {
-					_ = decode_and_log_report(found_kind, buf[:inline_count])
-					// Drain a burst before waiting for the next idle poll.
-					continue
-				}
-			}
+		received := false
+		for kind in usb_hid.Hid_Device_Kind {
+			endpoint := endpoints[kind]
+			if endpoint.dci == 0 do continue
+			reply := usb_call(.Interrupt_In_Poll, {
+				0 = endpoint.token, 1 = u64(endpoint.slot), 2 = u64(endpoint.dci),
+			}) or_continue
+			if reply.values[0] == 0 do continue
+			buf: [usb.INLINE_TRANSFER_BYTES]u8
+			_, count := usb.payload_unpack(reply.values, &buf)
+			deliver_report(kind, buf[:count])
+			received = true
 		}
+		if received do continue
 		wait := system.wait_begin()
-		next := system.time() + POLL_INTERVAL_MILLISECONDS
-		system.wait_end(&wait, next)
+		system.wait_end(&wait, system.time() + POLL_INTERVAL_MILLISECONDS)
 	}
 }

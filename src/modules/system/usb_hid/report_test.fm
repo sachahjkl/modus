@@ -1,0 +1,40 @@
+#+build !freestanding
+#module usb_hid_service
+
+#import "std:testing"
+#import "driver:usb_hid"
+#import "modus:contract/ring"
+
+@(test)
+mouse_reports :: proc(t: ^testing.T) {
+	pages: [ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64)]u64
+	opened: bool
+	hid_output, opened = ring.open(&pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	defer hid_output = {}
+	defer mouse_state = {}
+
+	report := [5]u8{3, 255, 128, 1, 0}
+	deliver_report(.Boot_Mouse, report[:2])
+	deliver_report(.Boot_Mouse, report[:])
+	testing.expect(t, ring.empty(&hid_output.commands))
+	testing.expect(t, mouse_state.buttons == {})
+	deliver_report(.Boot_Mouse, report[:4])
+	report = {3, 0, 0, 0, 0}
+	deliver_report(.Boot_Mouse, report[:3])
+	report[0] = 0
+	deliver_report(.Boot_Mouse, report[:3])
+	testing.expect_value(t, ring.count(&hid_output.commands), u32(2))
+	press, got := ring.pop(&hid_output.commands)
+	testing.expect(t, got && press.kind == u32(usb_hid.Hid_Device_Kind.Boot_Mouse))
+	testing.expect_value(t, press.values, [7]u64{3, 255, 128, 1, 0, 0, 0})
+	release, released := ring.pop(&hid_output.commands)
+	testing.expect(t, released && release.kind == press.kind)
+	testing.expect_value(t, release.values, [7]u64{})
+}
+
+run_report_test :: proc() -> int {
+	state: testing.T
+	mouse_reports(&state)
+	return state.failed
+}

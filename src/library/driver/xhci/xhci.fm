@@ -1083,12 +1083,14 @@ control_transfer_raw :: proc "contextless" (
 	})
 
 	// 2. Optional Data Stage TRB.
+	data_trb_phys: u64
+	actual := u32(setup.length)
 	if has_data {
 		data_ctrl := u32(Trb_Type.Data_Stage) << 10
 		if dir_in {
-			data_ctrl |= TRB_DIR_IN
+			data_ctrl |= TRB_DIR_IN | TRB_ISP
 		}
-		_ = ep0_enqueue_trb(sr, Trb{
+		data_trb_phys = ep0_enqueue_trb(sr, Trb{
 			parameter = ctrl.ctrl_buf_phys,
 			status    = u32(setup.length),
 			control   = data_ctrl,
@@ -1146,19 +1148,25 @@ control_transfer_raw :: proc "contextless" (
 		if code != .Success && code != .Short_Packet {
 			return 0, .Transfer_Failed
 		}
-		// If Data Stage completed short, keep draining until Status Stage TRB completes,
-		// or accept direct Status Stage completion.
-		if ev.parameter == status_trb_phys || !has_data {
+		// Only the data stage reports the residual. Status confirms the transfer.
+		if has_data && dir_in && ev.parameter == data_trb_phys && code == .Short_Packet {
 			residual := ev.status & 0x00FF_FFFF
-			actual := u32(setup.length)
-			if ev.parameter != status_trb_phys && residual <= actual {
-				actual -= residual
+			if residual > actual {
+				ctrl.faulted = true
+				return 0, .Malformed_Event_Trb
 			}
-			if has_data && dir_in && actual > 0 {
-				copy(data_buf[:actual], ctrl.ctrl_buf[:actual])
-			}
-			return actual, .None
+			actual -= residual
+			data_trb_phys = 0
+			continue
 		}
+		if ev.parameter != status_trb_phys || code != .Success {
+			ctrl.faulted = true
+			return 0, .Malformed_Event_Trb
+		}
+		if dir_in && actual > 0 {
+			copy(data_buf[:actual], ctrl.ctrl_buf[:actual])
+		}
+		return actual, .None
 	}
 	return 0, .Transfer_Timeout
 }

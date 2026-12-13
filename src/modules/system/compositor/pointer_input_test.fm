@@ -1,0 +1,27 @@
+#+build !freestanding
+#module compositor
+
+#import "modus:display"
+#import "std:testing"
+
+@(test)
+tablet_motion_keeps_mouse_button :: proc(t: ^testing.T) {
+	desktop_width, desktop_height = 800, 600
+	pointer_x, pointer_y = 0, 0
+	buttons = 0
+	pointer_input(.Pointer, {values = {2 = display.BUTTON_MIDDLE}})
+	testing.expect_value(t, buttons, u32(display.BUTTON_MIDDLE))
+	pointer_input(.Pointer_Absolute, {values = {200, 150, display.BUTTON_MIDDLE, 0, 800, 600, 0}})
+	testing.expect(t, pointer_x == 200 && pointer_y == 150)
+	testing.expect_value(t, buttons, u32(display.BUTTON_MIDDLE))
+	pointer_input(.Pointer, {values = {0 = 1, 2 = display.BUTTON_MIDDLE}})
+	testing.expect_value(t, buttons, u32(display.BUTTON_MIDDLE))
+	pointer_input(.Pointer, {})
+	testing.expect_value(t, buttons, u32(0))
+}
+
+run_pointer_input_test :: proc() -> int {
+	state: testing.T
+	tablet_motion_keeps_mouse_button(&state)
+	return state.failed
+}

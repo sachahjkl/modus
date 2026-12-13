@@ -8,6 +8,7 @@ _rt :: #import "base:runtime"
 #import "std:memory"
 #import "std:testing"
 #import "driver:driver_harness"
+#import "driver:usb_hid"
 #import "modus:contract/usb"
 
 // Synthetic xHCI 1.2 hardware emulator backing Register_IO + DMA memory for
@@ -48,6 +49,7 @@ Fake_Xhci_Device :: struct {
 	inject_hcrst_stuck:  bool,
 	device_descriptor:   [usb.DEVICE_DESCRIPTOR_BYTES]u8,
 	config_descriptor:   [34]u8,
+	initial_report_size: u32,
 	intr_report:         [4]u8,
 	intr_report_armed:   bool,
 }
@@ -177,6 +179,7 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 	setup_word: u64
 	data_phys: u64
 	data_len: u32
+	short_event_address: u64
 	status_trb_phys: u64
 	for i in u32(0) ..< EP0_RING_TRBS - 1 {
 		t := ring[i]
@@ -193,6 +196,10 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		} else if kind == .Data_Stage {
 			data_phys = t.parameter
 			data_len = t.status & 0x1FFFF
+			short_event_address = 0
+			if t.control & TRB_ISP != 0 {
+				short_event_address = ep0_phys + u64(i) * size_of(Trb)
+			}
 		} else if kind == .Status_Stage {
 			status_trb_phys = ep0_phys + u64(i) * size_of(Trb)
 		}
@@ -201,7 +208,16 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		if buf_virt, buf_ok := driver_harness.dma_phys_to_virt(dev.dma, data_phys, u64(data_len)); buf_ok {
 			dst := ([^]u8)(buf_virt)
 			desc_type := u8((setup_word >> 24) & 0xFF)
-			if desc_type == u8(usb.Descriptor_Type.Configuration) {
+			if dev.initial_report_size != 0 && dev.initial_report_size < data_len {
+				dst[0] = 4
+				if short_event_address != 0 {
+					fake_push_event(dev, Trb{
+						parameter = short_event_address,
+						status    = (u32(Completion_Code.Short_Packet) << 24) | (data_len - dev.initial_report_size),
+						control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(usb.EP0_DCI) << 16),
+					})
+				}
+			} else if desc_type == u8(usb.Descriptor_Type.Configuration) {
 				n := min(int(data_len), len(dev.config_descriptor))
 				for j in 0 ..< n {
 					dst[j] = dev.config_descriptor[j]
@@ -495,6 +511,26 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	got, xfer_ref := control_transfer_granted(&ctrl, grant.token, 1, usb.setup_get_device_descriptor(), out_desc[:])
 	testing.expect_value(t, xfer_ref, Xhci_Refusal.None)
 	testing.expect_value(t, got, u32(usb.DEVICE_DESCRIPTOR_BYTES))
+
+	// GET_REPORT can return fewer bytes than requested before a successful status.
+	initial_request := usb_hid.setup_get_report(0, .Input, 0, usb_hid.boot_report_length(.Boot_Mouse))
+	for size in u32(2) ..= 3 {
+		fake.initial_report_size = size
+		initial := [4]u8{255, 255, 255, 255}
+		count, initial_ref := control_transfer_granted(&ctrl, grant.token, 1, initial_request, initial[:])
+		testing.expect_value(t, initial_ref, Xhci_Refusal.None)
+		testing.expect_value(t, count, size)
+		testing.expect(t, initial[0] == 4 && initial[size] == 255)
+		mouse: usb_hid.Mouse_State
+		events: [usb_hid.MAX_MOUSE_EVENTS]usb_hid.Mouse_Event
+		event_count, report_ref := usb_hid.mouse_parse_report(&mouse, initial[:count], events[:])
+		if size == 2 {
+			testing.expect(t, report_ref == .Short_Report && event_count == 0 && mouse.buttons == {})
+		} else {
+			testing.expect(t, report_ref == .None && event_count == 1 && events[0].kind == .Button)
+		}
+	}
+	fake.initial_report_size = 0
 
 	// Cross-device slot attempt (slot 2) and forged token are refused before hardware access.
 	_, bad_slot := control_transfer_granted(&ctrl, grant.token, 2, usb.setup_get_device_descriptor(), out_desc[:])

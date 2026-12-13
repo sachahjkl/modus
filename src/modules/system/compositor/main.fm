@@ -1191,43 +1191,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					in_front := order[order_count - 1]
 					send(&clients[in_front], .Key, quality_key_values(in_front, record.values))
 				}
-			case .Pointer:
-				// The input service is a process: a count of notches far
-				// past a hand is cut, as the window layer cuts it.
-				wheel := int(clamp(i64(record.values[3]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
-				before_x, before_y := pointer_x, pointer_y
-				pointer_moved(int(i64(record.values[0])), int(i64(record.values[1])), close_prompt_buttons(u32(record.values[2])), wheel)
-				if pointer_x != before_x || pointer_y != before_y {
-					capture_note_machine_pointer_move()
-				}
-				pointer_moves += 1
-			case .Pointer_Absolute:
-				x_word, y_word := record.values[0], record.values[1]
-				width_word, height_word := record.values[4], record.values[5]
-				if width_word == 0 || height_word == 0 || width_word > u64(max(i32)) || height_word > u64(max(i32)) || x_word >= width_word || y_word >= height_word {
-					continue
-				}
-				target_x, target_y: u32
-				if width_word > 1 {
-					scaled_x := virtio_input.scale_axis_coordinate(i32(x_word), {0, i32(width_word - 1)}, u32(desktop_width)) or {
-						continue
-					}
-					target_x = scaled_x
-				}
-				if height_word > 1 {
-					scaled_y := virtio_input.scale_axis_coordinate(i32(y_word), {0, i32(height_word - 1)}, u32(desktop_height)) or {
-						continue
-					}
-					target_y = scaled_y
-				}
-				wheel := int(clamp(i64(record.values[3]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
-				buttons_masked := u32(record.values[2] & u64(display.BUTTON_LEFT | display.BUTTON_RIGHT))
-				before_x, before_y := pointer_x, pointer_y
-				pointer_moved_absolute(int(target_x), int(target_y), close_prompt_buttons(buttons_masked), wheel)
-				if pointer_x != before_x || pointer_y != before_y {
-					capture_note_machine_pointer_move()
-				}
-				pointer_moves += 1
+			case .Pointer, .Pointer_Absolute:
+				pointer_input(kind, record)
 			}
 		}
 		for &client, index in clients {
@@ -1929,6 +1894,43 @@ raise :: proc "contextless" (position: int) -> bool {
 
 inside :: proc "contextless" (x, y, left, top, width, height: int) -> bool {
 	return x >= left && y >= top && x < left + width && y < top + height
+}
+
+pointer_input :: proc "contextless" (kind: display.Input, record: ring.Record) {
+	wheel := int(clamp(i64(record.values[3]), -key_path.WHEEL_NOTCHES_LIMIT, key_path.WHEEL_NOTCHES_LIMIT))
+	mask :: display.BUTTON_LEFT | display.BUTTON_RIGHT | display.BUTTON_MIDDLE
+	physical := u32(record.values[2]) & mask
+	before_x, before_y := pointer_x, pointer_y
+	switch kind {
+	case .None, .Key:
+		return
+	case .Pointer_Absolute:
+		x_word, y_word := record.values[0], record.values[1]
+		width_word, height_word := record.values[4], record.values[5]
+		if width_word == 0 || height_word == 0 || width_word > u64(max(i32)) || height_word > u64(max(i32)) || x_word >= width_word || y_word >= height_word {
+			return
+		}
+		target_x, target_y: u32
+		if width_word > 1 {
+			scaled_x := virtio_input.scale_axis_coordinate(i32(x_word), {0, i32(width_word - 1)}, u32(desktop_width)) or {
+				return
+			}
+			target_x = scaled_x
+		}
+		if height_word > 1 {
+			scaled_y := virtio_input.scale_axis_coordinate(i32(y_word), {0, i32(height_word - 1)}, u32(desktop_height)) or {
+				return
+			}
+			target_y = scaled_y
+		}
+		pointer_moved_absolute(int(target_x), int(target_y), close_prompt_buttons(physical), wheel)
+	case .Pointer:
+		pointer_moved(int(i64(record.values[0])), int(i64(record.values[1])), close_prompt_buttons(physical), wheel)
+	}
+	if pointer_x != before_x || pointer_y != before_y {
+		capture_note_machine_pointer_move()
+	}
+	pointer_moves += 1
 }
 
 // pointer_moved_absolute handles an absolute pointer coordinate (tablet or

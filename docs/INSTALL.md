@@ -190,9 +190,12 @@ The local image is uncompressed. Follow steps 2 and 3 of section 3.
 Use `modus-usb.img` from the checked kit as the input file.
 Select the USB key in the one-time boot menu.
 Record the last visible boot step, then check whether the console appears.
-If it appears, type `shutdown()`. Record keyboard input separately.
-The first virtual boot uses a USB boot keyboard with the PS/2 controller disabled.
-The second uses PS/2. Neither identifies the keyboard of the laptop.
+If the console appears, move a USB mouse in both directions. Click inside the console twice.
+Type `shutdown()`. Record the results for the pointer and keyboard separately.
+If the built-in controls do not respond, repeat the test with a USB boot keyboard and mouse on separate ports.
+
+The first virtual boot checks both USB devices with the PS/2 controller disabled.
+The second checks PS/2. Neither test identifies the built-in devices of the laptop.
 
 When both keyboards are connected, hold Shift on one and type on the other.
 With Slow keys on, each keyboard measures its own holds. A wait for the

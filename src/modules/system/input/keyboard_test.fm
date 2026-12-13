@@ -9,7 +9,7 @@
 #import "driver:usb_hid"
 
 key_event :: proc(usage: u64, action: usb_hid.Key_Action, read_at: u64 = 0) -> ring.Record {
-	return {kind = u32(action), values = {0 = usage, 1 = read_at}}
+	return {kind = u32(usb_hid.Hid_Device_Kind.Boot_Keyboard), values = {0 = usage, 1 = read_at, 2 = u64(action)}}
 }
 
 expect_key :: proc(t: ^testing.T, code: u32, character: rune, pressed: bool, mask: u32) {
@@ -33,7 +33,7 @@ keyboard_delivery :: proc(t: ^testing.T) {
 	choice := settings.choice_default()
 	choice.keyboard_layout = .French
 
-	usb_key({kind = max(u32), values = {0 = 225}}, choice, 0)
+	usb_key({values = {0 = 225, 2 = max(u64)}}, choice, 0)
 	usb_key(key_event(max(u64), .Pressed), choice, 0)
 	usb_key(key_event(225, .None), choice, 0)
 	testing.expect(t, ring.empty(&output.commands))
@@ -159,8 +159,70 @@ keyboard_delivery :: proc(t: ^testing.T) {
 	testing.expect_value(t, key_records_refused, u64(0))
 }
 
+@(test)
+mouse_delivery :: proc(t: ^testing.T) {
+	input_pages, output_pages: [ring.PAGE_COUNT * ring.PAGE_SIZE / size_of(u64)]u64
+	usb, opened := ring.open(&input_pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	output, opened = ring.open(&output_pages, ring.PAGE_COUNT)
+	testing.expect(t, opened)
+	defer output = {}
+	defer pointer_buttons = {}
+	choice := settings.choice_default()
+	choice.primary_button = .Right
+	choice.pointer_speed = .Very_Fast
+	choice.scroll_direction = .Classic
+	mouse := u32(usb_hid.Hid_Device_Kind.Boot_Mouse)
+	bad_records := [2]ring.Record{{kind = max(u32)}, {kind = mouse, values = {0 = 1, 1 = 256}}}
+	for bad in bad_records {
+		testing.expect(t, ring.push(&usb.commands, bad))
+		testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(0))
+		testing.expect(t, ring.empty(&output.commands))
+	}
+
+	testing.expect(t, ring.push(&usb.commands, {kind = mouse, values = {0 = 1, 1 = 128, 2 = 127, 3 = 255}}))
+	testing.expect(t, ring.push(&usb.commands, key_event(4, .Pressed)))
+	testing.expect(t, ring.push(&usb.commands, {kind = mouse}))
+	for _ in 0 ..< ring.CAPACITY do testing.expect(t, ring.push(&output.commands, {}))
+	for remaining in 0 ..< 3 {
+		testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(1))
+		testing.expect_value(t, ring.count(&usb.commands), u32(3 - remaining))
+		_, got := ring.pop(&output.commands)
+		testing.expect(t, got)
+		testing.expect_value(t, usb_deliver(&usb, choice, 0), u32(0))
+	}
+	for _ in 0 ..< ring.CAPACITY - 3 {
+		_, got := ring.pop(&output.commands)
+		testing.expect(t, got)
+	}
+	press, got := ring.pop(&output.commands)
+	testing.expect(t, got && press.kind == u32(display.Input.Pointer))
+	testing.expect_value(t, i64(press.values[0]), i64(-256))
+	testing.expect_value(t, i64(press.values[1]), i64(254))
+	testing.expect_value(t, press.values[2], u64(display.BUTTON_RIGHT))
+	testing.expect_value(t, press.values[3], u64(1))
+	key, have_key := ring.pop(&output.commands)
+	testing.expect(t, have_key && key.kind == u32(display.Input.Key))
+	release, have_release := ring.pop(&output.commands)
+	testing.expect(t, have_release && release.kind == u32(display.Input.Pointer) && release.values[2] == 0)
+
+	// A PS/2 move during a USB drag must keep the USB button down.
+	testing.expect(t, pointer_send(.Usb, pointer_record({buttons = 1})))
+	testing.expect(t, pointer_send(.Ps2, pointer_record({motion_x = 1})))
+	testing.expect(t, pointer_send(.Ps2, pointer_record({buttons = 1})))
+	testing.expect(t, pointer_send(.Usb, pointer_record({})))
+	testing.expect(t, pointer_send(.Ps2, pointer_record({})))
+	expected := [5]u64{1, 1, 1, 1, 0}
+	for buttons in expected {
+		event, received := ring.pop(&output.commands)
+		testing.expect(t, received && event.values[2] == buttons)
+	}
+	testing.expect(t, ring.empty(&usb.commands) && ring.empty(&output.commands))
+}
+
 run_keyboard_test :: proc() -> int {
 	state: testing.T
 	keyboard_delivery(&state)
+	mouse_delivery(&state)
 	return state.failed
 }
