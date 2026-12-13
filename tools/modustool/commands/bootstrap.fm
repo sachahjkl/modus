@@ -375,6 +375,9 @@ verify_lex_and_cache :: proc(arena: ^memory.Arena, tc: Toolchain, out_dir: strin
 cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	t_all := os.monotonic_nanoseconds()
 	tc := discover_toolchain(arena)
+	if opts.subcommand == "c-compiler" {
+		return EXIT_OK if verify_c_compiler(arena, tc) else EXIT_FAILURE
+	}
 
 	if len(tc.formula_source) == 0 || !os.is_dir(tc.formula_source) {
 		err_str("modustool: bootstrap-verify requires `FORMULA_SOURCE` (run inside `nix develop`)\n")

@@ -57,7 +57,7 @@ catalog_path :: proc "contextless" (_: rawptr, path: string) -> (string, bool) {
 	return source, entry.lookup == .Found
 }
 
-Catalog_Case :: enum { Original, Wrong_Compiler, Child, Bad_Define }
+Catalog_Case :: enum { Original, Wrong_Compiler, Wrong_Outside_Source, Child, Bad_Define }
 
 catalog_recipe :: proc(path: string, variant: Catalog_Case = .Original) -> pr.Recipe_Reference {
 	header := modus_source.header_read(catalog) or { fail("catalog header") }
@@ -80,10 +80,12 @@ catalog_recipe :: proc(path: string, variant: Catalog_Case = .Original) -> pr.Re
 		if changed == source do fail("missing description binding")
 		source = changed
 	}
-	if variant == .Wrong_Compiler {
+	if variant == .Wrong_Compiler || variant == .Wrong_Outside_Source {
 		// Use a real tree with the wrong identity. The closure walk must succeed.
 		room := os.arena_reserve(len(source)) or { fail("reserve changed catalog") }
-		changed := strings.replace_all(source, "vendor/formula_compiler", "src/runtime", memory.arena_allocator(&room)) or { fail("change compiler tree") }
+		input := "vendor/formula_compiler" if variant == .Wrong_Compiler else `src/outside/" + name`
+		replacement := "src/runtime" if variant == .Wrong_Compiler else `src/runtime"`
+		changed := strings.replace_all(source, input, replacement, memory.arena_allocator(&room)) or { fail("change compiler tree") }
 		if changed == source do fail("missing compiler input")
 		source = changed
 	}
@@ -183,6 +185,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	_ = build(&wrong, .Prefer_Cache, .Builder_Failed)
 	lookup(&wrong)
 	system.log_text("refused a different compiler tree")
+	outside := catalog_recipe("outputs.catalog.release_modules.c_compiler" if build_release else "outputs.catalog.modules.c_compiler", .Wrong_Outside_Source)
+	_ = build(&outside, .Prefer_Cache, .Builder_Failed)
+	lookup(&outside)
+	system.log_text("refused a source tree without the C compiler seed")
 	agenda := catalog_recipe("outputs.catalog.release_modules.agenda" if build_release else "outputs.catalog.modules.agenda")
 	lookup(&agenda)
 	_ = build(&agenda, .Prefer_Cache, .Input_Absent)

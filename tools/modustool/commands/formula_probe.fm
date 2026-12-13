@@ -116,7 +116,7 @@ compiler_receipt :: proc(arena: ^memory.Arena, paths: []string, driver: string, 
 	return result, true
 }
 
-RECIPE_MODULES :: [?]string{"calendar", "agenda", "math", "drawing"}
+RECIPE_MODULES :: [?]string{"calendar", "agenda", "math", "drawing", "c_compiler"}
 
 build_recipe_probe :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: string, release: bool) -> (Boot_Image_File, bool) {
 	mode := "#module recipe_probe\nbuild_release :: true\n" if release else "#module recipe_probe\nbuild_release :: false\n"
@@ -154,6 +154,14 @@ build_formula_builder :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: str
 			_ = sb_append_str(&b, ",")
 		}
 		_ = sb_append_str(&b, "}},\n")
+	}
+	_ = sb_append_str(&b, "}\n")
+	seed := c_compiler_module(arena, tc) or { return {}, false }
+	_ = sb_append_str(&b, "compiler_seed_hash := [32]u8{")
+	for byte in blake3.hash(seed) {
+		_ = sb_append_str(&b, "0x")
+		_, _ = strings.builder_write_hex(&b, u64(byte), 2, false)
+		_ = sb_append_str(&b, ",")
 	}
 	_ = sb_append_str(&b, "}\n")
 	inputs := [?]Boot_Image_File{{name = "pins.fm", data = transmute([]u8)strings.to_string(&b)}}

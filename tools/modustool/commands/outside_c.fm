@@ -7,7 +7,6 @@
 #module commands
 
 #import "std:collections"
-#import "std:format"
 #import "std:hash/blake3"
 #import "std:memory"
 #import "std:os"
@@ -102,12 +101,21 @@ outside_c_part_build :: proc(arena: ^memory.Arena, tc: Toolchain, work: string, 
 		message, _ := fmt_arena(arena, "the module compiles the C files of {} and the variable {} is not set: run the tool in a shell of the flake", work, variable)
 		return {}, "", message
 	}
-	if work == "doomgeneric" do return native_c_part(arena, tc, folder, entries)
+	return native_c_part(arena, tc, work, folder, entries, clean)
+}
+
+// Each parallel consumer owns its link output and stamp. The seed must
+// never overwrite the compiler that the generated build program reads.
+compiler_seed :: proc(arena: ^memory.Arena, tc: Toolchain, consumer: string, clean: bool) -> (C_Part, string, string) {
+	work :: "chibicc"
+	variable, entries, known := outside_source_variable(arena, work)
+	if !known do return {}, "", "unknown compiler source"
+	folder := os.lookup_env(variable, memory.arena_allocator(arena)) or { return {}, "", "the compiler needs CHIBICC_SOURCE" }
 	if len(tc.clang_bin) == 0 || len(tc.lld_bin) == 0 || len(tc.nasm_bin) == 0 {
 		return {}, "", "an outside source needs clang, ld.lld and nasm on PATH"
 	}
 
-	out_dir, _ := join_path(arena, OUTSIDE_FOLDER, work)
+	out_dir, _ := join_path(arena, OUTSIDE_FOLDER + "/seed", consumer)
 	objects, _ := join_path(arena, out_dir, "objects")
 	if os.make_directory_all(objects) != .None do return {}, "", "cannot create the folder of the objects"
 
@@ -226,78 +234,4 @@ save_c_part :: proc(arena: ^memory.Arena, out_dir: string, result: C_Part) -> (C
 
 	image_hex := blake3_hex(arena, blake3.hash(result.image)) or { return {}, "", "cannot hash the image of the C part" }
 	return result, image_hex, ""
-}
-
-// segment_flags_literal gives the bit set of a segment for the build file.
-@(private)
-segment_flags_literal :: proc(flags: u32) -> string {
-	switch flags {
-	case SEG_FLAG_READ:
-		return "{.Read}"
-	case SEG_FLAG_READ | SEG_FLAG_EXECUTE:
-		return "{.Read, .Execute}"
-	case SEG_FLAG_READ | SEG_FLAG_WRITE:
-		return "{.Read, .Write}"
-	case SEG_FLAG_READ | SEG_FLAG_WRITE | SEG_FLAG_READ_ONLY_AFTER_LOAD:
-		return "{.Read, .Write, .Read_Only_After_Load}"
-	}
-	return "{.Read}"
-}
-
-// c_part_build_fm gives the two pieces of Formula that a build file holds for
-// a C part: the load of its image before the segments, and the segments
-// themselves. The first piece also points each C entry at the image.
-c_part_build_fm :: proc(arena: ^memory.Arena, part: C_Part, work: string) -> (load: string, segments: string) {
-	b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&b, "\tc_base := cursor\n\tc_image_file := #load(\"../outside/")
-	_ = sb_append_str(&b, work)
-	_ = sb_append_str(&b, "/c_part.image\")\n\tc_rebase_file := #load(\"../outside/")
-	_ = sb_append_str(&b, work)
-	_ = sb_append_str(&b, "/c_part.rebases\")\n")
-	_ = sb_append_str(&b, `	c_image := compiler.bytes_new(len(c_image_file))
-	copy(c_image, c_image_file)
-	c_rebase_count := len(c_rebase_file) / 8
-	all_rebases_bytes := compiler.bytes_new(8 * (len(rebases) + c_rebase_count))
-	all_rebases := ([^]u64)(raw_data(all_rebases_bytes))[:len(rebases) + c_rebase_count]
-	copy(all_rebases, rebases)
-	for c_index in 0 ..< c_rebase_count {
-		place := u64(0)
-		for c_byte in 0 ..< 8 do place |= u64(c_rebase_file[8 * c_index + c_byte]) << u64(8 * c_byte)
-		all_rebases[len(rebases) + c_index] = c_base + place
-		word := u64(0)
-		for c_byte in 0 ..< 8 do word |= u64(c_image[int(place) + c_byte]) << u64(8 * c_byte)
-		word += c_base
-		for c_byte in 0 ..< 8 do c_image[int(place) + c_byte] = u8(word >> u64(8 * c_byte))
-	}
-	rebases = all_rebases
-`)
-	_, _ = format.write(&b, "\tcursor += u64({})\n", part.span)
-	_ = sb_append_str(&b, "\tc_patched := 0\n\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\tif compiler.procedure_size(w, p_idx) != 6 do continue\n\t\tc_target := u64(0)\n\t\tc_found := false\n\t\tc_name := compiler.procedure_name(w, p_idx)\n")
-	for symbol in part.symbols {
-		_ = sb_append_str(&b, "\t\tif c_name == ")
-		_ = append_quoted_literal(&b, symbol.name)
-		_, _ = format.write(&b, " {{\n\t\t\tc_target = c_base + u64({})\n\t\t\tc_found = true\n\t\t}}\n", symbol.offset)
-	}
-	_ = sb_append_str(&b, `		if !c_found do continue
-		place := compiler.procedure_start(w, p_idx)
-		assert(place >= 0 && place + 5 <= rodata)
-		rel := u32(i32(i64(c_target) - i64(place + 5)))
-		image_bytes[place + 0] = 0xE9
-		image_bytes[place + 1] = u8(rel)
-		image_bytes[place + 2] = u8(rel >> 8)
-		image_bytes[place + 3] = u8(rel >> 16)
-		image_bytes[place + 4] = u8(rel >> 24)
-		c_patched += 1
-	}
-`)
-	_, _ = format.write(&b, "\tassert(c_patched == {})\n", len(part.symbols))
-	load = strings.to_string(&b)
-
-	s := strings.builder_make(0, memory.arena_allocator(arena))
-	for seg in part.segments {
-		_, _ = format.write(&s, "\tsegments[seg_count] = writer.Segment_Part{{memory_offset = c_base + u64({}), memory_size = u64({}), flags = ", seg.start, seg.size)
-		_ = sb_append_str(&s, segment_flags_literal(seg.flags))
-		_, _ = format.write(&s, ", data = c_image[{}:{}]}}\n\tseg_count += 1\n", seg.start, seg.data_end)
-	}
-	return load, strings.to_string(&s)
 }

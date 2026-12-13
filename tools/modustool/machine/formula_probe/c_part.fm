@@ -1,40 +1,21 @@
 #module formula_probe
 
 #import "tool:c_units"
-#import "internal:c_compiler/contract"
 #import "modus:system"
-module :: #import "modus:contract/module"
 #import "std:memory"
 #import "std:os"
 
-C_Compiler :: struct {
-	space: ^system.Module_Space,
-	file: []u8,
-}
-
-invoke_unit :: proc(state: rawptr, call: ^contract.Compile_Call) -> i64 {
-	compiler := (^C_Compiler)(state)
-	file := compiler.file
-	// Loading a fresh module clears the preprocessor and its file table.
-	error: module.Load_Error
-	index := system.module_space_load(compiler.space, file, &error) or { return -1 }
-	defer system.module_space_release(compiler.space, index, &error)
-	base := uintptr(compiler.space.modules[index].base)
-	address := module.export_address(file, base, module.export_find(file, "compile_record_at")) or { return -1 }
-	compile := transmute(c_units.Compile)address
-	return compile(uintptr(call))
-}
 
 build_c_part :: proc(plan: ^Build) -> string {
 	files := c_inputs()
 	if len(files) == 0 do return ""
 	start := system.nanoseconds()
-	compiler := C_Compiler{&plan.space, c_compiler_file()}
+	compiler := c_units.C_Compiler{&plan.space, c_compiler_file()}
 	// The scratch mapping ends before the next Formula build starts.
 	work := os.arena_reserve(1 << 30) or { return "cannot reserve the assembler workspace" }
 	defer os.arena_release(work)
 	system.log_text("compiling the desktop C units")
-	result, place, problem := c_units.build(&work, files[:], {"modus_doom_init", "modus_doom_tick"}, invoke_unit, &compiler)
+	result, place, problem := c_units.build(&work, files[:], {"modus_doom_init", "modus_doom_tick"}, c_units.invoke_unit, &compiler)
 	if len(problem) > 0 {
 		system.log_text(place)
 		return problem

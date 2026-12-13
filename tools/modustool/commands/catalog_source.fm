@@ -3,6 +3,7 @@
 #import "std:collections"
 #import "std:hash/blake3"
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 #import "std:sort"
 #import "modus:contract/modus_source"
@@ -14,6 +15,7 @@ Catalog_Source :: struct {
 	objects: collections.Array(modus_source.Object_Entry),
 	roots: []string,
 	declarations_only: bool,
+	compiler_tree: [32]u8,
 }
 
 catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool) {
@@ -42,7 +44,11 @@ catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool
 		kind := tree_hash.Tree_Entry_Kind.Object
 		if item.is_dir {
 			kind = .Tree
-			hash = catalog_folder(source, path) or { return {}, false }
+			if path == "src/outside/chibicc" && source.compiler_tree != {} {
+				hash = source.compiler_tree
+			} else {
+				hash = catalog_folder(source, path) or { return {}, false }
+			}
 		} else {
 			bytes := read_file_bytes(arena, path) or { return {}, false }
 			hash = blake3.hash(bytes)
@@ -56,17 +62,36 @@ catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool
 		entries[i] = tree_hash.tree_entry_make(kind, item.name, hash) or { return {}, false }
 		n += 1
 	}
-	bytes := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entries[:n])) or { return {}, false }
-	_ = tree_hash.tree_encode(entries[:n], bytes) or { return {}, false }
+	return catalog_node(source, entries[:n])
+}
+
+catalog_node :: proc(source: ^Catalog_Source, entries: []tree_hash.Tree_Entry) -> ([32]u8, bool) {
+	bytes := memory.arena_allocate_bytes(source.arena, tree_hash.tree_encoded_size(entries)) or { return {}, false }
+	_ = tree_hash.tree_encode(entries, bytes) or { return {}, false }
 	hash := tree_hash.tree_hash(bytes) or { return {}, false }
 	if collections.append(&source.objects, modus_source.Object_Entry{kind = .Tree_Node, hash = hash, bytes = bytes}) != .None do return {}, false
 	return hash, true
 }
 
-catalog_source :: proc(arena: ^memory.Arena) -> (Boot_Image_File, bool) {
+catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain) -> (Boot_Image_File, bool) {
 	alloc := memory.arena_allocator(arena)
-	roots := [?]string{"lexicon.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0"}
+	roots := [?]string{"lexicon.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0", "src/outside/chibicc"}
 	source := Catalog_Source{arena = arena, roots = roots[:], objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
+	// Keep the seed separate from the files that the compiler can include.
+	variable, _, known := outside_source_variable(arena, "chibicc")
+	if !known do return {}, false
+	folder := os.lookup_env(variable, alloc) or { return {}, false }
+	external := [1]string{folder}
+	source.roots = external[:]
+	units := catalog_folder(&source, folder) or { return {}, false }
+	source.roots = roots[:]
+	seed := c_compiler_module(arena, tc) or { return {}, false }
+	digest := blake3.hash(seed)
+	if collections.append(&source.objects, modus_source.Object_Entry{kind = .Blob, hash = digest, bytes = seed}) != .None do return {}, false
+	inputs: [2]tree_hash.Tree_Entry
+	inputs[0] = tree_hash.tree_entry_make(.Object, "seed.module", digest) or { return {}, false }
+	inputs[1] = tree_hash.tree_entry_make(.Tree, "source", units) or { return {}, false }
+	source.compiler_tree = catalog_node(&source, inputs[:]) or { return {}, false }
 	root := catalog_folder(&source, "") or { return {}, false }
 	return catalog_encode(&source, root)
 }

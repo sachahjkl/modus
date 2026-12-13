@@ -1,17 +1,20 @@
 #module commands
 
 #import "std:collections"
+#import "std:hash/blake3"
 #import "std:memory"
 #import "std:strings"
 #import "std:os"
 #import "c_units"
+#import "module_program"
 writer :: #import "std:binary/modus"
 
-c_unit_files :: proc(arena: ^memory.Arena, folder: string) -> ([]c_units.File, bool) {
+c_unit_files :: proc(arena: ^memory.Arena, folder: string, support: string = "src/outside/chibicc/self_host") -> ([]c_units.File, bool) {
 	alloc := memory.arena_allocator(arena)
 	names := collections.array_make(string, 0, alloc)
 	for path in ([?]string{"", "libc/include", "libc/include/sys"}) {
 		dir := join_path(arena, folder, path) or { return nil, false }
+		if path == "libc/include/sys" && !os.exists(dir) do continue
 		entries := list_dir(arena, dir) or { return nil, false }
 		for item in entries {
 			if item.is_dir || (!strings.has_suffix(item.name, ".h") && !strings.has_suffix(item.name, ".c")) do continue
@@ -29,42 +32,82 @@ c_unit_files :: proc(arena: ^memory.Arena, folder: string) -> ([]c_units.File, b
 		if collections.append(&files, c_units.File{name, data}) != .None do return nil, false
 	}
 	for name in ([?]string{"bytes.c", "jump.s"}) {
-		path := join_path(arena, "src/outside/chibicc/self_host", name) or { return nil, false }
+		path := join_path(arena, support, name) or { return nil, false }
 		data := read_file_bytes(arena, path) or { return nil, false }
 		if collections.append(&files, c_units.File{name, data}) != .None do return nil, false
 	}
 	return collections.to_slice(&files), true
 }
 
-native_c_part :: proc(arena: ^memory.Arena, tc: Toolchain, folder: string, entries: []string) -> (C_Part, string, string) {
-	compiler, _, issue := outside_c_part_build(arena, tc, "chibicc", false)
+native_c_part :: proc(arena: ^memory.Arena, tc: Toolchain, work, folder: string, entries: []string, clean: bool) -> (C_Part, string, string) {
+	compiler, _, issue := compiler_seed(arena, tc, work, clean)
 	if len(issue) > 0 do return {}, "", issue
-	files := c_unit_files(arena, folder) or { return {}, "", "cannot load C sources" }
+	support := "src/outside/chibicc/self_host"
+	if work == "chibicc" do support = join_path(arena, folder, "self_host") or { return {}, "", "cannot locate the compiler support files" }
+	files := c_unit_files(arena, folder, support) or { return {}, "", "cannot load C sources" }
+	part, problem := compile_c_part(arena, &compiler, files, entries)
+	if len(problem) > 0 do return {}, "", problem
+	out := join_path(arena, OUTSIDE_FOLDER, work) or { return {}, "", "cannot locate the C output folder" }
+	return save_c_part(arena, out, part)
+}
+
+verify_c_compiler :: proc(arena: ^memory.Arena, tc: Toolchain) -> bool {
+	start := os.monotonic_nanoseconds()
+	variable, entries, known := outside_source_variable(arena, "chibicc")
+	if !known do return false
+	folder := os.lookup_env(variable, memory.arena_allocator(arena)) or {
+		err_str("modustool: run the compiler check in the development shell\n")
+		return false
+	}
+	seed, _, issue := compiler_seed(arena, tc, "chibicc", false)
+	if len(issue) > 0 { err_str(issue); return false }
+	support := join_path(arena, folder, "self_host") or { return false }
+	files := c_unit_files(arena, folder, support) or {
+		err_fmt(arena, "modustool: cannot read the compiler units in {}\n", folder)
+		return false
+	}
+	first, first_issue := compile_c_part(arena, &seed, files, entries)
+	if len(first_issue) > 0 { err_str(first_issue); return false }
+	second, second_issue := compile_c_part(arena, &first, files, entries)
+	if len(second_issue) > 0 { err_str(second_issue); return false }
+	if !same_c_part(&first, &second) {
+		err_str("modustool: the C compiler did not reproduce its image and loader data\n")
+		return false
+	}
+	hash := blake3_hex(arena, blake3.hash(first.image)) or { return false }
+	out_fmt(arena, "modustool: [PASS] C compiler fixed point: {} bytes, {} rebases, BLAKE3 {} ({})\n", len(first.image), len(first.rebases), hash, format_duration_ms(arena, os.monotonic_nanoseconds() - start))
+	return true
+}
+
+same_c_part :: proc(first, second: ^C_Part) -> bool {
+	if first.span != second.span || string(first.image) != string(second.image) do return false
+	if len(first.rebases) != len(second.rebases) || len(first.segments) != len(second.segments) || len(first.symbols) != len(second.symbols) do return false
+	for offset, i in first.rebases {
+		if offset != second.rebases[i] do return false
+	}
+	for segment, i in first.segments {
+		if segment != second.segments[i] do return false
+	}
+	for symbol, i in first.symbols {
+		if symbol != second.symbols[i] do return false
+	}
+	return true
+}
+
+compile_c_part :: proc(arena: ^memory.Arena, compiler: ^C_Part, files: []c_units.File, entries: []string) -> (C_Part, string) {
 	// The combined text, assembler tables and linked image live until the binding is written.
-	work := os.arena_reserve(1 << 30) or { return {}, "", "cannot reserve the C build workspace" }
+	work := os.arena_reserve(1 << 30) or { return {}, "cannot reserve the C build workspace" }
 	defer os.arena_release(work)
-	result, place, problem := c_units.build(&work, files, entries, invoke_c_unit, &compiler)
+	result, place, problem := c_units.build(&work, files, entries, invoke_c_unit, compiler)
 	if len(problem) > 0 {
 		err_fmt(arena, "modustool: {}: {}\n", place, problem)
-		return {}, "", "the native C compiler or assembler refused a unit"
+		return {}, "the native C compiler or assembler refused a unit"
 	}
-	part: C_Part
-	part.image = memory.arena_clone_bytes(arena, result.image) or { return {}, "", "cannot keep the C image" }
-	part.rebases = memory.arena_allocate_slice(arena, u64, len(result.rebases)) or { return {}, "", "cannot keep the C rebases" }
-	copy(part.rebases, result.rebases)
-	part.segments = memory.arena_allocate_slice(arena, C_Part_Segment, len(result.segments)) or { return {}, "", "cannot keep the C segments" }
-	for seg, index in result.segments {
-		flags := SEG_FLAG_READ | SEG_FLAG_EXECUTE if .Execute in seg.flags else SEG_FLAG_READ | SEG_FLAG_WRITE
-		part.segments[index] = {seg.memory_offset, seg.memory_size, seg.memory_offset + u64(len(seg.data)), flags}
-		part.span = seg.memory_offset + seg.memory_size
-	}
-	part.symbols = memory.arena_allocate_slice(arena, C_Part_Symbol, len(entries)) or { return {}, "", "cannot keep the C symbols" }
-	for name, index in entries do part.symbols[index] = {name, result.offsets[index]}
-	return save_c_part(arena, OUTSIDE_FOLDER + "/doomgeneric", part)
+	return module_program.keep_c_part(arena, result.image, result.rebases, result.segments, entries, result.offsets)
 }
 
 c_compiler_module :: proc(arena: ^memory.Arena, tc: Toolchain) -> ([]u8, bool) {
-	part, _, issue := outside_c_part_build(arena, tc, "chibicc", false)
+	part, _, issue := compiler_seed(arena, tc, "chibicc", false)
 	if len(issue) > 0 {
 		err_str(issue)
 		return nil, false

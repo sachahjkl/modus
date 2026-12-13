@@ -98,7 +98,10 @@ description :: proc(job: ^Job, r: ^lex.Output_Reader) -> bool {
 		case "defines":
 			if tag != .Record || !read_defines(job, r) do return false
 		case "outside_source":
-			return false
+			if tag != .Text do return false
+			value := lex.output_read_string(r) or { return false }
+			if value != "chibicc" do return false
+			desc.outside_source = value
 		case:
 			r.offset = start
 			if lex.output_skip_value(r, 0) != .None do return false
@@ -132,7 +135,9 @@ catalog_parse :: proc(job: ^Job) -> bool {
 			job.release = value == "release"
 		}
 	}
-	return r.offset == len(r.bytes) && len(c.rows) == 6 + len(c.desc.imports) + len(c.desc.children)
+	expected := 6 + len(c.desc.imports) + len(c.desc.children)
+	if c.desc.outside_source != "" do expected += 1
+	return r.offset == len(r.bytes) && len(c.rows) == expected
 }
 
 dependency_module :: proc(job: ^Job, prefix, name: string) -> ([]u8, blake3.Hash, bool) {
@@ -185,6 +190,14 @@ prepare :: proc(job: ^Job, view: string) -> bool {
 	for child in c.desc.children {
 		_, _ = dependency_module(job, "child_", child) or { return false }
 	}
+	c_load, c_segments := "", ""
+	c_count := 0
+	if c.desc.outside_source != "" {
+		part := compiler_part(job) or { return false }
+		if !compiler_assets(job, &part) do return false
+		c_load, c_segments = module_program.c_part_build_fm(arena, part, c.desc.outside_source)
+		c_count = len(part.segments)
+	}
 	root := input_hash(c, "module", .Tree) or { return false }
 	library := input_hash(c, "library", .Tree) or { return false }
 	standard := input_hash(c, "standard_library", .Tree) or { return false }
@@ -212,7 +225,7 @@ prepare :: proc(job: ^Job, view: string) -> bool {
 		imports[i] = &results[i]
 		if !dependency(job, name, imports[i], &costs[i]) do return false
 	}
-	program := module_program.generate_module_build_fm(arena, c.desc, rel, exports, imports, floor, costs, records)
+	program := module_program.generate_module_build_fm(arena, c.desc, rel, exports, imports, floor, costs, records, c_load, c_segments, c_count)
 	job.name = c.desc.name
 	path := strings.concatenate({view, "/mod_build_", job.name, "_gen.fm"}, alloc) or { return false }
 	system.log(.Info, "generated ", job.name, " imports ", u64(len(imports)), " files ", u64(len(collections.to_slice(&job.files))))

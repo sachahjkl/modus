@@ -185,6 +185,13 @@ module_build({
 - **The compiler is an input.** The trees `compiler` and `standard_library` hold the pinned Formula sources and library. A change to either tree changes each module recipe. The native comparison uses those same trees. The recipe identifies the sources, not a proof of the bootstrap seed.
 - **Why not `linux_build` with no seed.** A guest recipe names its kernel and its initial archive by their hashes, which only the seed gives. A recipe that names no kernel is not a guest recipe.
 - **The imports are first-level inputs** named `import_<name>`, and the children `child_<name>`, each the entry `module` of the recipe of that module; the outside source is the input `outside_source`, the tree of `src/outside/<name>`.
+- **The C compiler recipe** names the resolved source tree as `outside_source`.
+  It contains the patched units, headers, self-host support and the seed
+  module. The recipe hash therefore covers the exact compiler that reads
+  the C sources. The builder checks the seed against its own pin before
+  loading it. It rejects a missing tree, extra inputs or an unknown work.
+  Both builders use the same ordering, assembler and binding generator.
+  The native builder passes the image and rebases in memory.
 - **The index of the names.** `lexicon.lex` lists the folders of each group with `entries`, reads each `module.lex` with `import`, and makes the record `modules` with `from_entries`. A name of an import that no description has is refused by `field` with `Field_Unknown` and the name, and a cycle of imports stops with `Cycle_Detected`: the recipe of a module forces the recipe of each import. The tool refuses both before a build with `Unknown_Import` and `Import_Cycle`, with the folder and the chain; the evaluation of the lexicon of modus refuses them again, so a lexicon on a tree that the tool never read cannot hold either.
 
 ### The boot images are recipes

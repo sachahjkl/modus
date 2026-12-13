@@ -1465,7 +1465,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 			return
 		}
 		c_key = built_key
-		c_load, c_segments = c_part_build_fm(worker_arena, c_part, desc.outside_source)
+		c_load, c_segments = module_program.c_part_build_fm(worker_arena, c_part, desc.outside_source)
 		c_segment_count = len(c_part.segments)
 	}
 	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs, res.records, c_load, c_segments, c_segment_count)

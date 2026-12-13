@@ -322,7 +322,8 @@ modustool run
 | `machine linux_pack <guest-folder> <new.img>` | Pack the kernel, initrd, command line and root filesystem from `nix build .#modus-linux-guest`. Use `result` as the guest folder. |
 | `machine linux_graphics <desktop.img> <guest.img>` | Run `modus-foot` on the packed guest. Check the title, tiled terminal and keyboard input. Requires nested AMD SVM. |
 | `machine linux_chromium <desktop.img> <guest.img>` | Run `modus-browser` under Cage. Check a local page before and after typing `1234`. Requires nested AMD SVM. |
-| `machine recipes --debug` | Build `calendar`, `agenda`, `math` and `drawing` on modus. Check imports, children, compiler definitions, both outputs and cache hits. |
+| `bootstrap-verify c-compiler` | On the host, compile the pinned C compiler twice. Compare the image, rebases, segments and entry offsets. |
+| `machine recipes --debug` | Build `calendar`, `agenda`, `math`, `drawing` and `c_compiler` on modus. Check the source trees, dependencies, module bytes, debug data and cache hits. |
 | `machine stages --debug` | Build and run `bootstrap` from `hex0` on modus. Verify the Formula driver and eighteen cache hits. |
 | `cache-formula verify --endpoint=IP:PORT` | Check the signed compiler realisation against the last machine run. |
 | `cache-modules verify --endpoint=IP:PORT` | Check the signed module trees against the last `machine recipes` run. |

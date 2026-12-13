@@ -11,7 +11,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 - **Install from the desktop onto a granted disk.** Choose a real destination, exclude the boot medium and verify the data read back from disk. [Design](src/md/features/disk_installer.md)
 - **Desktop response under load.** Keep work that grows with the data off the interface thread. Measure the cost of editing long notes and compare it with the visible rows. [Design](src/md/features/notes.md)
-- **External sources in native builds.** Build a mixed Formula and C module from pinned sources through the same recipe service as a Formula module. [Design](src/md/features/module_descriptions.md)
 - **A development cycle inside modus.** Edit, build, test and restart a module from the desktop without a host tool. [Design](src/md/features/bootstrap.md)
 
 - **Boot images as recipes over the module recipes.** Each boot image is a recipe over the module recipes that its placement selects, described in `images.lex` in place of the table of the tool, so an image is named by what it holds and rebuilt only when one of its modules changes. [Design](src/md/features/module_descriptions.md)

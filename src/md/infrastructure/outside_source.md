@@ -6,6 +6,18 @@ The terms Outside source and Thin libc are in [`docs/glossary/communication.md`]
 
 ## Native translation units
 
+The C compiler is both a build input and a product. Keep the seed
+separate from its product. A compiler built by the host C toolchain
+compiles the pinned C units. The resulting image compiles the same
+units again, each with a fresh mapping. Compare the image, the rebases,
+the memory ranges, the access flags and the entry offsets before using
+the result as a reference. A matching image alone cannot establish
+that the loader will give the same meaning to its pointers.
+
+The source folder supplies its own self-hosting units. The list of
+headers can omit the sys folder. A missing required folder or an
+unreadable file stops the build.
+
 The host and the desktop builder feed the same ordered sources and headers to the pinned chibicc entry. A new mapping for each unit prevents macro definitions, labels and pointers from leaking into the next unit. Each text starts with a unit directive. The modus assembler resolves shared labels after the last unit. Only the requested global code labels enter the Formula binding table. A C pointer parameter stays inside the module, so it needs no integer export.
 
 ## The constraints
@@ -32,7 +44,9 @@ The module description names the outside source by its work: `outside_source = "
 
 ### The compile of a C file
 
-The tool compiles each `.c` file at the top of the folder of the store, in the order of the names, with `clang` of LLVM 18, the LLVM of the Odin compiler:
+Only the seed uses the host C toolchain. The tool compiles each
+`.c` file at the top of the source folder with clang, in name order.
+The seed uses these flags:
 
 ```
 clang --target=x86_64-unknown-none-elf -std=gnu11 -O2 -ffreestanding -nostdinc

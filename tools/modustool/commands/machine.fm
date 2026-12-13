@@ -794,7 +794,7 @@ build_console_scenario_volume :: proc(
 	selection := CONSOLE_SCENARIO_MODULES
 	switch scenario {
 	case .None:
-	case .Recipes: selection = CONSOLE_SCENARIO_MODULES + ",recipes,drawing"
+	case .Recipes: selection = CONSOLE_SCENARIO_MODULES + ",recipes,drawing,c_compiler"
 	case .Stages: selection = CONSOLE_SCENARIO_MODULES + ",recipes,bootstrap_chain"
 	}
 	mres := build_modules_formula(arena, tc, release, jobs, selection, clean, verbose = formula)
@@ -901,7 +901,7 @@ build_console_scenario_volume :: proc(
 		}
 		proof: boot_image.Proof
 		if scenario == .Recipes {
-			catalog := catalog_source(arena) or { return "", 0, false }
+			catalog := catalog_source(arena, tc) or { return "", 0, false }
 			if collections.append(&extra, catalog) != .None do return "", 0, false
 		}
 		more := collections.to_slice(&extra)
@@ -1211,7 +1211,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "recipes", &sess)
 			return false
 		}
-		out_str("modustool: [PASS] recipes: calendar, agenda, math and drawing cache miss, isolated build, module and debug verified, cache-only hit\n")
+		out_str("modustool: [PASS] recipes: calendar, agenda, math, drawing and c_compiler cache miss, isolated build, module and debug verified, cache-only hit\n")
 	}
 	if formula {
 		if !wait_for_build(arena, &sess, opts, mcnt, timeout_ms) do return false
