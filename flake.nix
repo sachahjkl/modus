@@ -928,7 +928,7 @@
 
     devShells.${system} = {
       default = pkgs.mkShell ({
-          packages = buildTools ++ [modustoolBinary browserMachineHost pkgs.chromium pkgs.ffmpeg pkgs.sops] ++ preCommitCheck.enabledPackages;
+          packages = buildTools ++ [modustoolBinary browserMachineHost pkgs.chromium pkgs.ffmpeg pkgs.sops pkgs.openssh] ++ preCommitCheck.enabledPackages;
           shellHook = ''
             ${preCommitCheck.shellHook}
             export FORMULA_BIN="''${FORMULA_BIN:-${formula}/bin/formula}"

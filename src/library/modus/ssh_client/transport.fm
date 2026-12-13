@@ -12,6 +12,7 @@
 #import "modus:cryptography/chacha20"
 crypto :: #import "modus:cryptography/compatibility_crypto"
 #import "modus:cryptography/poly1305"
+#import "modus:cryptography/sha2"
 #import "modus:cryptography_primitives"
 
 // Zero context for cryptography calls: no allocator and no thread-local RNG.
@@ -214,15 +215,14 @@ packet_seal_chacha20_poly1305 :: proc "contextless" (key: ^[CHACHA20_POLY1305_KE
 	return total, .Ok
 }
 
-// packet_open_chacha20_poly1305 verifies the Poly1305 MAC in constant time before decrypting
-// the packet body, refusing tampered ciphertext, tampered length, bad padding, or oversized packets.
-packet_open_chacha20_poly1305 :: proc "contextless" (key: ^[CHACHA20_POLY1305_KEY_SIZE]u8, seq: u32, wire: []u8, payload_out: []u8) -> (payload_len: int, consumed: int, status: Status) {
+// The stream reader needs the frame size before it can verify the tag.
+packet_size_chacha20_poly1305 :: proc "contextless" (key: ^[CHACHA20_POLY1305_KEY_SIZE]u8, seq: u32, wire: []u8) -> (size: int, status: Status) {
 	context = ssh_zero_context()
 	if key == nil {
-		return 0, 0, .Invalid_Argument
+		return 0, .Invalid_Argument
 	}
-	if len(wire) < 4 + 1 + MIN_PADDING_LENGTH + POLY1305_TAG_SIZE {
-		return 0, 0, .Truncated
+	if len(wire) < 4 {
+		return 0, .Truncated
 	}
 
 	nonce := build_openssh_chacha_nonce(seq)
@@ -235,12 +235,24 @@ packet_open_chacha20_poly1305 :: proc "contextless" (key: ^[CHACHA20_POLY1305_KE
 
 	packet_length := byte_order.read_u32_big_endian(len_plain[:], 0)
 	if packet_length > MAX_PACKET_LENGTH {
-		return 0, 0, .Oversized_Packet
+		return 0, .Oversized_Packet
 	}
-	if packet_length < 1 + MIN_PADDING_LENGTH {
-		return 0, 0, .Bad_Padding
+	if packet_length < CIPHER_BLOCK_SIZE || packet_length % CIPHER_BLOCK_SIZE != 0 {
+		return 0, .Bad_Padding
 	}
-	total := 4 + int(packet_length) + POLY1305_TAG_SIZE
+	return 4 + int(packet_length) + POLY1305_TAG_SIZE, .Ok
+}
+
+// packet_open_chacha20_poly1305 verifies the Poly1305 MAC in constant time before decrypting
+// the packet body, refusing tampered ciphertext, tampered length, bad padding, or oversized packets.
+packet_open_chacha20_poly1305 :: proc "contextless" (key: ^[CHACHA20_POLY1305_KEY_SIZE]u8, seq: u32, wire: []u8, payload_out: []u8) -> (payload_len: int, consumed: int, status: Status) {
+	context = ssh_zero_context()
+	total, frame_status := packet_size_chacha20_poly1305(key, seq, wire)
+	if frame_status != .Ok {
+		return 0, 0, frame_status
+	}
+	nonce := build_openssh_chacha_nonce(seq)
+	packet_length := total - 4 - POLY1305_TAG_SIZE
 	if len(wire) < total {
 		return 0, 0, .Truncated
 	}
@@ -304,7 +316,7 @@ kexinit_build :: proc "contextless" (cookie: [COOKIE_SIZE]u8, out: []u8) -> (wri
 }
 
 // kexinit_parse_and_negotiate verifies that the peer's KEXINIT supports our strict suite.
-kexinit_parse_and_negotiate :: proc "contextless" (payload: []u8) -> (first_kex_packet_follows: bool, status: Status) {
+kexinit_parse_and_negotiate :: proc "contextless" (payload: []u8) -> (discard_guess: bool, status: Status) {
 	dec := decoder_init(payload)
 	msg_byte := decode_byte(&dec) or {
 		return false, .Truncated
@@ -342,7 +354,16 @@ kexinit_parse_and_negotiate :: proc "contextless" (payload: []u8) -> (first_kex_
 		!name_list_contains(comp_s2c, ALG_COMPRESSION) {
 		return false, .Algorithm_Mismatch
 	}
-	return follows, .Ok
+	// RFC 4253 section 7.1: only the first KEX and host key names
+	// determine whether the peer guessed our selection.
+	correct := first_algorithm(kex_algs, ALG_KEX) && first_algorithm(host_key_algs, ALG_HOST_KEY)
+	return follows && !correct, .Ok
+}
+
+@(private = "file")
+first_algorithm :: proc "contextless" (list: []u8, name: string) -> bool {
+	return len(list) >= len(name) && string(list[:len(name)]) == name &&
+	       (len(list) == len(name) || list[len(name)] == ',')
 }
 
 // encode_ssh_ed25519_public_key encodes string("ssh-ed25519") || string(32-byte key).
@@ -444,8 +465,6 @@ sha256_bytes :: proc "contextless" (input: []u8, digest_out: ^[SHA256_DIGEST_SIZ
 
 // compute_exchange_hash computes H = SHA-256(V_C || V_S || I_C || I_S || K_S || Q_C || Q_S || mpint(K))
 // (RFC 8731, section 3.1).
-MAX_EXCHANGE_HASH_INPUT :: 8192
-
 compute_exchange_hash :: proc "contextless" (
 	v_c, v_s, i_c, i_s, k_s, q_c, q_s, shared_secret: []u8,
 	hash_out: ^[SHA256_DIGEST_SIZE]u8,
@@ -453,23 +472,26 @@ compute_exchange_hash :: proc "contextless" (
 	if hash_out == nil || len(q_c) != X25519_KEY_SIZE || len(q_s) != X25519_KEY_SIZE || len(shared_secret) != X25519_KEY_SIZE {
 		return .Invalid_Argument
 	}
-	scratch: [MAX_EXCHANGE_HASH_INPUT]u8
-	defer crypto.zero_explicit(&scratch, size_of(scratch))
-	enc := encoder_init(scratch[:])
-	ok := encode_ssh_bytes(&enc, v_c) &&
-		encode_ssh_bytes(&enc, v_s) &&
-		encode_ssh_bytes(&enc, i_c) &&
-		encode_ssh_bytes(&enc, i_s) &&
-		encode_ssh_bytes(&enc, k_s) &&
-		encode_ssh_bytes(&enc, q_c) &&
-		encode_ssh_bytes(&enc, q_s) &&
-		encode_mpint(&enc, shared_secret)
-	if !ok {
+	// Stream both proposals so the transcript can include full-size SSH packets.
+	context = ssh_zero_context()
+	hash: sha2.Context_256
+	sha2.init_256(&hash)
+	length: [4]u8
+	fields := [7][]u8{v_c, v_s, i_c, i_s, k_s, q_c, q_s}
+	for field in fields {
+		byte_order.write_u32_big_endian(length[:], 0, u32(len(field)))
+		sha2.update(&hash, length[:])
+		sha2.update(&hash, field)
+	}
+	// RFC 8731 treats the X25519 bytes in wire order as an unsigned big-endian integer.
+	encoded: [4 + 1 + X25519_KEY_SIZE]u8
+	defer crypto.zero_explicit(&encoded, size_of(encoded))
+	enc := encoder_init(encoded[:])
+	if !encode_mpint(&enc, shared_secret) {
 		return .Buffer_Too_Small
 	}
-	if !sha256_bytes(encoder_bytes(&enc), hash_out) {
-		return .Crypto_Error
-	}
+	sha2.update(&hash, encoder_bytes(&enc))
+	sha2.final(&hash, hash_out[:])
 	return .Ok
 }
 

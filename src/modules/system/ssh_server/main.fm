@@ -1,0 +1,278 @@
+#module ssh_server
+
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:cryptography_primitives"
+#import "modus:random"
+transport :: #import "modus:ssh_server"
+#import "modus:system"
+#import "modus:tcp"
+
+@(log_fact = "ssh_server: listening on TCP port 22, Ed25519 host key {host_key}")
+Listening :: struct {
+	host_key: [64]u8,
+}
+
+@(log_fact = "ssh_server: the listener cannot start")
+Start_Refused :: struct {}
+
+// The test image budgets two simultaneous clients and two closing sessions.
+// TCP streams through four pages in each direction, even for larger packets.
+CAPACITY :: 4
+BUFFER_SIZE :: 4 * system.PAGE_SIZE
+PORT :: 22
+// One maximum TCP retransmission interval without application progress
+// frees a slot held by a silent client.
+IDLE_LIMIT :: tcp.RTO_MOST
+
+Client :: struct {
+	session: transport.Session,
+	input: [system.PAGE_SIZE]u8,
+	first, end: int,
+	progress: u64,
+	release_pending: bool,
+}
+
+host_seed, authorized: [32]u8
+generator: random.Generator
+clients: [CAPACITY]Client
+connections: [CAPACITY]tcp.Connection
+buffers: [2 * CAPACITY * BUFFER_SIZE]u8
+table: tcp.Table
+
+identity :: proc "contextless" (ctx: ^system.Context, fact: ^Listening) -> bool {
+	address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
+	if status != .Succeeded do return false
+	defer system.memory_unmap(address)
+	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	key := system.image_resource_find(image, "ssh_authorized")
+	if key == nil || key.size != len(authorized) || !system.image_entry_check(image, nil, key) do return false
+	copy(authorized[:], image[key.offset:][:key.size])
+
+	error: errors.Error_Record
+	if !random.generator_from_context(&generator, ctx) || !random.fill_for_a_key(&generator, host_seed[:], .Processor, &error) do return false
+	secret := string(host_seed[:])
+	public: [32]u8
+	result := public[:]
+	outcome, size := cryptography_primitives.ed25519_public_key(&secret, &result, &error)
+	if outcome != .Succeeded || size != len(public) do return false
+	digits :: "0123456789abcdef"
+	for value, index in public {
+		fact.host_key[2 * index] = digits[value >> 4]
+		fact.host_key[2 * index + 1] = digits[value & 15]
+	}
+	return true
+}
+
+clear_session :: proc "contextless" (client: ^Client) {
+	transport.destroy(&client.session)
+	client.input = {}
+	client.first, client.end = 0, 0
+}
+
+abort :: proc "contextless" (index: int) {
+	tcp.abort(&table, index)
+	clear_session(&clients[index])
+	clients[index].release_pending = true
+}
+
+// Keep unread input across a short write. A TCP FIN closes only the input;
+// the peer can still read the exit status and the SSH channel close.
+transfer :: proc "contextless" (index: int, now: u64) -> bool {
+	client := &clients[index]
+	session := &client.session
+	for {
+		output := transport.pending(session)
+		if len(output) != 0 {
+			sent, error := tcp.write(&table, index, output)
+			if error.kind != 0 do return false
+			if sent == 0 do return true
+			transport.consume(session, sent)
+			client.progress = now
+			continue
+		}
+		if transport.finished(session) {
+			clear_session(client)
+			return tcp.close(&table, index).kind == 0
+		}
+		if client.first == client.end {
+			count, error := tcp.read(&table, index, client.input[:])
+			if error.kind != 0 do return false
+			if count == 0 {
+				if connections[index].state == .Close_Wait {
+					clear_session(client)
+					return tcp.close(&table, index).kind == 0
+				}
+				return true
+			}
+			client.first, client.end = 0, count
+		}
+		count, ok := transport.feed(session, client.input[client.first:client.end])
+		if !ok || (count == 0 && len(transport.pending(session)) == 0) do return false
+		client.first += count
+		client.progress = now
+	}
+}
+
+// One place holds a full Ethernet payload. Reserve half the smallest ring
+// for each direction of this low-volume endpoint.
+PLACE_SIZE :: 2048
+PLACES :: ring.CAPACITY / 2
+#assert(2 * PLACES * PLACE_SIZE <= datagram.REGION_PAGES * system.PAGE_SIZE)
+// One pass can repost each receive, send each free place, release each
+// stray segment and release each closed or reclaimed connection.
+COMMAND_ROOM :: 3 * PLACES + 2 * CAPACITY
+#assert(COMMAND_ROOM <= datagram.RING_CAPACITY)
+
+endpoint: ring.Ring
+region: []u8
+free_places: [PLACES]u32
+free_count: int
+incoming: [PLACES]tcp.Incoming
+used: [PLACES]u32
+incoming_count: int
+
+queue :: proc "contextless" (record: ring.Record) {
+	if !ring.push(&endpoint.commands, record) do system.stop(.Failed)
+}
+
+post :: proc "contextless" (place: u32) {
+	queue({kind = u32(datagram.Command.Receive), tag = place, values = {0 = u64(place) * PLACE_SIZE, 1 = PLACE_SIZE}})
+}
+
+release :: proc "contextless" (address: u32, port: u16) {
+	for &connection in connections {
+		if connection.remote_address == address && connection.remote_port == port && (connection.state != .Closed || connection.reset_pending) do return
+	}
+	queue({kind = u32(datagram.Command.Release), tag = 2 * PLACES, values = {0 = u64(address), 1 = u64(port)}})
+}
+
+collect :: proc "contextless" () {
+	for record in system.receive(&endpoint.completions) {
+		if record.tag < PLACES {
+			outcome, _ := call_outcome.completion_outcome(record.kind, record.values)
+			if outcome != .Succeeded || record.values[1] > PLACE_SIZE do system.stop(.Failed)
+			used[incoming_count] = record.tag
+			incoming[incoming_count] = {remote_address = u32(record.values[2]), segment = region[int(record.tag) * PLACE_SIZE:][:record.values[1]]}
+			incoming_count += 1
+		} else if record.tag < 2 * PLACES {
+			free_places[free_count] = record.tag
+			free_count += 1
+		}
+	}
+}
+
+exchange :: proc "contextless" (now: u64) -> u64 {
+	events: [CAPACITY]tcp.Event
+	segments: [PLACES]tcp.Outgoing
+	output := tcp.Output{memory = region, place_size = PLACE_SIZE, places = free_places[:free_count], segments = segments[:]}
+	deadline, count := tcp.step(&table, incoming[:incoming_count], now, &output, events[:])
+	for item in segments[:output.count] {
+		queue({kind = u32(datagram.Command.Send), tag = item.place, values = {0 = u64(item.place) * PLACE_SIZE, 1 = u64(item.length), 2 = u64(item.remote_address), 3 = u64(item.remote_port)}})
+	}
+	copy(free_places[:], free_places[output.count:free_count])
+	free_count -= output.count
+
+	for event in events[:count] {
+		index := int(event.connection)
+		client := &clients[index]
+		if .Reset in event.kinds || .Timed_Out in event.kinds || .Closed in event.kinds {
+			clear_session(client)
+			client.release_pending = true
+		} else if .Accepted in event.kinds {
+			client.progress = now
+			if !transport.start(&client.session, &host_seed, &authorized, &generator) do abort(index)
+		}
+	}
+	for &connection, index in connections {
+		client := &clients[index]
+		if connection.state == .Established || connection.state == .Close_Wait {
+			before := connection.send_length
+			if now >= client.progress + IDLE_LIMIT || !transfer(index, now) do abort(index)
+			deadline = min(deadline, client.progress + IDLE_LIMIT)
+			if connection.fin_queued || connection.ack_now || connection.send_length != before do deadline = now
+		} else if connection.fin_queued && connection.send_length > 0 && connection.state != .Closed {
+			// A zero window can hold the last answer after the SSH session ends.
+			if now >= client.progress + IDLE_LIMIT do abort(index)
+			deadline = min(deadline, client.progress + IDLE_LIMIT)
+		}
+		// The network service must take the last Send before Release.
+		if connection.reset_pending do deadline = now
+		if client.release_pending && !connection.reset_pending {
+			release(connection.remote_address, connection.remote_port)
+			client.release_pending = false
+		}
+	}
+	for remote in table.reclaimed_remotes[:table.reclaimed_remote_count] do release(remote.address, remote.port)
+	table.reclaimed_remote_count = 0
+	for item, index in incoming[:incoming_count] {
+		if len(item.segment) >= 4 && tcp.connection_of_segment(&table, item) < 0 {
+			release(item.remote_address, byte_order.read_u16_big_endian(item.segment, 0))
+		}
+		post(used[index])
+	}
+	incoming_count = 0
+	system.wake_reader(&endpoint.commands)
+	return deadline
+}
+
+listen :: proc "contextless" (ctx: ^system.Context) -> bool {
+	status: call_outcome.Call_Outcome
+	endpoint, status = system.ring_open(ctx.handles[datagram.GRANT_RING])
+	if status != .Succeeded || ring.capacity(&endpoint.commands) < COMMAND_ROOM do return false
+	address, mapped := system.memory_map(ctx.handles[datagram.GRANT_REGION], {.Write})
+	if mapped != .Succeeded do return false
+	region = ([^]u8)(address)[:datagram.REGION_PAGES * system.PAGE_SIZE]
+	if !system.send(&endpoint.commands, ring.Record{kind = u32(datagram.Command.Info)}) do return false
+	for {
+		wait := system.wait_begin()
+		info, has := system.receive(&endpoint.completions)
+		if has {
+			outcome, _ := call_outcome.completion_outcome(info.kind, info.values)
+			grant, known := datagram.grant_unpack(info.values[6])
+			if outcome != .Succeeded || !known || !grant.tcp || !grant.listen || grant.port != PORT do return false
+			secret: [32]u8
+			random.fill(&generator, secret[:])
+			error := tcp.table_init(&table, connections[:], buffers[:], BUFFER_SIZE, BUFFER_SIZE, u32(info.values[0]), secret)
+			secret = {}
+			if error.kind != 0 do return false
+			break
+		}
+		system.wait_records(&wait, &endpoint.completions)
+		system.wait_end(&wait)
+	}
+	table.listen_port = PORT
+	for place in 0 ..< PLACES {
+		post(u32(place))
+		free_places[place] = u32(PLACES + place)
+	}
+	free_count = PLACES
+	system.wake_reader(&endpoint.commands)
+	return true
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	fact: Listening
+	if !identity(ctx, &fact) || !listen(ctx) {
+		system.log_fact(.Info, Start_Refused{})
+		system.stop(.Refused)
+	}
+	system.log_fact(.Info, fact)
+	for {
+		wait := system.wait_begin()
+		collect()
+		limit: u64 = system.WAIT_FOREVER
+		if ring.count(&endpoint.commands) + COMMAND_ROOM > ring.capacity(&endpoint.commands) {
+			system.wait_room_for(&wait, &endpoint.commands, COMMAND_ROOM)
+		} else if free_count > 0 {
+			deadline := exchange(system.nanoseconds() / 1000)
+			if free_count > 0 && deadline != max(u64) do limit = deadline / 1000 + 1
+		}
+		system.wait_records(&wait, &endpoint.completions)
+		system.wait_end(&wait, limit)
+	}
+}

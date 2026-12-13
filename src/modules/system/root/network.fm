@@ -90,6 +90,8 @@ endpoint_of :: proc "contextless" (name: string) -> datagram.Grant {
 		return {address = 0x0A000202, port = 7}
 	case "remote":
 		return {address = remote.HOST_ADDRESS, port = remote.LISTEN_PORT, listen = true}
+	case "ssh_server":
+		return {port = 22, tcp = true, listen = true}
 	case "server":
 		return {port = 80, tcp = true, listen = true}
 	case "fetch", "module_files":

@@ -1,0 +1,294 @@
+#module ssh_server
+
+#import "modus:contract/byte_order"
+#import "modus:contract/errors"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography_primitives"
+#import "modus:random"
+ssh :: #import "modus:ssh_client"
+
+Phase :: enum {
+	Closed,
+	Banner,
+	Proposal,
+	Exchange,
+	New_Keys,
+	Encrypted,
+}
+
+// The length word and authentication tag are outside the SSH packet length.
+FRAME_SIZE :: 4 + ssh.MAX_PACKET_LENGTH + ssh.POLY1305_TAG_SIZE
+
+Session :: struct {
+	phase: Phase,
+	protocol: Protocol,
+	host_seed, authorized: ^[32]u8,
+	entropy: ^random.Generator,
+	session_id: [32]u8,
+	receive_key, send_key: [ssh.CHACHA20_POLY1305_KEY_SIZE]u8,
+	received, sent: u32,
+	discard_guess: bool,
+	banner: [ssh.MAX_BANNER_LENGTH]u8,
+	banner_size: int,
+	client_proposal: [ssh.MAX_PACKET_LENGTH]u8,
+	server_proposal: [ssh.MAX_KEXINIT_SIZE]u8,
+	client_size, server_size: int,
+	frame: [FRAME_SIZE]u8,
+	buffered, required: int,
+	payload: [ssh.MAX_PACKET_LENGTH]u8,
+	// The fixed status response and the exchange reply each fit in one frame budget.
+	output: [FRAME_SIZE]u8,
+	first, end: int,
+}
+
+destroy :: proc "contextless" (s: ^Session) {
+	crypto.zero_explicit(s, size_of(Session))
+}
+
+start :: proc "contextless" (s: ^Session, host_seed, authorized: ^[32]u8, entropy: ^random.Generator) -> bool {
+	if s == nil {
+		return false
+	}
+	destroy(s)
+	if host_seed == nil || authorized == nil || entropy == nil || !entropy.seeded || random.seed_strength(entropy) < .Processor {
+		return false
+	}
+	s.host_seed = host_seed
+	s.authorized = authorized
+	s.entropy = entropy
+	s.phase = .Banner
+	n, status := ssh.banner_write(s.output[:])
+	s.end = n
+	return status == .Ok
+}
+
+pending :: proc "contextless" (s: ^Session) -> []u8 {
+	return s.output[s.first:s.end]
+}
+
+consume :: proc "contextless" (s: ^Session, count: int) {
+	if count < 0 || count > s.end - s.first {
+		destroy(s)
+		return
+	}
+	s.first += count
+	if s.first == s.end {
+		s.first, s.end = 0, 0
+	}
+}
+
+finished :: proc "contextless" (s: ^Session) -> bool {
+	return s.phase == .Closed || (s.protocol.done && s.end == 0)
+}
+
+emit_packet :: proc "contextless" (user: rawptr, payload: []u8) -> bool {
+	s := (^Session)(user)
+	if s.sent >= ssh.REKEY_PACKET_LIMIT {
+		return false
+	}
+	// Padding is at least four bytes and can extend to the next block.
+	padding: [ssh.MIN_PADDING_LENGTH + ssh.CIPHER_BLOCK_SIZE - 1]u8
+	random.fill(s.entropy, padding[:])
+	n: int
+	status: ssh.Status
+	if s.phase == .Encrypted {
+		n, status = ssh.packet_seal_chacha20_poly1305(&s.send_key, s.sent, payload, padding[:], s.output[s.end:])
+	} else {
+		n, status = ssh.packet_pack_plain(payload, padding[:], s.output[s.end:])
+	}
+	if status != .Ok {
+		return false
+	}
+	s.sent += 1
+	s.end += n
+	return true
+}
+
+send_proposal :: proc "contextless" (s: ^Session) -> bool {
+	banner, _, status := ssh.banner_parse(s.banner[:s.banner_size])
+	if status != .Ok || s.banner_size != len(banner) + 2 {
+		return false
+	}
+	s.banner_size = len(banner)
+	cookie: [ssh.COOKIE_SIZE]u8
+	random.fill(s.entropy, cookie[:])
+	n, result := ssh.kexinit_build(cookie, s.server_proposal[:])
+	s.server_size = n
+	s.phase = .Proposal
+	return result == .Ok && emit_packet(s, s.server_proposal[:n])
+}
+
+exchange :: proc "contextless" (s: ^Session, payload: []u8) -> bool {
+	decoder := ssh.decoder_init(payload[1:])
+	point := ssh.decode_ssh_bytes(&decoder) or { return false }
+	if len(point) != ssh.X25519_KEY_SIZE || ssh.decoder_remaining(&decoder) != 0 {
+		return false
+	}
+	peer, scalar: [ssh.X25519_KEY_SIZE]u8
+	copy(peer[:], point)
+	defer crypto.zero_explicit(&scalar, size_of(scalar))
+	error: errors.Error_Record
+	if !random.fill_for_a_key(s.entropy, scalar[:], .Processor, &error) {
+		return false
+	}
+	public, public_status := ssh.x25519_public_from_secret(scalar)
+	shared, shared_status := ssh.x25519_shared_secret(scalar, peer)
+	defer crypto.zero_explicit(&shared, size_of(shared))
+	if public_status != .Ok || shared_status != .Ok {
+		return false
+	}
+
+	seed := string(s.host_seed[:])
+	host: [ssh.ED25519_PUBLIC_KEY_SIZE]u8
+	host_bytes := host[:]
+	if result, count := cryptography_primitives.ed25519_public_key(&seed, &host_bytes, &error); result != .Succeeded || count != len(host) {
+		return false
+	}
+	// Each Ed25519 blob has two SSH strings with four-byte lengths.
+	PREFIX :: 8 + len(ssh.ALG_HOST_KEY)
+	key_blob: [PREFIX + ssh.ED25519_PUBLIC_KEY_SIZE]u8
+	_, key_status := ssh.encode_ssh_ed25519_public_key(host, key_blob[:])
+	if key_status != .Ok || ssh.compute_exchange_hash(
+		s.banner[:s.banner_size], transmute([]u8)string(ssh.CLIENT_BANNER),
+		s.client_proposal[:s.client_size], s.server_proposal[:s.server_size],
+		key_blob[:], point, public[:], shared[:], &s.session_id,
+	) != .Ok {
+		return false
+	}
+	message := string(s.session_id[:])
+	signature: [ssh.ED25519_SIGNATURE_SIZE]u8
+	signature_bytes := signature[:]
+	if result, count := cryptography_primitives.ed25519_sign(&seed, &message, &signature_bytes, &error); result != .Succeeded || count != len(signature) {
+		return false
+	}
+	signature_blob: [PREFIX + ssh.ED25519_SIGNATURE_SIZE]u8
+	_, signature_status := ssh.encode_ssh_ed25519_signature(signature, signature_blob[:])
+	if signature_status != .Ok ||
+		ssh.derive_key(shared[:], &s.session_id, .Enc_Client_To_Server, &s.session_id, s.receive_key[:]) != .Ok ||
+		ssh.derive_key(shared[:], &s.session_id, .Enc_Server_To_Client, &s.session_id, s.send_key[:]) != .Ok {
+		return false
+	}
+	// The input frame is free once the decoder has copied the payload.
+	reply := ssh.encoder_init(s.frame[:])
+	new_keys := [1]u8{u8(ssh.Message_Type.Newkeys)}
+	s.phase = .New_Keys
+	return ssh.encode_byte(&reply, u8(ssh.Message_Type.Kex_Ecdh_Reply)) &&
+		ssh.encode_ssh_bytes(&reply, key_blob[:]) &&
+		ssh.encode_ssh_bytes(&reply, public[:]) &&
+		ssh.encode_ssh_bytes(&reply, signature_blob[:]) &&
+		emit_packet(s, ssh.encoder_bytes(&reply)) && emit_packet(s, new_keys[:])
+}
+
+receive_packet :: proc "contextless" (s: ^Session) -> bool {
+	if s.received >= ssh.REKEY_PACKET_LIMIT {
+		return false
+	}
+	n, used: int
+	status: ssh.Status
+	if s.phase == .Encrypted {
+		n, used, status = ssh.packet_open_chacha20_poly1305(&s.receive_key, s.received, s.frame[:s.buffered], s.payload[:])
+	} else {
+		n, used, status = ssh.packet_unpack_plain(s.frame[:s.buffered], s.payload[:])
+	}
+	if status != .Ok || n == 0 || used != s.buffered {
+		return false
+	}
+	s.received += 1
+	payload := s.payload[:n]
+	if s.discard_guess {
+		s.discard_guess = false
+		return true
+	}
+	// IGNORE takes a sequence number but never advances the exchange.
+	if payload[0] == u8(ssh.Message_Type.Ignore) {
+		decoder := ssh.decoder_init(payload[1:])
+		_ = ssh.decode_ssh_bytes(&decoder) or_return
+		return ssh.decoder_remaining(&decoder) == 0
+	}
+	switch s.phase {
+	case .Closed, .Banner:
+		return false
+	case .Proposal:
+		discard, negotiation := ssh.kexinit_parse_and_negotiate(payload)
+		if negotiation != .Ok {
+			return false
+		}
+		copy(s.client_proposal[:], payload)
+		s.client_size = n
+		s.discard_guess = discard
+		s.phase = .Exchange
+		return true
+	case .Exchange:
+		message, known := ssh.message_type_of_byte(payload[0])
+		return known && message == .Kex_Ecdh_Init && exchange(s, payload)
+	case .New_Keys:
+		message, known := ssh.message_type_of_byte(payload[0])
+		if !known || message != .Newkeys || n != 1 {
+			return false
+		}
+		// Neither proposal negotiated the sequence reset extension.
+		s.phase = .Encrypted
+		return true
+	case .Encrypted:
+		return dispatch(&s.protocol, &s.session_id, s.authorized, payload, emit_packet, s)
+	}
+}
+
+feed :: proc "contextless" (s: ^Session, input: []u8) -> (consumed: int, ok: bool) {
+	if s.phase == .Closed {
+		return 0, false
+	}
+	defer {
+		if !ok {
+			destroy(s)
+		}
+	}
+	// Leave the next frame with the caller while a response is pending.
+	for consumed < len(input) && s.end == 0 && !s.protocol.done {
+		if s.phase == .Banner {
+			b := input[consumed]
+			consumed += 1
+			s.banner[s.banner_size] = b
+			s.banner_size += 1
+			if b == '\n' {
+				if !send_proposal(s) {
+					return consumed, false
+				}
+			} else if b == 0 || s.banner_size == len(s.banner) {
+				return consumed, false
+			}
+			continue
+		}
+		if s.required == 0 {
+			s.required = 4
+		}
+		take := min(s.required - s.buffered, len(input) - consumed)
+		copy(s.frame[s.buffered:s.required], input[consumed:consumed + take])
+		consumed += take
+		s.buffered += take
+		if s.buffered < s.required {
+			break
+		}
+		if s.required == 4 {
+			if s.phase == .Encrypted {
+				size, status := ssh.packet_size_chacha20_poly1305(&s.receive_key, s.received, s.frame[:4])
+				if status != .Ok {
+					return consumed, false
+				}
+				s.required = size
+			} else {
+				size := 4 + int(byte_order.read_u32_big_endian(s.frame[:], 0))
+				if size < 2 * ssh.CIPHER_BLOCK_SIZE || size > 4 + ssh.MAX_PACKET_LENGTH || size % ssh.CIPHER_BLOCK_SIZE != 0 {
+					return consumed, false
+				}
+				s.required = size
+			}
+			continue
+		}
+		if !receive_packet(s) {
+			return consumed, false
+		}
+		s.buffered, s.required = 0, 0
+	}
+	return consumed, true
+}

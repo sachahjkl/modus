@@ -1452,6 +1452,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine session` | Repeat the opening, resizing and closing of 16 windows ten times in one VM. Skip the single-pass interactions. After a warmup pass, compare each sample with the second pass. Stop on any change in process, handle, memory object or budget page counts. |
 | `machine link` | Wait for DHCP on an isolated network. Open Sound and Network from the bar. Cut the link during a 128 KiB download. Restore the link and verify the stored file by hash. Check both changes in the network service and in `settings`. |
 | `machine dns` | Boot a desktop with a signed TCP name grant. Verify DHCP option 6 and two DNS lookups with a TCP handshake between them for `source.test` on an isolated network. |
+| `machine ssh` | [Test the native SSH server](NETWORK.md#the-ssh-server) with OpenSSH, a pinned guest host key and two disposable client keys. |
 | `machine https` | Follow a redirect between two signed host names. Verify the hashes of a chunked gzip archive and its tree over HTTP/1.1 and TLS 1.3. Check the signed trust store, the date, DNS and TCP against an isolated peer. |
 | `machine fetch` | Run `recipes.fetch` from the console against the isolated HTTPS peer. Compare the returned archive and tree hashes with the host values. Collect objects and verify the same archive after an offline reboot. |
 | `machine fetch_file` | Refuse a wrong hash. Verify an empty file and a compressed file without unpacking it. Read both after collection and offline restart. |

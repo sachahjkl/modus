@@ -1,0 +1,222 @@
+#module ssh_server
+
+ssh :: #import "modus:ssh_client"
+#import "modus:cryptography_primitives"
+#import "modus:contract/errors"
+
+Emit :: #type proc "contextless" (user: rawptr, payload: []u8) -> bool
+
+Protocol_Phase :: enum {
+	Service,
+	Authentication,
+	Authenticated,
+	Channel,
+	Executing,
+}
+
+Protocol :: struct {
+	phase: Protocol_Phase,
+	peer: u32,
+	window: u32,
+	packet: u32,
+	sent: int,
+	eof: bool,
+	done: bool,
+}
+
+STATUS_OUTPUT :: "modus: SSH ready\n"
+
+authentication_failure :: proc "contextless" (emit: Emit, user: rawptr) -> bool {
+	reply: [1 + 4 + len("publickey") + 1]u8
+	out := ssh.encoder_init(reply[:])
+	return ssh.encode_byte(&out, u8(ssh.Message_Type.Userauth_Failure)) &&
+		ssh.encode_ssh_string(&out, "publickey") && ssh.encode_bool(&out, false) &&
+		emit(user, ssh.encoder_bytes(&out))
+}
+
+authenticate :: proc "contextless" (p: ^Protocol, session_id, authorized: ^[32]u8, request: ^ssh.Packet_Decoder, emit: Emit, user: rawptr) -> bool {
+	account := ssh.decode_ssh_bytes(request) or_return
+	service := ssh.decode_ssh_bytes(request) or_return
+	method := ssh.decode_ssh_bytes(request) or_return
+	if string(account) != "modus" || string(service) != "ssh-connection" || string(method) != "publickey" {
+		return authentication_failure(emit, user)
+	}
+	signed := ssh.decode_bool(request) or_return
+	algorithm := ssh.decode_ssh_bytes(request) or_return
+	blob := ssh.decode_ssh_bytes(request) or_return
+	key, status := ssh.parse_ssh_ed25519_public_key(blob)
+	if string(algorithm) != ssh.ALG_HOST_KEY || status != .Ok || !ssh.bytes_equal(key[:], authorized[:]) {
+		return authentication_failure(emit, user)
+	}
+	if !signed {
+		// The reply echoes the two SSH strings from the probe.
+		if ssh.decoder_remaining(request) != 0 {
+			return false
+		}
+		reply: [1 + 4 + len(ssh.ALG_HOST_KEY) + 4 + 4 + len(ssh.ALG_HOST_KEY) + 4 + 32]u8
+		out := ssh.encoder_init(reply[:])
+		return ssh.encode_byte(&out, u8(ssh.Message_Type.Userauth_Pk_Ok)) &&
+			ssh.encode_ssh_bytes(&out, algorithm) && ssh.encode_ssh_bytes(&out, blob) &&
+			emit(user, ssh.encoder_bytes(&out))
+	}
+
+	// RFC 4252 signs the actual wire bytes, including the original boolean.
+	prefix := request.buffer[:request.offset]
+	signature_blob := ssh.decode_ssh_bytes(request) or_return
+	signature, signature_status := ssh.parse_ssh_ed25519_signature(signature_blob)
+	if signature_status != .Ok || ssh.decoder_remaining(request) != 0 {
+		return authentication_failure(emit, user)
+	}
+	data: [ssh.MAX_AUTH_SIGN_DATA]u8
+	out := ssh.encoder_init(data[:])
+	if !ssh.encode_ssh_bytes(&out, session_id[:]) || !ssh.encode_raw(&out, prefix) {
+		return false
+	}
+	public := string(key[:])
+	message := string(ssh.encoder_bytes(&out))
+	proof := string(signature[:])
+	err: errors.Error_Record
+	result, count := cryptography_primitives.ed25519_verify(&public, &message, &proof, &err)
+	if result != .Succeeded || count != 0 {
+		return authentication_failure(emit, user)
+	}
+	success := [1]u8{u8(ssh.Message_Type.Userauth_Success)}
+	if !emit(user, success[:]) {
+		return false
+	}
+	p.phase = .Authenticated
+	return true
+}
+
+channel_reply :: proc "contextless" (p: ^Protocol, kind: ssh.Message_Type, emit: Emit, user: rawptr) -> bool {
+	reply: [1 + 4]u8
+	out := ssh.encoder_init(reply[:])
+	return ssh.encode_byte(&out, u8(kind)) && ssh.encode_u32(&out, p.peer) && emit(user, reply[:])
+}
+
+send_status :: proc "contextless" (p: ^Protocol, emit: Emit, user: rawptr) -> bool {
+	// Only channel data consumes the peer window.
+	for p.sent < len(STATUS_OUTPUT) {
+		if p.window == 0 {
+			return true
+		}
+		count := min(len(STATUS_OUTPUT) - p.sent, int(min(p.window, p.packet)))
+		data: [1 + 4 + 4 + len(STATUS_OUTPUT)]u8
+		out := ssh.encoder_init(data[:])
+		if !ssh.encode_byte(&out, u8(ssh.Message_Type.Channel_Data)) ||
+		   !ssh.encode_u32(&out, p.peer) ||
+		   !ssh.encode_ssh_string(&out, STATUS_OUTPUT[p.sent:p.sent + count]) ||
+		   !emit(user, ssh.encoder_bytes(&out)) {
+			return false
+		}
+		p.sent += count
+		p.window -= u32(count)
+	}
+	exit: [1 + 4 + 4 + len("exit-status") + 1 + 4]u8
+	out := ssh.encoder_init(exit[:])
+	if !ssh.encode_byte(&out, u8(ssh.Message_Type.Channel_Request)) ||
+	   !ssh.encode_u32(&out, p.peer) || !ssh.encode_ssh_string(&out, "exit-status") ||
+	   !ssh.encode_bool(&out, false) || !ssh.encode_u32(&out, 0) ||
+	   !emit(user, ssh.encoder_bytes(&out)) ||
+	   !channel_reply(p, .Channel_Eof, emit, user) ||
+	   !channel_reply(p, .Channel_Close, emit, user) {
+		return false
+	}
+	p.done = true
+	return true
+}
+
+dispatch :: proc "contextless" (p: ^Protocol, session_id, authorized: ^[32]u8, payload: []u8, emit: Emit, user: rawptr) -> bool {
+	if p.done || len(payload) == 0 {
+		return false
+	}
+	kind := ssh.message_type_of_byte(payload[0]) or_return
+	request := ssh.decoder_init(payload)
+	request.offset = 1
+	switch p.phase {
+	case .Service:
+		service := ssh.decode_ssh_bytes(&request) or_return
+		if kind != .Service_Request || string(service) != "ssh-userauth" || ssh.decoder_remaining(&request) != 0 {
+			return false
+		}
+		reply: [1 + 4 + len("ssh-userauth")]u8
+		reply[0] = u8(ssh.Message_Type.Service_Accept)
+		copy(reply[1:], payload[1:])
+		if !emit(user, reply[:]) {
+			return false
+		}
+		p.phase = .Authentication
+		return true
+	case .Authentication:
+		return kind == .Userauth_Request && authenticate(p, session_id, authorized, &request, emit, user)
+	case .Authenticated:
+		if kind != .Channel_Open {
+			return false
+		}
+		channel := ssh.decode_ssh_bytes(&request) or_return
+		peer := ssh.decode_u32(&request) or_return
+		window := ssh.decode_u32(&request) or_return
+		packet := ssh.decode_u32(&request) or_return
+		if string(channel) != "session" || ssh.decoder_remaining(&request) != 0 || packet == 0 {
+			return false
+		}
+		// Local channel zero accepts no stdin. Advertise a zero receive window.
+		reply: [1 + 4 * 4]u8
+		out := ssh.encoder_init(reply[:])
+		if !ssh.encode_byte(&out, u8(ssh.Message_Type.Channel_Open_Confirmation)) ||
+		   !ssh.encode_u32(&out, peer) || !ssh.encode_u32(&out, 0) ||
+		   !ssh.encode_u32(&out, 0) || !ssh.encode_u32(&out, ssh.DEFAULT_CHANNEL_MAX_PACKET) ||
+		   !emit(user, ssh.encoder_bytes(&out)) {
+			return false
+		}
+		p.peer = peer
+		p.window = window
+		p.packet = packet
+		p.phase = .Channel
+		return true
+	case .Channel, .Executing:
+		recipient := ssh.decode_u32(&request) or_return
+		if recipient != 0 {
+			return false
+		}
+		if kind == .Channel_Eof {
+			if p.eof || ssh.decoder_remaining(&request) != 0 {
+				return false
+			}
+			p.eof = true
+			return true
+		}
+		if kind == .Channel_Close {
+			if ssh.decoder_remaining(&request) != 0 || !channel_reply(p, .Channel_Close, emit, user) {
+				return false
+			}
+			p.done = true
+			return true
+		}
+		if kind == .Channel_Window_Adjust {
+			added := ssh.decode_u32(&request) or_return
+			if ssh.decoder_remaining(&request) != 0 || added > max(u32) - p.window {
+				return false
+			}
+			p.window += added
+			return p.phase != .Executing || send_status(p, emit, user)
+		}
+		if kind != .Channel_Request {
+			return false
+		}
+		name := ssh.decode_ssh_bytes(&request) or_return
+		reply := ssh.decode_bool(&request) or_return
+		if p.phase == .Channel && string(name) == "exec" {
+			command := ssh.decode_ssh_bytes(&request) or_return
+			if string(command) == "status" && ssh.decoder_remaining(&request) == 0 {
+				if reply && !channel_reply(p, .Channel_Success, emit, user) {
+					return false
+				}
+				p.phase = .Executing
+				return send_status(p, emit, user)
+			}
+		}
+		return !reply || channel_reply(p, .Channel_Failure, emit, user)
+	}
+	return false
+}

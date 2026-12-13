@@ -87,6 +87,7 @@ SYSTEM_MODULES := [?]string {
 	"settings",
 	"shell",
 	"sound",
+	"ssh_server",
 	"start_policy",
 	"storage",
 	"terminal",

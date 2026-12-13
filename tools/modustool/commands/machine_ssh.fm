@@ -1,0 +1,108 @@
+#module commands
+
+#import "../site/foundation"
+encoding :: #import "std:encoding/base"
+#import "std:memory"
+net :: #import "std:net/address"
+#import "std:net/socket"
+#import "std:os"
+#import "std:strings"
+#import "modus:ssh_client"
+
+Ssh_Check :: struct {
+	directory: string,
+	port: u16,
+	authorized: []u8,
+	allowed, denied, hosts: string,
+}
+
+// Only the public part of one disposable identity enters the signed image.
+ssh_prepare :: proc(arena: ^memory.Arena, check: ^Ssh_Check) -> bool {
+	allocator := memory.arena_allocator(arena)
+	directory := os.make_directory_temp("", "modus-ssh-", allocator) or { return false }
+	keep := false
+	defer if !keep do _ = os.remove_all(directory)
+	check.directory = directory
+	check.allowed = join_path(arena, directory, "allowed") or { return false }
+	check.denied = join_path(arena, directory, "denied") or { return false }
+	check.hosts = join_path(arena, directory, "hosts") or { return false }
+	for path in ([?]string{check.allowed, check.denied}) {
+		output := run_capture(arena, "ssh-keygen", []string{"-q", "-t", "ed25519", "-N", "", "-f", path}) or { return false }
+		if output.exit_code != 0 do return false
+	}
+	public_path := join_path(arena, directory, "allowed.pub") or { return false }
+	text := read_text_file(arena, public_path) or { return false }
+	fields := split_by_byte(arena, text, ' ') or { return false }
+	if len(fields) < 2 || fields[0] != "ssh-ed25519" do return false
+	blob := encoding.base64_decode(fields[1], true, allocator) or { return false }
+	key, status := ssh_client.parse_ssh_ed25519_public_key(blob)
+	if status != .Ok do return false
+	check.authorized = memory.arena_allocate_bytes(arena, len(key), 1) or { return false }
+	copy(check.authorized, key[:])
+	listener := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or { return false }
+	defer socket.listener_close(&listener)
+	address := socket.tcp_local_address(listener) or { return false }
+	check.port = address.port
+	keep = true
+	return true
+}
+
+// Read the host public key from the guest serial port, never from the TCP peer.
+ssh_pin_host :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, check: ^Ssh_Check, timeout_ms: i64) -> bool {
+	prefix :: "[ssh_server] #00000000:6616b7 "
+	cursor := qemu_session_wait_for(arena, sess, prefix, 0, timeout_ms, max(int)) or { return false }
+	end := qemu_session_wait_for(arena, sess, "\r", cursor, timeout_ms, max(int)) or { return false }
+	line := strings.to_string(&sess.com1_log)[cursor:end-1]
+	if len(line) != 128 do return false
+	text := encoding.hex_decode(line, memory.arena_allocator(arena)) or { return false }
+	key := cache_serve_decode_hex_32(string(text)) or { return false }
+	blob: [51]u8 // SSH string for ssh-ed25519 and SSH string for 32 key bytes.
+	count, status := ssh_client.encode_ssh_ed25519_public_key(key, blob[:])
+	if status != .Ok || count != len(blob) do return false
+	encoded := encoding.base64_encode(blob[:], true, memory.arena_allocator(arena)) or { return false }
+	record := fmt_arena(arena, "[127.0.0.1]:{} ssh-ed25519 {}\n", check.port, encoded) or { return false }
+	return write_text_file(check.hosts, record)
+}
+
+ssh_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, check: ^Ssh_Check, timeout_ms: i64) -> bool {
+	if !qmp_type_ascii_line(arena, sess, `start("network")`) do return false
+	_ = qemu_session_wait_for(arena, sess, "[network] #00000000:087d70 ", 0, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `start("ssh_server")`) do return false
+	if !ssh_pin_host(arena, sess, check, timeout_ms) {
+		err_str("modustool: the guest did not report its SSH host key\n")
+		return false
+	}
+	port := fmt_arena(arena, "{}", check.port) or { return false }
+	hosts := fmt_arena(arena, "UserKnownHostsFile={}", check.hosts) or { return false }
+	bound := fmt_arena(arena, "{}", foundation.HANG_BOUND / 1_000_000_000) or { return false }
+	Trial :: enum { Unlisted_Key, Other_Command, Status }
+	for trial in Trial {
+		identity := check.denied if trial == .Unlisted_Key else check.allowed
+		command := "help" if trial == .Other_Command else "status"
+		args := [?]string{bound, "ssh", "-F", "/dev/null", "-nT", "-p", port, "-i", identity,
+			"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+			"-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null", "-o", hosts,
+			"-o", "PreferredAuthentications=publickey", "modus@127.0.0.1", command}
+		output := run_capture(arena, "timeout", args[:]) or { return false }
+		switch trial {
+		case .Unlisted_Key:
+			if output.exit_code == 255 && len(output.stdout_bytes) == 0 && strings.contains(string(output.stderr_bytes), "Permission denied (publickey)") {
+				out_str("modustool: [PASS] SSH refused the unlisted Ed25519 key\n")
+				continue
+			}
+		case .Other_Command:
+			if output.exit_code == 255 && len(output.stdout_bytes) == 0 && strings.contains(string(output.stderr_bytes), "exec request failed") {
+				out_str("modustool: [PASS] SSH refused another command with the authorized key\n")
+				continue
+			}
+		case .Status:
+			if output.exit_code == 0 && string(output.stdout_bytes) == "modus: SSH ready\n" {
+				out_str("modustool: [PASS] OpenSSH verified the host key and ran status with the authorized key\n")
+				return true
+			}
+		}
+		err_fmt(arena, "modustool: OpenSSH exited {}: {}\n", output.exit_code, string(output.stderr_bytes))
+		return false
+	}
+	return false
+}

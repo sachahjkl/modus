@@ -34,6 +34,7 @@ Each part of the network is a process or a library of user space. The table name
 | Network service | `src/modules/system/network` | Gives each process with the grant one endpoint. It checks the header of each datagram and each segment against the grant, writes and checks the IPv4 header, and copies a datagram or a segment that arrives one time. On send it copies 8 bytes (14 for a name grant) of the header, and the device reads the rest from the datagram region. It computes no checksum of UDP or TCP and leaves TCP acknowledgements and retries to the process |
 | Protocol library | `src/library/modus/network` | For the network service: Ethernet, ARP, IPv4, ICMP echo, and the checks of the header of UDP and TCP (`parse`). For a process with a datagram endpoint: the UDP header and its checksum (`udp_header_write`, `udp_data_read`) |
 | Server | `src/modules/demonstrations/server` | A process with a listen grant on the TCP port 80. One thread serves all its connections from one connection table. It speaks a small HTTP/1.1 |
+| SSH server | `src/modules/system/ssh_server` | The SSH test image gives this process a TCP listen grant on port 22 and one authorized Ed25519 public key. |
 | Client | `src/modules/demonstrations/fetch` | A process with a segment grant of one remote. It fetches pages and measures |
 | Module file service | `src/modules/system/module_files` | A client with the same grant: it fetches a module file and stores it in the store `module_files` of its principal (`MODULE_CONTRACT.md`, "A module from a disk") |
 | QUIC server | `src/modules/demonstrations/quic_echo` | A process with a listen grant of UDP on the port 4433: QUIC in the process (`docs/QUIC.md`, section 6) |
@@ -543,6 +544,28 @@ The case "damaged" sends two segments by hand on a live connection, after a firs
 - **The pages and the requests that it keeps**: at most 16 pages (`PAGE_CAPACITY`), and the last 18 access records in its window (`ACCESS_HISTORY`), each with its time in microseconds.
 - **The requests as a record output**: `server` writes the access record of each request into its record output `requests` (`src/md/features/module_outputs.md`), not on the log. Its fields are `status`, `answer_size`, `answer_time`, `method`, `target` and `peer`; the time runs from the first byte of the head to the last byte of the answer in the send buffer. An example row of `server.requests |> first(1)`: `200  12 bytes  157 us  GET  /hello.html  10.0.2.2 port 49200`. A reader wires it and receives each request from its joined record on, in order: `server.requests |> where(status = 404) |> first(5)` in the console, after `connect("server")`. With no reader, a write costs one load and the record is counted as discarded. `server` writes with no wait: a full ring of a reader that the console or a starter chose refuses the record with `Full`, and `stream_counts(server.requests)` says how many. Only a ring of the pace `Always_Holds_Writer`, as an audit asks, holds the server until it has room.
 - **No TLS** over TCP: the TLS 1.3 of the system is the one of QUIC (`docs/QUIC.md`).
+
+## The SSH server
+
+Run the OpenSSH interoperability test without a physical network:
+
+```sh
+nix develop -c modustool machine ssh --debug --jobs=2
+```
+
+The test creates two disposable Ed25519 identities. Only the public key
+of the authorized identity goes into the signed resource `ssh_authorized`.
+The guest starts `network` and `ssh_server`. QEMU forwards a loopback
+port to guest TCP port 22. The host reads the guest host key from the
+serial log and pins it before connecting. The host key changes each
+time the service starts.
+
+OpenSSH first offers the other key and checks for a public-key refusal.
+It then authenticates as `modus` with the authorized key and checks
+that the server refuses `help`. On a new connection, it runs `status`
+and checks for `modus: SSH ready` and exit status 0.
+The service grants no shell, terminal, file transfer or forwarding.
+The ordinary desktop and the Acer USB image have no SSH listener.
 
 ## The listen grant of UDP
 
