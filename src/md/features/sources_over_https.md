@@ -70,6 +70,18 @@ the byte count alone cannot distinguish the two hashes in reversed order.
 
 ### Resolution and pinned reuse
 
+For a Git branch, the evaluator checks the identity of the source constructor
+before serialization. A record with the same fields cannot request a resolve.
+Lexicons expands a GitHub repository to its HTTPS address. It copies that
+address and the exact branch so the resolver never borrows a mutable slot.
+Only a repository root and an explicit branch select this operation.
+Other references keep their meaning and do not select a default branch here.
+
+Before publication, Lexicons reads the declaration again for the same principal.
+The address and branch must still match. An existing pin must name that same
+root and branch. A tree alone cannot advance it: the verified commit and tree
+replace one pin in the same store write. A first pin uses the same write.
+
 Only the active Lexicons holder gets the resolver grant on its connection
 to Recipes. Root recomputes the grant when a plan changes either holder.
 The grant permits resolution without giving Lexicons general authority
@@ -92,6 +104,23 @@ The archive_source service has Serve and Network only. It checks the
 current grant and a nonzero connection serial for both calls. Check the archive
 address against the signed host and port before opening the endpoint.
 Only the signed trust store and the system date enter the transport.
+
+For Git, accept either a branch for an update or a commit for a build.
+The source returns the selected 40-byte lowercase commit followed by
+the unmodified PACK on the same loan. Recipes copies both to private
+memory before checking the commit, pack and tree. The commit comes from
+the branch only on an update. A build checks the returned name against
+its pin before reading the pack. No Git reference becomes a storage name.
+
+Only the active Lexicons role resolves a branch through recipes.resolve_git.
+A caller of recipes.fetch_git supplies a commit and tree. The result
+record keeps the commit as text and the tree as a BLAKE3 hash.
+recipes.forget_git drops the exact receipt, not shared objects.
+Return the published Pin_Row from lexicons.update so its type and fields
+match a later read of lexicons.pins, for both archives and Git.
+Reject a repository query before looking up a receipt. A cache hit must
+not change which addresses are valid. A declared branch rules out a
+tree-only change even if the loaded pin omitted the branch.
 
 Return the authenticated length first. An empty file needs no loan.
 Its BLAKE3 hash still has to match. For nonempty bodies, lend just enough

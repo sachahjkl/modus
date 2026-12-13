@@ -6,6 +6,8 @@
 #import "modus:contract/lexicon_pins"
 #import "modus:contract/source_trust"
 #import "modus:source_transport"
+#import "modus:source_git"
+#import "base:intrinsics"
 #import "modus:system"
 #import "modus:http_client"
 
@@ -14,6 +16,7 @@ Session :: struct {
 	serial: u32,
 	response: system.Arena,
 	body: []u8,
+	commit: [lexicon_pins.COMMIT_LENGTH]u8,
 	deadline: u64,
 	disconnected: bool,
 }
@@ -41,6 +44,17 @@ owns_archive :: proc "contextless" (caller: ^system.Connection, serial: u32) -> 
 
 @(export, link_name = "download")
 download :: proc "c" (address: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	return receive(address, nil, nil, error)
+}
+
+@(export, link_name = "download_git")
+download_git :: proc "c" (address, branch, pinned: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if branch == nil || pinned == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Value)
+	return receive(address, branch, pinned, error)
+}
+
+@(private)
+receive :: proc "contextless" (address, branch, pinned: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	caller := system.service_caller()
 	if !recipes_caller(caller) do return call_outcome.fail(error, .Grant_Or_Right_Missing, .Refused)
 	if session.serial != 0 do return call_outcome.fail(error, .Wrong_State, .Refused)
@@ -49,10 +63,12 @@ download :: proc "c" (address: ^string, error: ^errors.Error_Record) -> (outcome
 
 	// The call region belongs to the caller. Check and send the same bytes.
 	saved: [lexicon_pins.ADDRESS_BYTES_MOST]u8
-	if address == nil || len(address^) == 0 || len(address^) > len(saved) {
+	if address == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
+	view := intrinsics.volatile_load(address)
+	if len(view) <= 0 || len(view) > len(saved) {
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
 	}
-	url := string(saved[:copy(saved[:], address^)])
+	url := string(saved[:copy(saved[:], view)])
 	host, port, _, _ := source_trust.inputs(session.ctx)
 	checked := origin_check(url, host, port)
 	if checked == .Argument_Refused do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
@@ -68,9 +84,36 @@ download :: proc "c" (address: ^string, error: ^errors.Error_Record) -> (outcome
 	session.response = response
 	work, reserved := system.arena_create(pages)
 	if reserved != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
+	defer if system.arena_end(&work) != .Succeeded && outcome == .Succeeded {
+		session.body = nil
+		outcome, value = call_outcome.fail(error, .Callee_Unavailable, .Refused)
+	}
+	if branch != nil {
+		name, commit := intrinsics.volatile_load(branch), intrinsics.volatile_load(pinned)
+		buffer: [lexicon_pins.REFERENCE_BYTES_MOST]u8
+		if len(name) < 0 || len(name) > len(buffer) || (len(name) == 0) == (len(commit) == 0) {
+			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
+		}
+		if len(commit) != 0 && len(commit) != len(session.commit) {
+			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3)
+		}
+		name = string(buffer[:copy(buffer[:], name)])
+		commit = string(session.commit[:copy(session.commit[:], commit)])
+		if commit != "" && !lexicon_pins.commit_valid(commit) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3)
+		reply, opened := system.arena_create(pages)
+		if opened != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
+		defer if system.arena_end(&reply) != .Succeeded && outcome == .Succeeded {
+			session.body = nil
+			outcome, value = call_outcome.fail(error, .Callee_Unavailable, .Refused)
+		}
+		result, problem := source_git.download(session.ctx, url, name, commit, &session.response, &reply, &work, system.answer_deadline(system.time()))
+		if problem != .None || len(result.pack) == 0 do return call_outcome.fail(error, .Callee_Unavailable, .Refused, found = i64(problem))
+		if name != "" do session.commit = result.head
+		session.body = result.pack
+		return .Succeeded, i64(len(session.commit) + len(session.body))
+	}
 	result, problem := source_transport.download(session.ctx, url, &session.response, &work, system.time() + system.ANSWER_BOUND_MILLISECONDS)
-	ended := system.arena_end(&work)
-	if problem != .None || ended != .Succeeded {
+	if problem != .None {
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, found = i64(problem))
 	}
 	session.body = result.body
@@ -83,8 +126,9 @@ copy_archive :: proc "c" (output: system.Lent({.Read, .Write}), error: ^errors.E
 	if !owns_archive(caller, session.serial) {
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .Refused)
 	}
-	size := len(session.body)
-	if size == 0 do return call_outcome.fail(error, .Wrong_State, .Refused)
+	if len(session.body) == 0 do return call_outcome.fail(error, .Wrong_State, .Refused)
+	prefix := len(session.commit) if session.commit[0] != 0 else 0
+	size := prefix + len(session.body)
 	needed := (u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	pages, status := system.memory_size(output.handle)
 	if status != .Succeeded do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
@@ -93,7 +137,9 @@ copy_archive :: proc "c" (output: system.Lent({.Read, .Write}), error: ^errors.E
 	}
 	mapped, opened := system.memory_map(output.handle, {.Write}, page_count = needed)
 	if opened != .Succeeded do return call_outcome.fail(error, opened, .Refused, .None, 1)
-	copy(([^]u8)(mapped)[:size], session.body)
+	bytes := ([^]u8)(mapped)[:size]
+	copy(bytes[:prefix], session.commit[:prefix])
+	copy(bytes[prefix:], session.body)
 	session.body = nil
 	session.deadline = system.time() + system.ANSWER_BOUND_MILLISECONDS
 	if system.memory_unmap(mapped) != .Succeeded {

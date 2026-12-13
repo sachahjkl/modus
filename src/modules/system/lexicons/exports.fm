@@ -212,13 +212,12 @@ new_lexicon :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> 
 	return .Succeeded, 0
 }
 
-// update resolves one archive pin of the caller's lexicon. The result is
-// one row with the archive hash and the tree hash from the same download.
+// Return exactly the row that a later read of pins will show.
 @(export, link_name = "update")
 update :: proc "c" (
 	lexicon_name: ^string,
 	input_name: ^string,
-	result: ^[]pr.Archive_Reference,
+	result: ^[]pr.Pin_Row,
 	error: ^errors.Error_Record,
 ) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	principal, failure, allowed := caller_principal(true, error)
@@ -229,20 +228,30 @@ update :: proc "c" (
 	if !input_ok do return input_failure, 0
 	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
 
-	address := lexicons_core.archive_pin_address(&loaded_lexicons, &service_state, principal, name, input) or refusal {
-		return lexicon_refusal_fail(error, refusal, refusal == .Unknown_Lexicon ? 1 : 2)
+	updated: lexicons_core.Pin_Update_Outcome
+	address, refusal := lexicons_core.archive_pin_address(&loaded_lexicons, &service_state, principal, name, input)
+	if refusal == .None {
+		rows: [2]pr.Archive_Reference
+		if resolved := resolve_source(address, "", ([^]u8)(&rows)[:size_of(rows)], error); resolved != .Succeeded do return resolved, 0
+		updated, refusal = lexicons_core.update_archive_pin(&loaded_lexicons, &service_state, principal, name, input, address,
+			blake3.Hash(rows[0].archive_hash), blake3.Hash(rows[0].tree_hash), old_pins_text[:], new_pins_text[:])
+	} else if refusal == .Pins_Refused {
+		source := lexicons_core.git_pin_source(&loaded_lexicons, &service_state, principal, name, input) or issue {
+			return lexicon_refusal_fail(error, issue, 2)
+		}
+		url, branch := pr.git_address(&source), pr.git_branch(&source)
+		rows: [2]pr.Git_Reference
+		if resolved := resolve_source(url, branch, ([^]u8)(&rows)[:size_of(rows)], error); resolved != .Succeeded do return resolved, 0
+		updated, refusal = lexicons_core.update_git_pin(&loaded_lexicons, &service_state, principal, name, input, url, branch,
+			string(rows[0].commit[:]), blake3.Hash(rows[0].tree_hash), old_pins_text[:], new_pins_text[:])
 	}
-	reference: pr.Archive_Reference
-	if resolved := resolve_archive(address, &reference, error); resolved != .Succeeded do return resolved, 0
-	_, refusal := lexicons_core.update_archive_pin(&loaded_lexicons, &service_state, principal, name, input, address,
-		blake3.Hash(reference.archive_hash), blake3.Hash(reference.tree_hash), old_pins_text[:], new_pins_text[:])
-	if refusal != .None do return lexicon_refusal_fail(error, refusal, 2)
-	result[0] = reference
+	if refusal != .None do return lexicon_refusal_fail(error, refusal, refusal == .Unknown_Lexicon ? 1 : 2)
+	result[0] = updated.published
 	return .Succeeded, 1
 }
 
 @(private = "file")
-resolve_archive :: proc "contextless" (address: string, reference: ^pr.Archive_Reference, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+resolve_source :: proc "contextless" (address, branch: string, rows: []u8, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
 	requests, opened := system.ring_open(resolver_root, error, receive_handles = true)
 	if opened != .Succeeded do return system.own_operation_outcome(opened)
 	defer system.ring_close(&requests)
@@ -259,43 +268,47 @@ resolve_archive :: proc "contextless" (address: string, reference: ^pr.Archive_R
 		return failure
 	}
 	file := resolver_image[entry.offset:][:entry.size]
-	export := module.export_find(file, "resolve_archive")
-	if export == 0 || !archive_result_matches(file, export) {
+	git := branch != ""
+	export := module.export_find(file, "resolve_git" if git else "resolve_archive")
+	if export == 0 || !source_result_matches(file, export, git) {
 		failure, _ := call_outcome.fail(error, .Operation_Unsupported, .Unsupported, .Modules)
 		return failure
 	}
 	// call_isolated counts only copied rows. A second row reveals an excess.
-	rows: [2]pr.Archive_Reference
-	arguments := [?]isolated.Argument{{text = transmute([]u8)address}}
-	count, called := system.call_isolated(&connection, file, export, arguments[:], error,
-		rows = ([^]u8)(&rows)[:size_of(rows)], deadline = system.answer_deadline(system.time()))
+	arguments := [?]isolated.Argument{{text = transmute([]u8)address}, {text = transmute([]u8)branch}}
+	count, called := system.call_isolated(&connection, file, export, arguments[:2 if git else 1], error,
+		rows = rows, deadline = system.answer_deadline(system.time()))
 	if called != .Succeeded do return called
 	if count != 1 {
 		failure, _ := call_outcome.fail(error, .Answer_Unreadable, .Bad_Value, .Records, 0, count, 1)
 		return failure
 	}
-	reference^ = rows[0]
 	return .Succeeded
 }
 
 @(private = "file")
-archive_result_matches :: proc "contextless" (file: []u8, export: u32) -> bool {
+source_result_matches :: proc "contextless" (file: []u8, export: u32, git: bool) -> bool {
 	function := module.function(file, export) or { return false }
 	if function.result != u8(module.Type.Table) do return false
 	record := module.record_type(file, function.result_detail) or { return false }
-	if record.size != size_of(pr.Archive_Reference) || record.field_count != 2 do return false
-	for name, index in ([?]string{"archive_hash", "tree_hash"}) {
+	size := size_of(pr.Git_Reference) if git else size_of(pr.Archive_Reference)
+	if record.size != u32(size) || record.field_count != 2 do return false
+	offset: u32
+	for name, index in ([?]string{"commit" if git else "archive_hash", "tree_hash"}) {
 		field := module.field(file, record, u32(index)) or { return false }
 		kind := module.field_kind(field) or { return false }
-		if kind != .Hash || field.detail != size_of(blake3.Hash) || field.offset != u32(index * size_of(blake3.Hash)) do return false
-		if module.string_at(file, field.name_offset, field.name_count) != name do return false
+		if field.offset != offset || module.string_at(file, field.name_offset, field.name_count) != name do return false
+		if git && index == 0 {
+			if kind != .Plain || field.type != u8(module.Type.Text) || field.detail != lexicon_pins.COMMIT_LENGTH do return false
+		} else if kind != .Hash || field.detail != size_of(blake3.Hash) do return false
+		offset += field.detail
 	}
 	return true
 }
 
 // set_tree moves one input of a loaded lexicon of the principal of the caller
 // to a new tree hash. An archive needs a matching archive hash, so this
-// operation refuses an archive pin with Pins_Refused.
+// operation refuses archive and branch pins with Pins_Refused.
 //
 // - **lexicon_name**: the name that load gave the lexicon.
 // - **input_name**: the name of the input in pins.lex.

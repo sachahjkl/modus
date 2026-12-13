@@ -160,6 +160,13 @@ Recipe_Input_Row :: struct {
 
 #assert(size_of(Recipe_Input_Row) == 104)
 
+Git_Reference :: struct {
+	commit: [40]u8,
+	tree_hash: value_kinds.Hash_Field,
+}
+
+#assert(len(Git_Reference{}.commit) == lexicon_pins.COMMIT_LENGTH)
+
 Archive_Reference :: struct {
 	archive_hash, tree_hash: value_kinds.Hash_Field,
 }

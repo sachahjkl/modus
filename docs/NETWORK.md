@@ -434,6 +434,13 @@ reconstructs the objects, and compares the BLAKE3 tree hash with the pin.
 This check accepts regular files, executable files and directories.
 It refuses symbolic links and submodules.
 
+Use `recipes.fetch_git(address, commit, tree_hash)` to verify a pinned source.
+Use the repository URL without a query or fragment. On a cache miss the
+service asks the server for the pinned commit directly. It validates the
+commit and tree before publishing the receipt. On a hit it checks every
+stored object without opening a connection. Use
+`recipes.forget_git(commit, tree_hash)` to release the receipt.
+
 For an offline check, run `modustool machine git_wire`. The test server
 moves the repository before the first POST. It checks all four requests
 and requires the commit from the pin even when the branch names another commit.

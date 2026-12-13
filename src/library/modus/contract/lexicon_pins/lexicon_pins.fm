@@ -295,8 +295,61 @@ archive_address_valid :: proc "contextless" (address: string) -> bool {
 	return powerbox.host_name_valid(transmute([]u8)address[len(ADDRESS_PREFIX):host_end])
 }
 
+@(private = "file")
+github_repository_valid :: proc "contextless" (repository: string) -> bool {
+	slash := 0
+	for slash < len(repository) && repository[slash] != '/' do slash += 1
+	if slash == 0 || slash == len(repository) do return false
+	owner, name := repository[:slash], repository[slash+1:]
+	if name == "" || name == "." || name == ".." do return false
+	if owner[0] == '-' || owner[len(owner)-1] == '-' do return false
+	for character, index in transmute([]u8)repository {
+		if index == len(owner) || character == '-' do continue
+		if character >= 'A' && character <= 'Z' || character >= 'a' && character <= 'z' || character >= '0' && character <= '9' do continue
+		if index > len(owner) && (character == '.' || character == '_') do continue
+		return false
+	}
+	return true
+}
+
+github_address :: proc "contextless" (output: []u8, repository: string) -> (int, bool) {
+	prefix :: "https://github.com/"
+	if len(repository) > min(len(output), ADDRESS_BYTES_MOST) - len(prefix) || !github_repository_valid(repository) do return 0, false
+	copy(output, prefix)
+	copy(output[len(prefix):], repository)
+	return len(prefix) + len(repository), true
+}
+
+git_address_valid :: proc "contextless" (address: string) -> bool {
+	if !archive_address_valid(address) do return false
+	for character in transmute([]u8)address {
+		if character == '?' do return false
+	}
+	return true
+}
+
+// A branch pin names a complete heads reference, not a search prefix.
+git_branch_valid :: proc "contextless" (branch: string) -> bool {
+	if branch == "" || len(branch) > REFERENCE_BYTES_MOST || !literal_text_valid(branch) do return false
+	if branch[0] == '-' || branch == "HEAD" || branch[len(branch)-1] == '.' do return false
+	start := 0
+	for index in 0 ..< len(branch) + 1 {
+		if index == len(branch) || branch[index] == '/' {
+			if index == start || branch[start] == '.' do return false
+			if index - start >= 5 && branch[index-5:index] == ".lock" do return false
+			start = index + 1
+			continue
+		}
+		c := branch[index]
+		if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' do return false
+		if index > start && (branch[index-1:index+1] == ".." || branch[index-1:index+1] == "@{") do return false
+	}
+	return true
+}
+
 commit_valid :: proc "contextless" (commit: string) -> bool {
-	if len(commit) != COMMIT_LENGTH {
+	// Git uses the null identifier for an absent object.
+	if len(commit) != COMMIT_LENGTH || commit == "0000000000000000000000000000000000000000" {
 		return false
 	}
 	for index in 0 ..< len(commit) {

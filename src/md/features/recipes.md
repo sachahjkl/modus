@@ -226,6 +226,10 @@ The console presents the single `Archive_Reference` row as a record. It keeps
 the service description so the drawer prints both hashes in full. A shortened
 hash cannot serve as a pin.
 
+Use the same record view for a Git reference. A table can wrap the
+40-digit commit across lines. Both a direct fetch and a build require
+one row with the requested commit and tree, in the declared field order.
+
 ### Pinned source archives
 
 Only a forced archive input of the root lexicon can request an archive.
@@ -251,6 +255,15 @@ instead of `archive_receipt_` so either interpretation can be discarded
 without losing the other. Collection checks the derived tree hash of each
 file receipt before it follows the root. The file receipt has its own
 format header, so renaming it cannot turn raw bytes into a verified archive.
+
+Git packs can differ for the same commit. A `git_receipt_` name uses
+BLAKE3 with the context `modus git commit receipt v1` on the exact
+40 lowercase hexadecimal digits of a nonzero commit. The Git receipt
+binds that key to the canonical tree, never to the pack. Check the commit
+and its reachable objects before writing. Only an update can omit the
+expected tree. Publish the receipt last so a stopped import cannot
+authorise offline reuse. Recheck the whole tree on a hit. Collection
+follows this root until the matching commit and tree are forgotten.
 
 The service serialises the import with collection. It checks each existing
 object against its kind, length and hash, even on a repeated import.

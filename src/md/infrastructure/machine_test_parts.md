@@ -79,6 +79,16 @@ The Git wire test uses the same certificate. A 301 moves discovery from
 /old to /new. The peer checks the two GETs and both POSTs, including
 the reference prefix and the exact commit. All four replies use a zero
 DNS TTL and independent TLS connections. The public Git test is opt-in.
+
+The Git pin machine starts from an empty pins record. The isolated peer
+advertises the commit it serves. After collection and a restart without
+an adapter, compare the published pin and the verified receipt separately.
+
+The Git build uses a repository containing lexicon.lex. The peer accepts
+discovery and a fetch for the exact commit, without a branch query.
+Serve the same pack for a wrong commit and a wrong tree on separate
+disks. A second clean build and an offline restart must reproduce
+the output tree of the first build.
 The peer owns the certificate, trust object and record buffers until it closes. The DNS machine needs none of this storage.
 The peer checks the decrypted request across record boundaries. It queues the response and authenticated close before it closes TCP.
 The peer splits the gzip header between chunks. The guest checks the file after TLS shutdown.

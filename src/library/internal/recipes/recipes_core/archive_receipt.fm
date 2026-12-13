@@ -6,17 +6,20 @@ pr :: #import "modus:contract/plans_recipes"
 #import "modus:source_archive"
 
 @(private)
-Receipt_Kind :: enum {Archive, File}
+Receipt_Kind :: enum {Archive, File, Git}
 
 @(private)
 ARCHIVE_RECEIPT_PREFIX :: "archive_receipt_"
 @(private)
 FILE_RECEIPT_PREFIX :: "file_receipt_"
+@(private)
+GIT_RECEIPT_PREFIX :: "git_receipt_"
 
 @(private)
 receipt_kind :: proc "contextless" (text: string) -> (Receipt_Kind, bool) {
 	if len(text) >= len(ARCHIVE_RECEIPT_PREFIX) && text[:len(ARCHIVE_RECEIPT_PREFIX)] == ARCHIVE_RECEIPT_PREFIX do return .Archive, true
 	if len(text) >= len(FILE_RECEIPT_PREFIX) && text[:len(FILE_RECEIPT_PREFIX)] == FILE_RECEIPT_PREFIX do return .File, true
+	if len(text) >= len(GIT_RECEIPT_PREFIX) && text[:len(GIT_RECEIPT_PREFIX)] == GIT_RECEIPT_PREFIX do return .Git, true
 	return {}, false
 }
 
@@ -25,10 +28,11 @@ receipt_format :: proc "contextless" (kind: Receipt_Kind) -> format_header.Forma
 	switch kind {
 	case .Archive: return .Archive_Receipt
 	case .File: return .File_Receipt
+	case .Git: return .Git_Receipt
 	}
 }
 
-// Format: the header, archive hash, tree hash and checksum of the preceding bytes.
+// Format: the header, source key, tree hash and checksum of the preceding bytes.
 @(private)
 ARCHIVE_RECEIPT_BODY :: format_header.HEADER_SIZE + 2 * blake3.HASH_SIZE
 @(private)
@@ -40,6 +44,7 @@ archive_receipt_name :: proc "contextless" (hash: blake3.Hash, kind: Receipt_Kin
 	switch kind {
 	case .Archive: prefix = ARCHIVE_RECEIPT_PREFIX
 	case .File: prefix = FILE_RECEIPT_PREFIX
+	case .Git: prefix = GIT_RECEIPT_PREFIX
 	}
 	name.length = copy(name.bytes[:], transmute([]u8)prefix)
 	key := source_archive.receipt_key(hash)

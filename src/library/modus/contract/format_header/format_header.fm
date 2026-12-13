@@ -127,6 +127,7 @@ Format :: enum u16 {
 	Recipe_Object,
 	Archive_Receipt,
 	File_Receipt,
+	Git_Receipt,
 	Resumable_Put_State,
 	Replay_History,
 	Input_History,
@@ -305,6 +306,8 @@ identity :: proc "contextless" (format: Format) -> Format_Identity {
 		return {magic = "MODARREC", version = 1, name = "the archive receipt"}
 	case .File_Receipt:
 		return {magic = "MODFIREC", version = 1, name = "the file receipt"}
+	case .Git_Receipt:
+		return {magic = "MODGIREC", version = 1, name = "the Git receipt"}
 	case .Resumable_Put_State:
 		return {magic = "MODRPUTS", version = 2, name = "the state of a resumable put"}
 	case .Replay_History:

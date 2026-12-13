@@ -34,6 +34,7 @@ Dns_Peer_Https :: struct {
 	buffered, matched: int,
 	archive_response: []u8,
 	git_requests, git_responses: [4]string,
+	git_exchanges: int,
 	archive_marker: string,
 	archive_hash, tree_hash: string,
 	build_hash: string,
@@ -147,9 +148,9 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 	if len(peer.https.archive_response) == 0 do return false
 	state := peer.https
 	response := state.archive_response
-	if state.git_requests[0] != "" {
+	if state.git_exchanges != 0 {
 		index := peer.https_accept_count - 1
-		if index < 0 || index >= len(state.git_requests) do return false
+		if index < 0 || index >= state.git_exchanges do return false
 		expected = state.git_requests[index]
 		response = transmute([]u8)state.git_responses[index]
 	} else if peer.https_accept_count == 2 {

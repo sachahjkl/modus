@@ -18,7 +18,7 @@ archive_root: system.Handle
 // The connection owns one pending download. The loan ends before the
 // connection closes, and the caller reads the pages only after both.
 @(private = "file")
-download_archive :: proc "contextless" (address: []u8, transfer: ^system.Handle, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+download_archive :: proc "contextless" (address: []u8, request: ^Source_Request, transfer: ^system.Handle, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
 	requests, opened := system.ring_open(archive_root, error, receive_handles = true)
 	if opened != .Succeeded do return system.own_operation_outcome(opened), 0
 	defer system.ring_close(&requests)
@@ -31,12 +31,14 @@ download_archive :: proc "contextless" (address: []u8, transfer: ^system.Handle,
 
 	file, found := boot_image_module_of_hash(connection.module_hash)
 	if !found do return call_outcome.fail(error, .Data_Damaged, .Damaged, .Modules)
-	download := module.export_find(file, "download")
+	download := module.export_find(file, "download_git" if request.kind == .Git else "download")
 	copy_archive := module.export_find(file, "copy_archive")
 	if download == 0 || copy_archive == 0 do return call_outcome.fail(error, .Operation_Unsupported, .Unsupported, .Modules)
 
-	source := [?]isolated.Argument{{text = address}}
-	size, received := system.call_isolated(&connection, file, download, source[:], error, deadline = system.answer_deadline(system.time()))
+	source := [?]isolated.Argument{{text = address}, {text = transmute([]u8)request.branch}, {}}
+	if request.kind == .Git && request.expected != nil do source[2].text = request.commit[:]
+	arguments := source[:] if request.kind == .Git else source[:1]
+	size, received := system.call_isolated(&connection, file, download, arguments, error, deadline = system.answer_deadline(system.time()))
 	if received != .Succeeded do return received, 0
 	if size < 0 do return call_outcome.fail(error, .Data_Damaged, .Bad_Value, .Bytes, 0, size)
 	if size == 0 do return .Succeeded, 0
@@ -69,11 +71,14 @@ fetch :: proc "c" (address: ^string, result: ^[]pr.Archive_Reference, error: ^er
 @(export, link_name = "resolve_archive")
 resolve_archive :: proc "c" (address: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if failure, ok := caller_check(false, error); !ok do return failure, 0
-	caller := system.service_caller()
-	if caller.grant & isolated.CALLER_AMOUNT_MASK != u64(pr.Recipe_Caller.Archive_Resolver) || caller.grant & isolated.CALLER_READS_ONLY != 0 {
-		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
-	}
+	if !resolver_caller() do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
 	return archive_request(address, result, error)
+}
+
+@(private = "file")
+resolver_caller :: proc "contextless" () -> bool {
+	caller := system.service_caller()
+	return caller != nil && caller.grant & isolated.CALLER_AMOUNT_MASK == u64(pr.Recipe_Caller.Archive_Resolver) && caller.grant & isolated.CALLER_READS_ONLY == 0
 }
 
 @(private = "file")
@@ -124,12 +129,80 @@ forget_archive :: proc "c" (archive_hash, tree_hash: ^string, error: ^errors.Err
 	return .Succeeded, 1
 }
 
-Download_Kind :: enum { Archive, File }
+@(export, link_name = "resolve_git")
+resolve_git :: proc "c" (address, branch: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(false, error); !ok do return failure, 0
+	if !resolver_caller() do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
+	if branch == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
+	view := intrinsics.volatile_load(branch)
+	buffer: [lexicon_pins.REFERENCE_BYTES_MOST]u8
+	if len(view) <= 0 || len(view) > len(buffer) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
+	request := Source_Request{kind = .Git, branch = string(buffer[:copy(buffer[:], view)])}
+	return git_request(address, &request, result, error)
+}
+
+@(private = "file")
+copy_commit :: proc "contextless" (value: ^string, destination: ^[lexicon_pins.COMMIT_LENGTH]u8) -> bool {
+	if value == nil do return false
+	view := intrinsics.volatile_load(value)
+	if len(view) != len(destination^) do return false
+	copy(destination[:], view)
+	return lexicon_pins.commit_valid(string(destination[:]))
+}
+
+@(export, link_name = "fetch_git")
+fetch_git :: proc "c" (address, commit, tree_hash: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(true, error); !ok do return failure, 0
+	request := Source_Request{kind = .Git}
+	if !copy_commit(commit, &request.commit) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
+	tree := pin_hash(tree_hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3) }
+	expected := source_archive.Identity{tree = tree}
+	request.expected = &expected
+	return git_request(address, &request, result, error)
+}
+
+@(export, link_name = "forget_git")
+forget_git :: proc "c" (commit, tree_hash: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(true, error); !ok do return failure, 0
+	name: [lexicon_pins.COMMIT_LENGTH]u8
+	if !copy_commit(commit, &name) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
+	tree := pin_hash(tree_hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2) }
+	refusal := recipes_core.git_forget(&service_state, string(name[:]), tree)
+	if refusal != .None do return recipe_refusal_fail(error, refusal)
+	return .Succeeded, 1
+}
+
+Download_Kind :: enum { Archive, File, Git }
+
+Source_Request :: struct {
+	kind: Download_Kind,
+	branch: string,
+	commit: [lexicon_pins.COMMIT_LENGTH]u8,
+	expected: ^source_archive.Identity,
+	identity: source_archive.Identity,
+}
+
+@(private = "file")
+git_request :: proc "contextless" (address: ^string, request: ^Source_Request, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
+	status, count := source_request(address, request, error)
+	if status == .Succeeded do result[0] = {commit = request.commit, tree_hash = value_kinds.Hash_Field(request.identity.tree)}
+	return status, count
+}
 
 @(private = "file")
 archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record, expected: ^source_archive.Identity = nil, kind: Download_Kind = .Archive) -> (call_outcome.Call_Outcome, i64) {
-	if address == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
+	request := Source_Request{kind = kind, expected = expected}
+	status, count := source_request(address, &request, error)
+	if status == .Succeeded do result[0] = {archive_hash = value_kinds.Hash_Field(request.identity.bytes), tree_hash = value_kinds.Hash_Field(request.identity.tree)}
+	return status, count
+}
+
+@(private = "file")
+source_request :: proc "contextless" (address: ^string, request: ^Source_Request, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	kind, expected := request.kind, request.expected
+	if address == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	view := intrinsics.volatile_load(address)
 	buffer: [lexicon_pins.ADDRESS_BYTES_MOST]u8
 	if len(view) <= 0 || len(view) > len(buffer) {
@@ -138,26 +211,28 @@ archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_R
 	bytes := buffer[:len(view)]
 	copy(bytes, view)
 	if !lexicon_pins.archive_address_valid(string(bytes)) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
+	if kind == .Git && !lexicon_pins.git_address_valid(string(bytes)) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
 
 	if expected != nil {
 		found: bool
 		refusal: pr.Recipe_Refusal
 		switch kind {
 		case .File: found, refusal = recipes_core.file_cached(&service_state, expected^)
+		case .Git: found, refusal = recipes_core.git_cached(&service_state, string(request.commit[:]), expected.tree)
 		case .Archive: found, refusal = recipes_core.archive_cached(&service_state, expected^)
 		}
 		if refusal != .None do return recipe_refusal_fail(error, refusal)
 		if found {
-			result[0] = {archive_hash = value_kinds.Hash_Field(expected.bytes), tree_hash = value_kinds.Hash_Field(expected.tree)}
+			request.identity = expected^
 			return .Succeeded, 1
 		}
 	}
 
 	transfer: system.Handle
 	defer if transfer != 0 do system.close(transfer)
-	downloaded, size := download_archive(bytes, &transfer, error)
+	downloaded, size := download_archive(bytes, request, &transfer, error)
 	if downloaded != .Succeeded do return downloaded, 0
-	if size == 0 do return import_download(nil, result, error, expected, kind)
+	if size == 0 do return import_download(nil, request, error)
 	pages := (u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	private_memory, created := system.memory_create(pages, error = error)
 	if created != .Succeeded do return system.own_operation_outcome(created), 0
@@ -171,14 +246,28 @@ archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_R
 	if copied != u64(size) do return call_outcome.fail(error, .Data_Damaged, .Bad_Value, .Bytes, 0, i64(copied), size)
 	system.close(transfer)
 	transfer = 0
-	return import_download(input, result, error, expected, kind)
+	return import_download(input, request, error)
 }
 
 @(private = "file")
-import_download :: proc "contextless" (input: []u8, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record, expected: ^source_archive.Identity, kind: Download_Kind) -> (call_outcome.Call_Outcome, i64) {
+import_download :: proc "contextless" (received: []u8, request: ^Source_Request, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	input := received
+	kind, expected := request.kind, request.expected
+	pinned_tree: ^blake3.Hash
+	if kind == .Git {
+		if len(input) <= len(request.commit) do return call_outcome.fail(error, .Data_Damaged, .Damaged, .Bytes)
+		commit := string(input[:len(request.commit)])
+		if !lexicon_pins.commit_valid(commit) do return call_outcome.fail(error, .Data_Damaged, .Damaged, .Bytes)
+		if expected != nil {
+			if commit != string(request.commit[:]) do return recipe_refusal_fail(error, .Hash_Mismatch)
+			pinned_tree = &expected.tree
+		}
+		copy(request.commit[:], commit)
+		input = input[len(request.commit):]
+	}
 	// A file needs space for one tree, independent of the blob size.
 	pages := u64(1)
-	if kind == .Archive do pages = max(pages, (u64(len(input)) + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
+	if kind != .File do pages = max(pages, (u64(len(input)) + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 
 	// Grow only when the import needs more space.
 	// Keep the service reserve available for storage operations.
@@ -196,14 +285,19 @@ import_download :: proc "contextless" (input: []u8, result: ^[]pr.Archive_Refere
 		identity: source_archive.Identity
 		problem: source_archive.Problem
 		refusal: pr.Recipe_Refusal
-		if expected == nil {
-			identity, problem, refusal = recipes_core.resolve_archive(&service_state, space, input)
-		} else {
-			identity = expected^
-			switch kind {
-			case .File: problem, refusal = recipes_core.import_file(&service_state, space, input, identity)
-			case .Archive: problem, refusal = recipes_core.import_archive(&service_state, space, input, identity)
+		switch kind {
+		case .Git:
+			identity.tree, problem, refusal = recipes_core.import_git(&service_state, space, input, string(request.commit[:]), pinned_tree)
+		case .Archive:
+			if expected == nil {
+				identity, problem, refusal = recipes_core.resolve_archive(&service_state, space, input)
+			} else {
+				identity = expected^
+				problem, refusal = recipes_core.import_archive(&service_state, space, input, identity)
 			}
+		case .File:
+			identity = expected^
+			problem, refusal = recipes_core.import_file(&service_state, space, input, identity)
 		}
 		if refusal != .None do return recipe_refusal_fail(error, refusal)
 		if problem == .Space {
@@ -211,7 +305,7 @@ import_download :: proc "contextless" (input: []u8, result: ^[]pr.Archive_Refere
 			continue
 		}
 		if problem != .None do return call_outcome.fail(error, .Data_Damaged, .Damaged, .Bytes)
-		result[0] = {archive_hash = value_kinds.Hash_Field(identity.bytes), tree_hash = value_kinds.Hash_Field(identity.tree)}
+		request.identity = identity
 		return .Succeeded, 1
 	}
 	return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Budget, .Pages, 0, 0, i64(limit + 1), i64(limit))

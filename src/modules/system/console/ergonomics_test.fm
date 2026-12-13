@@ -777,11 +777,11 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 
 	request := "recipes.fetch(\"https://source.test/source\")"
 	testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)request) == .Requires_Principal_Approval)
-	for line in ([?]string{"recipes.fetch_file(\"https://source.test/source\", \"abc\")", "recipes.forget_file(\"abc\")"}) {
+	for line in ([?]string{"recipes.fetch_file(\"https://source.test/source\", \"abc\")", "recipes.forget_file(\"abc\")", `recipes.fetch_git("https://source.test/new", "abc", "def")`, `recipes.forget_git("abc", "def")`}) {
 		testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)line) == .Requires_Principal_Approval)
 	}
 	file_args := [3]Value{{kind = .Text}, {kind = .Integer}, {kind = .Text}}
-	for name in ([?]string{"recipes.fetch_file", "recipes.forget_file"}) {
+	for name in ([?]string{"recipes.fetch_file", "recipes.forget_file", "recipes.fetch_git", "recipes.forget_git"}) {
 		for bad in ([?][]Value{nil, file_args[:], file_args[:2], file_args[1:], file_args[1:2]}) {
 			ergonomics_clear_line()
 			result := call_run(name, bad)
@@ -861,6 +861,60 @@ recipes_archive_selects_only_the_named_pin :: proc(t: ^testing.T) {
 	}
 }
 
+@(private = "file")
+recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
+	address :: "https://github.com/a/b"
+	commit :: "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"
+	tree := blake3.hash(transmute([]u8)"tree")
+	buffer: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	pin: lexicon_pins.Pin
+	for fault in ([?]string{"address", "branch", "commit", "path", "tree", ""}) {
+		writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
+		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+		declaration_eval.output_write_u32(&writer, 5 if fault == "path" else 4)
+		declaration_eval.output_write_string(&writer, "address")
+		declaration_eval.output_write_text(&writer, "https://github.com/a/b?q" if fault == "address" else address)
+		declaration_eval.output_write_string(&writer, "branch")
+		declaration_eval.output_write_text(&writer, "a..b" if fault == "branch" else "main")
+		declaration_eval.output_write_string(&writer, "commit")
+		declaration_eval.output_write_text(&writer, "0000000000000000000000000000000000000000" if fault == "commit" else commit)
+		if fault == "path" {
+			declaration_eval.output_write_string(&writer, "path")
+			declaration_eval.output_write_text(&writer, "sub")
+		}
+		declaration_eval.output_write_string(&writer, "tree")
+		declaration_eval.output_write_hash(&writer, blake3.Hash{} if fault == "tree" else tree)
+		accepted: bool
+		pin, accepted = recipes_git_pin(buffer[:writer.written], "source")
+		testing.expect(t, !writer.overflow && accepted == (fault == ""))
+	}
+	for fault in ([?]string{"name", "type", "kind", "commit", "tree", ""}) {
+		ergonomics_clear_line()
+		columns := [2]Column{
+			{name = "commit", type = .Text, detail = lexicon_pins.COMMIT_LENGTH},
+			{name = "tree_hash", type = .Bytes, detail = 32, kind = .Hash},
+		}
+		if fault == "name" do columns[0].name = "other"
+		if fault == "type" do columns[0].type = .Bytes
+		if fault == "kind" do columns[1].kind = .Hash_Head
+		table, made := made_table("Git_Reference", columns[:])
+		testing.expect(t, made && table.size == size_of(pr.Git_Reference))
+		row := made_row(&table)
+		copy(row[:lexicon_pins.COMMIT_LENGTH], commit)
+		copy(row[lexicon_pins.COMMIT_LENGTH:], tree[:])
+		if fault == "commit" do row[0] = 'a'
+		if fault == "tree" do row[len(row)-1] = ~row[len(row)-1]
+		reply := made_value(&table, "recipes.fetch_git")
+		testing.expect(t, recipes_git_matches(reply, &pin) == (fault == ""))
+		if fault == "" {
+			_ = made_row(&table)
+			testing.expect(t, !recipes_git_matches(made_value(&table, "recipes.fetch_git"), &pin))
+			reply.record = row[:len(row)-1]
+			testing.expect(t, !recipes_git_matches(reply, &pin))
+		}
+	}
+}
+
 run_ergonomics_tests :: proc() -> int {
 	t: testing.T
 	help_accepts_zero_or_one_text_argument_and_refuses_bad_calls(&t)
@@ -874,6 +928,7 @@ run_ergonomics_tests :: proc() -> int {
 	module_handle_isolation_compaction_help_unload_and_reassignment(&t)
 	recipes_fetch_checks_address_and_archive_reference(&t)
 	recipes_archive_selects_only_the_named_pin(&t)
+	recipes_git_checks_the_pin_and_the_reference(&t)
 	recipes_publish_console_commands_validate_inputs_and_help_topics(&t)
 	lexicon_install_record_fits_record_size_limit(&t)
 	return t.failed

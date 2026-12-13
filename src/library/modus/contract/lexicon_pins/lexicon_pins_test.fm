@@ -177,7 +177,7 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	commit_41 := concat_strings(&arena, commit_41_parts[:])
 	commit_upper, upper_err := strings.to_upper(COMMIT_A, memory.arena_allocator(&arena))
 	testing.expect(t, upper_err == .None)
-	for commit in ([?]string{COMMIT_A[:39], commit_41, commit_upper}) {
+	for commit in ([?]string{COMMIT_A[:39], commit_41, commit_upper, "0000000000000000000000000000000000000000"}) {
 		pins_in := [1]Test_Pin{{name = "lexpkgs", fields = good_fields(&arena, commit = commit)}}
 		problem = read_refusal(test_output(&arena, pins_in[:]))
 		testing.expect(t, problem.refusal == .Commit_Not_Valid && problem.field == "commit", "invalid commit must be refused")

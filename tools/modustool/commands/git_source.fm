@@ -26,9 +26,10 @@ git_check_pin :: proc(arena: ^memory.Arena, fixture_tree: string) -> ([]u8, bool
 }
 
 // The peer compares the wire bytes independently of the guest encoder.
-git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
-	pack := read_file_bytes(arena, "src/library/modus/source_git/one_file.pack") or_return
-	if len(pack) != 213 do return false
+git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, build := false) -> bool {
+	file := "src/library/modus/source_git/lexicon.pack" if build else "src/library/modus/source_git/one_file.pack"
+	pack := read_file_bytes(arena, file) or_return
+	if len(pack) != (242 if build else 213) do return false
 	headers :: " HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\nGit-Protocol: version=2\r\nAccept: application/x-git-upload-pack-"
 	discovery :: "/info/refs?service=git-upload-pack" + headers + "advertisement\r\n\r\n"
 	post :: "POST /new/git-upload-pack" + headers + "result\r\nContent-Type: application/x-git-upload-pack-request\r\nContent-Length: "
@@ -40,7 +41,8 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
 	}
 	ok :: "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-"
 	result :: ok + "result\r\nConnection: close\r\nContent-Length: "
-	prefix :: result + "235\r\n\r\n000dpackfile\n00da\x01"
+	prefix := result + "235\r\n\r\n000dpackfile\n00da\x01"
+	if build do prefix = result + "264\r\n\r\n000dpackfile\n00f7\x01"
 	wire := memory.arena_allocate_bytes(arena, len(prefix) + len(pack) + 4) or_return
 	copy(wire, prefix)
 	copy(wire[len(prefix):], pack)
@@ -50,6 +52,17 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
 		ok + "advertisement\r\nConnection: close\r\nContent-Length: 48\r\n\r\n" + "000eversion 2\n000cls-refs\n0012fetch=shallow\n0000",
 		result + "65\r\n\r\n" + "003d02a29ae0bdd71d07cd2af48f987c4482ac81f1a6 refs/heads/main\n0000",
 		string(wire),
+	}
+	if update do state.git_responses[2] = result + "65\r\n\r\n003d3adb83c9da1b9751776e0922d6a00ceb1f4702ac refs/heads/main\n0000"
+	state.git_exchanges = len(state.git_requests)
+	if build {
+		// A pinned build requests the commit directly, with no ls-refs.
+		state.git_exchanges = 2
+		state.git_requests[0] = state.git_requests[1]
+		commit := "d74a94c0ef5d926c25bcbe0aca89cf7f18373342" if state.build_case == .Wrong_Bytes else "d74a94c0ef5d926c25bcbe0aca89cf7f18373341"
+		state.git_requests[1] = fmt_arena(arena, "{}{}{}", post + "114\r\n\r\n0012command=fetch\n00010010no-progress\n000ddeepen 1\n0032want ", commit, "\n0009done\n0000") or_return
+		state.git_responses[0] = state.git_responses[1]
+		state.git_responses[1] = state.git_responses[3]
 	}
 	return true
 }

@@ -409,7 +409,7 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 		}
 		kind, _ := decl_lazy_field(ws, source, "kind") or_return
 		bytes_value, has_bytes := decl_lazy_field(ws, pin, "bytes") or_return
-		root_archive_input := ""
+		absent: declaration_eval.Failure_Kind
 		if value_text(eval, kind) == "archive" {
 			address, _ := decl_lazy_field(ws, source, "address") or_return
 			pinned_address, found := decl_lazy_field(ws, pin, "address") or_return
@@ -420,13 +420,16 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 				return {}, false
 			}
 			if !entry.in_tree {
-				root_archive_input = name
+				absent = .Archive_Absent
 			}
 		} else if has_bytes {
 			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
 			return {}, false
+		} else if !entry.in_tree && (value_text(eval, kind) == "git" || value_text(eval, kind) == "github") {
+			fetchable := decl_git_input(ws, source, pin, value_text(eval, kind), place) or_return
+			if fetchable do absent = .Git_Absent
 		}
-		value = decl_reference(ws, tree, place, root_archive_input) or_return
+		value = decl_reference(ws, tree, place, name, absent) or_return
 	} else {
 		decl_host_fail(ws, .Type_Error, name, place)
 		return {}, false
@@ -495,9 +498,41 @@ decl_input_value_allowed :: proc "contextless" (ws: ^Declaration_Workspace, chun
 	return declaration, entry.inputs_record_state != .Not_Started && entry.inputs_record_chunk == chunk
 }
 
+// A local tree needs no network metadata. Only a branch pin can authorize a fetch.
+@(private)
+decl_git_input :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: Value, kind: string, place: lex_parser.Place) -> (fetchable, ok: bool) {
+	eval := &ws.evaluation
+	branch, explicit := decl_lazy_field(ws, source, "branch") or_return
+	if !explicit do return false, true
+	_, scoped := decl_lazy_field(ws, source, "path") or_return
+	if scoped || len(decl_shape_names(ws, pin)) != 4 do return false, true
+	pinned_branch, pinned := decl_lazy_field(ws, pin, "branch") or_return
+	if !pinned do return false, true
+	address, found := decl_lazy_field(ws, pin, "address") or_return
+	commit, present := decl_lazy_field(ws, pin, "commit") or_return
+	if !found || !present do return false, true
+	declared, _ := decl_lazy_field(ws, source, "repository" if kind == "github" else "address") or_return
+	expected := value_text(eval, declared)
+	github: [lexicon_pins.ADDRESS_BYTES_MOST]u8
+	if kind == "github" {
+		length := lexicon_pins.github_address(github[:], expected) or {
+			decl_host_fail(ws, .Type_Error, "repository", place)
+			return false, false
+		}
+		expected = string(github[:length])
+	}
+	if address.kind != .Text || value_text(eval, address) != expected || !lexicon_pins.git_address_valid(expected) ||
+	   pinned_branch.kind != .Text || value_text(eval, pinned_branch) != value_text(eval, branch) ||
+	   !lexicon_pins.git_branch_valid(value_text(eval, branch)) || commit.kind != .Text || !lexicon_pins.commit_valid(value_text(eval, commit)) {
+		decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
+		return false, false
+	}
+	return true, true
+}
+
 // Only the caller knows which input was forced. Other inputs can pin the same tree.
 @(private)
-decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.Hash, place: lex_parser.Place, root_archive_input := "") -> (value: Value, ok: bool) {
+decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.Hash, place: lex_parser.Place, input := "", absent: declaration_eval.Failure_Kind = .None) -> (value: Value, ok: bool) {
 	for index in 0 ..< ws.declaration_count {
 		entry := &ws.declarations[index]
 		if !entry.in_tree || entry.tree != tree || entry.override_count != 0 {
@@ -514,8 +549,8 @@ decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.H
 	switch lookup {
 	case .Found:
 	case .Tree_Absent:
-		if root_archive_input != "" && ws.tree_absent == tree {
-			decl_host_fail(ws, .Archive_Absent, root_archive_input, place)
+		if absent != .None && ws.tree_absent == tree {
+			decl_host_fail(ws, absent, input, place)
 			return {}, false
 		}
 		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, ws.tree_absent), place)

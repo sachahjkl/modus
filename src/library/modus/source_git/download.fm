@@ -77,8 +77,8 @@ command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, re
 download :: proc "contextless" (ctx: ^system.Context, address, branch, pinned: string, space, response, work: ^system.Arena, deadline: u64) -> (transfer: Transfer, problem: source_transport.Problem) {
 	context = empty_context()
 	if space == nil || space == work || space == response || space.used_bytes != 0 do return {}, .Setup
-	if !lexicon_pins.archive_address_valid(address) || strings.index_byte(address, '?') >= 0 ||
-	   (branch == "" && pinned == "") || len(branch) > lexicon_pins.REFERENCE_BYTES_MOST ||
+	if !lexicon_pins.git_address_valid(address) ||
+	   (branch == "" && pinned == "") || (branch != "" && !lexicon_pins.git_branch_valid(branch)) ||
 	   (pinned != "" && !lexicon_pins.commit_valid(pinned)) do return {}, .Request
 	repository := address
 	if strings.has_suffix(repository, "/") do repository = repository[:len(repository)-1]

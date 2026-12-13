@@ -65,6 +65,8 @@ HELP_TOPICS := [?]Help_Topic {
 	{"lexicons.install", HELP_LEXICONS_INSTALL},
 	{"recipes.fetch", HELP_RECIPES_FETCH},
 	{"recipes.fetch_pinned", "recipes.fetch_pinned(address, archive_hash, tree_hash) checks the stored tree before it requests the archive. Give each hash as 64 hexadecimal digits in quotes."},
+	{"recipes.fetch_git", "recipes.fetch_git(address, commit, tree_hash) checks the stored tree or fetches the exact commit. Quote the 40 commit digits and the 64 tree hash digits."},
+	{"recipes.forget_git", "recipes.forget_git(commit, tree_hash) releases a Git receipt. Collection keeps objects that other sources or recipes use."},
 	{"recipes.fetch_file", "recipes.fetch_file(address, hash) checks the BLAKE3 hash of the raw file bytes. Give 64 lowercase hexadecimal digits in quotes. The tree contains one blob named source."},
 	{"recipes.forget_archive", "recipes.forget_archive(archive_hash, tree_hash) releases the archive. Collection removes only objects with no other reference."},
 	{"recipes.forget_file", "recipes.forget_file(hash) releases the file reference. Use the archive_hash field from recipes.fetch_file, not the tree hash."},

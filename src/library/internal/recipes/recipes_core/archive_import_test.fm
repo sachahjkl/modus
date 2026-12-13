@@ -15,7 +15,81 @@ run_archive_import_test :: proc() -> int {
 	t: testing.T
 	archive_store_closure(&t)
 	file_store_closure(&t)
+	git_store_closure(&t)
 	return t.failed
+}
+
+@(test)
+git_store_closure :: proc(t: ^testing.T) {
+	store: Large_Store
+	defer large_store_destroy(&store)
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	state_init(state, large_store_port(&store))
+	workspace := (^Retention_Workspace)(_rt.heap_alloc(size_of(Retention_Workspace)))
+	defer _rt.heap_free(workspace)
+	space: [128 * 1024]u8
+	commit :: "3adb83c9da1b9751776e0922d6a00ceb1f4702ac"
+	fixture := #load("../../../modus/source_git/one_file.pack")
+	pack, allocated := memory.make_slice(u8, len(fixture), context.allocator)
+	if !testing.expect(t, allocated == .None) do return
+	defer memory.free_slice(pack, context.allocator)
+	copy(pack, fixture)
+	input := transmute([]u8)"modus source\n"
+	pin, check := file_identity(blake3.hash(input))
+	if !testing.expect(t, check == .None) do return
+	zero: blake3.Hash
+	for bad in ([?]string{"", "0000000000000000000000000000000000000000", "3Adb83c9da1b9751776e0922d6a00ceb1f4702ac"}) {
+		result, problem, refusal := import_git(state, space[:], pack, bad, nil)
+		testing.expect(t, problem == .Bytes && refusal == .None && result == zero)
+		found, status := git_cached(state, bad, pin.tree)
+		testing.expect(t, !found && status == .Hash_Mismatch && git_forget(state, bad, pin.tree) == .Hash_Mismatch)
+	}
+	wrong := pin.tree
+	wrong[31] ~= 1
+	for expected in ([?]blake3.Hash{zero, wrong}) {
+		want := expected
+		result, problem, refusal := import_git(state, space[:], pack, commit, &want)
+		testing.expect(t, problem == .Tree && refusal == .None && result == zero)
+	}
+	result, problem, refusal := import_git(state, space[:], pack[:len(pack)-1], commit, nil)
+	testing.expect(t, problem == .Bytes && refusal == .None && result == zero && store.generation == 0)
+	state.store.rename = proc "contextless" (user: rawptr, from, to: string) -> pr.Private_Store_Status {
+		if kind, receipt := receipt_kind(to); receipt && kind == .Git do return .Failed
+		port := large_store_port((^Large_Store)(user))
+		return pr.private_store_rename(&port, from, to)
+	}
+	result, problem, refusal = import_git(state, space[:], pack, commit, nil)
+	testing.expect(t, result == zero && problem == .Write && refusal == .Store_Failed && store.count == 0)
+	state.store = large_store_port(&store)
+	result, problem, refusal = import_git(state, space[:], pack, commit, nil)
+	if !testing.expect(t, result == pin.tree && problem == .None && refusal == .None && store.count == 3) do return
+	generation := store.generation
+	state_init(state, large_store_port(&store))
+	state.store.write = nil
+	result, problem, refusal = import_git(state, space[:], pack, commit, &pin.tree)
+	testing.expect(t, result == pin.tree && problem == .None && refusal == .None && store.generation == generation)
+	found, status := git_cached(state, commit, wrong)
+	testing.expect(t, !found && status == .Hash_Mismatch && git_forget(state, commit, wrong) == .Hash_Mismatch)
+	found, status = git_cached(state, "3adb83c9da1b9751776e0922d6a00ceb1f4702ad", pin.tree)
+	testing.expect(t, !found && status == .None)
+	found, status = git_cached(state, commit, pin.tree)
+	testing.expect(t, found && status == .None)
+	state.store = large_store_port(&store)
+	kept := retention_collect(state, nil, nil, workspace)
+	testing.expect(t, kept.refusal == .None && kept.kept == 2 && kept.removed == 0)
+
+	// A file receipt can share both objects without proving the Git commit.
+	problem, refusal = import_file(state, space[:], input, pin)
+	testing.expect(t, problem == .None && refusal == .None && store.count == 4)
+	testing.expect(t, git_forget(state, commit, pin.tree) == .None)
+	found, status = git_cached(state, commit, pin.tree)
+	testing.expect(t, !found && status == .None)
+	kept = retention_collect(state, nil, nil, workspace)
+	testing.expect(t, kept.refusal == .None && kept.kept == 2 && kept.removed == 0)
+	testing.expect(t, file_forget(state, pin) == .None)
+	swept := retention_collect(state, nil, nil, workspace)
+	testing.expect(t, swept.refusal == .None && swept.removed == 2 && store.count == 0)
 }
 
 @(test)

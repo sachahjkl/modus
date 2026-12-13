@@ -278,7 +278,7 @@ lexicon {
 
 ### What `pins.lex` records
 
-`lexicons.pins` and `lexicons.inputs` expose the source kind with the git commit or the archive hash. A tree alone cannot establish which archive produced it. The tree-only update therefore refuses an archive pin before it writes to the store.
+`lexicons.pins` and `lexicons.inputs` expose the source kind with the git commit or the archive hash. A tree alone cannot establish which archive produced it. A tree-only change also breaks the binding to a branch commit. Refuse it for an archive pin or a branch in either the declaration or the pin.
 
 Only the service can move an archive pin after `source_archive` verifies the archive. The selected pin must still name the resolved address. The service stages both nonzero hashes together and publishes them only after the store accepts the whole lexicon. A repack changes only the bytes line. The diff names a line only when exactly one line changes. Identical pins need no write.
 
@@ -322,7 +322,11 @@ percent-escape checks. A pin cannot authorize an unusable request.
 
 ### The evaluation reads the trees that it reaches
 
-The evaluator reports a missing object as `Tree_Absent` with its hash, with one exception. When the root lexicon forces an archive input, the evaluator first checks the declared address and both nonzero hashes in its pin. If the root node of that input is absent, it reports `Archive_Absent` with only the exact input name. The service can then use the root pin and repeat the evaluation. The evaluator never fetches an archive.
+The evaluator reports a missing object as `Tree_Absent` with its hash. Two exceptions identify a forced input of the root lexicon by its exact name. For `Archive_Absent`, the declared address must match the pin and both hashes must be nonzero.
+
+For `Git_Absent`, only a genuine `git` or `github` call with an explicit branch and no `path` argument can request a fetch. The four fields of the pin bind the exact HTTPS address and branch to a nonzero commit and tree. Other pin forms can still supply local trees. The evaluator never fetches a source.
+
+The console selects that name from the same immutable bundle. It sends the commit and tree to `recipes.fetch_git`, never the branch. A branch can move between evaluation and download. Only one Git reference with both expected values permits a retry.
 
 The name comes from the forced input, never from a search for a matching tree hash. Unused inputs can share that hash. Direct references, inputs of sub-lexicons and missing child objects still give `Tree_Absent`. Each retry adds at least one object, so the reachable objects bound the number of retries.
 

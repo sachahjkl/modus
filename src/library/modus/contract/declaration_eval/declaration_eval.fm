@@ -542,6 +542,7 @@ Failure_Kind :: enum u8 {
 	Outputs_Read                 = 25, // x.outputs of a lexicon: the value of a lexicon is its outputs, so x.<output> reads one.
 	Input_Override_Not_Reference = 26, // with { inputs... } on a lexicon record made in the same evaluation rather than a declaration reference.
 	Archive_Absent               = 27, // The root node of a pinned archive input of the root lexicon is absent. The detail is the input name.
+	Git_Absent                   = 28, // The pinned Git root is absent. The detail names the forced input of the root lexicon.
 }
 
 // Canonical value tags in the output buffer.

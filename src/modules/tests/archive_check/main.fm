@@ -18,6 +18,7 @@ MODULE_START_OBJECTS :: [?]system.Start_Object{32}
 requests: ring.Ring
 connection: system.Call_Connection
 file: []u8
+git_fixture: bool
 
 expected :: pr.Archive_Reference{
 	archive_hash = {
@@ -55,18 +56,25 @@ call :: proc "contextless" (name: string, arguments: []isolated.Argument, rows: 
 	return true
 }
 
+fixture_pin :: proc "contextless" () -> pr.Pin_Row {
+	pin := pr.Pin_Row{tree_hash = expected.tree_hash}
+	copy(pin.name[:], "source")
+	if git_fixture {
+		pin.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Git)
+		copy(pin.commit[:], "3adb83c9da1b9751776e0922d6a00ceb1f4702ac")
+	} else {
+		pin.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive)
+		pin.archive_hash = expected.archive_hash
+	}
+	return pin
+}
+
 check_pins :: proc "contextless" () -> bool {
 	// A second row exposes excess results even when the caller truncates the table.
 	rows: [2]pr.Pin_Row
 	arguments := [?]isolated.Argument{text_argument("archive_fixture")}
 	if !call("pins", arguments[:], ([^]u8)(&rows)[:size_of(rows)]) do return false
-	pin := pr.Pin_Row{
-		source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive),
-		archive_hash = expected.archive_hash,
-		tree_hash = expected.tree_hash,
-	}
-	copy(pin.name[:], "source")
-	if rows[0] != pin do wrong("unexpected archive pin")
+	if rows[0] != fixture_pin() do wrong("unexpected source pin")
 	return true
 }
 
@@ -89,11 +97,17 @@ load_fixture :: proc "contextless" () {
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "source")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	declaration_eval.output_write_u32(&writer, 3)
+	declaration_eval.output_write_u32(&writer, 4 if git_fixture else 3)
 	declaration_eval.output_write_string(&writer, "address")
-	declaration_eval.output_write_text(&writer, "https://source.test/source")
+	if git_fixture {
+		declaration_eval.output_write_text(&writer, "https://source.test/old")
+		declaration_eval.output_write_string(&writer, "branch")
+		declaration_eval.output_write_text(&writer, "main")
+	} else {
+		declaration_eval.output_write_text(&writer, "https://source.test/source")
+	}
 	declaration_eval.output_write_string(&writer, "kind")
-	declaration_eval.output_write_text(&writer, "archive")
+	declaration_eval.output_write_text(&writer, "git" if git_fixture else "archive")
 	declaration_eval.output_write_string(&writer, "provenance")
 	declaration_eval.output_write_member(&writer, "Source")
 	declaration_eval.output_write_string(&writer, "license")
@@ -117,6 +131,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if mapped != .Succeeded do wrong("cannot map image", i64(mapped))
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	git_fixture = system.image_resource_find(image, "git_fixture") != nil
 	connected: call_outcome.Call_Outcome
 	connection, connected = system.service_connection(&requests, 1, "lexicons")
 	if connected != .Succeeded do wrong("cannot connect to lexicons", i64(connected))
@@ -130,9 +145,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	load_fixture()
 	arguments := [?]isolated.Argument{text_argument("archive_fixture"), text_argument("source")}
-	rows: [2]pr.Archive_Reference
+	rows: [2]pr.Pin_Row
 	call("update", arguments[:], ([^]u8)(&rows)[:size_of(rows)])
-	if rows[0] != expected do wrong("unexpected archive reference")
+	if rows[0] != fixture_pin() do wrong("unexpected update result")
 	if !check_pins() do wrong("missing lexicon after update")
 	system.log_fact(.Info, Updated{})
 	system.stop(.Done)

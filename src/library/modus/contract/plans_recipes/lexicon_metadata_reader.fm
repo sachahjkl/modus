@@ -929,38 +929,114 @@ lexicon_output_description_read :: proc "contextless" (
 	return 0, false, .None
 }
 
-// The declaration and evaluation belong to the same loaded object. The
-// address borrows the evaluation, not the caller's load buffer.
-lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (address: string, provenance: lexicon_metadata.Source_Provenance, refusal: Lexicon_Refusal) {
-	if !lexicon_pins.name_valid(input_name) do return "", {}, .Invalid_Pin_Name
-	if declaration.inputs_offset == 0 do return "", {}, .Pin_Not_Found
+Git_Source :: struct {
+	address: [lexicon_pins.ADDRESS_BYTES_MOST]u8,
+	address_length: int,
+	branch: [lexicon_pins.REFERENCE_BYTES_MOST]u8,
+	branch_length: int,
+	provenance: lexicon_metadata.Source_Provenance,
+}
+
+git_address :: proc "contextless" (source: ^Git_Source) -> string {
+	return string(source.address[:source.address_length])
+}
+
+git_branch :: proc "contextless" (source: ^Git_Source) -> string {
+	return string(source.branch[:source.branch_length])
+}
+
+@(private = "file")
+source_key :: proc "contextless" (reader: ^declaration_eval.Output_Reader, expected: string) -> bool {
+	key := declaration_eval.output_read_string(reader) or { return false }
+	return key == expected
+}
+
+// A path can prevent a download without making a branch pin editable.
+tree_change_check :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> Lexicon_Refusal {
+	reader, refusal := input_source_reader(declaration, evaluation, input_name)
+	if refusal == .Pin_Not_Found do return .None
+	if refusal != .None do return refusal
+	fields := declaration_eval.output_read_u32(&reader) or { return .Bad_Evaluation }
+	for _ in 0 ..< fields {
+		key := declaration_eval.output_read_string(&reader) or { return .Bad_Evaluation }
+		if key == "branch" do return .Pins_Refused
+		if declaration_eval.output_skip_value(&reader, 4) != .None do return .Bad_Evaluation
+	}
+	return .None
+}
+
+lexicon_git_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (source: Git_Source, refusal: Lexicon_Refusal) {
+	reader := input_source_reader(declaration, evaluation, input_name) or_return
+	fields := declaration_eval.output_read_u32(&reader) or { return {}, .Bad_Evaluation }
+	if fields != 4 do return {}, .Pins_Refused
+	// Canonical field order distinguishes address-first git from branch-first github.
+	first := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
+	if first == "address" {
+		address := read_text_field(&reader) or { return {}, .Pins_Refused }
+		if !lexicon_pins.git_address_valid(address) do return {}, .Pins_Refused
+		copy(source.address[:], address)
+		source.address_length = len(address)
+		if !source_key(&reader, "branch") do return {}, .Pins_Refused
+	} else if first != "branch" {
+		return {}, .Pins_Refused
+	}
+	branch := read_text_field(&reader) or { return {}, .Pins_Refused }
+	if !lexicon_pins.git_branch_valid(branch) || !source_key(&reader, "kind") do return {}, .Pins_Refused
+	kind := read_text_field(&reader) or { return {}, .Pins_Refused }
+	if !source_key(&reader, "provenance") do return {}, .Pins_Refused
+	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return {}, .Pins_Refused
+	member := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
+	source.provenance = lexicon_metadata.source_provenance_of_member(member) or { return {}, .Pins_Refused }
+	if first == "branch" {
+		if kind != "github" || !source_key(&reader, "repository") do return {}, .Pins_Refused
+		repository := read_text_field(&reader) or { return {}, .Pins_Refused }
+		source.address_length = lexicon_pins.github_address(source.address[:], repository) or { return {}, .Pins_Refused }
+	} else if kind != "git" {
+		return {}, .Pins_Refused
+	}
+	copy(source.branch[:], branch)
+	source.branch_length = len(branch)
+	return source, .None
+}
+
+@(private = "file")
+input_source_reader :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (source: declaration_eval.Output_Reader, refusal: Lexicon_Refusal) {
+	if !lexicon_pins.name_valid(input_name) do return {}, .Invalid_Pin_Name
+	if declaration.inputs_offset == 0 do return {}, .Pin_Not_Found
 	reader := declaration_eval.Output_Reader{bytes = evaluation, offset = declaration.inputs_offset}
-	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return "", {}, .Pins_Refused
-	count := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
+	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return {}, .Pins_Refused
+	count := declaration_eval.output_read_u32(&reader) or { return {}, .Bad_Evaluation }
 	for _ in 0 ..< count {
-		name := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
+		name := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
 		if name != input_name {
-			if declaration_eval.output_skip_value(&reader, 3) != .None do return "", {}, .Bad_Evaluation
+			if declaration_eval.output_skip_value(&reader, 3) != .None do return {}, .Bad_Evaluation
 			continue
 		}
 		// A source is an ordinary record on the wire. Require the exact
 		// canonical shape, including a member rather than a default.
-		if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return "", {}, .Pins_Refused
-		fields := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
-		if fields != 3 do return "", {}, .Pins_Refused
-		if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "address" do return "", {}, .Pins_Refused
-		source, ok := read_text_field(&reader)
-		if !ok || !lexicon_pins.archive_address_valid(source) do return "", {}, .Pins_Refused
-		if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "kind" do return "", {}, .Pins_Refused
-		if kind, valid := read_text_field(&reader); !valid || kind != "archive" do return "", {}, .Pins_Refused
-		if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "provenance" do return "", {}, .Pins_Refused
-		if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return "", {}, .Pins_Refused
-		member := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
-		value, known := lexicon_metadata.source_provenance_of_member(member)
-		if !known do return "", {}, .Pins_Refused
-		return source, value, .None
+		if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Record do return {}, .Pins_Refused
+		return reader, .None
 	}
-	return "", {}, .Pin_Not_Found
+	return {}, .Pin_Not_Found
+}
+
+// The declaration and evaluation belong to the same loaded object. The
+// address borrows the evaluation, not the caller's load buffer.
+lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (address: string, provenance: lexicon_metadata.Source_Provenance, refusal: Lexicon_Refusal) {
+	reader := input_source_reader(declaration, evaluation, input_name) or_return
+	fields := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
+	if fields != 3 do return "", {}, .Pins_Refused
+	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "address" do return "", {}, .Pins_Refused
+	source, ok := read_text_field(&reader)
+	if !ok || !lexicon_pins.archive_address_valid(source) do return "", {}, .Pins_Refused
+	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "kind" do return "", {}, .Pins_Refused
+	if kind, valid := read_text_field(&reader); !valid || kind != "archive" do return "", {}, .Pins_Refused
+	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "provenance" do return "", {}, .Pins_Refused
+	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return "", {}, .Pins_Refused
+	member := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
+	value, known := lexicon_metadata.source_provenance_of_member(member)
+	if !known do return "", {}, .Pins_Refused
+	return source, value, .None
 }
 
 // lexicon_inputs_sources_read reads each input's source kind and declared

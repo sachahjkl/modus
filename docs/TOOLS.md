@@ -1430,6 +1430,8 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine github` | Fetch the GitHub icon with the guest network service and Mozilla trust store. Requires Internet access. |
 | `machine git` | Resolve `main` and verify the pinned lexpkgs commit and tree over Git Smart HTTP v2 in the guest. Requires Internet access. |
 | `machine git_wire` | Check Git discovery after a redirect, the branch query and the pinned fetch against an isolated HTTPS server. |
+| `machine git_pin` | Create a Git branch pin, collect unused objects, restart without a network adapter and verify the saved commit and tree. |
+| `machine git_build` | Build twice from clean disks. Reject a wrong commit and a wrong tree separately. Repeat offline. |
 | `machine mozilla` | Download the pinned NSS file in modus. Build the trust store and compare its tree with the reference. Requires Internet access. |
 | `machine power` | Record a storage commit. Restart after each data block, root sector and flush. Check both objects and compare the final disk with the recording. |
 | `machine round_trip <previous.img> <next.img>` | Boot two distinct desktop images with the same storage format. Save the light appearance, disable grid fit in the next image and check both settings after returning to the first image. |

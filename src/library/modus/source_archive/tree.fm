@@ -70,6 +70,11 @@ prepare :: proc "contextless" (space, input: []u8, expected: ^Identity) -> (Prep
 	arena := memory.arena_make(space)
 	archive, problem := unpack(input, &arena, expected)
 	if problem != .None do return {}, problem
+	return prepare_checked(arena, archive)
+}
+
+prepare_checked :: proc "contextless" (workspace: memory.Arena, archive: Archive) -> (Prepared, Problem) {
+	arena := workspace
 	// Each path component contributes at most one object and one part
 	// of a split folder. The root has no path component.
 	components := len(archive.members)

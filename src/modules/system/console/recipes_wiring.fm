@@ -751,38 +751,70 @@ recipes_archive_pin :: proc "contextless" (output: []u8, name: string) -> (pin: 
 	return pin, archive
 }
 
+recipes_git_pin :: proc "contextless" (output: []u8, name: string) -> (pin: lexicon_pins.Pin, ok: bool) {
+	pin = lexicon_pins.selected_pin(output, name) or_return
+	_, signed := pin.signature.?
+	_, archive := pin.bytes.?
+	return pin, !signed && !archive && pin.path_length == 0 && pin.version_length == 0 && pin.nix_archive_hash_length == 0 &&
+		lexicon_pins.git_branch_valid(lexicon_pins.pin_branch(&pin)) && lexicon_pins.git_address_valid(lexicon_pins.pin_address(&pin)) &&
+		lexicon_pins.commit_valid(lexicon_pins.pin_commit(&pin))
+}
+
+recipes_git_matches :: proc "contextless" (result: Value, pin: ^lexicon_pins.Pin) -> bool {
+	table := table_of(result) or { return false }
+	if table.size != size_of(pr.Git_Reference) || len(result.record) != table.size || table.record.field_count != 2 do return false
+	commit := table_field(table, "commit") or { return false }
+	tree := table_field(table, "tree_hash") or { return false }
+	commit_kind := module.field_kind(commit) or { return false }
+	tree_kind := module.field_kind(tree) or { return false }
+	if commit_kind != .Plain || commit.type != u8(module.Type.Text) || commit.offset != 0 || commit.detail != lexicon_pins.COMMIT_LENGTH ||
+	   tree_kind != .Hash || tree.type != u8(module.Type.Bytes) || tree.offset != lexicon_pins.COMMIT_LENGTH || tree.detail != size_of(blake3.Hash) do return false
+	reference := (^pr.Git_Reference)(raw_data(result.record))^
+	return reference.commit == pin.commit && blake3.Hash(reference.tree_hash) == pin.tree
+}
+
 @(private = "file")
-recipes_load_archive :: proc "contextless" (
-	name: string, bundle_mem: system.Handle, bundle_len: int,
+recipes_load_input :: proc "contextless" (
+	name: string, git: bool, bundle_mem: system.Handle, bundle_len: int,
 	arena: ^system.Arena, entries: []declaration_eval.Bundle_Input_Entry, count: ^int,
 ) -> bool {
 	for entry in entries[:count^] {
 		if entry.kind != .File_Path || entry.path != "pins.lex" do continue
-if !lexicon_pins.name_valid(name) {
-			_ = fail("recipes.build_lexicon: declaration_eval returned an unknown input name")
-			return false
-		}
 		mem, addr, output, evaluated := recipes_evaluate_bundle(entry.content, name, bundle_mem, bundle_len)
 		if !evaluated do return false
 		defer system.close(mem)
 		defer system.memory_unmap(addr)
-		pin := recipes_archive_pin(output, name) or {
-			_ = fail("recipes.build_lexicon: cannot read the archive pin for ", name, " in pins.lex")
+		pin: lexicon_pins.Pin
+		valid: bool
+		if git {
+			pin, valid = recipes_git_pin(output, name)
+		} else {
+			pin, valid = recipes_archive_pin(output, name)
+		}
+		if !valid {
+			_ = fail("recipes.build_lexicon: cannot read the pin for ", name, " in pins.lex")
 			return false
 		}
 		if recipes_bundle_has_hash(entries[:count^], pin.tree) {
-			_ = fail("recipes.build_lexicon: declaration_eval requested the same archive again for ", name)
+			_ = fail("recipes.build_lexicon: declaration_eval requested the same tree again for ", name)
 			return false
 		}
-		bytes, _ := pin.bytes.?
-		archive_hex, tree_hex: [64]u8
-		disk_process.hash_write(&archive_hex, bytes)
+		tree_hex: [64]u8
 		disk_process.hash_write(&tree_hex, pin.tree)
 		args := [3]Value{
 			{kind = .Text, text = lexicon_pins.pin_address(&pin)},
-			{kind = .Text, text = string(archive_hex[:])},
+			{kind = .Text, text = lexicon_pins.pin_commit(&pin)},
 			{kind = .Text, text = string(tree_hex[:])},
 		}
+		if git {
+			_ = recipes_fetch_git_command(args[:])
+			if failed do return false
+			return recipes_fetch_bundle_object(pin.tree, arena, entries, count)
+		}
+		bytes, _ := pin.bytes.?
+		archive_hex: [64]u8
+		disk_process.hash_write(&archive_hex, bytes)
+		args[1].text = string(archive_hex[:])
 		result := recipes_fetch_pinned_command(args[:])
 		if failed do return false
 		reference := (^pr.Archive_Reference)(raw_data(result.record))^
@@ -892,15 +924,15 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 			evaluated = true
 			break
 		}
-		if header.failure_kind == .Archive_Absent {
+		if header.failure_kind == .Archive_Absent || header.failure_kind == .Git_Absent {
 			defer system.close(round_mem)
 			defer system.memory_unmap(round_addr)
 			name, detail_ref := declaration_eval.output_read_string(&reader)
 			if detail_ref != .None || reader.offset != len(round_bytes) || !lexicon_pins.name_valid(name) {
-				_ = fail("recipes.build_lexicon: the archive request has no usable input name")
+				_ = fail("recipes.build_lexicon: the source request has no usable input name")
 				return
 			}
-			if !recipes_load_archive(name, bundle_mem, bundle_len, &bundle_arena, entries, &bundle_count) do return
+			if !recipes_load_input(name, header.failure_kind == .Git_Absent, bundle_mem, bundle_len, &bundle_arena, entries, &bundle_count) do return
 			continue
 		}
 		if header.failure_kind == .Tree_Absent {
@@ -1277,6 +1309,8 @@ recipes_export_command :: proc "contextless" (sandbox_number: int, recipes_file:
 recipes_source_commands :: proc "contextless" () {
 	command("recipes.fetch", {.Text}, .Record, "fetch a source archive and return its archive and tree hashes", recipes_fetch_command)
 	command("recipes.fetch_pinned", {.Text, .Text, .Text}, .Record, "verify a stored archive or fetch it with both expected hashes", recipes_fetch_pinned_command)
+	command("recipes.fetch_git", {.Text, .Text, .Text}, .Record, "check a pinned Git commit and tree", recipes_fetch_git_command)
+	command("recipes.forget_git", {.Text, .Text}, .Integer, "release a Git receipt from the recipe cache", recipes_forget_git_command)
 	command("recipes.fetch_file", {.Text, .Text}, .Record, "fetch one file by its BLAKE3 hash and return its file and tree hashes", recipes_fetch_file_command)
 	command("recipes.forget_archive", {.Text, .Text}, .Integer, "release an archive from the recipe cache", recipes_forget_archive_command)
 	command("recipes.forget_file", {.Text}, .Integer, "release a file from the recipe cache", recipes_forget_file_command)
@@ -1291,6 +1325,28 @@ recipes_fetch_command :: proc "contextless" (arguments: []Value) -> Value {
 
 recipes_fetch_pinned_command :: proc "contextless" (arguments: []Value) -> Value {
 	return archive_call(arguments, "fetch_pinned", "recipes.fetch_pinned")
+}
+
+recipes_fetch_git_command :: proc "contextless" (arguments: []Value) -> Value {
+	sandbox, file, connected := recipes_ensure_connected_sandbox("recipes.fetch_git")
+	if !connected do return {}
+	cmd := recipes_export_command(sandbox, file, "fetch_git", "recipes.fetch_git") or { return {} }
+	reply := call_isolated(&cmd, arguments)
+	if failed do return {}
+	pin: lexicon_pins.Pin
+	tree := pr.hash_of_hexadecimal(transmute([]u8)arguments[2].text) or {
+		return fail("recipes.fetch_git: the tree hash does not match the request")
+	}
+	pin.tree = tree
+	copy(pin.commit[:], arguments[1].text)
+	if !lexicon_pins.commit_valid(arguments[1].text) || !recipes_git_matches(reply, &pin) {
+		return fail("recipes.fetch_git: the commit or tree does not match the request")
+	}
+	return {kind = .Record, record = reply.record, file = reply.file, detail = reply.detail}
+}
+
+recipes_forget_git_command :: proc "contextless" (arguments: []Value) -> Value {
+	return archive_call(arguments, "forget_git", "recipes.forget_git")
 }
 
 recipes_fetch_file_command :: proc "contextless" (arguments: []Value) -> Value {
@@ -1312,7 +1368,7 @@ archive_call :: proc "contextless" (arguments: []Value, export_name, command_nam
 	cmd := recipes_export_command(sandbox_number, file, export_name, command_name) or { return {} }
 	result := call_isolated(&cmd, arguments)
 	if failed do return {}
-	if export_name == "forget_archive" || export_name == "forget_file" do return result
+	if export_name == "forget_archive" || export_name == "forget_file" || export_name == "forget_git" do return result
 	return recipes_fetch_record(result, command_name)
 }
 

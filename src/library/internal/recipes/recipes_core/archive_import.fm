@@ -4,6 +4,7 @@
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/tree_hash"
 #import "modus:source_archive"
+#import "modus:source_git"
 
 @(private)
 ARCHIVE_STAGING_NAME :: "archive_staging"
@@ -55,6 +56,29 @@ import_file :: proc "contextless" (
 	prepared, problem := source_archive.prepare_file(space, input, expected)
 	if problem != .None do return problem, .None
 	return store_archive(state, &prepared, .File)
+}
+
+import_git :: proc "contextless" (
+	state: ^Recipes_State,
+	space, pack: []u8,
+	commit: string,
+	expected: ^blake3.Hash,
+) -> (blake3.Hash, source_archive.Problem, pr.Recipe_Refusal) {
+	prepared, problem := source_git.prepare(space, pack, commit, expected)
+	if problem != .None do return {}, problem, .None
+	written, refusal := store_archive(state, &prepared, .Git)
+	if written != .None || refusal != .None do return {}, written, refusal
+	return prepared.archive.tree, .None, .None
+}
+
+git_cached :: proc "contextless" (state: ^Recipes_State, commit: string, tree: blake3.Hash) -> (bool, pr.Recipe_Refusal) {
+	key := source_git.receipt_key(commit) or { return false, .Hash_Mismatch }
+	return source_cached(state, {bytes = key, tree = tree}, .Git)
+}
+
+git_forget :: proc "contextless" (state: ^Recipes_State, commit: string, tree: blake3.Hash) -> pr.Recipe_Refusal {
+	key := source_git.receipt_key(commit) or { return .Hash_Mismatch }
+	return source_forget(state, {bytes = key, tree = tree}, .Git)
 }
 
 @(private)
