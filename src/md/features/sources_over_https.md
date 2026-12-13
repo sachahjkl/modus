@@ -73,13 +73,16 @@ the byte count alone cannot distinguish the two hashes in reversed order.
 For a Git branch, the evaluator checks the identity of the source constructor
 before serialization. A record with the same fields cannot request a resolve.
 Lexicons expands a GitHub repository to its HTTPS address. It copies that
-address and the exact branch so the resolver never borrows a mutable slot.
-Only a repository root and an explicit branch select this operation.
+address and the reference kind and name before calling the resolver.
+Only a repository root and an explicit branch or tag select this operation.
+A tag lookup asks for the exact name under refs/tags/. For an annotated
+tag, fetch the peeled commit. Reject a result that is not a commit.
+A pinned build never looks up the current tag.
 Other references keep their meaning and do not select a default branch here.
 
 Before publication, Lexicons reads the declaration again for the same principal.
-The address and branch must still match. An existing pin must name that same
-root and branch. A tree alone cannot advance it: the verified commit and tree
+The address, reference kind and name must still match the declaration and any
+existing pin. A tree alone cannot advance it: the verified commit and tree
 replace one pin in the same store write. A first pin uses the same write.
 
 Only the active Lexicons holder gets the resolver grant on its connection
@@ -105,14 +108,19 @@ current grant and a nonzero connection serial for both calls. Check the archive
 address against the signed host and port before opening the endpoint.
 Only the signed trust store and the system date enter the transport.
 
-For Git, accept either a branch for an update or a commit for a build.
+For Git, accept a branch or tag for an update and a commit for a build.
+Use separate exports for tags at both service boundaries. A branch and
+a tag can have the same name. Request the exact namespace and match the
+whole name in the reply. For an annotated tag, fetch the peeled object
+so the pack check sees a commit rather than a tag object.
 The source returns the selected 40-byte lowercase commit followed by
 the unmodified PACK on the same loan. Recipes copies both to private
 memory before checking the commit, pack and tree. The commit comes from
-the branch only on an update. A build checks the returned name against
+the named reference only on an update. A build checks the returned name against
 its pin before reading the pack. No Git reference becomes a storage name.
 
-Only the active Lexicons role resolves a branch through recipes.resolve_git.
+Only the active Lexicons role can call recipes.resolve_git for a branch
+or recipes.resolve_git_tag for a tag.
 A caller of recipes.fetch_git supplies a commit and tree. The result
 record keeps the commit as text and the tree as a BLAKE3 hash.
 recipes.forget_git drops the exact receipt, not shared objects.

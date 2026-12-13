@@ -32,6 +32,10 @@ connection_identity :: proc(t: ^testing.T) {
 	url := "https://source.test/a"
 	outcome, size := download(&url, &error)
 	testing.expect(t, outcome == .Grant_Or_Right_Missing && size == 0 && error.kind == i64(errors.Kind.Refused))
+	error = {}
+	tag := "v1"
+	outcome, size = download_git_tag(&url, &tag, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && size == 0 && error.kind == i64(errors.Kind.Refused))
 	testing.expect(t, session.serial == 0 && len(session.body) == 0)
 	caller := system.Connection{serial = 4}
 	copy(caller.caller[:], "recipes")

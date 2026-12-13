@@ -9,6 +9,7 @@
 run_download_test :: proc() -> int {
 	state: testing.T
 	check_missing_branch(&state)
+	check_tag(&state)
 	return state.failed
 }
 
@@ -16,15 +17,36 @@ run_download_test :: proc() -> int {
 check_missing_branch :: proc(t: ^testing.T) {
 	storage: [2 * system.PAGE_SIZE]u8
 	arena := system.Arena{base = raw_data(storage[:]), reserved_pages = 2, committed_pages = 2}
-	state := Transfer{branch = "main", space = &arena}
+	state := Transfer{kind = .Branch, name = "main", space = &arena}
 	empty := transmute([]u8)"0000"
 	_, moving := command(&state, .References, empty)
 	testing.expect(t, !moving)
 	state.pinned = "3adb83c9da1b9751776e0922d6a00ceb1f4702ac"
 	request, ok := command(&state, .References, empty)
 	testing.expect(t, ok && strings.index_string(string(request), "want " + "3adb83c9da1b9751776e0922d6a00ceb1f4702ac") >= 0)
-	state.branch = ""
+	state.name = ""
 	discovery := transmute([]u8)"000eversion 2\n000cls-refs\n0012fetch=shallow\n0000"
 	direct, pinned := command(&state, .Discovery, discovery)
 	testing.expect(t, pinned && strings.has_prefix(string(direct), "0012command=fetch\n"))
+}
+
+@(test)
+check_tag :: proc(t: ^testing.T) {
+	storage: [2 * system.PAGE_SIZE]u8
+	arena := system.Arena{base = raw_data(storage[:]), reserved_pages = 2, committed_pages = 2}
+	state := Transfer{kind = .Tag, name = "v1", space = &arena}
+	discovery := transmute([]u8)"000eversion 2\n000cls-refs\n0012fetch=shallow\n0000"
+	list, listed := command(&state, .Discovery, discovery)
+	testing.expect(t, listed && strings.index_string(string(list), "ref-prefix refs/tags/v1\n") >= 0)
+	branch :: "003b1111111111111111111111111111111111111111 refs/heads/v1\n"
+	other :: "003b2222222222222222222222222222222222222222 refs/tags/v10\n"
+	missing, found := command(&state, .References, transmute([]u8)string(branch + other + "0000"))
+	testing.expect(t, !found && len(missing) == 0 && state.head[0] == 0)
+	light :: "003a3333333333333333333333333333333333333333 refs/tags/v1\n"
+	first, ok := command(&state, .References, transmute([]u8)string(branch + light + "0000"))
+	testing.expect(t, ok && strings.index_string(string(first), "want 3333333333333333333333333333333333333333\n") >= 0)
+	annotated :: "006a4444444444444444444444444444444444444444 refs/tags/v1 peeled:5555555555555555555555555555555555555555\n"
+	second, peeled := command(&state, .References, transmute([]u8)string(branch + annotated + "0000"))
+	testing.expect(t, peeled && string(state.head[:]) == "5555555555555555555555555555555555555555")
+	testing.expect(t, strings.index_string(string(second), "want 5555555555555555555555555555555555555555\n") >= 0)
 }

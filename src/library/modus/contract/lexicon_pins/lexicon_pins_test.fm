@@ -369,6 +369,66 @@ pins_writers_refuse_each_fault :: proc(t: ^testing.T) {
 	testing.expect(t, written == 0 && problem.refusal == .Buffer_Too_Small)
 }
 
+@(test)
+pin_tag_limits_and_conflicts :: proc(t: ^testing.T) {
+	scratch: [512 * 1024]u8
+	arena := memory.arena_make(scratch[:])
+	fields := [?]Test_Field{
+		{name = "address", text = "https://github.com/a/b"},
+		{name = "commit", text = COMMIT_A},
+		{name = "tag"},
+		{name = "tree", hash = TREE_A},
+	}
+	given := [1]Test_Pin{{name = "src", fields = fields[:]}}
+	problem := read_refusal(test_output(&arena, given[:]))
+	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "tag")
+	fields[2].hash = TREE_A
+	problem = read_refusal(test_output(&arena, given[:]))
+	testing.expect(t, problem.refusal == .Field_Wrong_Kind && problem.field == "tag")
+	fields[2] = {name = "tag", text = "v$"}
+	problem = read_refusal(test_output(&arena, given[:]))
+	testing.expect(t, problem.refusal == .Text_Not_Literal && problem.field == "tag")
+	long := repeat_byte_string(&arena, 't', REFERENCE_BYTES_MOST + 1)
+	fields[2].text = long
+	problem = read_refusal(test_output(&arena, given[:]))
+	testing.expect(t, problem.refusal == .Text_Too_Long && problem.field == "tag")
+	fields[2].text = "v"
+	fields[1] = {name = "bytes", hash = TREE_A}
+	problem = read_refusal(test_output(&arena, given[:]))
+	testing.expect(t, problem.refusal == .Field_Not_Allowed && problem.field == "tag")
+
+	pin, _, _ := pin_make("src", "https://github.com/a/b", COMMIT_A, TREE_A)
+	output: [PINS_OUTPUT_BYTES_MOST]u8
+	output[0] = 123
+	pin.tag_length = REFERENCE_BYTES_MOST + 1
+	written, fault := pins_write_output({pin}, output[:])
+	testing.expect(t, written == 0 && fault.refusal == .Text_Not_Literal && fault.field == "tag" && output[0] == 123)
+	pin.tag_length = 1
+	pin.tag[0] = '$'
+	written, fault = pins_write_text({pin}, output[:])
+	testing.expect(t, written == 0 && fault.refusal == .Text_Not_Literal && fault.field == "tag" && output[0] == 123)
+	pin.tag[0] = 'v'
+	pin.branch_length = 1
+	pin.branch[0] = 'v'
+	written, fault = pins_write_text({pin}, output[:])
+	testing.expect(t, written == 0 && fault.refusal == .Field_Not_Allowed && fault.field == "tag" && output[0] == 123)
+	pin.branch_length = 0
+	pin.version_length = 1
+	pin.version[0] = '1'
+	written, fault = pins_write_output({pin}, output[:])
+	testing.expect(t, written == 0 && fault.refusal == .Field_Not_Allowed && fault.field == "version" && output[0] == 123)
+	pin.tag_length = 0
+	pin.branch_length = 1
+	written, fault = pins_write_output({pin}, output[:])
+	testing.expect(t, written == 0 && fault.refusal == .Field_Not_Allowed && fault.field == "version" && output[0] == 123)
+
+	fields[1] = {name = "commit", text = COMMIT_A}
+	fields[2].text = long[:REFERENCE_BYTES_MOST]
+	back: [1]Pin
+	count, result := pins_read(test_output(&arena, given[:]), back[:])
+	testing.expect(t, result.refusal == .None && count == 1 && pin_tag(&back[0]) == fields[2].text)
+}
+
 // The canonical text, and the round trip through the canonical output.
 @(test)
 pins_write_and_read_again :: proc(t: ^testing.T) {
@@ -386,11 +446,11 @@ pins_write_and_read_again :: proc(t: ^testing.T) {
 	host, _, _ := pin_make("lexpkgs", "https://github.com/sachahjkl/lexpkgs", COMMIT_A, TREE_A)
 	testing.expect(t, pin_nix_archive_hash_set(&host, NIX_HASH_A))
 	modus, _, _ := pin_make("modus", "https://github.com/sachahjkl/modus", COMMIT_A, TREE_A)
-	copy(modus.version[:], "0.116.0")
-	modus.version_length = 7
+	copy(modus.tag[:], "v0.116.0")
+	modus.tag_length = 8
 	modus.signature = TREE_A
-	copy(modus.branch[:], "main")
-	modus.branch_length = 4
+	copy(host.branch[:], "main")
+	host.branch_length = 4
 	testing.expect(t, pin_path_set(&modus, "library"))
 	// Given out of order: the writer sorts by name.
 	given := [2]Pin{modus, host}
@@ -400,18 +460,18 @@ pins_write_and_read_again :: proc(t: ^testing.T) {
 	expected := "{\n" +
 		"  lexpkgs = {\n" +
 		"    address = \"https://github.com/sachahjkl/lexpkgs\",\n" +
+		"    branch = \"main\",\n" +
 		"    commit = \"" + COMMIT_A + "\",\n" +
 		"    nix_archive_hash = \"" + NIX_HASH_A + "\",\n" +
 		"    tree = " + TREE_TEXT + ",\n" +
 		"  },\n" +
 		"  modus = {\n" +
 		"    address = \"https://github.com/sachahjkl/modus\",\n" +
-		"    branch = \"main\",\n" +
 		"    commit = \"" + COMMIT_A + "\",\n" +
 		"    path = \"library\",\n" +
 		"    signature = " + TREE_TEXT + ",\n" +
+		"    tag = \"v0.116.0\",\n" +
 		"    tree = " + TREE_TEXT + ",\n" +
-		"    version = \"0.116.0\",\n" +
 		"  },\n" +
 		"}\n"
 	testing.expect(t, string(output[:written]) == expected, "canonical text mismatch")
@@ -453,10 +513,8 @@ pins_at_their_bounds_fit_the_computed_sizes :: proc(t: ^testing.T) {
 		}
 		made.path_length = PATH_BYTES_MOST
 		for value in 0 ..< REFERENCE_BYTES_MOST {
-			made.branch[value] = 'r'
 			made.version[value] = '1'
 		}
-		made.branch_length = REFERENCE_BYTES_MOST
 		made.version_length = REFERENCE_BYTES_MOST
 		pin = made
 	}
@@ -507,6 +565,11 @@ archive_pins_bind_bytes_and_tree :: proc(t: ^testing.T) {
 	written, fault := pins_write_output({pin}, output[:])
 	testing.expect(t, written == 0 && fault.refusal == .Field_Not_Allowed && fault.field == "branch" && output[0] == 123)
 	pin.branch_length = 0
+	pin.tag_length = 1
+	pin.tag[0] = 'v'
+	written, fault = pins_write_output({pin}, output[:])
+	testing.expect(t, written == 0 && fault.refusal == .Field_Not_Allowed && fault.field == "tag" && output[0] == 123)
+	pin.tag_length = 0
 	written, fault = pins_write_output({pin}, output[:])
 	testing.expect(t, fault.refusal == .None)
 	back: [1]Pin
@@ -518,11 +581,33 @@ archive_pins_bind_bytes_and_tree :: proc(t: ^testing.T) {
 	testing.expect(t, fault.refusal == .None && string(output[:written]) == "{\n  src = {\n    address = \"https://example.org/src.tar.gz\",\n    bytes = blake3:0100000000000000000000000000000000000000000000000000000000000000,\n    tree = blake3:e365000000000000000000000000000000000000000000000000000000000054,\n  },\n}\n")
 }
 
+@(test)
+git_tag_names :: proc(t: ^testing.T) {
+	pin: Pin
+	pin.branch_length = u8(copy(pin.branch[:], "v2"))
+	testing.expect(t, !git_reference_matches(&pin, .Tag, "v2"))
+	pin.branch_length = 0
+	pin.tag_length = u8(copy(pin.tag[:], "v1"))
+	testing.expect(t, !git_reference_matches(&pin, .Tag, "v2"))
+	testing.expect(t, !git_reference_matches(&pin, .Branch, "v1"))
+	testing.expect(t, git_reference_matches(&pin, .Tag, "v1"))
+	bad := [?]string{"", "-v1", ".v1", "v.", "a/.v", "a..b", "v@{1}", "v.lock/x", "v.lock", "a//b", "/a", "a/", "a b", "a~", "a^", "a:", "a?", "a*", "a[", "a\\"}
+	for name in bad do testing.expect(t, !git_tag_valid(name))
+	buffer: [REFERENCE_BYTES_MOST + 1]u8
+	for index in 0 ..< len(buffer) do buffer[index] = 'a'
+	testing.expect(t, !git_tag_valid(string(buffer[:])))
+	testing.expect(t, git_tag_valid(string(buffer[:REFERENCE_BYTES_MOST])))
+	testing.expect(t, !git_branch_valid("HEAD") && git_tag_valid("HEAD"))
+	testing.expect(t, git_tag_valid("v") && git_tag_valid("releases/v1.0-rc+2"))
+}
+
 run_lexicon_pins_test :: proc() -> int {
 	state: testing.T
+	git_tag_names(&state)
 	archive_pins_bind_bytes_and_tree(&state)
 	pins_read_refuses_each_fault(&state)
 	pins_writers_refuse_each_fault(&state)
+	pin_tag_limits_and_conflicts(&state)
 	pins_write_and_read_again(&state)
 	pins_at_their_bounds_fit_the_computed_sizes(&state)
 	return state.failed

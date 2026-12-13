@@ -40,7 +40,17 @@
     "    tree = blake3:${tree},"
     "  },"
   ];
-  allOptionalPin = [
+  tagged = tag:
+    lock [
+      (elemAt vendoredStd 0)
+      (elemAt vendoredStd 1)
+      (elemAt vendoredStd 2)
+      "    tag = \"${tag}\","
+      (elemAt vendoredStd 4)
+      (elemAt vendoredStd 5)
+    ];
+  longestTag = concatStringsSep "" (builtins.genList (_: "v") 128);
+  optionalPin = [
     "  full = {"
     "    address = \"https://github.com/sachahjkl/formula\","
     "    branch = \"master\","
@@ -49,7 +59,6 @@
     "    path = \"library\","
     "    signature = blake3:${tree},"
     "    tree = blake3:${tree},"
-    "    version = \"0.17.0\","
     "  },"
   ];
   lock = pins: lines (["{"] ++ pins ++ ["}"]);
@@ -59,7 +68,7 @@
   goodRead = readText good;
   vendoredRead = readVendoredText (lock vendoredStd);
   mixedRead = readText (lock (alpha ++ vendoredStd));
-  fullRead = readText (lock allOptionalPin);
+  fullRead = readText (lock optionalPin);
   repository = read pinsFile;
 
   cases = [
@@ -91,8 +100,22 @@
         && mixedRead.std.path == "library";
     }
     {
-      name = "a pin with all canonical optional fields reads";
+      name = "a pin with optional fields reads";
       ok = attrNames fullRead == ["full"] && fullRead.full.rev == commitA && fullRead.full.modusTree == "blake3:${tree}";
+    }
+    {
+      name = "a vendored pin keeps its exact tag";
+      ok = (readVendoredText (tagged longestTag)).std.tag == longestTag;
+    }
+    {
+      name = "empty, nonliteral and oversized tags are refused";
+      ok = refused (tagged "") && refused (tagged "v$") && refused (tagged (longestTag + "x"));
+    }
+    {
+      name = "a tag cannot accompany a branch or version";
+      ok =
+        refused (builtins.replaceStrings ["    tree ="] ["    tag = \"v1\",\n    tree ="] (lock optionalPin))
+        && refused (builtins.replaceStrings ["  },"] ["    version = \"1\",\n  },"] (tagged "v1"));
     }
     {
       name = "an empty lock reads";

@@ -44,17 +44,24 @@ owns_archive :: proc "contextless" (caller: ^system.Connection, serial: u32) -> 
 
 @(export, link_name = "download")
 download :: proc "c" (address: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	return receive(address, nil, nil, error)
+	return receive(address, .Branch, nil, nil, error)
 }
 
 @(export, link_name = "download_git")
 download_git :: proc "c" (address, branch, pinned: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if branch == nil || pinned == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Value)
-	return receive(address, branch, pinned, error)
+	return receive(address, .Branch, branch, pinned, error)
+}
+
+@(export, link_name = "download_git_tag")
+download_git_tag :: proc "c" (address, tag: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if tag == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
+	pinned: string
+	return receive(address, .Tag, tag, &pinned, error)
 }
 
 @(private)
-receive :: proc "contextless" (address, branch, pinned: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+receive :: proc "contextless" (address: ^string, kind: lexicon_pins.Git_Reference_Kind, reference, pinned: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	caller := system.service_caller()
 	if !recipes_caller(caller) do return call_outcome.fail(error, .Grant_Or_Right_Missing, .Refused)
 	if session.serial != 0 do return call_outcome.fail(error, .Wrong_State, .Refused)
@@ -88,8 +95,8 @@ receive :: proc "contextless" (address, branch, pinned: ^string, error: ^errors.
 		session.body = nil
 		outcome, value = call_outcome.fail(error, .Callee_Unavailable, .Refused)
 	}
-	if branch != nil {
-		name, commit := intrinsics.volatile_load(branch), intrinsics.volatile_load(pinned)
+	if reference != nil {
+		name, commit := intrinsics.volatile_load(reference), intrinsics.volatile_load(pinned)
 		buffer: [lexicon_pins.REFERENCE_BYTES_MOST]u8
 		if len(name) < 0 || len(name) > len(buffer) || (len(name) == 0) == (len(commit) == 0) {
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
@@ -106,7 +113,7 @@ receive :: proc "contextless" (address, branch, pinned: ^string, error: ^errors.
 			session.body = nil
 			outcome, value = call_outcome.fail(error, .Callee_Unavailable, .Refused)
 		}
-		result, problem := source_git.download(session.ctx, url, name, commit, &session.response, &reply, &work, system.answer_deadline(system.time()))
+		result, problem := source_git.download(session.ctx, url, kind, name, commit, &session.response, &reply, &work, system.answer_deadline(system.time()))
 		if problem != .None || len(result.pack) == 0 do return call_outcome.fail(error, .Callee_Unavailable, .Refused, found = i64(problem))
 		if name != "" do session.commit = result.head
 		session.body = result.pack

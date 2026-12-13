@@ -756,7 +756,7 @@ recipes_git_pin :: proc "contextless" (output: []u8, name: string) -> (pin: lexi
 	_, signed := pin.signature.?
 	_, archive := pin.bytes.?
 	return pin, !signed && !archive && pin.path_length == 0 && pin.version_length == 0 && pin.nix_archive_hash_length == 0 &&
-		lexicon_pins.git_branch_valid(lexicon_pins.pin_branch(&pin)) && lexicon_pins.git_address_valid(lexicon_pins.pin_address(&pin)) &&
+		(lexicon_pins.git_branch_valid(lexicon_pins.pin_branch(&pin)) || lexicon_pins.git_tag_valid(lexicon_pins.pin_tag(&pin))) && lexicon_pins.git_address_valid(lexicon_pins.pin_address(&pin)) &&
 		lexicon_pins.commit_valid(lexicon_pins.pin_commit(&pin))
 }
 

@@ -87,7 +87,9 @@ The tool evaluates `lexicon.lex` with the one evaluator (`lex_evaluator.declarat
 - **One reader, at one border.** The text is read only by the evaluator of Lex. Its canonical output crosses into `lexicon_pins.pins_read`, which gives typed pins or the first fault. A text that does not evaluate is refused with its line and its column; a pin of a wrong form is refused with the name of the pin and of the field, as the canonical output of a value holds no place. The service takes the evaluation of `pins.lex` from the evaluation process and keeps the pins in that output form, so it parses no text.
 - **`pins check` refuses a `pins.lex` that is not byte for byte its canonical rewrite.** It reads the file with the one evaluator, writes the pins again in the canonical form, and compares the bytes. A hand edit that keeps the form passes the comparison and then fails on its hash at the fetch; a hand edit that changes the form fails here.
 
-The fields of a pin, in alphabetical byte order, of which `address`, `commit` and `tree` are required in each pin. `branch`, `nix_archive_hash`, `path`, `signature` and `version` are optional ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "What `pins.lex` records"):
+A Git pin requires `address`, `commit` and `tree`. It can also carry `nix_archive_hash`, `path`, `signature` and at most one of `branch`, `tag` and `version`. These fields distinguish a moving branch, an exact tag and a version selected by a pattern. A branch and a tag can have the same name. Neither replaces the commit. Archive pins carry no Git reference.
+
+The fields in alphabetical byte order ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "What `pins.lex` records"):
 
 - **`address`**: the place that the fetch reads, the HTTPS address of the git repository. On the host tier, a repository of GitHub only. The pin holds it so that a reader of `pins.lex` alone (the Nix reader) can fetch; `pins check` refuses an address that is not the one that `lexicon.lex` gives.
 - **`branch`**: optional branch name when the input tracks a branch.
@@ -95,6 +97,7 @@ The fields of a pin, in alphabetical byte order, of which `address`, `commit` an
 - **`nix_archive_hash`**: optional SHA-256 of the Nix archive of the same tree, as Nix writes it (`sha256-` and 44 characters of base64). Present for inputs that Nix fetches at evaluation (`lexpkgs`); omitted for vendored inputs committed in `vendor/<name>` (`std`), which Nix reads directly from the repository tree.
 - **`path`**: optional relative subfolder path inside the repository tree when the input pins a subtree (`path = "library"` for `std`).
 - **`signature`**: optional BLAKE3 signature hash of a signed input.
+- **`tag`**: optional literal tag name for an exact tag.
 - **`tree`**: the BLAKE3 tree hash of the tree of the commit (or of its `path` subfolder), in the canonical tree format of modus (`modus:contract/tree_hash`). It is the identity of the input for modus: the value that the native fetcher and `vendor/<name>` verification check.
 - **`version`**: optional matched version string for `newest_tag`.
 

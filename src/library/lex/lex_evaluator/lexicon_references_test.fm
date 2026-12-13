@@ -830,9 +830,18 @@ git_input_requires_an_exact_branch_pin :: proc(t: ^testing.T) {
 	testing.expect(t, result.ok && text_of(under_test, result) == "the zstd of lexpkgs")
 }
 
+git_tag_requires_the_exact_name :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	pins := lr_concat({`{ lib = { address = "https://github.com/a/b", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e", tag = "v1", tree = `, literal_of("lib"), " } }"})
+	folder := evaluation_make({{path = "pins.lex", content = pins}})
+	expect_refusal(t, evaluate(folder, `lexicon { inputs = { lib = github("a/b", tag = "v2") }, outputs = { x = lib.zstd } }`, "outputs.x"), .Type_Error, "pins.lex")
+	expect_refusal(t, evaluate(folder, `lexicon { inputs = { lib = github("a/b", tag = "v1") }, outputs = { x = lib.zstd } }`, "outputs.x"), .Git_Absent, "lib")
+}
+
 run_lexicon_references_test :: proc() -> int {
 	state: testing.T
 	git_input_requires_an_exact_branch_pin(&state)
+	git_tag_requires_the_exact_name(&state)
 	archive_input_uses_only_its_matching_pin(&state)
 	an_input_with_no_tree_or_no_pin_is_refused(&state)
 	the_outputs_of_a_lexicon_are_its_value(&state)

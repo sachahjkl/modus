@@ -35,6 +35,7 @@ Dns_Peer_Https :: struct {
 	archive_response: []u8,
 	git_requests, git_responses: [4]string,
 	git_exchanges: int,
+	git_tag: bool,
 	archive_marker: string,
 	archive_hash, tree_hash: string,
 	build_hash: string,

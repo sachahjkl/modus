@@ -9,7 +9,8 @@
 #import "std:strings"
 
 Transfer :: struct {
-	branch, pinned: string,
+	kind: lexicon_pins.Git_Reference_Kind,
+	name, pinned: string,
 	head: [lexicon_pins.COMMIT_LENGTH]u8,
 	space: ^system.Arena,
 	pack: []u8,
@@ -30,7 +31,7 @@ command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, re
 	switch step {
 	case .Discovery:
 		if _, ok := git.parse_v2_capabilities(reply, len(reply)); !ok do return nil, false
-		if state.branch == "" {
+		if state.name == "" {
 			room, status := system.arena_take(state.space, u8, system.PAGE_SIZE)
 			if status != .Succeeded do return nil, false
 			arena := memory.arena_make(room)
@@ -38,11 +39,16 @@ command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, re
 			return body, ok
 		}
 		// One prefix and one request. Git limits a packet to 65520 bytes.
-		room, status := system.arena_take(state.space, u8, 2 * len(state.branch) + system.PAGE_SIZE)
+		room, status := system.arena_take(state.space, u8, 2 * len(state.name) + system.PAGE_SIZE)
 		if status != .Succeeded do return nil, false
 		arena := memory.arena_make(room)
 		allocator := memory.arena_allocator(&arena)
-		prefix := strings.concatenate({"refs/heads/", state.branch}, allocator) or { return nil, false }
+		namespace: string
+		switch state.kind {
+		case .Branch: namespace = "refs/heads/"
+		case .Tag: namespace = "refs/tags/"
+		}
+		prefix := strings.concatenate({namespace, state.name}, allocator) or { return nil, false }
 		body, _, ok := git.ls_refs_request(prefix, allocator)
 		return body, ok
 	case .References:
@@ -54,7 +60,12 @@ command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, re
 		allocator := memory.arena_allocator(&arena)
 		refs, _, ok := git.parse_ls_refs(reply, len(reply), allocator)
 		if !ok do return nil, false
-		head, found := git.resolve_branch(&refs, state.branch)
+		head: string
+		found: bool
+		switch state.kind {
+		case .Branch: head, found = git.resolve_branch(&refs, state.name)
+		case .Tag: head, found = git.resolve_tag(&refs, state.name)
+		}
 		if !found && state.pinned == "" do return nil, false
 		if found do copy(state.head[:], head)
 		commit := state.pinned if state.pinned != "" else head
@@ -72,13 +83,13 @@ command :: proc "contextless" (user: rawptr, step: source_transport.Git_Step, re
 	}
 }
 
-// The pack borrows space until the caller resets it. A moving branch
+// The pack borrows space until the caller resets it. A named reference
 // selects a commit only on an explicit update, never over a pin.
-download :: proc "contextless" (ctx: ^system.Context, address, branch, pinned: string, space, response, work: ^system.Arena, deadline: u64) -> (transfer: Transfer, problem: source_transport.Problem) {
+download :: proc "contextless" (ctx: ^system.Context, address: string, kind: lexicon_pins.Git_Reference_Kind, name, pinned: string, space, response, work: ^system.Arena, deadline: u64) -> (transfer: Transfer, problem: source_transport.Problem) {
 	context = empty_context()
 	if space == nil || space == work || space == response || space.used_bytes != 0 do return {}, .Setup
 	if !lexicon_pins.git_address_valid(address) ||
-	   (branch == "" && pinned == "") || (branch != "" && !lexicon_pins.git_branch_valid(branch)) ||
+	   (name == "" && pinned == "") || (name != "" && !lexicon_pins.git_reference_valid(kind, name)) ||
 	   (pinned != "" && !lexicon_pins.commit_valid(pinned)) do return {}, .Request
 	repository := address
 	if strings.has_suffix(repository, "/") do repository = repository[:len(repository)-1]
@@ -86,8 +97,8 @@ download :: proc "contextless" (ctx: ^system.Context, address, branch, pinned: s
 	copy(targets[:], repository)
 	copy(targets[len(repository):], http_client.GIT_DISCOVERY)
 	url := string(targets[:len(repository) + len(http_client.GIT_DISCOVERY)])
-	state := Transfer{branch = branch, pinned = pinned, space = space}
-	git_transfer := source_transport.Git_Transfer{skip_references = branch == "", command = command, user = &state}
+	state := Transfer{kind = kind, name = name, pinned = pinned, space = space}
+	git_transfer := source_transport.Git_Transfer{skip_references = name == "", command = command, user = &state}
 	_, status := source_transport.download(ctx, url, response, work, deadline, &git_transfer)
 	if status != .None {
 		system.arena_reset(space)

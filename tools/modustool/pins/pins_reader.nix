@@ -59,12 +59,12 @@
       if m == null
       then refuse lineNum "    address = \"https://github.com/<owner>/<repo>\","
       else elemAt m 0
-    else if fieldName == "branch"
+    else if elem fieldName ["branch" "tag" "version"]
     then let
       m = match literalText rawValue;
     in
-      if m == null
-      then refuse lineNum "    branch = \"<branch>\","
+      if m == null || builtins.stringLength (elemAt m 0) > 128
+      then refuse lineNum "a literal ${fieldName} of 1 to 128 bytes"
       else elemAt m 0
     else if fieldName == "commit"
     then let
@@ -101,13 +101,6 @@
       if m == null || elemAt m 0 == zeroHash
       then refuse lineNum "    tree = blake3:<64 lower case hex digits>,"
       else elemAt m 0
-    else if fieldName == "version"
-    then let
-      m = match literalText rawValue;
-    in
-      if m == null
-      then refuse lineNum "    version = \"<version>\","
-      else elemAt m 0
     else refuse lineNum "a canonical pin field (unknown field `${fieldName}`)";
 
   end = count - 2;
@@ -126,6 +119,8 @@
         then throw "pins.lex: pin `${pinName}` is missing required field `commit`."
         else if !(fields ? tree)
         then throw "pins.lex: pin `${pinName}` is missing required field `tree`."
+        else if length (filter (name: builtins.hasAttr name fields) ["branch" "tag" "version"]) > 1
+        then throw "pins.lex: pin `${pinName}` can have at most one of branch, tag and version."
         else {
           pin = {name = pinName;} // fields;
           next = index + 1;
@@ -206,6 +201,11 @@
       // (
         if pin ? branch
         then {inherit (pin) branch;}
+        else {}
+      )
+      // (
+        if pin ? tag
+        then {inherit (pin) tag;}
         else {}
       )
       // (

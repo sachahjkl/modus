@@ -440,7 +440,7 @@ git_pins_follow_only_the_declared_branch :: proc(t: ^testing.T) {
 	writes := store.writes
 	_, changed := update_pin(table, state, 1, name, transmute([]u8)string("odin"), loaded_hash(7), old_text[:], new_text[:])
 	testing.expect(t, changed == .Pins_Refused && store.writes == writes && lexicon.pins == before)
-	for input in ([?]string{"kernel", "odin", "other", "unsafe", "query", "short", "extra", "nested", "empty_path", "tagged", "implicit", "empty", "bad"}) {
+	for input in ([?]string{"kernel", "odin", "other", "unsafe", "query", "short", "extra", "nested", "empty_path", "implicit", "empty", "bad"}) {
 		source, problem := git_pin_source(table, state, 1, name, transmute([]u8)input)
 		testing.expect(t, source == {} && problem == .Pins_Refused, input)
 	}
@@ -457,33 +457,44 @@ git_pins_follow_only_the_declared_branch :: proc(t: ^testing.T) {
 		{1, address, "main", "0000000000000000000000000000000000000000", loaded_hash(5), .Pins_Refused},
 		{1, address, "main", LOADED_TEST_COMMIT, {}, .Zero_Hash},
 	}) {
-		_, problem := update_git_pin(table, state, item.principal, name, key, item.address, item.branch, item.commit, item.tree, old_text[:], new_text[:])
+		_, problem := update_git_pin(table, state, item.principal, name, key, item.address, .Branch, item.branch, item.commit, item.tree, old_text[:], new_text[:])
 		testing.expect_value(t, problem, item.problem)
 	}
-	_, problem := update_git_pin(table, state, 1, name, key, address, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:1])
+	_, problem := update_git_pin(table, state, 1, name, key, address, .Branch, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:1])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.Buffer_Too_Small)
 	limit := store.writes_allowed
 	store.writes_allowed = writes
-	_, problem = update_git_pin(table, state, 1, name, key, address, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:])
+	_, problem = update_git_pin(table, state, 1, name, key, address, .Branch, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.Store_Failed)
 	testing.expect(t, lexicon.pins == before && lexicon.pin_count == 2 && store.writes == writes && table.updates == 0)
 	store.writes_allowed = limit
 	direct, refusal := git_pin_source(table, state, 1, name, transmute([]u8)string("direct"))
-	testing.expect(t, refusal == .None && pr.git_address(&direct) == "https://example.org/repo.git" && pr.git_branch(&direct) == "release/one")
+	testing.expect(t, refusal == .None && pr.git_address(&direct) == "https://example.org/repo.git" && pr.git_reference(&direct) == "release/one")
 	source, refusal := git_pin_source(table, state, 1, name, key)
-	testing.expect(t, refusal == .None && pr.git_address(&source) == address && pr.git_branch(&source) == "main" && source.provenance == .Native_Code)
-	result, problem := update_git_pin(table, state, 1, name, key, address, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:])
+	testing.expect(t, refusal == .None && pr.git_address(&source) == address && pr.git_reference(&source) == "main" && source.provenance == .Native_Code)
+	result, problem := update_git_pin(table, state, 1, name, key, address, .Branch, "main", LOADED_TEST_COMMIT, loaded_hash(5), old_text[:], new_text[:])
 	testing.expect(t, problem == .None && result.old_tree_hash == {} && result.new_tree_hash == loaded_hash(5))
 	testing.expect(t, lexicon.pin_count == 3 && lexicon.pins[0] == before[0] && lexicon.pins[2] == before[1])
 	_, problem = update_pin(table, state, 1, name, key, loaded_hash(7), old_text[:], new_text[:])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.Pins_Refused)
 	next :: "be8a012f30289ebcf888dd6f41e99ace06f3b84e"
-	result, problem = update_git_pin(table, state, 1, name, key, address, "main", next, loaded_hash(5), old_text[:], new_text[:])
+	result, problem = update_git_pin(table, state, 1, name, key, address, .Branch, "main", next, loaded_hash(5), old_text[:], new_text[:])
 	testing.expect(t, problem == .None && result.changed_lines == 1 && store.writes == writes + 2)
 	loaded_lexicons_init(table, pr.memory_private_store_port(store))
 	state_init(state)
 	restored, problem := lexicon_of(table, state, 1, name)
 	testing.expect(t, problem == .None && lexicon_pins.pin_commit(&restored.pins[1]) == next && lexicon_pins.pin_branch(&restored.pins[1]) == "main")
+	tagged := transmute([]u8)string("tagged")
+	_, problem = update_git_pin(table, state, 1, name, tagged, address, .Branch, "main", next, loaded_hash(5), old_text[:], new_text[:])
+	testing.expect(t, problem == .Pins_Refused && store.writes == writes + 2)
+	_, problem = update_git_pin(table, state, 1, name, tagged, address, .Tag, "main", next, loaded_hash(5), old_text[:], new_text[:])
+	testing.expect(t, problem == .None && store.writes == writes + 3)
+	loaded_lexicons_init(table, pr.memory_private_store_port(store))
+	state_init(state)
+	tag_source, tag_issue := git_pin_source(table, state, 1, name, tagged)
+	testing.expect(t, tag_issue == .None && tag_source.reference_kind == .Tag && pr.git_reference(&tag_source) == "main")
+	restored, problem = lexicon_of(table, state, 1, name)
+	testing.expect(t, problem == .None && restored.pin_count == 4 && lexicon_pins.git_reference_matches(&restored.pins[3], .Tag, "main"))
 }
 
 run_loaded_test :: proc() -> int {

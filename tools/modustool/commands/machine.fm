@@ -1074,6 +1074,7 @@ build_desktop_scenario_volume :: proc(
 	mozilla: bool = false,
 	git_test: bool = false,
 	git_fixture_tree: string = "",
+	tag_fixture: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1174,7 +1175,7 @@ build_desktop_scenario_volume :: proc(
 			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
 			owner := "archive_source" if fetch_test || archive_test || archive_build || mozilla else "https_check"
 			if archive_test && git_fixture_tree != "" {
-				if collections.append(&extra_res, Boot_Image_File{name = "git_fixture", data = transmute([]u8)git_fixture_tree}) != .None do return "", 0, false
+				if collections.append(&extra_res, Boot_Image_File{name = "tag_fixture" if tag_fixture else "git_fixture", data = transmute([]u8)git_fixture_tree}) != .None do return "", 0, false
 			}
 			if git_test {
 				owner = "git_check"
@@ -1607,10 +1608,11 @@ source_build_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: 
 		builder := blake3_hex(arena, plans_recipes.inputs_tree_builder_hash()) or { return false }
 		source, pins: string
 		if git {
-			source = fmt_arena(arena, "{}{}{}", `storage.write(0,"lexicon.lex","lexicon { inputs = { unused = git(\"https://unused.test/lib\"), lib = git(\"https://source.test/new\", branch = \"main\") }, outputs = { default = recipe(module(blake3:`, builder, `), { lib = lib.tree }) } }")`) or { return false }
+			reference := "tag" if expected.git_tag else "branch"
+			source = fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { inputs = { unused = git(\"https://unused.test/lib\"), lib = git(\"https://source.test/new\", `, reference, ` = \"main\") }, outputs = { default = recipe(module(blake3:`, builder, `), { lib = lib.tree }) } }")`) or { return false }
 			commit := "d74a94c0ef5d926c25bcbe0aca89cf7f18373342" if expected.build_case == .Wrong_Bytes else "d74a94c0ef5d926c25bcbe0aca89cf7f18373341"
 			tree := expected.archive_hash if expected.build_case == .Wrong_Tree else expected.tree_hash
-			pins = fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"pins.lex","{ lib = { address = \"https://source.test/new\", branch = \"main\", commit = \"`, commit, `\", tree = blake3:`, tree, ` }, unused = 0 }")`) or { return false }
+			pins = fmt_arena(arena, "{}{}{}{}{}{}{}", `storage.write(0,"pins.lex","{ lib = { address = \"https://source.test/new\", `, reference, ` = \"main\", commit = \"`, commit, `\", tree = blake3:`, tree, ` }, unused = 0 }")`) or { return false }
 		} else {
 			source = fmt_arena(arena, "{}{}{}", `storage.write(0,"lexicon.lex","lexicon { inputs = { unused = git(\"https://unused.test/lib\"), lib = archive(\"https://source.test/source\", provenance = .Source) }, outputs = { default = recipe(module(blake3:`, builder, `), { lib = lib.tree }) } }")`) or { return false }
 			bytes, tree := expected.archive_hash, expected.tree_hash
@@ -1700,7 +1702,7 @@ archive_result :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns
 	return true
 }
 
-run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, scenario: Https_Case = .Valid) -> bool {
+run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, scenario: Https_Case = .Valid, tagged := false) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
 	peer: Dns_Peer
@@ -1720,7 +1722,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if !dns_peer_archive(arena, dns_peer.https, source_build) do return false
 		if git_build && !git_peer(arena, dns_peer.https, false, true) do return false
 		if opts.subcommand == "git_wire" || opts.subcommand == "git_pin" {
-			if !git_peer(arena, dns_peer.https, opts.subcommand == "git_pin") do return false
+			if !git_peer(arena, dns_peer.https, opts.subcommand == "git_pin", tagged = tagged) do return false
 			git_fixture_tree = dns_peer.https.tree_hash
 		}
 	}
@@ -1730,7 +1732,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
 		if len(roots) == 0 do return false
 	}
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, remote_window_test = opts.subcommand == "remote_window", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, remote_window_test = opts.subcommand == "remote_window", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && !source_build && opts.subcommand != "fetch_file" && opts.subcommand != "git_pin" do return true
@@ -1744,7 +1746,8 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			if other.https.archive_hash != peer.https.archive_hash || other.https.tree_hash != peer.https.tree_hash do return false
 			other.https.build_case = item
 			if git_build && !git_peer(arena, other.https, false, true) do return false
-folder := WORK_MACHINE_DIR + "/desktop/second"
+			other.https.git_tag = git_build
+			folder := WORK_MACHINE_DIR + "/desktop/second"
 			if os.make_directory_all(folder) != .None do return false
 			if !boot_desktop_volume(arena, tc, opts, folder, vol, mcnt, t0, dns_peer = &other) do return false
 		}
@@ -2596,7 +2599,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 					}
 				} else {
 					if opts.subcommand == "git_pin" {
-						out_str("modustool: [PASS] verified the Git branch, commit and tree before collection\n")
+						out_str("modustool: [PASS] verified the Git reference, commit and tree before collection\n")
 					} else {
 						out_str("modustool: [PASS] verified both archive hashes and collected unreferenced objects\n")
 					}
@@ -3353,7 +3356,11 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK
 	case "https":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts, .Redirect) else EXIT_FAILURE
-	case "desktop", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_wire", "git_pin", "git_build", "mozilla":
+	case "git_pin":
+		if !run_machine_desktop(arena, tc, opts) do return EXIT_FAILURE
+		out_str("modustool: checking an annotated tag with the same name as the branch\n")
+		return EXIT_OK if run_machine_desktop(arena, tc, opts, tagged = true) else EXIT_FAILURE
+	case "desktop", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_wire", "git_build", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

@@ -932,8 +932,9 @@ lexicon_output_description_read :: proc "contextless" (
 Git_Source :: struct {
 	address: [lexicon_pins.ADDRESS_BYTES_MOST]u8,
 	address_length: int,
-	branch: [lexicon_pins.REFERENCE_BYTES_MOST]u8,
-	branch_length: int,
+	reference_kind: lexicon_pins.Git_Reference_Kind,
+	reference: [lexicon_pins.REFERENCE_BYTES_MOST]u8,
+	reference_length: int,
 	provenance: lexicon_metadata.Source_Provenance,
 }
 
@@ -941,8 +942,8 @@ git_address :: proc "contextless" (source: ^Git_Source) -> string {
 	return string(source.address[:source.address_length])
 }
 
-git_branch :: proc "contextless" (source: ^Git_Source) -> string {
-	return string(source.branch[:source.branch_length])
+git_reference :: proc "contextless" (source: ^Git_Source) -> string {
+	return string(source.reference[:source.reference_length])
 }
 
 @(private = "file")
@@ -959,7 +960,7 @@ tree_change_check :: proc "contextless" (declaration: ^Lexicon_Declaration, eval
 	fields := declaration_eval.output_read_u32(&reader) or { return .Bad_Evaluation }
 	for _ in 0 ..< fields {
 		key := declaration_eval.output_read_string(&reader) or { return .Bad_Evaluation }
-		if key == "branch" do return .Pins_Refused
+		if key == "branch" || key == "tag" do return .Pins_Refused
 		if declaration_eval.output_skip_value(&reader, 4) != .None do return .Bad_Evaluation
 	}
 	return .None
@@ -969,33 +970,44 @@ lexicon_git_source :: proc "contextless" (declaration: ^Lexicon_Declaration, eva
 	reader := input_source_reader(declaration, evaluation, input_name) or_return
 	fields := declaration_eval.output_read_u32(&reader) or { return {}, .Bad_Evaluation }
 	if fields != 4 do return {}, .Pins_Refused
-	// Canonical field order distinguishes address-first git from branch-first github.
+	// Canonical order puts branch before kind and tag after repository.
 	first := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
-	if first == "address" {
+	direct := first == "address"
+	if direct {
 		address := read_text_field(&reader) or { return {}, .Pins_Refused }
 		if !lexicon_pins.git_address_valid(address) do return {}, .Pins_Refused
 		copy(source.address[:], address)
 		source.address_length = len(address)
-		if !source_key(&reader, "branch") do return {}, .Pins_Refused
-	} else if first != "branch" {
+		first = declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
+	}
+	reference: string
+	switch first {
+	case "branch":
+		source.reference_kind = .Branch
+		reference = read_text_field(&reader) or { return {}, .Pins_Refused }
+		if !source_key(&reader, "kind") do return {}, .Pins_Refused
+	case "kind":
+		source.reference_kind = .Tag
+	case:
 		return {}, .Pins_Refused
 	}
-	branch := read_text_field(&reader) or { return {}, .Pins_Refused }
-	if !lexicon_pins.git_branch_valid(branch) || !source_key(&reader, "kind") do return {}, .Pins_Refused
 	kind := read_text_field(&reader) or { return {}, .Pins_Refused }
+	if kind != ("git" if direct else "github") do return {}, .Pins_Refused
 	if !source_key(&reader, "provenance") do return {}, .Pins_Refused
 	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return {}, .Pins_Refused
 	member := declaration_eval.output_read_string(&reader) or { return {}, .Bad_Evaluation }
 	source.provenance = lexicon_metadata.source_provenance_of_member(member) or { return {}, .Pins_Refused }
-	if first == "branch" {
-		if kind != "github" || !source_key(&reader, "repository") do return {}, .Pins_Refused
+	if !direct {
+		if !source_key(&reader, "repository") do return {}, .Pins_Refused
 		repository := read_text_field(&reader) or { return {}, .Pins_Refused }
 		source.address_length = lexicon_pins.github_address(source.address[:], repository) or { return {}, .Pins_Refused }
-	} else if kind != "git" {
-		return {}, .Pins_Refused
 	}
-	copy(source.branch[:], branch)
-	source.branch_length = len(branch)
+	if source.reference_kind == .Tag {
+		if !source_key(&reader, "tag") do return {}, .Pins_Refused
+		reference = read_text_field(&reader) or { return {}, .Pins_Refused }
+	}
+	if !lexicon_pins.git_reference_valid(source.reference_kind, reference) do return {}, .Pins_Refused
+	source.reference_length = copy(source.reference[:], reference)
 	return source, .None
 }
 

@@ -9,7 +9,22 @@ pr :: #import "modus:contract/plans_recipes"
 run_fetch_test :: proc() -> int {
 	state: testing.T
 	file_without_caller(&state)
+	tag_without_caller(&state)
 	return state.failed
+}
+
+@(test)
+tag_without_caller :: proc(t: ^testing.T) {
+	address := "https://source.test/source"
+	tag := "v1"
+	rows: [1]pr.Git_Reference
+	rows[0].commit[0] = 'a'
+	before := rows[0]
+	result := rows[:]
+	error: errors.Error_Record
+	outcome, count := resolve_git_tag(&address, &tag, &result, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && count == 0 && rows[0] == before)
+	testing.expect(t, error.kind == i64(errors.Kind.No_Grant) && error.unit == i64(errors.Unit.Connection))
 }
 
 @(test)

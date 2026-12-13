@@ -232,17 +232,17 @@ update :: proc "c" (
 	address, refusal := lexicons_core.archive_pin_address(&loaded_lexicons, &service_state, principal, name, input)
 	if refusal == .None {
 		rows: [2]pr.Archive_Reference
-		if resolved := resolve_source(address, "", ([^]u8)(&rows)[:size_of(rows)], error); resolved != .Succeeded do return resolved, 0
+		if resolved := resolve_source(address, nil, ([^]u8)(&rows)[:size_of(rows)], error); resolved != .Succeeded do return resolved, 0
 		updated, refusal = lexicons_core.update_archive_pin(&loaded_lexicons, &service_state, principal, name, input, address,
 			blake3.Hash(rows[0].archive_hash), blake3.Hash(rows[0].tree_hash), old_pins_text[:], new_pins_text[:])
 	} else if refusal == .Pins_Refused {
 		source := lexicons_core.git_pin_source(&loaded_lexicons, &service_state, principal, name, input) or issue {
 			return lexicon_refusal_fail(error, issue, 2)
 		}
-		url, branch := pr.git_address(&source), pr.git_branch(&source)
+		url, reference := pr.git_address(&source), pr.git_reference(&source)
 		rows: [2]pr.Git_Reference
-		if resolved := resolve_source(url, branch, ([^]u8)(&rows)[:size_of(rows)], error); resolved != .Succeeded do return resolved, 0
-		updated, refusal = lexicons_core.update_git_pin(&loaded_lexicons, &service_state, principal, name, input, url, branch,
+		if resolved := resolve_source(url, &source, ([^]u8)(&rows)[:size_of(rows)], error); resolved != .Succeeded do return resolved, 0
+		updated, refusal = lexicons_core.update_git_pin(&loaded_lexicons, &service_state, principal, name, input, url, source.reference_kind, reference,
 			string(rows[0].commit[:]), blake3.Hash(rows[0].tree_hash), old_pins_text[:], new_pins_text[:])
 	}
 	if refusal != .None do return lexicon_refusal_fail(error, refusal, refusal == .Unknown_Lexicon ? 1 : 2)
@@ -251,7 +251,7 @@ update :: proc "c" (
 }
 
 @(private = "file")
-resolve_source :: proc "contextless" (address, branch: string, rows: []u8, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+resolve_source :: proc "contextless" (address: string, source: ^pr.Git_Source, rows: []u8, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
 	requests, opened := system.ring_open(resolver_root, error, receive_handles = true)
 	if opened != .Succeeded do return system.own_operation_outcome(opened)
 	defer system.ring_close(&requests)
@@ -268,14 +268,23 @@ resolve_source :: proc "contextless" (address, branch: string, rows: []u8, error
 		return failure
 	}
 	file := resolver_image[entry.offset:][:entry.size]
-	git := branch != ""
-	export := module.export_find(file, "resolve_git" if git else "resolve_archive")
+	git := source != nil
+	operation := "resolve_archive"
+	reference: string
+	if git {
+		reference = pr.git_reference(source)
+		switch source.reference_kind {
+		case .Branch: operation = "resolve_git"
+		case .Tag: operation = "resolve_git_tag"
+		}
+	}
+	export := module.export_find(file, operation)
 	if export == 0 || !source_result_matches(file, export, git) {
 		failure, _ := call_outcome.fail(error, .Operation_Unsupported, .Unsupported, .Modules)
 		return failure
 	}
 	// call_isolated counts only copied rows. A second row reveals an excess.
-	arguments := [?]isolated.Argument{{text = transmute([]u8)address}, {text = transmute([]u8)branch}}
+	arguments := [?]isolated.Argument{{text = transmute([]u8)address}, {text = transmute([]u8)reference}}
 	count, called := system.call_isolated(&connection, file, export, arguments[:2 if git else 1], error,
 		rows = rows, deadline = system.answer_deadline(system.time()))
 	if called != .Succeeded do return called
@@ -308,7 +317,7 @@ source_result_matches :: proc "contextless" (file: []u8, export: u32, git: bool)
 
 // set_tree moves one input of a loaded lexicon of the principal of the caller
 // to a new tree hash. An archive needs a matching archive hash, so this
-// operation refuses archive and branch pins with Pins_Refused.
+// operation refuses archive, branch and tag pins with Pins_Refused.
 //
 // - **lexicon_name**: the name that load gave the lexicon.
 // - **input_name**: the name of the input in pins.lex.

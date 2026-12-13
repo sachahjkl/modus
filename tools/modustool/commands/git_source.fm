@@ -26,7 +26,7 @@ git_check_pin :: proc(arena: ^memory.Arena, fixture_tree: string) -> ([]u8, bool
 }
 
 // The peer compares the wire bytes independently of the guest encoder.
-git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, build := false) -> bool {
+git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, build := false, tagged := false) -> bool {
 	file := "src/library/modus/source_git/lexicon.pack" if build else "src/library/modus/source_git/one_file.pack"
 	pack := read_file_bytes(arena, file) or_return
 	if len(pack) != (242 if build else 213) do return false
@@ -54,6 +54,10 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, bui
 		string(wire),
 	}
 	if update do state.git_responses[2] = result + "65\r\n\r\n003d3adb83c9da1b9751776e0922d6a00ceb1f4702ac refs/heads/main\n0000"
+	if tagged {
+		state.git_requests[2] = post + "79\r\n\r\n0014command=ls-refs\n0001000csymrefs\n0009peel\n001eref-prefix refs/tags/main\n0000"
+		state.git_responses[2] = result + "112\r\n\r\n006c02a29ae0bdd71d07cd2af48f987c4482ac81f1a6 refs/tags/main peeled:3adb83c9da1b9751776e0922d6a00ceb1f4702ac\n0000"
+	}
 	state.git_exchanges = len(state.git_requests)
 	if build {
 		// A pinned build requests the commit directly, with no ls-refs.

@@ -2008,6 +2008,11 @@ run_check_pins :: proc(arena: ^memory.Arena) -> bool {
 					_ = collections.append(&probs, msg)
 				}
 			}
+			if (spec.tag != "" || pin.tag_length != 0) && !lexicon_pins.git_reference_matches(pin, .Tag, spec.tag) {
+				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` does not match the declared Git tag", spec.name); mok {
+					_ = collections.append(&probs, msg)
+				}
+			}
 			if len(spec.commit) > 0 && lexicon_pins.pin_commit(pin) != spec.commit {
 				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` commit `{}` does not match declared commit `{}`", spec.name, lexicon_pins.pin_commit(pin), spec.commit); mok {
 					_ = collections.append(&probs, msg)

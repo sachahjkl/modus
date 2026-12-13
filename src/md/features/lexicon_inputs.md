@@ -285,7 +285,7 @@ Only the service can move an archive pin after `source_archive` verifies the arc
 An archive address must also pass the request reader's character and
 percent-escape checks. A pin cannot authorize an unusable request.
 
-- **One pin for each input source that needs a resolve.** Each pin has an `address` and a `tree`. A git pin adds `commit`, `branch` for the default branch, `version` for `newest_tag` and `signature` for a signed input. An archive pin adds only `bytes`, the BLAKE3 hash of the downloaded archive. The two hashes distinguish a repacked archive from a change to the unpacked tree. Evaluation checks the archive address against the declaration before it reads the tree. It never fetches the archive.
+- **One pin for each input source that needs a resolve.** Each pin has an `address` and a `tree`. A git pin adds `commit`, `branch` for a branch, `tag` for an explicit tag, `version` for `newest_tag` and `signature` for a signed input. An archive pin adds only `bytes`, the BLAKE3 hash of the downloaded archive. The two hashes distinguish a repacked archive from a change to the unpacked tree. Evaluation checks the archive address against the declaration before it reads the tree. It never fetches the archive.
 - **No pin for `declaration(hash)`**: the hash is its own pin.
 - **The pin of modus names its source.** It holds the commit, the version, the signature and the tree of the source of modus. It names no catalog file and no module hash: the catalog follows from the tree.
 - **No line for an override whose value is a declaration value.** `lexicon.lex` shows the override, and the pins of the parent already fix each value that it names.
@@ -324,7 +324,7 @@ percent-escape checks. A pin cannot authorize an unusable request.
 
 The evaluator reports a missing object as `Tree_Absent` with its hash. Two exceptions identify a forced input of the root lexicon by its exact name. For `Archive_Absent`, the declared address must match the pin and both hashes must be nonzero.
 
-For `Git_Absent`, only a genuine `git` or `github` call with an explicit branch and no `path` argument can request a fetch. The four fields of the pin bind the exact HTTPS address and branch to a nonzero commit and tree. Other pin forms can still supply local trees. The evaluator never fetches a source.
+For `Git_Absent`, only a genuine `git` or `github` call with an explicit branch or tag and no `path` argument can request a fetch. The four fields of the pin bind the exact HTTPS address and reference to a nonzero commit and tree. Other pin forms can still supply local trees. The evaluator never fetches a source.
 
 The console selects that name from the same immutable bundle. It sends the commit and tree to `recipes.fetch_git`, never the branch. A branch can move between evaluation and download. Only one Git reference with both expected values permits a retry.
 

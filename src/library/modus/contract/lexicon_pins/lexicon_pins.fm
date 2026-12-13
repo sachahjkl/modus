@@ -33,7 +33,7 @@ NAME_BYTES_MOST :: 64
 // lexicons service.
 ADDRESS_BYTES_MOST :: 256
 
-// Plan value: the bytes of a branch or of a version. A name of a branch of
+// Plan value: the bytes of a branch, tag or version. A name of a branch of
 // git has no length limit of its own; 128 holds each name that a release
 // or a branch of the inputs of modus uses.
 REFERENCE_BYTES_MOST :: 128
@@ -58,14 +58,14 @@ ADDRESS_PREFIX :: "https://"
 HASH_LITERAL_LENGTH :: len("blake3:") + 2 * blake3.HASH_SIZE
 
 // The largest git pin exceeds the archive form in both encodings:
-// branch and commit together take more space than the bytes hash.
+// version and commit together take more space than the bytes hash.
+// Of the exclusive reference fields, version has the longest field name.
 // Computed: the canonical text of one pin with each field at its bound:
 // the line of its name, one line for each field with its value, and its
 // last line.
 PIN_TEXT_BYTES_MOST ::
 	len("  ") + NAME_BYTES_MOST + len(" = {\n") +
 	len("    address = \"\",\n") + ADDRESS_BYTES_MOST +
-	len("    branch = \"\",\n") + REFERENCE_BYTES_MOST +
 	len("    commit = \"\",\n") + COMMIT_LENGTH +
 	len("    nix_archive_hash = \"\",\n") + NIX_ARCHIVE_HASH_LENGTH +
 	len("    path = \"\",\n") + PATH_BYTES_MOST +
@@ -83,7 +83,6 @@ PINS_TEXT_BYTES_MOST :: len("{\n}\n") + PINS_MOST * PIN_TEXT_BYTES_MOST
 PIN_OUTPUT_BYTES_MOST ::
 	4 + NAME_BYTES_MOST + 1 + 4 +
 	4 + len("address") + 1 + 4 + ADDRESS_BYTES_MOST +
-	4 + len("branch") + 1 + 4 + REFERENCE_BYTES_MOST +
 	4 + len("commit") + 1 + 4 + COMMIT_LENGTH +
 	4 + len("nix_archive_hash") + 1 + 4 + NIX_ARCHIVE_HASH_LENGTH +
 	4 + len("path") + 1 + 4 + PATH_BYTES_MOST +
@@ -105,8 +104,9 @@ Pin_Field :: enum u8 {
 	Nix_Archive_Hash = 5,
 	Path             = 6,
 	Signature        = 7,
-	Tree             = 8,
-	Version          = 9,
+	Tag              = 8,
+	Tree             = 9,
+	Version          = 10,
 }
 
 @(rodata)
@@ -119,12 +119,13 @@ PIN_FIELD_NAMES := [Pin_Field]string {
 	.Nix_Archive_Hash = "nix_archive_hash",
 	.Path             = "path",
 	.Signature        = "signature",
+	.Tag              = "tag",
 	.Tree             = "tree",
 	.Version          = "version",
 }
 
 // The fields that each pin holds. The others are present when the resolve
-// wrote them: branch when the input follows the default branch, version
+// wrote them: branch for a branch, tag for an exact tag, version
 // for newest_tag, signature for a signed input, and nix_archive_hash on
 // the host tier only.
 PIN_FIELDS_REQUIRED :: bit_set[Pin_Field]{.Address, .Tree}
@@ -145,6 +146,8 @@ Pin :: struct {
 	path:                    [PATH_BYTES_MOST]u8,
 	path_length:             u16,
 	signature:               Maybe(blake3.Hash),
+	tag:                     [REFERENCE_BYTES_MOST]u8,
+	tag_length:              u8,
 	tree:                    blake3.Hash,
 	version:                 [REFERENCE_BYTES_MOST]u8,
 	version_length:          u8,
@@ -214,6 +217,10 @@ pin_nix_archive_hash :: proc "contextless" (pin: ^Pin) -> string {
 
 pin_path :: proc "contextless" (pin: ^Pin) -> string {
 	return string(pin.path[:pin.path_length])
+}
+
+pin_tag :: proc "contextless" (pin: ^Pin) -> string {
+	return string(pin.tag[:pin.tag_length])
 }
 
 pin_version :: proc "contextless" (pin: ^Pin) -> string {
@@ -328,21 +335,42 @@ git_address_valid :: proc "contextless" (address: string) -> bool {
 	return true
 }
 
-// A branch pin names a complete heads reference, not a search prefix.
+Git_Reference_Kind :: enum { Branch, Tag }
+
+git_reference_matches :: proc "contextless" (pin: ^Pin, kind: Git_Reference_Kind, name: string) -> bool {
+	if !git_reference_valid(kind, name) do return false
+	switch kind {
+	case .Branch: return pin_branch(pin) == name && pin.tag_length == 0
+	case .Tag: return pin_tag(pin) == name && pin.branch_length == 0
+	}
+}
+
+git_reference_valid :: proc "contextless" (kind: Git_Reference_Kind, name: string) -> bool {
+	switch kind {
+	case .Branch: return git_branch_valid(name)
+	case .Tag: return git_tag_valid(name)
+	}
+}
+
 git_branch_valid :: proc "contextless" (branch: string) -> bool {
-	if branch == "" || len(branch) > REFERENCE_BYTES_MOST || !literal_text_valid(branch) do return false
-	if branch[0] == '-' || branch == "HEAD" || branch[len(branch)-1] == '.' do return false
+	return branch != "HEAD" && git_tag_valid(branch)
+}
+
+// Git reserves HEAD for branches, but refs/tags/HEAD is unambiguous.
+git_tag_valid :: proc "contextless" (name: string) -> bool {
+	if name == "" || len(name) > REFERENCE_BYTES_MOST || !literal_text_valid(name) do return false
+	if name[0] == '-' || name[len(name)-1] == '.' do return false
 	start := 0
-	for index in 0 ..< len(branch) + 1 {
-		if index == len(branch) || branch[index] == '/' {
-			if index == start || branch[start] == '.' do return false
-			if index - start >= 5 && branch[index-5:index] == ".lock" do return false
+	for index in 0 ..< len(name) + 1 {
+		if index == len(name) || name[index] == '/' {
+			if index == start || name[start] == '.' do return false
+			if index - start >= 5 && name[index-5:index] == ".lock" do return false
 			start = index + 1
 			continue
 		}
-		c := branch[index]
+		c := name[index]
 		if c <= 32 || c == 127 || c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' do return false
-		if index > start && (branch[index-1:index+1] == ".." || branch[index-1:index+1] == "@{") do return false
+		if index > start && (name[index-1:index+1] == ".." || name[index-1:index+1] == "@{") do return false
 	}
 	return true
 }
@@ -450,6 +478,15 @@ pin_check :: proc "contextless" (pin: ^Pin) -> (refusal: Pins_Refusal, field: st
 	if int(pin.branch_length) > REFERENCE_BYTES_MOST || !literal_text_valid(pin_branch(pin)) {
 		return .Text_Not_Literal, PIN_FIELD_NAMES[.Branch]
 	}
+	if int(pin.tag_length) > REFERENCE_BYTES_MOST || !literal_text_valid(pin_tag(pin)) {
+		return .Text_Not_Literal, PIN_FIELD_NAMES[.Tag]
+	}
+	if pin.tag_length != 0 && pin.branch_length != 0 {
+		return .Field_Not_Allowed, "tag"
+	}
+	if pin.version_length != 0 && (pin.branch_length != 0 || pin.tag_length != 0) {
+		return .Field_Not_Allowed, "version"
+	}
 	if bytes, archive := pin.bytes.?; archive {
 		if !archive_address_valid(pin_address(pin)) {
 			return .Address_Not_Valid, "address"
@@ -471,6 +508,9 @@ pin_check :: proc "contextless" (pin: ^Pin) -> (refusal: Pins_Refusal, field: st
 		}
 		if _, signed := pin.signature.?; signed {
 			return .Field_Not_Allowed, "signature"
+		}
+		if pin.tag_length != 0 {
+			return .Field_Not_Allowed, "tag"
 		}
 		if pin.version_length != 0 {
 			return .Field_Not_Allowed, "version"
@@ -598,7 +638,7 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			} else {
 				pin.signature = hash
 			}
-		case .Address, .Branch, .Commit, .Nix_Archive_Hash, .Path, .Version:
+		case .Address, .Branch, .Commit, .Nix_Archive_Hash, .Path, .Tag, .Version:
 			if value_tag != .Text {
 				return {refusal = .Field_Wrong_Kind, pin = name, field = field_name}
 			}
@@ -639,15 +679,23 @@ pin_text_take :: proc "contextless" (pin: ^Pin, field: Pin_Field, text: string) 
 		}
 		copy(pin.address[:], text)
 		pin.address_length = u16(len(text))
-	case .Branch:
+	case .Branch, .Tag, .Version:
 		if len(text) == 0 {
 			return {refusal = .Text_Empty, detail = text}
 		}
 		if len(text) > REFERENCE_BYTES_MOST {
 			return {refusal = .Text_Too_Long, detail = text}
 		}
-		copy(pin.branch[:], text)
-		pin.branch_length = u8(len(text))
+		if field == .Branch {
+			copy(pin.branch[:], text)
+			pin.branch_length = u8(len(text))
+		} else if field == .Tag {
+			copy(pin.tag[:], text)
+			pin.tag_length = u8(len(text))
+		} else {
+			copy(pin.version[:], text)
+			pin.version_length = u8(len(text))
+		}
 	case .Commit:
 		if !commit_valid(text) {
 			return {refusal = .Commit_Not_Valid, detail = text}
@@ -671,15 +719,6 @@ pin_text_take :: proc "contextless" (pin: ^Pin, field: Pin_Field, text: string) 
 		}
 		copy(pin.path[:], text)
 		pin.path_length = u16(len(text))
-	case .Version:
-		if len(text) == 0 {
-			return {refusal = .Text_Empty, detail = text}
-		}
-		if len(text) > REFERENCE_BYTES_MOST {
-			return {refusal = .Text_Too_Long, detail = text}
-		}
-		copy(pin.version[:], text)
-		pin.version_length = u8(len(text))
 	case .None, .Bytes, .Signature, .Tree:
 	}
 	return {}
@@ -785,6 +824,9 @@ pins_text_put :: proc "contextless" (writer: ^Text_Writer, pins: []Pin, order: ^
 			text_put_hash(writer, signature)
 			text_put(writer, ",\n")
 		}
+		if pin.tag_length > 0 {
+			text_put_field(writer, .Tag, pin_tag(pin))
+		}
 		text_put(writer, "    tree = ")
 		text_put_hash(writer, pin.tree)
 		text_put(writer, ",\n")
@@ -858,6 +900,9 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 		if _, signed := pin.signature.?; signed {
 			present += {.Signature}
 		}
+		if pin.tag_length > 0 {
+			present += {.Tag}
+		}
 		if pin.version_length > 0 {
 			present += {.Version}
 		}
@@ -884,6 +929,8 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 				declaration_eval.output_write_text(&writer, pin_path(pin))
 			case .Signature:
 				declaration_eval.output_write_hash(&writer, pin.signature.? or_else {})
+			case .Tag:
+				declaration_eval.output_write_text(&writer, pin_tag(pin))
 			case .Tree:
 				declaration_eval.output_write_hash(&writer, pin.tree)
 			case .Version:

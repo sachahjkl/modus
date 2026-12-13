@@ -92,6 +92,8 @@ the reference prefix and the exact commit. All four replies use a zero
 DNS TTL and independent TLS connections. The public Git test is opt-in.
 
 The Git pin machine starts from an empty pins record. The isolated peer
+checks the same name as a branch and as an annotated tag on fresh disks.
+Only the peeled commit of the tag is present in the pack. The peer
 advertises the commit it serves. After collection and a restart without
 an adapter, compare the published pin and the verified receipt separately.
 

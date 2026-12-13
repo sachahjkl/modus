@@ -498,15 +498,22 @@ decl_input_value_allowed :: proc "contextless" (ws: ^Declaration_Workspace, chun
 	return declaration, entry.inputs_record_state != .Not_Started && entry.inputs_record_chunk == chunk
 }
 
-// A local tree needs no network metadata. Only a branch pin can authorize a fetch.
+// A local tree needs no network metadata. Only a branch or tag pin can authorize a fetch.
 @(private)
 decl_git_input :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: Value, kind: string, place: lex_parser.Place) -> (fetchable, ok: bool) {
 	eval := &ws.evaluation
-	branch, explicit := decl_lazy_field(ws, source, "branch") or_return
-	if !explicit do return false, true
+	field := "branch"
+	reference_kind := lexicon_pins.Git_Reference_Kind.Branch
+	reference, explicit := decl_lazy_field(ws, source, field) or_return
+	if !explicit {
+		field = "tag"
+		reference_kind = .Tag
+		reference, explicit = decl_lazy_field(ws, source, field) or_return
+		if !explicit do return false, true
+	}
 	_, scoped := decl_lazy_field(ws, source, "path") or_return
 	if scoped || len(decl_shape_names(ws, pin)) != 4 do return false, true
-	pinned_branch, pinned := decl_lazy_field(ws, pin, "branch") or_return
+	pinned_reference, pinned := decl_lazy_field(ws, pin, field) or_return
 	if !pinned do return false, true
 	address, found := decl_lazy_field(ws, pin, "address") or_return
 	commit, present := decl_lazy_field(ws, pin, "commit") or_return
@@ -522,8 +529,8 @@ decl_git_input :: proc "contextless" (ws: ^Declaration_Workspace, source, pin: V
 		expected = string(github[:length])
 	}
 	if address.kind != .Text || value_text(eval, address) != expected || !lexicon_pins.git_address_valid(expected) ||
-	   pinned_branch.kind != .Text || value_text(eval, pinned_branch) != value_text(eval, branch) ||
-	   !lexicon_pins.git_branch_valid(value_text(eval, branch)) || commit.kind != .Text || !lexicon_pins.commit_valid(value_text(eval, commit)) {
+	   pinned_reference.kind != .Text || value_text(eval, pinned_reference) != value_text(eval, reference) ||
+	   !lexicon_pins.git_reference_valid(reference_kind, value_text(eval, reference)) || commit.kind != .Text || !lexicon_pins.commit_valid(value_text(eval, commit)) {
 		decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
 		return false, false
 	}

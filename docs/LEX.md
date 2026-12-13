@@ -342,14 +342,15 @@ The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lex
 }
 ```
 
-- **A git pin** has `address`, `commit` and `tree`. It can also have `branch` for the selected branch, `version` for `newest_tag`, `signature` for a signed input and `nix_archive_hash` on the host tier.
+- **A git pin** has `address`, `commit` and `tree`. It can also have `branch` for a branch, `tag` for an exact tag, `version` for `newest_tag`, `signature` for a signed input and `nix_archive_hash` on the host tier.
 - **An archive pin** has exactly three fields. The `address` must match the HTTPS address in the declaration. The BLAKE3 hashes `bytes` and `tree` identify the downloaded archive and the unpacked tree, respectively.
 
 For a repository root, declare `git("https://source.test/project", branch = "main")`
-or `github("owner/project", branch = "main")`. Grant the source host in the plan.
-Run `lexicons.update(name, input)` to read the branch and save its commit
-and tree together. The address and branch must match the declaration.
-A build uses the saved commit even if the branch moves.
+or `github("owner/project", tag = "v1.2")`. Both accept a branch or a tag.
+Grant the source host in the plan. Run `lexicons.update(name, input)` to save
+the commit and tree together. For an annotated tag, the pin names the commit.
+The address, reference kind and name must match the declaration.
+A build uses the saved commit even if the branch or tag moves.
   For an existing download, run [the local archive check](TOOLS.md#check-a-local-archive).
 - **A lexicon with no input** has the pins `{}`.
 - **The shared reader.** The host tool and the service give the Lex evaluation to `modus:contract/lexicon_pins`. A refusal names the line and column of the text or the pin and field.
@@ -392,9 +393,9 @@ Three separated services hold least authority (`src/library/modus/contract/plans
     - `lexicons.search(name, words)` returns matching outputs of a loaded lexicon. Each word must match. Deprecated outputs come last.
       Rows with the same `rank` describe one output. In `part` order, join the path and description pieces without separators. Collect the nonempty subjects and keywords.
       To resume, set `offset` to the number of rows already read. For example, `lexicons.search("hello", "bitmap", offset = 1)` skips the first row.
-    - `lexicons.update(name, input)` creates or refreshes an archive pin or a Git branch pin. It returns the saved `Pin_Row`. A refusal leaves the stored pins unchanged.
+    - `lexicons.update(name, input)` creates or refreshes an archive, branch or tag pin. It returns the saved `Pin_Row`. A refusal leaves the stored pins unchanged.
     - `recipes.build_lexicon(name)` fetches a missing archive or Git repository only when the root lexicon uses that input. It verifies the pin without changing it.
-    - `lexicons.set_tree(name, input, target)` updates the tree hash of a Git pin without a declared or pinned branch. It returns the changed line, update summary and new canonical `pins.lex` bytes. For an archive or branch pin, it returns `Pins_Refused` and leaves the stored pin intact.
+    - `lexicons.set_tree(name, input, target)` updates the tree hash of a Git pin without a declared or pinned branch or tag. It returns the changed line, update summary and new canonical `pins.lex` bytes. For an archive, branch or tag pin, it returns `Pins_Refused` and leaves the stored pin intact.
     - `lexicons.build_recipe(name)` returns the `Recipe_Head` and `Recipe_Input_Row` table for a loaded lexicon's pinned inputs.
     - `lexicons.status()` and `lexicons.active_console_count()` inspect service counters.
 
@@ -545,7 +546,7 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | `Recipe_Refused` | `recipe(module(blake3:...), { source = blake3:... })` | The arguments of a recipe do not convert to the record of the service `recipes`; the detail gives the words of the refusal | Give each input as `here()` or `module(...)` at the first level of the arguments, and `source_date` as an integer of 0 or more |
 | `Tree_Absent` | `modus.catalog` with a pin of `modus` whose tree the tree source does not hold | The evaluation reached a tree that its tree source does not hold; the detail is its hash, the place the input | Give the tree to the tree source, or fetch it and evaluate again |
 | `Archive_Absent` | A root archive input names a missing tree | The detail names the input whose pin matched the declaration | Use `recipes.build_lexicon` with the declared origin in the plan |
-| `Git_Absent` | A root Git branch input names a missing tree | The detail names the input whose address and branch matched its pin | Use `recipes.build_lexicon` with the declared origin in the plan |
+| `Git_Absent` | A root Git branch or tag input names a missing tree | The detail names the input whose address and reference matched its pin | Use `recipes.build_lexicon` with the declared origin in the plan |
 | `Input_Not_Pinned` | `inputs = { gt = github("o/gt", branch = "main") }` with no pin of `gt` | An input source has no pin in `pins.lex` | Run `lexicons.update`, or `modustool pins update` on the host |
 | `Pin_Not_Declared` | a pin `old` in `pins.lex` and no input `old` | A pin names no input of its lexicon | Remove the pin with `lexicons.update` |
 | `Input_Name_Reserved` | `inputs = { here = … }` | An input has the name of a name of the evaluation, or `inputs` | Give the input another name |

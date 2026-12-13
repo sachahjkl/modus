@@ -31,13 +31,24 @@ download_archive :: proc "contextless" (address: []u8, request: ^Source_Request,
 
 	file, found := boot_image_module_of_hash(connection.module_hash)
 	if !found do return call_outcome.fail(error, .Data_Damaged, .Damaged, .Modules)
-	download := module.export_find(file, "download_git" if request.kind == .Git else "download")
+	source := [?]isolated.Argument{{text = address}, {text = transmute([]u8)request.reference}, {}}
+	arguments := source[:1]
+	operation := "download"
+	if request.kind == .Git {
+		switch request.reference_kind {
+		case .Branch:
+			operation = "download_git"
+			if request.expected != nil do source[2].text = request.commit[:]
+			arguments = source[:]
+		case .Tag:
+			operation = "download_git_tag"
+			arguments = source[:2]
+		}
+	}
+	download := module.export_find(file, operation)
 	copy_archive := module.export_find(file, "copy_archive")
 	if download == 0 || copy_archive == 0 do return call_outcome.fail(error, .Operation_Unsupported, .Unsupported, .Modules)
 
-	source := [?]isolated.Argument{{text = address}, {text = transmute([]u8)request.branch}, {}}
-	if request.kind == .Git && request.expected != nil do source[2].text = request.commit[:]
-	arguments := source[:] if request.kind == .Git else source[:1]
 	size, received := system.call_isolated(&connection, file, download, arguments, error, deadline = system.answer_deadline(system.time()))
 	if received != .Succeeded do return received, 0
 	if size < 0 do return call_outcome.fail(error, .Data_Damaged, .Bad_Value, .Bytes, 0, size)
@@ -131,13 +142,25 @@ forget_archive :: proc "c" (archive_hash, tree_hash: ^string, error: ^errors.Err
 
 @(export, link_name = "resolve_git")
 resolve_git :: proc "c" (address, branch: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	return resolve_git_reference(address, .Branch, branch, result, error)
+}
+
+@(export, link_name = "resolve_git_tag")
+resolve_git_tag :: proc "c" (address, tag: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	return resolve_git_reference(address, .Tag, tag, result, error)
+}
+
+@(private = "file")
+resolve_git_reference :: proc "contextless" (address: ^string, kind: lexicon_pins.Git_Reference_Kind, reference: ^string, result: ^[]pr.Git_Reference, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
 	if failure, ok := caller_check(false, error); !ok do return failure, 0
 	if !resolver_caller() do return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
-	if branch == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
-	view := intrinsics.volatile_load(branch)
+	if reference == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 2)
+	view := intrinsics.volatile_load(reference)
 	buffer: [lexicon_pins.REFERENCE_BYTES_MOST]u8
 	if len(view) <= 0 || len(view) > len(buffer) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
-	request := Source_Request{kind = .Git, branch = string(buffer[:copy(buffer[:], view)])}
+	name := string(buffer[:copy(buffer[:], view)])
+	if !lexicon_pins.git_reference_valid(kind, name) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2)
+	request := Source_Request{kind = .Git, reference_kind = kind, reference = name}
 	return git_request(address, &request, result, error)
 }
 
@@ -176,7 +199,8 @@ Download_Kind :: enum { Archive, File, Git }
 
 Source_Request :: struct {
 	kind: Download_Kind,
-	branch: string,
+	reference_kind: lexicon_pins.Git_Reference_Kind,
+	reference: string,
 	commit: [lexicon_pins.COMMIT_LENGTH]u8,
 	expected: ^source_archive.Identity,
 	identity: source_archive.Identity,

@@ -266,7 +266,7 @@ git_target :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) ->
 	if _, archive := pin.bytes.?; archive do return {}, 0, false, .Pins_Refused
 	if _, signed := pin.signature.?; signed do return {}, 0, false, .Pins_Refused
 	if pin.path_length != 0 || pin.version_length != 0 || pin.nix_archive_hash_length != 0 ||
-	   lexicon_pins.pin_address(pin) != pr.git_address(&source) || lexicon_pins.pin_branch(pin) != pr.git_branch(&source) {
+	   lexicon_pins.pin_address(pin) != pr.git_address(&source) || !lexicon_pins.git_reference_matches(pin, source.reference_kind, pr.git_reference(&source)) {
 		return {}, 0, false, .Pins_Refused
 	}
 	return source, index, false, .None
@@ -285,7 +285,7 @@ update_git_pin :: proc "contextless" (
 	state: ^Lexicons_State,
 	principal: u64,
 	name, input_name: []u8,
-	address, branch, commit: string,
+	address: string, kind: lexicon_pins.Git_Reference_Kind, reference, commit: string,
 	tree_hash: blake3.Hash,
 	old_text, new_text: []u8,
 ) -> (outcome: Pin_Update_Outcome, refusal: pr.Lexicon_Refusal) {
@@ -297,7 +297,7 @@ update_git_pin :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, problem
 	}
-	if pr.git_address(&source) != address || pr.git_branch(&source) != branch {
+	if pr.git_address(&source) != address || source.reference_kind != kind || pr.git_reference(&source) != reference {
 		state.counters.total_refusals += 1
 		return {}, .Pins_Refused
 	}
@@ -310,8 +310,10 @@ update_git_pin :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .Pins_Refused
 	}
-	copy(pin.branch[:], branch)
-	pin.branch_length = u8(len(branch))
+	switch kind {
+	case .Branch: pin.branch_length = u8(copy(pin.branch[:], reference))
+	case .Tag: pin.tag_length = u8(copy(pin.tag[:], reference))
+	}
 	return publish_pin(table, state, lexicon, name, found, insert, pin, old_text, new_text)
 }
 
@@ -372,7 +374,7 @@ apply_pin_update :: proc "contextless" (
 		found, refusal = pin_index(lexicon, input_name)
 		if refusal == .None {
 			if _, archive := lexicon.pins[found].bytes.?; archive do refusal = .Pins_Refused
-			if lexicon.pins[found].branch_length != 0 do refusal = .Pins_Refused
+			if lexicon.pins[found].branch_length != 0 || lexicon.pins[found].tag_length != 0 do refusal = .Pins_Refused
 			if refusal == .None {
 				refusal = pr.tree_change_check(&lexicon.declaration, lexicon.evaluation[:lexicon.evaluation_length], string(input_name))
 			}

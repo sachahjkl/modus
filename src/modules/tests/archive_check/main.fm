@@ -19,6 +19,7 @@ requests: ring.Ring
 connection: system.Call_Connection
 file: []u8
 git_fixture: bool
+tag_fixture: bool
 
 expected :: pr.Archive_Reference{
 	archive_hash = {
@@ -101,8 +102,10 @@ load_fixture :: proc "contextless" () {
 	declaration_eval.output_write_string(&writer, "address")
 	if git_fixture {
 		declaration_eval.output_write_text(&writer, "https://source.test/old")
-		declaration_eval.output_write_string(&writer, "branch")
-		declaration_eval.output_write_text(&writer, "main")
+		if !tag_fixture {
+			declaration_eval.output_write_string(&writer, "branch")
+			declaration_eval.output_write_text(&writer, "main")
+		}
 	} else {
 		declaration_eval.output_write_text(&writer, "https://source.test/source")
 	}
@@ -110,6 +113,10 @@ load_fixture :: proc "contextless" () {
 	declaration_eval.output_write_text(&writer, "git" if git_fixture else "archive")
 	declaration_eval.output_write_string(&writer, "provenance")
 	declaration_eval.output_write_member(&writer, "Source")
+	if tag_fixture {
+		declaration_eval.output_write_string(&writer, "tag")
+		declaration_eval.output_write_text(&writer, "main")
+	}
 	declaration_eval.output_write_string(&writer, "license")
 	declaration_eval.output_write_text(&writer, "MIT")
 	declaration_eval.output_write_string(&writer, "source")
@@ -131,7 +138,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 	if mapped != .Succeeded do wrong("cannot map image", i64(mapped))
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
-	git_fixture = system.image_resource_find(image, "git_fixture") != nil
+	tag_fixture = system.image_resource_find(image, "tag_fixture") != nil
+	git_fixture = tag_fixture || system.image_resource_find(image, "git_fixture") != nil
 	connected: call_outcome.Call_Outcome
 	connection, connected = system.service_connection(&requests, 1, "lexicons")
 	if connected != .Succeeded do wrong("cannot connect to lexicons", i64(connected))
