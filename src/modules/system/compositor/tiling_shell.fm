@@ -1911,17 +1911,11 @@ tiling_tray_pills_records :: proc "contextless" (table: ^interface.Draw_Table, e
 		}
 		tiling_bar_hits.tray[pill] = {x, pill_y, width, PILL_H}
 		hovered := tiling_bar_hits.hover == .Tray && tiling_bar_hits.hovered_pill == pill
-		popover_active := (pill == .Audio && tray_popover_open == .Audio_Mixer) || (pill == .Network && tray_popover_open == .Network)
-		muted := pill == .Audio && live_audio_muted
-		net_down := pill == .Network && tray_popovers_inited && network_popover_state.adapter_count > 0 && !network_popover_state.adapters[0].enabled
-		text_color := popover_active ? theme.focused_text : (hovered || live_high_contrast ? graphics.colors.text_strong : graphics.colors.text)
-		if (muted || net_down) && !hovered && !popover_active {
+		text_color := hovered || live_high_contrast ? graphics.colors.text_strong : graphics.colors.text
+		if pill == .Audio && live_audio_muted && !hovered {
 			text_color = graphics.colors.failed
 		}
-		if popover_active {
-			interface.draw_rectangle(table, x, pill_y, width, PILL_H, theme.focused_bg)
-			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, theme.focused_border)
-		} else if hovered {
+		if hovered {
 			interface.draw_rectangle(table, x, pill_y, width, PILL_H, theme.inactive_bg)
 			interface.draw_outline(table, x, pill_y, width, PILL_H, 1, theme.focused_border)
 		} else if live_high_contrast {
@@ -2026,16 +2020,14 @@ tiling_bar_pointer_move :: proc "contextless" (x, y: int) {
 	}
 }
 
-// tiling_tray_pill_press opens the interactive Audio Mixer or Network popover
-// anchored above its pill, or deep-links Keyboard into Settings -> Keyboard.
 tiling_tray_pill_press :: proc "contextless" (pill: Tiling_Tray_Pill) {
+	tray_widget_close()
 	switch pill {
 	case .Audio:
-		tray_popover_show(tray_popover_open == .Audio_Mixer ? .None : .Audio_Mixer)
+		tray_launch_settings_category(.Sound)
 	case .Network:
-		tray_popover_show(tray_popover_open == .Network ? .None : .Network)
+		tray_launch_settings_category(.Network)
 	case .Keyboard:
-		tray_widget_close()
 		tray_launch_settings_category(.Keyboard)
 	}
 }

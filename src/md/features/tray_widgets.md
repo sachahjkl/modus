@@ -47,6 +47,14 @@ Why a caller needs no grant to act for the principal: that grant lets a caller s
 
 **The export.** `compositor.tray_widget_open(widget)` opens a tray widget (1 the control center, 2 the notifications, 3 the calendar) or closes the one that is open (0), for a caller that acts for the principal. A word that names no member of `bar.Tray_Widget` is refused with `Bad_Value`. The export `pointer` names the open card in its field `menu`: `control_center`, `notifications` or `calendar`.
 
+## Sound and network buttons
+
+The compositor reads the session volume. It does not own the audio graph
+or the adapter list. A window title cannot identify a stream. A local
+toggle cannot change the link. Both buttons open the corresponding tab
+of settings, as the keyboard button does. This gives each device one
+set of controls and one service connection.
+
 ## Refused forms
 
 - **A tile that writes the appearance itself.** The compositor reads the settings page and does not write it: the appearance is a setting of the principal, and the module `settings` is its one writer. A tile that looks pressable and takes no press was refused too: the principal pressed it and nothing happened. The tile asks the one writer, through the root service, which already starts `settings` for its boot pass.

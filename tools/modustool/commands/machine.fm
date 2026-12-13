@@ -1989,7 +1989,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if len(guest_disk) > 0 do memory_mib = "8192"
 	wait_for_keyboard := opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
 	                     opts.subcommand == "windows" || opts.subcommand == "session" || opts.subcommand == "link" || power != nil || image_pass != .Normal
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if wait_for_keyboard else 0, opts.subcommand == "link")
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms if wait_for_keyboard else 0, opts.subcommand == "link")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2045,9 +2045,19 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if opts.subcommand == "link" {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
 		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:2cfa56 ", 0, timeout_ms) or { return false }
-		if !qmp_type_ascii_line(arena, &sess, "start(\"settings\")") do return false
-		cursor = qemu_session_wait_for(arena, &sess, "[settings] display: settings: the first picture", cursor, timeout_ms) or { return false }
-		if !qmp_send_key_combo(arena, &sess, "ctrl", "7") do return false
+		// The sound and network buttons on the 1920 by 1080 test desktop.
+		for x, index in ([2]int{1485, 1556}) {
+			move := fmt_arena(arena, "{}{}{}", `{"type":"abs","data":{"axis":"x","value":`, x * 32767 / 1919, `}},{"type":"abs","data":{"axis":"y","value":32250}}`) or { return false }
+			if !qmp_input(arena, &sess, move) ||
+			   !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":true}}`) ||
+			   !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+			if index == 0 {
+				cursor = qemu_session_wait_for(arena, &sess, "[settings] #00000000:de295d\r", cursor, timeout_ms) or {
+					print_session_failure(arena, "link", &sess)
+					return false
+				}
+			}
+		}
 		adapter_up :: "[settings] #00000000:febd6a 01m5570\r"
 		adapter_down :: "[settings] #00000000:febd6a 01m446f776e\r"
 		cursor = qemu_session_wait_for(arena, &sess, adapter_up, cursor, timeout_ms) or { return false }

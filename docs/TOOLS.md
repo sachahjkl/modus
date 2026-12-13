@@ -49,6 +49,7 @@ A tool with no grant to inspect the machine reads nothing. It says so in its win
 
 ## Sound and network devices
 
+Click the volume or NET button on the bar to open Sound or Network in `settings`.
 In `settings`, press Ctrl+6 for Sound or Ctrl+7 for Network.
 Each tab shows devices from its service. If the service is unavailable, the tab hides its device controls.
 The session volume control stays available.
@@ -1396,7 +1397,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine settings <desktop.img>` | Use the default development shell and its debug desktop image. Check the Display heading and description for each font. Compare the three previews and the desktop arrow with each theme. Check that an unknown keyboard layout leaves the settings intact. Select French from the console and type `shutdown()` on AZERTY. |
 | `machine windows` | Open 15 desktop windows in turn. Check the first picture at 764 × 816, 1532 × 816 and 764 × 816 for all 15 clients. Filter the manual. Check Sound and Network without devices and System with an empty store in `settings`. Check both processor reports in Resources. Wait for the grant replies in Grants. Freeze the console sample in `inspect`, resize it and switch views. Capture the restored window. Check the return to the console and stop each process. |
 | `machine session` | Repeat the 15 window workflows ten times in one VM. After a warmup pass, compare each sample with the second pass. Stop on any change in process, handle, memory object or budget page counts. |
-| `machine link` | Wait for DHCP on an isolated network. Disconnect the adapter and restore it. Check both changes in the network service and in `settings`. |
+| `machine link` | Wait for DHCP on an isolated network. Open Sound and Network from the bar. Disconnect the adapter and restore it. Check both changes in the network service and in `settings`. |
 | `machine power` | Record a storage commit. Restart after each data block, root sector and flush. Check both objects and compare the final disk with the recording. |
 | `machine round_trip <previous.img> <next.img>` | Boot two distinct desktop images with the same storage format. Save the light appearance, disable grid fit in the next image and check both settings after returning to the first image. |
 | `machine refuse_disk <previous.img> <next.img>` | Check that the next image refuses an unrecognized disk root. Compare the disk byte for byte. Boot the first image again and check its saved appearance. |

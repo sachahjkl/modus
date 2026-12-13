@@ -2060,7 +2060,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	capture_popover_pointer_move(pointer_x, pointer_y)
 	tiling_bar_pointer_move(pointer_x, pointer_y) // tiling_shell.fm
 	desktop_notifications_pointer_move(pointer_x, pointer_y) // desktop_features.odin
-	tray_widgets_pointer_move(pointer_x, pointer_y, new_buttons & display.BUTTON_LEFT != 0) // tray_widgets.odin: the bar of an i3 session has the same tray.
+	tray_widgets_pointer_move(pointer_x, pointer_y)
 	live_focus_follow(buttons) // live_settings.fm
 	if !i3_session {
 		desktop_taskbar_pointer_move(pointer_x, pointer_y)
@@ -2091,7 +2091,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if position >= 0 {
 			_, _, on_window_surface = surface_point(&clients[order[position]], pointer_x, pointer_y)
 		}
-		overlay_open := menu_open != .None || tray_state.open != .None || tray_popover_is_open() || capture_viewer_popover.open
+		overlay_open := menu_open != .None || tray_state.open != .None || capture_viewer_popover.open
 		in_bar := i3_session ? tiling_i3bar_contains(pointer_x, pointer_y) : bar.inside_bar(bar_layout, pointer_x, pointer_y)
 		switch bar.right_click_decide(false, overlay_open, in_bar, position, on_window_surface) {
 		case .Open_Desktop_Menu:

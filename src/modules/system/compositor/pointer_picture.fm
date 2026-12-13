@@ -297,22 +297,6 @@ pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
 		}
 		return .Arrow
 	}
-	if tray_popover_open == .Audio_Mixer {
-		if audio_popover_state.hovered.kind != .None && audio_popover_state.hovered.kind != .Card_Background {
-			return .Pointing_Hand
-		}
-		if bar.popover_rect_contains(tray_popover_card_rect(.Audio_Mixer), pointer_x, pointer_y) {
-			return .Arrow
-		}
-	}
-	if tray_popover_open == .Network {
-		if network_popover_state.hovered.kind != .None && network_popover_state.hovered.kind != .Card_Background {
-			return .Pointing_Hand
-		}
-		if bar.popover_rect_contains(tray_popover_card_rect(.Network), pointer_x, pointer_y) {
-			return .Arrow
-		}
-	}
 	if notification_history_dismiss_hovered > 0 || notification_hovered_active {
 		return .Pointing_Hand
 	}
