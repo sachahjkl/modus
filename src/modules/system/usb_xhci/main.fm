@@ -1,5 +1,5 @@
 // Thin Modus device service for USB 3.0 xHCI host controllers
-// (AMD Matisse 1022:149C and QEMU qemu-xhci 1B36:000D)
+// (Intel Sunrise Point-LP, AMD Matisse and QEMU qemu-xhci)
 // (src/md/features/device_services.md).
 //
 // Maps the MSI-X-excluded BAR0 register sub-range and DMA queue pages declared
@@ -195,6 +195,16 @@ handle_command :: proc "contextless" (command: ring.Record) {
 	}
 }
 
+// The clock has millisecond resolution. Cross a full tick before counting
+// the hardware recovery interval, even when a wait returns early.
+wait_for_recovery :: proc "contextless" (milliseconds: u64) {
+	deadline := system.time() + milliseconds + 1
+	for system.time() < deadline {
+		wait := system.wait_begin()
+		_ = system.wait_end(&wait, deadline)
+	}
+}
+
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if ctx == nil {
@@ -285,7 +295,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		phys = queue_phys,
 		size = queue_pages * system.PAGE_SIZE,
 	}
-	start_ref := xhci.controller_start(&controller, bar_io, bar_bytes, dma, scratchpad_dma)
+	start_ref := xhci.controller_start(&controller, bar_io, bar_bytes, dma, scratchpad_dma, recover = wait_for_recovery)
 	if start_ref != .None {
 		fail("xHCI controller did not start")
 	}

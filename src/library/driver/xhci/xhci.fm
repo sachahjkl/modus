@@ -89,12 +89,12 @@ TRB_TRT_NO_DATA :: u32(0 << 16)
 TRB_TRT_OUT_DATA :: u32(2 << 16)
 TRB_TRT_IN_DATA :: u32(3 << 16)
 
-// Computed: fixed 64-byte-aligned DMA buffer offsets inside MIN_DMA_PAGES (32 KiB).
+// Computed: 64-byte-aligned offsets in four shared pages and one page per slot.
 // Page 0: DCBAA (2 KiB) + Command Ring (1 KiB) + ERST (256B) + Scratchpad Array (768B).
 // Page 1: Event Ring (4 KiB = 256 TRBs).
 // Page 2: Input Context (4 KiB, supports both 32B and 64B contexts).
 // Page 3: Control Transfer Data Buffer (4 KiB).
-// Pages 4..7: 4 managed USB device slots (each: 2 KiB Output Context + 1 KiB EP0 Ring
+// Pages from 4: USB device slots (each: 2 KiB Output Context + 1 KiB EP0 Ring
 // + 512 B Interrupt-IN Ring + 512 B Interrupt-IN DMA report buffer).
 DMA_OFF_DCBAA :: u64(0x0000)
 DMA_OFF_CMD_RING :: u64(0x0800)
@@ -115,7 +115,7 @@ EVENT_RING_TRBS :: u32(256)
 EP0_RING_TRBS :: u32(64)
 INTR_RING_TRBS :: u32(32)
 INTR_BUF_BYTES :: u32(512)
-MAX_MANAGED_DEVICES :: 4
+MAX_MANAGED_DEVICES :: 255 // Format property: slot IDs are nonzero bytes.
 MAX_SCRATCHPAD_ARRAY_ENTRIES :: 96
 
 // Plan value: bounded poll count for HCH, HCRST, CNR, port reset, and events.
@@ -199,6 +199,7 @@ Xhci_Refusal :: enum u8 {
 	Not_Initialized         = 16,
 	Endpoint_Access_Refused = 17,
 	Transfer_Too_Large      = 18,
+	Firmware_Owned          = 19,
 }
 
 // 16-byte little-endian xHCI Transfer Request Block.
@@ -274,6 +275,7 @@ Controller :: struct {
 	caps:              Capabilities,
 	enabled_slots:     u8,
 	poll_limit:        u32,
+	recover:           proc "contextless" (milliseconds: u64),
 
 	dcbaa:             [^]u64,
 	cmd_ring:          [^]Trb,
@@ -415,7 +417,7 @@ probe_capabilities :: proc "contextless" (io: driver_harness.Register_IO, bar_si
 	}
 	dboff_aligned := dboff &~ u32(0x03)
 	rtsoff_aligned := rtsoff &~ u32(0x1F)
-	if u64(dboff_aligned) + u64(max_slots + 1) * 4 > bar_size {
+	if u64(dboff_aligned) + (u64(max_slots) + 1) * 4 > bar_size {
 		return {}, .Bad_Bar
 	}
 	if u64(rtsoff_aligned) + RUNTIME_INTERRUPTER_0_OFFSET + 0x20 > bar_size {
@@ -474,13 +476,18 @@ controller_check_health :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusa
 // ctrl.poll_limit iterations.
 @(require_results)
 controller_halt :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusal {
-	cmd := op_read_32(ctrl, OP_USBCMD)
+	return halt_registers(ctrl.io, u64(ctrl.caps.cap_length), ctrl.poll_limit)
+}
+
+@(private = "file")
+halt_registers :: proc "contextless" (io: driver_harness.Register_IO, base: u64, poll_limit: u32) -> Xhci_Refusal {
+	cmd := io.read_32(io.user, base + OP_USBCMD)
 	if driver_harness.is_surprise_unplug_32(cmd) {
 		return .Surprise_Unplug
 	}
-	op_write_32(ctrl, OP_USBCMD, cmd &~ USBCMD_RUN_STOP)
-	for _ in u32(0) ..< ctrl.poll_limit {
-		sts := op_read_32(ctrl, OP_USBSTS)
+	io.write_32(io.user, base + OP_USBCMD, cmd &~ USBCMD_RUN_STOP)
+	for _ in u32(0) ..< poll_limit {
+		sts := io.read_32(io.user, base + OP_USBSTS)
 		if driver_harness.is_surprise_unplug_32(sts) {
 			return .Surprise_Unplug
 		}
@@ -504,6 +511,10 @@ controller_reset :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusal {
 		return .Surprise_Unplug
 	}
 	op_write_32(ctrl, OP_USBCMD, cmd | USBCMD_HCRST)
+	// Intel xHCI can hang on MMIO within 1 ms of HCRST.
+	if ctrl.recover != nil {
+		ctrl.recover(1)
+	}
 	for _ in u32(0) ..< ctrl.poll_limit {
 		cur_cmd := op_read_32(ctrl, OP_USBCMD)
 		cur_sts := op_read_32(ctrl, OP_USBSTS)
@@ -521,6 +532,75 @@ controller_reset :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusal {
 	return .Reset_Timeout
 }
 
+// xHCI 7.1: xECP and each forward link count DWORDs. Never clear
+// BIOS Owned by force, even if firmware stops answering.
+take_ownership_and_halt :: proc "contextless" (io: driver_harness.Register_IO, bar_size: u64, poll_limit: u32 = DEFAULT_POLL_LIMIT, queue_pages: ^u64 = nil) -> Xhci_Refusal {
+	caps := probe_capabilities(io, bar_size) or refusal {
+		return refusal
+	}
+	params := io.read_32(io.user, REG_CAP_HCCPARAMS1)
+	if driver_harness.is_surprise_unplug_32(params) {
+		return .Surprise_Unplug
+	}
+	offset := u64(params >> 16) * 4
+	for offset != 0 {
+		port_end := u64(caps.cap_length) + OP_PORTSC_BASE + u64(caps.max_ports) * OP_PORTSC_STRIDE
+		if offset < port_end || offset + 4 > bar_size {
+			return .Bad_Bar
+		}
+		header := io.read_32(io.user, offset)
+		if driver_harness.is_surprise_unplug_32(header) {
+			return .Surprise_Unplug
+		}
+		next := u64((header >> 8) & 0xFF) * 4
+		if header & 0xFF == 1 {
+			doorbell_end := u64(caps.dboff) + (u64(caps.max_slots) + 1) * 4
+			runtime_end := u64(caps.rtsoff) + RUNTIME_INTERRUPTER_0_OFFSET + u64(caps.max_intrs) * 0x20
+			if offset + 8 > bar_size || next == 4 ||
+				(offset < doorbell_end && offset + 8 > u64(caps.dboff)) ||
+				(offset < runtime_end && offset + 8 > u64(caps.rtsoff)) {
+				return .Bad_Bar
+			}
+			bios_owned :: u32(1 << 16)
+			os_owned :: u32(1 << 24)
+			io.write_32(io.user, offset, header | os_owned)
+			released := false
+			for _ in u32(0) ..< poll_limit {
+				state := io.read_32(io.user, offset)
+				if driver_harness.is_surprise_unplug_32(state) {
+					return .Surprise_Unplug
+				}
+				if state & (bios_owned | os_owned) == os_owned {
+					released = true
+					break
+				}
+				intrinsics.cpu_relax()
+			}
+			if !released {
+				return .Firmware_Owned
+			}
+			control := io.read_32(io.user, offset + 4)
+			if driver_harness.is_surprise_unplug_32(control) {
+				return .Surprise_Unplug
+			}
+			// Preserve reserved bits and write zero to the SMI enables and W1C status.
+			io.write_32(io.user, offset + 4, control & 0x1FEE)
+			break
+		}
+		if next == 0 {
+			break
+		}
+		offset += next
+	}
+	halt_registers(io, u64(caps.cap_length), poll_limit) or refusal {
+		return refusal
+	}
+	if queue_pages != nil {
+		queue_pages^ = max(MIN_DMA_PAGES, DMA_OFF_DEVICE_SLOTS / PAGE_SIZE + u64(min(caps.max_slots, caps.max_ports)))
+	}
+	return .None
+}
+
 // controller_start initializes the xHCI controller over io and dma:
 // probes capabilities, halts, resets via HCRST, configures DCBAA + Scratchpad
 // buffers + Command Ring + Event Ring/ERST + Interrupter 0, and starts USBCMD.R/S.
@@ -532,6 +612,7 @@ controller_start :: proc "contextless" (
 	dma: driver_harness.Dma_Memory,
 	scratchpad_dma: driver_harness.Dma_Memory = {},
 	poll_limit: u32 = DEFAULT_POLL_LIMIT,
+	recover: proc "contextless" (milliseconds: u64) = nil,
 ) -> Xhci_Refusal {
 	if ctrl == nil {
 		return .Bad_Bar
@@ -543,14 +624,10 @@ controller_start :: proc "contextless" (
 		return cap_ref
 	}
 
-	ctrl^ = {
-		io         = io,
-		bar_size   = bar_size,
-		dma        = dma,
-		caps       = caps,
-		poll_limit = poll_limit > 0 ? poll_limit : DEFAULT_POLL_LIMIT,
+	// Both ranges already passed the overflow check in dma_memory_valid.
+	if !caps.ac64 && dma.phys + dma.size - 1 > u64(max(u32)) {
+		return .Bad_Dma
 	}
-
 	if caps.max_scratchpad_bufs > 0 {
 		if caps.max_scratchpad_bufs > MAX_SCRATCHPAD_ARRAY_ENTRIES {
 			return .Scratchpad_Missing
@@ -559,7 +636,19 @@ controller_start :: proc "contextless" (
 		if !driver_harness.dma_memory_valid(scratchpad_dma) || scratchpad_dma.size < need_bytes {
 			return .Scratchpad_Missing
 		}
+		if !caps.ac64 && scratchpad_dma.phys + scratchpad_dma.size - 1 > u64(max(u32)) {
+			return .Bad_Dma
+		}
 	}
+
+	// Keep the full set of slot records off the service stack.
+	intrinsics.mem_zero(ctrl, size_of(Controller))
+	ctrl.io = io
+	ctrl.bar_size = bar_size
+	ctrl.dma = dma
+	ctrl.caps = caps
+	ctrl.poll_limit = poll_limit > 0 ? poll_limit : DEFAULT_POLL_LIMIT
+	ctrl.recover = recover
 
 	controller_halt(ctrl) or ref {
 		return ref
@@ -606,8 +695,9 @@ controller_start :: proc "contextless" (
 		control   = (u32(Trb_Type.Link) << 10) | TRB_TOGGLE_CYCLE,
 	}
 
-	// Program MaxSlotsEn (bounded by hardware MaxSlots and our managed slot ceiling).
-	ctrl.enabled_slots = min(caps.max_slots, u8(MAX_MANAGED_DEVICES))
+	// The DMA grant determines how many complete slot pages are available.
+	slot_pages := (dma.size - DMA_OFF_DEVICE_SLOTS) / DMA_STRIDE_DEVICE_SLOT
+	ctrl.enabled_slots = u8(min(u64(caps.max_slots), slot_pages))
 	op_write_32(ctrl, OP_CONFIG, u32(ctrl.enabled_slots))
 	op_write_32(ctrl, OP_DNCTRL, 0)
 	op_write_64(ctrl, OP_DCBAAP, dma.phys + DMA_OFF_DCBAA)
@@ -821,7 +911,7 @@ context_entry_words :: proc "contextless" (base: [^]u8, index: int, size_64: boo
 // DCBAA[slot_id], and runs the Address Device command (BSR = 0).
 @(require_results)
 prepare_address_device :: proc "contextless" (ctrl: ^Controller, managed_idx: int, slot_id: u8, port_id: u8, speed: usb.Speed) -> Xhci_Refusal {
-	if managed_idx < 0 || managed_idx >= MAX_MANAGED_DEVICES || slot_id == 0 || slot_id > ctrl.enabled_slots {
+	if managed_idx < 0 || managed_idx >= int(ctrl.enabled_slots) || slot_id == 0 || slot_id > ctrl.enabled_slots {
 		return .Invalid_Slot_Id
 	}
 	mps := usb.default_ep0_max_packet_size(speed)
@@ -1035,7 +1125,7 @@ find_slot_ring :: proc "contextless" (ctrl: ^Controller, slot_id: u8) -> ^Device
 	if slot_id == 0 {
 		return nil
 	}
-	for &sr in ctrl.slot_rings {
+	for &sr in ctrl.slot_rings[:ctrl.enabled_slots] {
 		if sr.active && sr.slot_id == slot_id {
 			return &sr
 		}
@@ -1379,12 +1469,66 @@ port_reset_and_enable :: proc "contextless" (ctrl: ^Controller, port_id: u8) -> 
 		if !reset_done {
 			return .Unknown, true, .Port_Reset_Timeout
 		}
+		// USB 2.0 section 7.1.7.5: 10 ms recovery after port reset.
+		if ctrl.recover != nil {
+			ctrl.recover(10)
+		}
 	}
 	psiv := u8((portsc >> PORTSC_SPEED_SHIFT) & PORTSC_SPEED_MASK)
 	spd := usb.speed_from_psiv(psiv) or {
 		return .Unknown, true, .Port_Reset_Timeout
 	}
 	return spd, true, .None
+}
+
+@(private = "file")
+read_device_descriptor :: proc "contextless" (ctrl: ^Controller, slot_id: u8, speed: usb.Speed) -> (usb.Device_Descriptor, Xhci_Refusal) {
+	buffer: [usb.DEVICE_DESCRIPTOR_BYTES]u8
+	packet_size: u8
+	if speed == .Full {
+		// USB 2.0: the first eight bytes include bMaxPacketSize0.
+		first, refusal := control_transfer_raw(ctrl, slot_id, usb.setup_get_device_descriptor(8), buffer[:8])
+		if refusal != .None {
+			return {}, refusal
+		}
+		if first != 8 || buffer[0] != usb.DEVICE_DESCRIPTOR_BYTES || buffer[1] != u8(usb.Descriptor_Type.Device) {
+			return {}, .Transfer_Failed
+		}
+		packet_size = buffer[7]
+		if packet_size != 8 {
+			if packet_size != 16 && packet_size != 32 && packet_size != 64 {
+				return {}, .Transfer_Failed
+			}
+			// Evaluate Context reads only Max Packet Size for EP0 (A1).
+			intrinsics.mem_zero(ctrl.input_ctx, int(PAGE_SIZE))
+			flags := context_entry_words(ctrl.input_ctx, 0, ctrl.caps.context_size_64)
+			flags[1] = 1 << 1
+			ep0 := context_entry_words(ctrl.input_ctx, 2, ctrl.caps.context_size_64)
+			ep0[1] = u32(packet_size) << 16
+			completion, command_ref := submit_command(ctrl, Trb{
+				parameter = ctrl.input_ctx_phys,
+				control = (u32(Trb_Type.Evaluate_Context) << 10) | (u32(slot_id) << 24),
+			})
+			if command_ref != .None {
+				return {}, command_ref
+			}
+			if completion.slot_id != slot_id {
+				return {}, .Invalid_Slot_Id
+			}
+		}
+	}
+	got, refusal := control_transfer_raw(ctrl, slot_id, usb.setup_get_device_descriptor(), buffer[:])
+	if refusal != .None {
+		return {}, refusal
+	}
+	if got != usb.DEVICE_DESCRIPTOR_BYTES || (speed == .Full && buffer[7] != packet_size) {
+		return {}, .Transfer_Failed
+	}
+	desc, parse_ref := usb.parse_device_descriptor(buffer[:])
+	if parse_ref != .None {
+		return {}, .Transfer_Failed
+	}
+	return desc, .None
 }
 
 // enumerate_ports scans all root hub ports, resets connected ports, allocates
@@ -1396,8 +1540,14 @@ enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, r
 		return 0, .Not_Initialized
 	}
 	ctrl.device_count = 0
-	for port_id := u8(1); port_id <= ctrl.caps.max_ports; port_id += 1 {
-		if int(ctrl.device_count) >= MAX_MANAGED_DEVICES {
+	// USB 2.0 section 7.1.7.3: allow 100 ms for connection debounce
+	// after the controller starts, before the one startup scan.
+	if ctrl.recover != nil {
+		ctrl.recover(100)
+	}
+	for port_index in 0 ..< int(ctrl.caps.max_ports) {
+		port_id := u8(port_index + 1)
+		if ctrl.device_count >= u32(ctrl.enabled_slots) {
 			break
 		}
 		speed, connected, port_ref := port_reset_and_enable(ctrl, port_id)
@@ -1423,18 +1573,17 @@ enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, r
 			continue
 		}
 
-		// Read 18-byte USB Device Descriptor over EP0.
-		desc_buf: [usb.DEVICE_DESCRIPTOR_BYTES]u8
-		setup := usb.setup_get_device_descriptor(usb.DEVICE_DESCRIPTOR_BYTES)
-		got_bytes, xfer_ref := control_transfer_raw(ctrl, slot_id, setup, desc_buf[:])
-		desc: usb.Device_Descriptor
-		if xfer_ref == .None && got_bytes >= usb.DEVICE_DESCRIPTOR_BYTES {
-			parsed, parse_ref := usb.parse_device_descriptor(desc_buf[:])
-			if parse_ref == .None {
-				desc = parsed
+		desc, descriptor_ref := read_device_descriptor(ctrl, slot_id, speed)
+		if descriptor_ref != .None {
+			if descriptor_ref != .Transfer_Failed && descriptor_ref != .Command_Failed {
+				return ctrl.device_count, descriptor_ref
 			}
-		} else if xfer_ref == .Surprise_Unplug || xfer_ref == .Host_System_Error || xfer_ref == .Malformed_Event_Trb {
-			return ctrl.device_count, xfer_ref
+			command_disable_slot(ctrl, slot_id) or disable_ref {
+				return ctrl.device_count, disable_ref
+			}
+			ctrl.dcbaa[slot_id] = 0
+			ctrl.slot_rings[managed_idx] = {}
+			continue
 		}
 
 		// Read Configuration Descriptor tree over EP0 to discover interface

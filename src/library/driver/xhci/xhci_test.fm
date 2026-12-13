@@ -20,6 +20,16 @@ Fake_Xhci_Device :: struct {
 	max_ports:           u8,
 	max_scratchpad_bufs: u16,
 	context_size_64:     bool,
+	dma_32_only:         bool,
+	reject_evaluate:     bool,
+	evaluated_size:      u32,
+	prefix_reads:        int,
+	complete_reads:      int,
+	bad_order:           bool,
+	extended:            u32,
+	legacy:              u32,
+	legacy_control:      u32,
+	release_firmware:    bool,
 	dboff:               u32,
 	rtsoff:              u32,
 
@@ -148,6 +158,18 @@ fake_process_command_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device) {
 	kind, _ := trb_type_of(trb)
 	code := dev.inject_cmd_fail ? Completion_Code.No_Slots_Available : Completion_Code.Success
 	slot_id := u8((trb.control >> 24) & 0xFF)
+	if kind == .Evaluate_Context {
+		flags := ([^]u32)(dev.dma.virt + uintptr(DMA_OFF_INPUT_CTX))
+		endpoint_offset := dev.context_size_64 ? 32 : 16
+		dev.evaluated_size = flags[endpoint_offset + 1] >> 16
+		if dev.prefix_reads != dev.complete_reads + 1 || trb.parameter != dev.dma.phys + DMA_OFF_INPUT_CTX ||
+			flags[0] != 0 || flags[1] != 2 || dev.evaluated_size != u32(dev.device_descriptor[7]) {
+			dev.bad_order = true
+		}
+		if dev.reject_evaluate {
+			code = .No_Slots_Available
+		}
+	}
 	if kind == .Enable_Slot {
 		if dev.inject_bad_slot_id != 0 {
 			slot_id = dev.inject_bad_slot_id
@@ -208,6 +230,16 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		if buf_virt, buf_ok := driver_harness.dma_phys_to_virt(dev.dma, data_phys, u64(data_len)); buf_ok {
 			dst := ([^]u8)(buf_virt)
 			desc_type := u8((setup_word >> 24) & 0xFF)
+			if desc_type == u8(usb.Descriptor_Type.Device) {
+				if data_len == 8 {
+					dev.prefix_reads += 1
+				} else if data_len == usb.DEVICE_DESCRIPTOR_BYTES {
+					dev.complete_reads += 1
+					if dev.prefix_reads != dev.complete_reads || (dev.device_descriptor[7] != 8 && dev.evaluated_size == 0) {
+						dev.bad_order = true
+					}
+				}
+			}
 			if dev.initial_report_size != 0 && dev.initial_report_size < data_len {
 				dst[0] = 4
 				if short_event_address != 0 {
@@ -295,7 +327,10 @@ fake_read_32 :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
 		hi := u32((dev.max_scratchpad_bufs >> 5) & 0x1F)
 		return (hi << 21) | (lo << 27)
 	case REG_CAP_HCCPARAMS1:
-		val := u32(1) // AC64=1
+		val := dev.extended << 16
+		if !dev.dma_32_only {
+			val |= 1
+		}
 		if dev.context_size_64 {
 			val |= 1 << 2
 		}
@@ -304,6 +339,12 @@ fake_read_32 :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
 		return dev.dboff
 	case REG_CAP_RTSOFF:
 		return dev.rtsoff
+	case 0x800:
+		return 2 | (4 << 8)
+	case 0x810:
+		return dev.legacy
+	case 0x814:
+		return dev.legacy_control
 	}
 
 	op_base := u64(dev.cap_length)
@@ -344,6 +385,17 @@ fake_read_32 :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
 @(private = "file")
 fake_write_32 :: proc "contextless" (user: rawptr, offset: u64, val: u32) {
 	dev := (^Fake_Xhci_Device)(user)
+	if offset == 0x810 {
+		dev.legacy = val
+		if dev.release_firmware {
+			dev.legacy &~= u32(1 << 16)
+		}
+		return
+	}
+	if offset == 0x814 {
+		dev.legacy_control = val
+		return
+	}
 	op_base := u64(dev.cap_length)
 	if offset >= op_base && offset < u64(dev.rtsoff) {
 		rel := offset - op_base
@@ -666,8 +718,119 @@ xhci_adversarial_fault_injection_and_reset_replay :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+firmware_handoff :: proc(t: ^testing.T) {
+	fake: Fake_Xhci_Device
+	fake_xhci_init(&fake, {})
+	fake.usbcmd = USBCMD_RUN_STOP
+	fake.usbsts = 0
+	fake.extended = 0x3000 / 4
+	io := fake_io(&fake)
+	testing.expect_value(t, take_ownership_and_halt(io, 0x3000, 4), Xhci_Refusal.Bad_Bar)
+	fake.extended = 0x800 / 4
+	fake.legacy = 1 | (1 << 16)
+	fake.legacy_control = 0xE011
+	testing.expect_value(t, take_ownership_and_halt(io, 0x3000, 4), Xhci_Refusal.Firmware_Owned)
+	testing.expect(t, fake.usbcmd == USBCMD_RUN_STOP && fake.legacy_control == 0xE011 && fake.legacy & (1 << 16) != 0)
+	fake.release_firmware = true
+	testing.expect_value(t, take_ownership_and_halt(io, 0x3000, 4), Xhci_Refusal.None)
+	testing.expect(t, fake.usbcmd == 0 && fake.legacy_control == 0 && fake.legacy == 0x01000001)
+}
+
+@(test)
+mouse_beyond_fourth_slot :: proc(t: ^testing.T) {
+	fake: Fake_Xhci_Device
+	fake_xhci_init(&fake, {})
+	fake.max_ports = 5
+	for index in 1 ..< 5 {
+		fake.portsc[index] = fake.portsc[0]
+	}
+	pages: u64
+	io := fake_io(&fake)
+	testing.expect_value(t, take_ownership_and_halt(io, 0x3000, 4, &pages), Xhci_Refusal.None)
+	testing.expect_value(t, pages, u64(9))
+	buffer := _rt.heap_alloc(int(pages * PAGE_SIZE))
+	defer _rt.heap_free(buffer)
+	fake.dma = {virt = uintptr(buffer), phys = 0x0010_0000, size = pages * PAGE_SIZE}
+	ctrl: Controller
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, fake.dma, {}, 64), Xhci_Refusal.None)
+	testing.expect_value(t, prepare_address_device(&ctrl, 5, 1, 1, .Full), Xhci_Refusal.Invalid_Slot_Id)
+	count, refusal := enumerate_ports(&ctrl)
+	testing.expect(t, count == 5 && refusal == .None)
+	testing.expect(t, ctrl.devices[4].port_id == 5 && ctrl.devices[4].interface_protocol == 2)
+}
+
+@(test)
+dma_address_width :: proc(t: ^testing.T) {
+	limit :: u64(1) << 32
+	queue_bytes :: MIN_DMA_PAGES * PAGE_SIZE
+	buffer := _rt.heap_alloc(int(queue_bytes + 2 * PAGE_SIZE))
+	defer _rt.heap_free(buffer)
+	queue := driver_harness.Dma_Memory{virt = uintptr(buffer), phys = limit - queue_bytes, size = queue_bytes}
+	scratch := driver_harness.Dma_Memory{virt = uintptr(buffer) + uintptr(queue_bytes), phys = 0x100000, size = 2 * PAGE_SIZE}
+	fake: Fake_Xhci_Device
+	fake_xhci_init(&fake, queue)
+	fake.dma_32_only = true
+	fake.max_scratchpad_bufs = 2
+	ctrl: Controller
+	io := fake_io(&fake)
+	queue.phys += PAGE_SIZE
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.Bad_Dma)
+	queue.phys = limit
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.Bad_Dma)
+	queue.phys = 0x100000
+	scratch.phys = limit - PAGE_SIZE
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.Bad_Dma)
+	scratch.phys = limit
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.Bad_Dma)
+	testing.expect(t, !ctrl.initialized && fake.dcbaap == 0 && fake.crcr == 0)
+	scratch.phys = limit - scratch.size
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.None)
+	queue.phys = limit - queue_bytes
+	scratch.phys = 0x100000
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.None)
+	fake.dma_32_only = false
+	queue.phys = limit
+	scratch.phys = limit + queue_bytes
+	testing.expect_value(t, controller_start(&ctrl, io, 0x3000, queue, scratch, 64), Xhci_Refusal.None)
+	testing.expect_value(t, fake.dcbaap, limit + DMA_OFF_DCBAA)
+}
+
+@(test)
+full_speed_packet_size :: proc(t: ^testing.T) {
+	buffer := _rt.heap_alloc(int(MIN_DMA_PAGES * PAGE_SIZE))
+	defer _rt.heap_free(buffer)
+	dma := driver_harness.Dma_Memory{virt = uintptr(buffer), phys = 0x100000, size = MIN_DMA_PAGES * PAGE_SIZE}
+	ctrl: Controller
+	sizes := [9]u8{0, 9, 255, 16, 64, 8, 16, 32, 64}
+	for size, index in sizes {
+		fake: Fake_Xhci_Device
+		fake_xhci_init(&fake, dma)
+		fake.device_descriptor[7] = size
+		fake.reject_evaluate = index == 3
+		if index == 4 {
+			fake.initial_report_size = 7
+		}
+		fake.context_size_64 = index % 2 == 0
+		testing.expect_value(t, controller_start(&ctrl, fake_io(&fake), 0x3000, dma, {}, 64), Xhci_Refusal.None)
+		count, refusal := enumerate_ports(&ctrl)
+		testing.expect(t, refusal == .None && fake.prefix_reads == 1 && !fake.bad_order)
+		if index < 5 {
+			testing.expect(t, count == 0 && fake.complete_reads == 0 && !ctrl.slot_rings[0].active && ctrl.dcbaa[1] == 0)
+			testing.expect(t, (fake.evaluated_size != 0) == fake.reject_evaluate)
+		} else {
+			testing.expect(t, count == 1 && fake.complete_reads == 1 && ctrl.devices[0].descriptor.max_packet_size_0 == size)
+			testing.expect_value(t, fake.evaluated_size, size == 8 ? u32(0) : u32(size))
+		}
+	}
+}
+
 run_xhci_test :: proc() -> int {
 	state: _ft.T
+	dma_address_width(&state)
+	full_speed_packet_size(&state)
+	mouse_beyond_fourth_slot(&state)
+	firmware_handoff(&state)
 	xhci_bringup_enumeration_and_endpoint_isolation(&state)
 	xhci_adversarial_fault_injection_and_reset_replay(&state)
 	return state.failed

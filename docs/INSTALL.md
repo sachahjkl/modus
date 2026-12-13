@@ -217,6 +217,9 @@ If `cmp` returns a nonzero status, stop. A successful comparison produces no out
 
 ### First boot on the Acer Swift 3 SF314-54
 
+Connect a USB boot mouse directly to the laptop before power-on. The startup scan does not detect later connections.
+The Intel `8086:9d2f` controller needs an isolated IOMMU group and firmware release. Physical operation on this model remains unverified.
+
 Record the current Secure Boot setting. Disable Secure Boot for the test.
 Select the USB key in the one-time boot menu.
 Record the last visible boot step, then check whether the console appears.

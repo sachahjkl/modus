@@ -13,6 +13,7 @@
 op :: #import "modus:contract/operation"
 #import "modus:contract/ring"
 rd :: #import "modus:contract/root_delegation"
+#import "driver:driver_harness"
 #import "driver:igc"
 #import "driver:pci"
 #import "driver:principals"
@@ -65,8 +66,7 @@ DRIVER_SOUND :: Driver{"sound", .Sound_Device, timed_stream.RING_CAPACITY, timed
 // The VirtIO-GPU 1.2 device service (PCI 0x1AF4:0x1050) for 2D scanout and
 // Venus Vulkan capability discovery (src/md/features/gpu_access.md).
 DRIVER_GPU :: Driver{"gpu_device", .Gpu_Device, virtio_gpu.RING_CAPACITY, virtio_gpu.SERVICE_RING, true}
-// The USB 3.0 xHCI host controller device service (AMD 1022:149C and QEMU
-// 1B36:000D) with per-USB-device endpoint handle isolation
+// The USB xHCI host controller service with per-device endpoint grants
 // (src/md/features/device_services.md).
 DRIVER_USB_XHCI :: Driver{"usb_xhci", .Usb_Host_Controller, usb.RING_CAPACITY, usb.SERVICE_RING, true}
 gpu_client_ring_memory: system.Handle
@@ -812,7 +812,7 @@ DEVICE_SERVICE_LAYOUT :: Device_Context_Layout {
 }
 
 // A device that device_arm armed for a process that is not started yet.
-// Its bus master is on, its message interrupt is entry 0 of its table, and
+// Its bus master is on, its message interrupt is bound, and
 // the handles of made are in the context grants of the process.
 Armed_Device :: struct {
 	place:              pci.Place,
@@ -859,8 +859,8 @@ classified_identity_at :: proc "contextless" (place: pci.Place, role: rd.Device_
 // interrupt, turns its bus master on, and puts into the context grants of a
 // process its interrupt, the memory of its queues, the machine, a copy of
 // its configuration and the memory of each BAR, at the slots of a layout.
-// On a failure, it leaves the device with no bus master, closes what it
-// made, and puts no grant into the context.
+// On failure, close all handles and withhold the grants. Until firmware
+// releases the Intel USB controller, leave its PCI command intact.
 device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Device_Context_Layout, context_grants: ^system.Context_Grants) -> (armed: Armed_Device, status: call_outcome.Call_Outcome) {
 	armed.place = place
 	armed.identity = identity
@@ -868,20 +868,44 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	defer if !succeeded {
 		device_arm_undo(&armed)
 	}
-	// The device: no line interrupt, its memory, and its message interrupt.
+	intel_xhci := identity == (u32(rd.PCI_DEVICE_INTEL_SUNRISE_POINT_LP_XHCI) << 16 | u32(rd.PCI_VENDOR_INTEL))
 	command := pci.read_16(place, pci.OFFSET_COMMAND)
-	pci.write_16(place, pci.OFFSET_COMMAND, command &~ pci.COMMAND_BUS_MASTER | pci.COMMAND_MEMORY | pci.COMMAND_NO_LINE_INTERRUPT)
+	if !intel_xhci {
+		pci.write_16(place, pci.OFFSET_COMMAND, command &~ pci.COMMAND_BUS_MASTER | pci.COMMAND_MEMORY | pci.COMMAND_NO_LINE_INTERRUPT)
+	}
 	configuration: [pci.CONFIGURATION_SIZE / 4]u32
 	for &word, index in configuration {
 		word = pci.read_32(place, u32(index * 4))
 	}
 	bytes := transmute([pci.CONFIGURATION_SIZE]u8)configuration
-	screen_bars, holds_screen := screen_device_bars(bytes[:])
-	armed.bars = holds_screen ? screen_bars : pci.bars(place)
 	table := pci.capability(bytes[:], .Msi_X)
 	msix, msix_found := pci.msix_layout_parse(bytes[:])
-	if table == 0 || !msix_found {
-		return armed, .Argument_Refused
+	msi: pci.Msi_Layout
+	if intel_xhci {
+		if configuration[0] != identity || !xhci.pci_is_xhci_controller(bytes[:]) {
+			return armed, .Argument_Refused
+		}
+		layout_msi, found := pci.single_msi_layout(bytes[:])
+		if !found {
+			return armed, .Argument_Refused
+		}
+		// Sunrise Point-LP xHCI has a 64 KiB register aperture. Sizing
+		// the BAR disables memory decoding while firmware still owns it.
+		register_bytes :: u64(64 * 1024)
+		base := pci.bar_addresses(bytes[:])[0]
+		if command & pci.COMMAND_MEMORY == 0 || base == 0 || base % register_bytes != 0 || base > max(u64) - register_bytes {
+			return armed, .Argument_Refused
+		}
+		armed.bars[0] = {address = base, size = register_bytes}
+		msi = layout_msi
+		// No MSI-X table or pending bits in any BAR.
+		msix = {table_bar = pci.BAR_COUNT, pba_bar = pci.BAR_COUNT}
+	} else {
+		if table == 0 || !msix_found {
+			return armed, .Argument_Refused
+		}
+		screen_bars, holds_screen := screen_device_bars(bytes[:])
+		armed.bars = holds_screen ? screen_bars : pci.bars(place)
 	}
 	_, armed.flr_capable = pci.pcie_flr_capability_offset(bytes[:])
 	// A virtio device that a process held before keeps the addresses of
@@ -903,44 +927,13 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		!igc.pci_is_intel_ethernet(bytes[:]) {
 		return armed, .Argument_Refused
 	}
-	table_place := configuration[(table + 4) / 4]
-	armed.table_bar = msix.table_bar
-	armed.pending_bar = msix.pba_bar
+	if !intel_xhci {
+		armed.table_bar = msix.table_bar
+		armed.pending_bar = msix.pba_bar
+	}
 	if armed.table_bar >= pci.BAR_COUNT || armed.bars[armed.table_bar].size == 0 {
 		return armed, .Argument_Refused
 	}
-	// The message interrupt of this device: the kernel names the device by
-	// the base of the register that holds the table, so with interrupt
-	// remapping no other device can send it.
-	interrupt: system.Handle
-	message: [7]u64
-	interrupt, message, status = device_handle(.Message, armed.bars[armed.table_bar].address, 0)
-	if status != .Succeeded {
-		return armed, status
-	}
-	armed.made[0] = interrupt
-	// Under IOMMU interrupt remapping, message[2] carries the IRTE slot index
-	// (0..op.MESSAGE_CAPACITY-1) which the kernel routes to IDT vector 64 + index.
-	raw_vector := u32(message[2])
-	armed.interrupt_vector = raw_vector < op.MESSAGE_CAPACITY ? 64 + raw_vector : raw_vector
-	{
-		// Entry 0 of the table of the device: the address, the value, not masked.
-		page := (armed.bars[armed.table_bar].address + u64(table_place &~ 7)) &~ (system.PAGE_SIZE - 1)
-		registers, _ := device_handle(.Memory, page, 1) or_return
-		defer system.close(registers)
-		address := system.memory_map(registers, {.Write}) or_return
-		entry := ([^]u32)(uintptr(address) + uintptr((u64(table_place &~ 7)) & (system.PAGE_SIZE - 1)))
-		entry[0] = u32(message[1])
-		entry[1] = u32(message[1] >> 32)
-		entry[2] = u32(message[2])
-		entry[3] = 0
-		system.memory_unmap(address)
-	}
-	control := pci.read_16(place, table + 2)
-	pci.write_16(place, table + 2, control &~ (1 << 14) | 1 << 15) // Enabled, not masked.
-	pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_MEMORY | pci.COMMAND_BUS_MASTER | pci.COMMAND_NO_LINE_INTERRUPT)
-	armed.bus_master_on = true
-
 	// Grant page-granularity BAR sub-ranges excluding the MSI-X table and PBA
 	// pages so controllers sharing BAR0 with MSI-X (such as real NVMe) receive
 	// their registers without access to interrupt vector entries.
@@ -948,7 +941,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	// group_id in facts[2].
 	windows, read_a_range := true, false
 	for bar, index in armed.bars {
-		if bar.size == 0 {
+		if bar.size == 0 || (intel_xhci && index != 0) {
 			continue
 		}
 		split := pci.bar_split_excluding_msix(u32(index), bar, msix) or {
@@ -989,7 +982,68 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		([^][pci.CONFIGURATION_SIZE]u8)(address)[0] = bytes
 		system.memory_unmap(address)
 	}
-	armed.queues = system.memory_create(pci.QUEUE_PAGES, 0, {.Contiguous}) or_return // The device reads and writes it.
+	queue_pages := u64(pci.QUEUE_PAGES)
+	if intel_xhci {
+		if !armed.iommu_covered || armed.iommu_group_id == 0 || armed.shared_iommu_group {
+			return armed, .Wrong_State
+		}
+		address := system.memory_map(armed.made[2], {.Write}) or_return
+		defer system.memory_unmap(address)
+		if xhci.take_ownership_and_halt(driver_harness.mmio_register_io(address), armed.bars[0].size, queue_pages = &queue_pages) != .None {
+			return armed, .Wrong_State
+		}
+		command = pci.read_16(place, pci.OFFSET_COMMAND)
+		pci.write_16(place, pci.OFFSET_COMMAND, command &~ pci.COMMAND_BUS_MASTER | pci.COMMAND_MEMORY | pci.COMMAND_NO_LINE_INTERRUPT)
+	}
+	armed.queues = system.memory_create(queue_pages, 0, {.Contiguous}) or_return
+	// The message interrupt of this device: the kernel names the device by
+	// the base of the register that holds the table, so with interrupt
+	// remapping no other device can send it.
+	interrupt: system.Handle
+	message: [7]u64
+	interrupt, message, status = device_handle(.Message, armed.bars[armed.table_bar].address, 0)
+	if status != .Succeeded {
+		return armed, status
+	}
+	armed.made[0] = interrupt
+	// VT-d puts the index in the address. AMD-Vi puts it in the data.
+	raw_vector := u32(message[2])
+	if message[1] & (1 << 4) != 0 {
+		raw_vector = u32((message[1] >> 5) & 0x7FFF) | u32((message[1] >> 2) & 1) << 15
+	}
+	armed.interrupt_vector = raw_vector < op.MESSAGE_CAPACITY ? 64 + raw_vector : raw_vector
+	if intel_xhci {
+		wide := msi.data_offset == msi.offset + 12
+		if (!wide && message[1] >> 32 != 0) || message[2] > u64(max(u16)) {
+			return armed, .Argument_Refused
+		}
+		// Keep MSI disabled until the single message has both address and data.
+		control := msi.control &~ u16(0x71)
+		pci.write_16(place, msi.offset + 2, control)
+		pci.write_32(place, msi.offset + 4, u32(message[1]))
+		if wide {
+			pci.write_32(place, msi.offset + 8, u32(message[1] >> 32))
+		}
+		pci.write_16(place, msi.data_offset, u16(message[2]))
+		pci.write_16(place, msi.offset + 2, control | 1)
+	} else {
+		table_place := configuration[(table + 4) / 4]
+		// Entry 0 of the table of the device: the address, the value, not masked.
+		page := (armed.bars[armed.table_bar].address + u64(table_place &~ 7)) &~ (system.PAGE_SIZE - 1)
+		registers, _ := device_handle(.Memory, page, 1) or_return
+		defer system.close(registers)
+		address := system.memory_map(registers, {.Write}) or_return
+		entry := ([^]u32)(uintptr(address) + uintptr((u64(table_place &~ 7)) & (system.PAGE_SIZE - 1)))
+		entry[0] = u32(message[1])
+		entry[1] = u32(message[1] >> 32)
+		entry[2] = u32(message[2])
+		entry[3] = 0
+		system.memory_unmap(address)
+		control := pci.read_16(place, table + 2)
+		pci.write_16(place, table + 2, control &~ (1 << 14) | 1 << 15)
+	}
+	pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_MEMORY | pci.COMMAND_BUS_MASTER | pci.COMMAND_NO_LINE_INTERRUPT)
+	armed.bus_master_on = true
 	// The grants go into the context only once every handle exists: a
 	// failure then leaves no closed handle in the context.
 	system.grant_put(context_grants, layout.interrupt, {armed.made[0], {.Read}})

@@ -154,8 +154,35 @@ pcie_flr_state_machine_and_fault_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, machine.state, Flr_State.Timed_Out)
 }
 
+@(test)
+single_msi_borders :: proc(t: ^testing.T) {
+	cfg: [CONFIGURATION_SIZE]u8
+	cfg[OFFSET_CAPABILITIES] = 0xF4
+	cfg[0xF4] = 5
+	cfg[0xF6] = 0x80
+	_, truncated := single_msi_layout(cfg[:])
+	testing.expect(t, !truncated)
+	cfg[OFFSET_CAPABILITIES] = 0xF0
+	cfg[0xF0] = 5
+	cfg[0xF2] = 0x80
+	cfg[0xF1] = 0xF0
+	_, cycle := single_msi_layout(cfg[:])
+	testing.expect(t, !cycle)
+	cfg[0xF1] = 0x40
+	cfg[0x40] = 0x11
+	_, msix := single_msi_layout(cfg[:])
+	testing.expect(t, !msix)
+	cfg[0xF1] = 0
+	wide, wide_ok := single_msi_layout(cfg[:])
+	testing.expect(t, wide_ok && wide.data_offset == 0xFC)
+	cfg[0xF2] = 0
+	narrow, narrow_ok := single_msi_layout(cfg[:])
+	testing.expect(t, narrow_ok && narrow.data_offset == 0xF8)
+}
+
 run_pci_test :: proc() -> int {
 	state: _ft.T
+	single_msi_borders(&state)
 	msix_layout_parse_and_bar_splitter_edges(&state)
 	pcie_flr_state_machine_and_fault_edges(&state)
 	return state.failed

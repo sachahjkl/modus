@@ -464,6 +464,29 @@ hard_iommu_gate_and_xhci_identities :: proc(t: ^testing.T) {
 	qemu_spec, qemu_ref, _ := scan_and_bind(&state, &boot_xhci, 41)
 	testing.expect_value(t, qemu_ref, Devices_Bind_Refusal.None)
 	testing.expect_value(t, qemu_spec.role, rd.Device_Class_Role.Usb_Host_Controller)
+
+	intel := boot_xhci
+	intel.location.device = 0x14
+	intel.pci_vendor_id = rd.PCI_VENDOR_INTEL
+	intel.pci_device_id = 0x9D2F
+	intel.interrupt_vector = 0x54
+	intel.bars[0].base_address = 0xFD20_0000
+	_, uncovered, _ := scan_and_bind(&state, &intel, 42)
+	testing.expect_value(t, uncovered, Devices_Bind_Refusal.No_Iommu_Coverage)
+	intel.iommu_covered = true
+	_, unknown_group, _ := scan_and_bind(&state, &intel, 42)
+	testing.expect_value(t, unknown_group, Devices_Bind_Refusal.No_Iommu_Coverage)
+	intel.iommu_group_id = 21
+	intel.shared_iommu_group = true
+	intel.shared_group_granted = true
+	_, shared, _ := scan_and_bind(&state, &intel, 42)
+	testing.expect_value(t, shared, Devices_Bind_Refusal.Shared_Group_Split_Refused)
+	testing.expect_value(t, state.counters.active_bindings, u64(2))
+	intel.shared_iommu_group = false
+	intel.shared_group_granted = false
+	intel_spec, bound, _ := scan_and_bind(&state, &intel, 42)
+	testing.expect_value(t, bound, Devices_Bind_Refusal.None)
+	testing.expect_value(t, intel_spec.role, rd.Device_Class_Role.Usb_Host_Controller)
 }
 
 run_devices_core_test :: proc() -> int {

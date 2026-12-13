@@ -237,14 +237,15 @@ scan_and_bind :: proc "contextless" (
 	}
 	// Hard IOMMU gate: zero disk/third-party device services start without
 	// active hardware IOMMU coverage over the device's IOMMU group.
-	if discovered.from_disk && (!discovered.iommu_covered || discovered.iommu_group_id == 0) {
+	intel_xhci := discovered.pci_vendor_id == rd.PCI_VENDOR_INTEL && discovered.pci_device_id == rd.PCI_DEVICE_INTEL_SUNRISE_POINT_LP_XHCI
+	if (discovered.from_disk || intel_xhci) && (!discovered.iommu_covered || discovered.iommu_group_id == 0) {
 		state.counters.total_refusals += 1
 		return {}, .No_Iommu_Coverage, .None
 	}
 	// Shared hardware IOMMU group gate: refuse shared-group devices by default
 	// unless an explicit shared-group grant authorizes shared trust or one
 	// combined owner service holds the entire conventional bridge group.
-	if discovered.shared_iommu_group && discovered.iommu_group_id != 0 && !discovered.shared_group_granted && !discovered.combined_group_owner {
+	if discovered.shared_iommu_group && discovered.iommu_group_id != 0 && (intel_xhci || (!discovered.shared_group_granted && !discovered.combined_group_owner)) {
 		state.counters.total_refusals += 1
 		return {}, .Shared_Group_Split_Refused, .None
 	}

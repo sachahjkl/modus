@@ -32,9 +32,9 @@ Do not use: WC, write-combined memory, PAT memory.
 
 ### Message interrupt
 
-A message interrupt is an interrupt that a device sends as a write of a value to an address of the interrupt controller of a processor (MSI-X).
+A message interrupt is an interrupt that a device sends by writing a value to an interrupt controller address.
 
-The old interrupt lines are few and shared; a message interrupt belongs to one device. The root service makes one with `Device_Create`, the kind `Message`, writes it in the table of the device, and gives the handle to the device service. When the device writes the value, the kernel counts it and wakes the threads of the holder. The service reads the count with `Interrupt_Read`, then reads its queues. A message interrupt is not a vector: a process never sees the vector.
+The root service creates a message interrupt with `Device_Create` of kind `Message`. It writes the address and value into PCI configuration registers (MSI) or a device table (MSI-X). It gives the handle to the device service. When the device writes the value, the kernel counts the interrupt and wakes the threads of the holder. The service reads the count with `Interrupt_Read`, then reads its queues.
 
 The design: `docs/ARCHITECTURE.md`, "K5. Device grant and interrupts".
 
