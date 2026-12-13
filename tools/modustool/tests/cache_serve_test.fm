@@ -33,6 +33,7 @@ net :: #import "std:net/address"
 #import "std:strings"
 #import "std:temporal"
 #import "std:testing"
+#import "std:format"
 
 @(test)
 run_cache_serve_suite :: proc(t: ^testing.T) {
@@ -626,7 +627,7 @@ test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Ar
 		escaped, read := test_http_get(arena, address, "/search?q=%22%3Cscript%3E")
 		testing.expect(t, read && strings.contains(escaped, "&quot;&lt;script&gt;") && !strings.contains(escaped, "<script>"))
 		db, db_ok := test_http_get(arena, address, "/search?q=SQLITE3+db")
-		testing.expectf(t, db_ok && strings.contains(db, "/pkgs/sqlite") && strings.contains(db, "3.54.1") && !strings.contains(db, "/pkgs/lua"), "alias: {}", db)
+		testing.expectf(t, db_ok && strings.contains(db, "/pkgs/sqlite") && strings.contains(db, "3.54.1") && !strings.contains(db, "/pkgs/lua"), "missing SQLite alias or wrong version at revision {}", running.status_running.catalog.revision)
 		images, images_ok := test_http_get(arena, address, "/search?q=png%20encoder")
 		testing.expect(t, images_ok && strings.contains(images, "/pkgs/stb_image_write") && !strings.contains(images, "/pkgs/stb_image\""))
 		object_hex := commands.cache_serve_hash_to_hex(payload_hash)
@@ -674,6 +675,11 @@ run_cache_serve_tests :: proc() -> int {
 	arena := memory.arena_make(slab)
 
 	t: testing.T
+	t.report_failure = proc(state: ^testing.T) {
+		buffer: [768]u8
+		line, _ := format.to_buffer(buffer[:], "{}:{}: {}\n", state.last_file, state.last_line, state.last_message)
+		_ = os.write_standard_output(line)
+	}
 	run_one_cs(&t, &arena, test_cache_serve_cli_parsing)
 	run_one_cs(&t, &arena, test_cache_serve_authorized_key_and_signatures)
 	run_one_cs(&t, &arena, test_cache_serve_tcp_quic_and_http_live)

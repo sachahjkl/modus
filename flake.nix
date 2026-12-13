@@ -264,6 +264,7 @@
       };
     cProgramSources = {
       LEXPKGS_SOURCE = "${sourcePins.lexpkgs}";
+      LEXPKGS_REV = sourcePins.lexpkgs.rev;
       SQLITE_SOURCE = "${cProgramRecipe "sqlite"}";
       LUA_SOURCE = "${cProgramRecipe "lua"}";
       ZSTD_SOURCE = "${cProgramRecipe "zstd"}";

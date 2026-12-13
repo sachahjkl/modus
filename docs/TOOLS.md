@@ -1222,6 +1222,8 @@ modustool: the module c_compiler compiles in the C files of chibicc, and the var
 
 **A new patch.** Make the change in a checkout of the work at the pinned commit, write it with `git diff` as a file of `src/outside/<work>/patches/` with a name after the last one, add the file to git, and build: Nix applies it, and a patch that does not apply stops the shell with the line of the patch.
 
+The development shell sets `LEXPKGS_SOURCE` and `LEXPKGS_REV` from the same pin. Package search links each result to that revision.
+
 **The C packages.** SQLite, Lua and zstd are not modules of the system build. They are C packages of lexpkgs, which `pins.lex` pins: each has its recipe at `pkgs/<name>/<name>.recipe` there, with its glue, its manifest and its patches, and its paths relative to `pkgs/<name>/`. The flake reads the archive, the hash, the root and the patches of each recipe; the variable `LEXPKGS_SOURCE` names the tree of lexpkgs, and `SQLITE_SOURCE`, `LUA_SOURCE` and `ZSTD_SOURCE` name the patched roots, in the default shell, in the host checks and in the machine part `bootstrap`. `nix develop -c modustool pins update lexpkgs` pins the newest commit of lexpkgs.
 
 The tool reads a recipe with one reader: it refuses a key that it does not know, a single key written twice, a missing key (`recipe`, `version`, `license`, `source`, `source_hash`, `unpack`, `root`, `runtime`, `compile`, `adapter`, `manifest`, `test`), a runtime other than `thin_libc`, and a path that is absolute or holds `..`. Each refusal names its line.

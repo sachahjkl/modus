@@ -485,13 +485,11 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 	}
 
 	if !res.passed {
-		if len(stderr_txt) > 0 {
-			append_diag(res, stderr_txt)
-		}
-		if len(stdout_txt) > 0 {
-			if res.diag_len > 0 do append_diag(res, "\nstdout: ")
-			append_diag(res, stdout_txt)
-		}
+		// A successful compiler can fill the diagnostic buffer with warnings
+		// before the failing test gets to report its source location.
+		if proc_res.exit_code == 0 do append_diag(res, stdout_txt)
+		append_diag(res, stderr_txt)
+		if proc_res.exit_code != 0 do append_diag(res, stdout_txt)
 	}
 }
 
