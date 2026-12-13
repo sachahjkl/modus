@@ -167,20 +167,54 @@ test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 	for item in ([?]Case{
 		{.Wrong_Pmk, .Command_Timeout}, {.Bad_Mic, .Key_Exchange}, {.Stale_Key, .Key_Exchange},
 		{.Wrong_Key_Peer, .Key_Exchange}, {.Silent_Key, .Command_Timeout}, {.Final_Tx_Refused, .Transmit},
+		{.Pairwise_Refused, .Key_Installation}, {.Group_Refused, .Key_Installation}, {.Short_Key_Status, .Key_Installation},
 	}) {
 		result := simulate(image, dma, storage, item.fault, true)
 		testing.expect_value(t, result.refusal, item.refusal)
 		testing.expect(t, !result.bad_transfer && result.stops == 2 && !result.keys_verified)
+		incomplete := item.fault == .Group_Refused || item.fault == .Short_Key_Status
+		testing.expect(t, result.installed_keys == (1 if incomplete else 0) && result.encrypted_frames == 0)
 		testing.expect(t, !result.active_association && result.association_id == 0)
+	}
+	for item in ([?]Case{{.Data_Refused, .Transmit}, {.Data_Silent, .Command_Timeout}}) {
+		result := simulate(image, dma, storage, item.fault, true)
+		testing.expect_value(t, result.refusal, item.refusal)
+		testing.expect(t, !result.bad_transfer && result.stops == 2 && result.installed_keys == 2)
+		// Loss of the completion does not prove that the peer missed the data.
+		testing.expect(t, result.encrypted_frames == (1 if item.fault == .Data_Silent else 0))
 	}
 	result := simulate(image, dma, storage, .None, true)
 	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, result.active_association && result.association_id == 42 && result.keys_verified)
-	testing.expect(t, !result.bad_transfer && result.stops == 2 && result.key_messages == 4 && result.tx_completions == 4)
+	testing.expect(t, !result.bad_transfer && result.stops == 2 && result.key_messages == 4 && result.tx_completions == 6)
+	testing.expect(t, result.installed_keys == 2 && result.encrypted_frames == 2 && result.plaintext_bytes == 82)
+	testing.expect(t, result.commands == 24 && result.responses == 65)
+}
+
+protected_send_refusals :: proc(t: ^testing.T) {
+	// Missing or exhausted packet numbers must not reach the DMA queue.
+	s := iwl7265.Radio_Session{state = .Associated, selected = {wpa2 = true, privacy = true}}
+	destination := [6]u8{2,0,0,0,0,3}
+	payload: [2305]u8
+	for number in ([?]u64{0, 1 << 48, max(u64)}) {
+		s.next_packet = number
+		testing.expect(t, iwl7265.send_protected(&s, destination, payload[:1]) == .Configuration)
+		testing.expect(t, s.next_packet == number && s.state == .Associated && !s.management.outstanding)
+	}
+	s.next_packet = 1
+	testing.expect(t, iwl7265.send_protected(&s, destination, nil) == .Configuration)
+	testing.expect(t, iwl7265.send_protected(&s, destination, payload[:]) == .Configuration)
+	testing.expect(t, iwl7265.send_protected(&s, {}, payload[:1]) == .Configuration)
+	testing.expect(t, s.next_packet == 1 && s.state == .Associated && !s.management.outstanding)
+	s.state = .Transmitting
+	testing.expect(t, iwl7265.stop_radio(&s) == .Stop && s.state == .Transmitting)
+	testing.expect(t, iwl7265.send_protected(&s, destination, payload[:1]) == .Configuration)
+	testing.expect(t, s.next_packet == 1 && !s.management.outstanding)
 }
 
 run_startup_test :: proc() -> int {
 	t: testing.T
+	protected_send_refusals(&t)
 	startup_requires_both_replies(&t)
 	return t.failed
 }

@@ -9,11 +9,20 @@
 @(private = "file")
 MANAGEMENT_QUEUE :: 5
 
+@(private)
+clear_transmit_body :: proc "contextless" (q: ^Management_Queue) {
+	// The last page holds the inline TX key and the unencrypted MSDU.
+	if q.dma.size == MANAGEMENT_PAGES * 4096 {
+		intrinsics.mem_zero(rawptr(q.dma.virt + uintptr(q.dma.size) - 4096), 4096)
+	}
+}
+
 Management_Queue :: struct {
 	dma: driver_harness.Dma_Memory,
 	table: []u8,
 	next: u16,
 	outstanding: bool,
+	protected_data: bool,
 	station: u8,
 }
 
@@ -56,11 +65,12 @@ management_enable :: proc "contextless" (s: ^Radio_Session, station: u8) -> Init
 }
 
 @(private)
-management_submit :: proc "contextless" (s: ^Radio_Session, frame: []u8) -> bool {
+management_submit :: proc "contextless" (s: ^Radio_Session, frame: []u8, pairwise: ^[16]u8 = nil) -> bool {
 	q := &s.management
 	if q.outstanding || len(q.table) == 0 do return false
-	if !management_descriptor(q.dma, q.table, u8(q.next), frame, q.station, u8(s.config.phy >> 16) & 15) do return false
+	if !management_descriptor(q.dma, q.table, u8(q.next), frame, q.station, u8(s.config.phy >> 16) & 15, pairwise) do return false
 	q.outstanding = true
+	q.protected_data = pairwise != nil
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	s.io.write_32(s.io.user, 0x460, MANAGEMENT_QUEUE << 8 | (u32(q.next) + 1) & 255)
 	return true
@@ -72,12 +82,14 @@ management_submit :: proc "contextless" (s: ^Radio_Session, frame: []u8) -> bool
 management_complete :: proc "contextless" (q: ^Management_Queue, packet: []u8) -> bool {
 	if !q.outstanding || len(packet) != 4 + 36 + 4 + 4 || packet[0] != 0x1c || packet[1] != 0 ||
 	   packet[2] != u8(q.next) || packet[3] != MANAGEMENT_QUEUE || packet[4] != 1 ||
-	   packet[37] != (q.station << 4 | 8) || packet[40] != 1 do return false
+	   packet[37] != (q.station << 4 | u8(0 if q.protected_data else 8)) || packet[40] != 1 do return false
 	// agg_tx_status echoes the TX command sequence, not the next SSN.
 	if byte_order.read_u16_little_endian(packet, 42) != MANAGEMENT_QUEUE << 8 | u16(packet[2]) do return false
 	next := (q.next + 1) & 0xfff
 	if byte_order.read_u32_little_endian(packet, 44) & 0xfff != u32(next) do return false
 	q.next = next
 	q.outstanding = false
+	clear_transmit_body(q)
+	q.protected_data = false
 	return true
 }

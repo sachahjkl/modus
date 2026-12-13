@@ -16,6 +16,7 @@ Radio_Command :: enum u8 {
 	Bind_Mac = 0x2b,
 	Passive_Scan = 0x51,
 	Configure_Queue = 0x1d,
+	Install_Key = 0x17,
 	Phy = 0x6a,
 	Calibration_Result = 0x6b,
 	Calibration_Data = 0x6c,
@@ -23,13 +24,14 @@ Radio_Command :: enum u8 {
 	Antennas = 0x98,
 }
 
-Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Keying, Associated, Blocked }
+Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Keying, Associated, Transmitting, Blocked }
 
 Radio_Session :: struct {
 	state: Radio_State,
 	selected: Network,
 	association_id: u16,
 	keys: wpa2.Session_Keys,
+	next_packet: u64,
 	io: driver_harness.Register_IO,
 	clock: Power_Clock,
 	tx: Command_Queue,
@@ -78,7 +80,7 @@ exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data:
 			if answered || tag != sequence || packet[0] != u8(command) do return nil, .Command
 
 			if !command_complete(&s.tx, sequence) do return nil, .Command
-			if command == .Nvm || command == .Bind_Mac || command == .Add_Station || command == .Configure_Queue do return body, .None
+			if command == .Install_Key || command == .Nvm || command == .Bind_Mac || command == .Add_Station || command == .Configure_Queue do return body, .None
 			if len(body) != 0 do return nil, .Command
 			answered = true
 		} else {

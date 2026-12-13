@@ -98,8 +98,62 @@ management_descriptor :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+protected_descriptor :: proc(t: ^testing.T) {
+	memory: [9 * 4096]u8
+	dma := driver_harness.Dma_Memory{uintptr(&memory[0]), 0x1000, len(memory)}
+	table: [640]u8
+	page := memory[0x8000:]
+	copy(memory[:], []u8{
+		0,0,0,3, 0,0x90,0,0,0x40,1, 20,0x90,0,0,0,4, 84,0x90,0,0,
+	})
+	copy(page, []u8{
+		0x1c,0,0,5, 0,0,0,0, 8,0,0,0, 0,0,0,0,
+		0x0d,0x40,0,0, 1,2,0,0,
+	})
+	copy(page[44:], []u8{
+		255,255,255,255, 12,0x90,0,0, 0,60,15,0, 0,0,0,0, 8,0x41,
+	})
+	page[87], page[91] = 0x20, 1
+	key: [16]u8
+	for &value, i in key do value = u8(i + 1)
+	copy(page[24:40], key[:])
+	for length in ([?]int{32, 2337, 33, 73, 2336}) {
+		page[4], page[5] = u8(length), u8(length >> 8)
+		memory[20], memory[21] = u8((length - 24) << 4), u8((length - 24) >> 4)
+		count := (length + 3) / 4 + 4
+		table[0], table[1] = u8(count), 0x10 | u8(count >> 8)
+		table[512], table[513] = table[0], table[1]
+		expect_refusal(t, dma, table[:], 0)
+		for offset in ([?]int{21, 24, 39, 55, 56, 60, 61, 82, 86, 87, 91}) {
+			page[offset] ~= 1
+			before := memory
+			frame, ok := decode_management(dma, table[:], 0, 1, 3, &key)
+			testing.expect(t, !ok && len(frame) == 0 && before == memory)
+			page[offset] ~= 1
+		}
+		key[7] ~= 1
+		frame, ok := decode_management(dma, table[:], 0, 1, 3, &key)
+		testing.expect(t, !ok && len(frame) == 0)
+		key[7] ~= 1
+		table[0] -= 2
+		table[512] -= 2
+		frame, ok = decode_management(dma, table[:], 0, 1, 3, &key)
+		testing.expect(t, !ok && len(frame) == 0)
+		table[0] += 2
+		table[512] += 2
+		frame, ok = decode_management(dma, table[:], 0, 1, 3, &key)
+		if length == 32 || length == 2337 {
+			testing.expect(t, !ok && len(frame) == 0)
+		} else {
+			testing.expect(t, ok && len(frame) == length && &frame[0] == &page[60])
+		}
+	}
+}
+
 run_management_descriptor_test :: proc() -> int {
 	t: testing.T
+	protected_descriptor(&t)
 	management_descriptor(&t)
 	return t.failed
 }

@@ -13,6 +13,12 @@ COMMAND_TABLE :: COMMAND_BODY + 4096
 COMMAND_KEEP_WARM :: COMMAND_TABLE + ((31 * 320 * 2 + 4095) &~ 4095)
 COMMAND_PAGES :: COMMAND_KEEP_WARM / 4096 + 1
 
+@(private)
+clear_command_body :: proc "contextless" (q: ^Command_Queue) {
+	// The single command page can hold a station key until TX drains.
+	intrinsics.mem_zero(rawptr(q.dma.virt + COMMAND_BODY), 4096)
+}
+
 Command_State :: enum { Empty, Prepared, Ready, Outstanding, Stopping }
 
 Command_Queue :: struct {
@@ -117,6 +123,8 @@ command_send :: proc "contextless" (q: ^Command_Queue, command: Radio_Command, p
 	case .Init_Complete, .Calibration_Result: return 0, false
 	case .Enable_Queues:
 		if len(payload) != 4 do return 0, false
+	case .Install_Key:
+		if len(payload) != 64 do return 0, false
 	case .Add_Channel, .Add_Mac, .Bind_Mac, .Add_Station:
 	case .Configure_Queue, .Passive_Scan, .Phy, .Calibration_Data, .Nvm, .Antennas:
 	}
@@ -174,6 +182,7 @@ command_stop :: proc "contextless" (q: ^Command_Queue, clock: Power_Clock) -> bo
 		if clock.now(clock.user) - start >= 5_000_000 do return false
 		clock.yield_cpu(clock.user)
 	}
+	clear_command_body(q)
 	q^ = {}
 	return true
 }

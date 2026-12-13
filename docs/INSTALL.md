@@ -268,14 +268,22 @@ reverses their order for the second frame.
 For each firmware variant, check both results:
 
 - Open: look for `2 management TX descriptors` and `open association AID 42`.
-- WPA2: look for `4 EAPOL-Key messages` and `pairwise and group keys verified`.
+- WPA2: look for `4 EAPOL-Key messages`, `2 keys installed`,
+  `2 encrypted frames` and `82 plaintext bytes verified`.
 
 The WPA2 test uses a public test key and fixed test nonces. The simulated
 access point compares both station messages with independent reference
-bytes. The driver reports association only after the fourth transmission
-completes. Both runs keep the runtime active until explicit stop.
+bytes. After the fourth transmission completes, the driver installs the
+pairwise and group keys. Both commands must succeed before the driver
+reports association.
 
-This test ends before key installation or encrypted data transfer.
+The station sends the same 41 bytes twice with different packet numbers.
+The simulated controller encrypts each frame with CCMP. The simulator
+checks both ciphertexts and authentication tags against independent
+reference values. The access point verifies and decrypts both frames.
+Both runs keep the runtime active until explicit stop.
+
+The data test covers transmission from the station. It uses no IP address.
 On the Acer, the startup diagnostic stops before discovery or transmission.
 
 

@@ -64,6 +64,8 @@ accept_command :: proc "contextless" (m: ^Adapter, command: iwl7265.Radio_Comman
 	case COMMANDS + 7:
 		if command != .Configure_Queue || m.setup != .Station || !m.management_reset || m.report.scans != 3 ||
 		   !same(payload, []u8{0,m.station,8,5,1,0,3,64,0,0,0,0}) do return false
+	case COMMANDS + 8, COMMANDS + 9:
+		if command != .Install_Key || !key_command(m, payload) do return false
 	case:
 		return false
 	}
@@ -86,6 +88,7 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 	if m.fault == .Wrong_Sequence do p[2] += 1
 	if m.fault == .Wrong_Command do p[0] = 0xff
 	if m.pending == .Passive_Scan do return scan_response(m, p), true
+	if m.pending == .Install_Key do return key_status(m, p), true
 	if m.pending == .Enable_Queues || m.pending == .Add_Channel || m.pending == .Add_Mac ||
 	   m.pending == .Bind_Mac || m.pending == .Add_Station {
 		return station_response(m, p), true

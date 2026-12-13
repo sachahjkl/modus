@@ -420,9 +420,22 @@ An association identifier establishes neither key agreement nor IP access.
 For WPA2 keep it private until all four EAPOL-Key messages succeed.
 Use a caller-supplied PMK and fresh station nonce. Check the peer, replay
 counter, nonce, MIC and encrypted key data before accepting message three.
-The simulated peer uses public test inputs only. The key exchange tests
-agreement, not hardware key installation or encrypted data traffic.
-Discard candidate keys on failure and clear session keys at shutdown.
+The simulated peer uses public test inputs only. After the last confirmed
+EAPOL transmission, install the pairwise key in slot zero and the group
+key in slot one with ADD_STA_KEY v1. Both pinned images lack the v2 API
+bit. Require two success replies before publishing the association.
+Reset the radio on a partial installation. Clear key-bearing DMA only
+after completion or a confirmed drain. Clear session keys at shutdown.
+
+Only a protected association can submit encrypted data. For non-QoS
+uplink frames the station supplies the 48-bit packet number, extended IV
+and pairwise key in the legacy TX command. Never reuse a packet number.
+The controller adds the eight-byte CCM authentication tag. Include it
+in scheduler byte counts but not in the host buffer length. The model
+checks the installed key, encrypts the frame and compares two consecutive
+transmissions with independent AES-CCM vectors. The peer authenticates
+each frame before advancing its replay counter or releasing plaintext.
+This tests simulated TX offload, not physical reception or IP.
 The device-independent package `modus:wpa2` validates RSN and EAPOL-Key
 bytes. The driver owns the 802.11 envelope, deadlines and DMA lifetime.
 

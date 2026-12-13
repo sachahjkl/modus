@@ -5,7 +5,7 @@
 
 // The legacy queue has 256 descriptors and one dedicated command page.
 // Check each address against its place before borrowing the contiguous frame.
-decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: []u8, index: u8, station_id, tx_mask: u8) -> (frame: []u8, ok: bool) {
+decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: []u8, index: u8, station_id, tx_mask: u8, pairwise: ^[16]u8 = nil) -> (frame: []u8, ok: bool) {
 	// A scheduler entry has only four bits for the station.
 	if station_id > 15 || tx_mask == 0 || tx_mask > 7 do return nil, false
 	if !driver_harness.dma_memory_valid(dma) || dma.size != 9 * 4096 ||
@@ -38,13 +38,14 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 
 	// The scheduler counts words including the CRC and delimiter. It mirrors
 	// the first 64 entries past the end of the ring for read-ahead.
-	entry := (u16(station_id) << 12) | u16((length + 8 + 3) / 4)
+	words := (length + 8 + 3) / 4
+	if pairwise != nil do words += 2 // The controller appends the CCMP MIC.
+	entry := (u16(station_id) << 12) | u16(words)
 	offset := 2 * int(index)
 	if byte_order.read_u16_little_endian(table, offset) != entry ||
 	   index < 64 && byte_order.read_u16_little_endian(table, offset + 512) != entry do return nil, false
 
-	// Compare the entire legacy TX command, including the unused key and
-	// reserved fields. The access point checks the contents of the frame.
+	// Compare the entire legacy TX command against the installed key and station.
 	expected: [60]u8
 	expected[0], expected[2], expected[3] = 0x1c, index, 5
 	byte_order.write_u16_little_endian(expected[:], 4, u16(length))
@@ -57,10 +58,18 @@ decode_management :: proc "contextless" (dma: driver_harness.Dma_Memory, table: 
 	byte_order.write_u32_little_endian(expected[:], 48, u32(body + 12))
 	expected[52] = u8((body + 12) >> 32)
 	expected[53], expected[54], expected[55] = 60, 15, 8
-	switch page[60] {
-	case 0xb0: expected[56] = 2
-	case 0: expected[56] = 3
-	case 8:
+	switch {
+	case pairwise != nil:
+		// The non-QoS MAC and CCMP headers precede a 1..2304 byte MSDU.
+		if length < 33 || length > 2336 || page[60] != 8 || page[61] != 0x41 ||
+		   page[82] & 15 != 0 || page[86] != 0 || page[87] != 0x20 do return nil, false
+		if byte_order.read_u16_little_endian(page, 84) == 0 &&
+		   byte_order.read_u32_little_endian(page, 88) == 0 do return nil, false
+		expected[21], expected[55] = 2, 0
+		copy(expected[24:40], pairwise[:])
+	case page[60] == 0xb0: expected[56] = 2
+	case page[60] == 0: expected[56] = 3
+	case page[60] == 8:
 		if page[61] != 1 || length != 153 && length != 131 do return nil, false
 	case: return nil, false
 	}

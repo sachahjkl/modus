@@ -1,0 +1,100 @@
+#+build !freestanding
+#module wpa2
+
+#import "std:testing"
+
+@(test)
+ccmp_exchange :: proc(t: ^testing.T) {
+	key := [16]u8{0x39, 0xb2, 0x02, 0xae, 0x83, 0x97, 0x89, 0x2b, 0x4b, 0xac, 0x0f, 0xa3, 0xde, 0x98, 0x65, 0x7b}
+	frame := [73]u8{
+		8, 0x41, 0, 0, 2, 0, 0, 0, 0, 2, 2, 17, 34, 51, 68, 85,
+		2, 0, 0, 0, 0, 3, 0, 0, 1, 0, 0, 0x20, 0, 0, 0, 0,
+		0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0xb5,
+	}
+	for index in 0 ..< 33 do frame[40 + index] = u8(index)
+	sealed: [81]u8
+	for &value in sealed do value = 0xa5
+	before := sealed
+	fields := [8]int{0, 1, 4, 10, 22, 24, 26, 27}
+	for index in fields {
+		bad := frame
+		bad[index] ~= 1
+		testing.expect(t, !ccmp_seal(key, bad[:], sealed[:]) && sealed == before)
+	}
+	testing.expect(t, !ccmp_seal(key, frame[:], sealed[:80]) && sealed == before)
+	testing.expect(t, !ccmp_seal(key, sealed[1:74], sealed[:]) && sealed == before)
+
+	// Python AESCCM with an eight-byte tag, packet numbers one and two.
+	vectors := [2][49]u8{
+		{
+			0xbb, 0x4a, 0x40, 0x0e, 0x86, 0xb8, 0x25, 0x5d, 0xd8, 0x32, 0x2c, 0xc5,
+			0xee, 0xeb, 0x8b, 0xdd, 0xff, 0x5b, 0xc2, 0x72, 0xc6, 0x9e, 0x52, 0x8d,
+			0x91, 0x41, 0x27, 0xbc, 0x11, 0x6c, 0x0c, 0x08, 0x81, 0xd4, 0xf9, 0xd3,
+			0x3c, 0xae, 0x05, 0x7c, 0x7e, 0xa8, 0x1d, 0xa4, 0x5b, 0xdf, 0x45, 0x1d,
+			0xce,
+		},
+		{
+			0x87, 0xf7, 0x8f, 0x4b, 0x1e, 0xa2, 0xd3, 0xe6, 0xdd, 0x23, 0x5b, 0x64,
+			0x67, 0xd5, 0xa7, 0xd5, 0x91, 0x1b, 0x8f, 0xe9, 0xa7, 0x0f, 0xac, 0xd1,
+			0x2f, 0x6c, 0x94, 0x03, 0xaa, 0xfd, 0x52, 0x14, 0x1e, 0x46, 0x90, 0x31,
+			0x9d, 0x24, 0x9b, 0xe8, 0xaf, 0xc0, 0xd9, 0x41, 0xd0, 0xeb, 0xe4, 0xb7,
+			0xdb,
+		},
+	}
+	last: u64
+	for vector, index in vectors {
+		frame[24] = u8(index + 1)
+		expected: [81]u8
+		for i in 0 ..< 32 do expected[i] = frame[i]
+		for value, i in vector do expected[32 + i] = value
+		plain: [73]u8
+		for &value in plain do value = 0x55
+		original := plain
+		for position in 4 ..< 81 {
+			if position == 22 || position == 23 do continue
+			bad := expected
+			bad[position] ~= 1
+			testing.expect(t, !ccmp_open(key, bad[:], plain[:], &last))
+			testing.expect(t, last == u64(index) && plain == original)
+		}
+		testing.expect(t, !ccmp_open(key, expected[:], plain[:72], &last) && plain == original)
+		testing.expect(t, !ccmp_open(key, expected[:], plain[:], nil) && plain == original)
+		testing.expect(t, ccmp_seal(key, frame[:], sealed[:]) && sealed == expected)
+		testing.expect(t, ccmp_open(key, expected[:], plain[:], &last) && plain == frame)
+		plain = original
+		testing.expect(t, !ccmp_open(key, expected[:], plain[:], &last))
+		testing.expect(t, plain == original && last == u64(index + 1))
+	}
+	sealed[1] |= 0x38
+	sealed[2], sealed[22], sealed[23] = 9, 0xf0, 1
+	last = 1
+	recovered: [73]u8
+	testing.expect(t, ccmp_open(key, sealed[:], recovered[:], &last) && last == 2)
+
+	source, opened: [32 + 2305]u8
+	wire: [40 + 2305]u8
+	for index in 0 ..< 32 do source[index] = frame[index]
+	source[9], source[15], source[16] = 7, 9, 0xff
+	number_bytes := [6]int{24, 25, 28, 29, 30, 31}
+	for index in number_bytes do source[index] = 255
+	rejected_sizes := [2]int{0, 2305}
+	for size in rejected_sizes {
+		testing.expect(t, !ccmp_seal(key, source[:32 + size], wire[:40 + size]))
+		testing.expect(t, !ccmp_open(key, wire[:40 + size], opened[:32 + size], &last))
+		testing.expect(t, last == 2 && opened == ([2337]u8{}) && wire == ([2345]u8{}))
+	}
+	sizes := [5]int{1, 15, 16, 17, 2304}
+	for size in sizes {
+		last = 0xfffffffffffe
+		source[31 + size] = 0x7f
+		testing.expect(t, ccmp_seal(key, source[:32 + size], wire[:40 + size]))
+		testing.expect(t, ccmp_open(key, wire[:40 + size], opened[:32 + size], &last))
+		testing.expect(t, last == 0xffffffffffff && opened == source)
+	}
+}
+
+run_ccmp_test :: proc() -> int {
+	state: testing.T
+	ccmp_exchange(&state)
+	return state.failed
+}

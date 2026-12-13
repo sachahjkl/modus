@@ -14,7 +14,7 @@ Wpa2_Input :: struct {
 @(private)
 KEY_HEADER :: 24 + 8
 
-@(private = "file")
+@(private)
 key_receive :: proc "contextless" (s: ^Radio_Session, start: u64, output: []u8) -> Init_Refusal {
 	channel: u16
 	received := len(output) == 0
@@ -83,6 +83,8 @@ exchange_keys :: proc "contextless" (s: ^Radio_Session, material: ^Wpa2_Input) -
 	defer { #secure keys = {} }
 	if !key_send(s, fourth[:]) do return .Transmit
 	if issue := key_receive(s, start, nil); issue != .None do return issue
+	if issue := install_keys(s, &keys); issue != .None do return issue
 	s.keys = keys
+	s.next_packet = 1
 	return .None
 }

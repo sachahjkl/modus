@@ -25,7 +25,9 @@ management_doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	scheduler := u64(m.scheduler[8 / 4]) << 10
 	if scheduler != m.dma.phys + iwl7265.RECEIVE_PAGES * 4096 + 0x9000 do return false
 	table := driver_harness.dma_phys_to_virt(m.dma, scheduler + 5 * 640, 640) or { return false }
-	frame := decode_management(dma, ([^]u8)(table)[:640], m.management_index, m.station, u8(m.image.radio.phy >> 16) & 15) or { return false }
+	pairwise: ^[16]u8
+	if m.report.installed_keys == 2 do pairwise = &m.key_slots.pairwise
+	frame := decode_management(dma, ([^]u8)(table)[:640], m.management_index, m.station, u8(m.image.radio.phy >> 16) & 15, pairwise) or { return false }
 	m.management_index = u8(u32(m.management_index) + 1)
 	m.report.management_descriptors += 1
 	m.responding = true
@@ -33,6 +35,10 @@ management_doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	if m.fault == .Tx_Missing && m.report.management_descriptors == 2 do m.completions_pending = 0
 	if m.fault == .Tx_Duplicate do m.completions_pending = 2
 	if m.fault == .Send_Refused do return true
+	if pairwise != nil {
+		if m.fault == .Data_Silent do m.responding = false
+		return m.fault == .Data_Refused || encrypted_uplink(m, frame)
+	}
 	if frame[0] == 8 do return key_response(m, frame)
 	return access_point_receive(m, frame)
 }
@@ -45,6 +51,10 @@ transmit_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 	m.report.tx_completions += 1
 	p[0], p[2], p[3] = 0x1c, u8((u32(m.management_index) + 255) & 255), 5
 	p[4], p[37], p[40] = 1, m.station << 4 | 8, 1
+	if m.report.installed_keys == 2 {
+		p[37] = m.station << 4
+		if m.fault == .Data_Refused do p[40] = 0x83
+	}
 	byte_order.write_u16_little_endian(p, 42, 0x500 | u16(p[2]))
 	byte_order.write_u32_little_endian(p, 44, u32(m.report.management_descriptors))
 	if m.fault == .Send_Refused do p[40] = 0x83
