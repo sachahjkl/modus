@@ -699,8 +699,13 @@ type_is_wide_bit_set :: proc(p: ^checker.Program, type_id: checker.Type_Id) -> b
 lower_names_constant :: proc(lower: ^Lowerer, node: u32) -> bool #no_bounds_check {
 	p := lower.program
 	f := &p.files[lower.file_index]
-	kind := f.ast.nodes[node].kind
-	if kind != .Expr_Ident && kind != .Expr_Selector do return false
+	n := f.ast.nodes[node]
+	if n.kind == .Expr_Selector {
+		// A value selector stores a field index, which can also be the index of an unrelated constant.
+		if n.a == parser.NO_NODE || f.node_types[n.a] != checker.TYPE_INVALID do return false
+	} else if n.kind != .Expr_Ident {
+		return false
+	}
 	symbol := f.node_symbols[node]
 	if symbol == 0 || symbol >= p.symbol_count do return false
 	s := &p.symbols[symbol]

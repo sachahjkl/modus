@@ -36,5 +36,7 @@ Status: **Implemented on 2026-12-09.** Part of step 2 of [one_ir.md](one_ir.md):
 
 ## Subtleties
 
+- **A field index can equal a constant symbol index.** The checker uses the same node slot for both tables. For a wide set, only an identifier or a module-qualified name can refer to a named constant. A selector on a typed value loads both words from the field, even when its index names a constant in the symbol table.
+
 - **The lane forms of vectors and the element-wise operators of arrays share one procedure** (`lower_elementwise_into`): the operands go to slots in the type of the result, a scalar fills each element, and each element follows the scalar rule of its type (`lower_arithmetic`).
 - **An operation that the lowering emits takes operands that are already emitted.** A release pass can hide an operand emitted after its user; debug selects the IR as lowered and fails.
