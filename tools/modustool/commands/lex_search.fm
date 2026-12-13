@@ -28,6 +28,7 @@ search_path :: proc "contextless" (data: rawptr, path: string) -> (string, bool)
 }
 
 cmd_lex :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	if opts.subcommand == "archive" do return lex_archive(arena, opts)
 	if opts.subcommand != "search" || len(opts.positional) < 3 {
 		err_str("usage: modustool lex search <folder> <words>\n")
 		return 1

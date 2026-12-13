@@ -343,6 +343,7 @@ The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lex
 
 - **A git pin** has `address`, `commit` and `tree`. It can also have `branch` for the default branch, `version` for `newest_tag`, `signature` for a signed input and `nix_archive_hash` on the host tier.
 - **An archive pin** has exactly three fields. The `address` must match the HTTPS address in the declaration. The BLAKE3 hashes `bytes` and `tree` identify the downloaded archive and the unpacked tree, respectively.
+  For an existing download, run [the local archive check](TOOLS.md#check-a-local-archive).
 - **A lexicon with no input** has the pins `{}`.
 - **The shared reader.** The host tool and the service give the Lex evaluation to `modus:contract/lexicon_pins`. A refusal names the line and column of the text or the pin and field.
 - **The host build.** The Nix reader and `modustool pins check` accept only GitHub git pins. A branch or tag also needs a pinned commit. An archive at the same address cannot replace it.

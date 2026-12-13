@@ -1321,6 +1321,17 @@ modustool c-self-host [--libraries]
 
 The host tests `chibicc_builds_itself_to_the_same_bytes` and `chibicc_compiles_upstream_c_libraries_and_refuses_bad_inputs` run these chains in a temporary folder.
 
+## Check a local archive
+
+Run `modustool lex archive <name> <https-address> <file>`.
+The command reads the local file and prints one canonical pin. It does
+not contact the address or change `pins.lex`. Supply a tar file or a
+tar file compressed as a single gzip member.
+
+The tree keeps a common outer folder and empty directories. The command
+rejects links, devices, duplicate paths and paths outside the store.
+A changed archive can have the same tree. Compare both hashes.
+
 ## Search a lexicon
 
 Run `modustool lex search <folder> <words>`. For example, run

@@ -1,0 +1,44 @@
+#module commands
+
+#import "modus:contract/lexicon_pins"
+#import "modus:source_archive"
+#import "std:memory"
+encoding :: #import "std:encoding/base"
+
+lex_archive :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	args := opts.positional
+	if len(args) != 4 || !lexicon_pins.name_valid(args[1]) || !lexicon_pins.archive_address_valid(args[2]) {
+		err_str("Usage: modustool lex archive <name> <https-address> <file>\n")
+		return EXIT_USAGE
+	}
+	data := read_file_bytes(arena, args[3]) or {
+		err_fmt(arena, "Cannot read the archive {}.\n", args[3])
+		return EXIT_FAILURE
+	}
+	archive, problem := source_archive.unpack(data, arena)
+	switch problem {
+	case .None:
+	case .Gzip: err_str("Cannot decompress the archive. Check the gzip data and checksum.\n")
+	case .Tar:
+		prefix := encoding.hex_encode(data[:min(8, len(data))], false, memory.arena_allocator(arena)) or { return EXIT_FAILURE }
+		err_fmt(arena, "Cannot read a complete tar archive. First bytes: {}.\n", prefix)
+	case .Kind: err_str("The archive must contain only regular files and directories.\n")
+	case .Path: err_str("The archive contains a path that the store cannot use.\n")
+	case .Duplicate: err_str("The archive contains the same path twice.\n")
+	case .Parent_File: err_str("An archive file also names a parent directory.\n")
+	case .Space: err_str("The tool has too little memory to read this archive.\n")
+	case .Bytes, .Tree: err_str("The archive does not match the pin.\n")
+	}
+	if problem != .None do return EXIT_FAILURE
+	pin, refusal, field := lexicon_pins.archive_pin_make(args[1], args[2], archive.bytes, archive.tree)
+	if refusal != .None {
+		err_fmt(arena, "Cannot create the archive pin. Check the {} field.\n", field)
+		return EXIT_FAILURE
+	}
+	pins := [1]lexicon_pins.Pin{pin}
+	output: [len("{\n}\n") + lexicon_pins.PIN_TEXT_BYTES_MOST]u8
+	written, result := lexicon_pins.pins_write_text(pins[:], output[:])
+	if result.refusal != .None do return EXIT_FAILURE
+	out_str(string(output[:written]))
+	return EXIT_OK
+}

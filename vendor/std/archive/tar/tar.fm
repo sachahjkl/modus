@@ -37,6 +37,7 @@
 // }
 // ```
 
+#import "std:bytes"
 #import "std:memory"
 
 // Size in bytes of every tar header and data block alignment unit.
@@ -115,6 +116,7 @@ Tar_Reader :: struct {
 	archive:       []u8,          // complete tar archive bytes
 	cursor:        int,           // current 512-byte aligned offset inside archive
 	global_pax:    Pax_Overrides, // active PAX global overrides from 'g' headers
+	end_blocks:    int,           // trailer blocks consumed (0, 1, or 2), excluding record padding
 	done:          bool,          // true once end-of-archive blocks are reached
 }
 
@@ -167,6 +169,9 @@ tar_parse_number :: proc "contextless" (field: []u8) -> (value: i64, ok: bool) {
 			accumulator = first_payload
 		}
 		for index in 1 ..< len(field) {
+			// The nine highest bits must agree: eight shift out and one becomes the sign.
+			sign_bits := accumulator >> 55
+			if sign_bits != 0 && sign_bits != 0x1FF do return 0, false
 			accumulator = (accumulator << 8) | u64(field[index])
 		}
 		return transmute(i64)accumulator, true
@@ -182,6 +187,9 @@ tar_parse_number :: proc "contextless" (field: []u8) -> (value: i64, ok: bool) {
 	end := start
 	for end < len(field) && field[end] != 0 && field[end] != ' ' {
 		end += 1
+	}
+	for index in end ..< len(field) {
+		if field[index] != 0 && field[index] != ' ' do return 0, false
 	}
 
 	accumulator := u64(0)
@@ -350,6 +358,11 @@ tar_parse_pax_records :: proc "contextless" (data: []u8, overrides: ^Pax_Overrid
 		value_bytes := body[equals_index + 1:]
 		value_string := transmute(string)value_bytes
 
+		if bytes.has_prefix(body[:equals_index], transmute([]u8)string("GNU.sparse.")) || key == "SCHILY.realsize" ||
+		   (key == "SCHILY.filetype" && value_string == "sparse") || key == "SUN.holesdata" {
+			return .Unsupported_Entry
+		}
+
 		if key == "path" {
 			overrides.has_path = true
 			overrides.path = value_string
@@ -405,7 +418,6 @@ tar_decode_entry_type :: proc "contextless" (raw_flag: u8) -> (entry_type: Entry
 	case u8(Entry_Type.Pax_Extended):  return .Pax_Extended, true
 	case u8(Entry_Type.Gnu_Long_Name): return .Gnu_Long_Name, true
 	case u8(Entry_Type.Gnu_Long_Link): return .Gnu_Long_Link, true
-	case u8(Entry_Type.Gnu_Sparse):    return .Gnu_Sparse, true
 	}
 	return .Regular, false
 }
@@ -447,40 +459,31 @@ tar_reader_next :: proc(
 	if reader.done do return Tar_Entry{}, false, .None
 
 	local_pax := Pax_Overrides{}
+	has_local_pax := false
 	has_gnu_name := false
 	gnu_name := ""
 	has_gnu_link := false
 	gnu_link := ""
 
 	for {
-		if reader.cursor >= len(reader.archive) {
+		// Check only header positions. Extension payloads can contain entire zero blocks.
+		for reader.end_blocks < 2 && len(reader.archive) - reader.cursor >= TAR_BLOCK_SIZE {
+			if !tar_is_zero_block(reader.archive[reader.cursor:]) do break
+			reader.cursor += TAR_BLOCK_SIZE
+			reader.end_blocks += 1
+		}
+		if reader.end_blocks != 0 || reader.cursor >= len(reader.archive) {
 			reader.done = true
-			if local_pax.has_path || local_pax.has_link_path || local_pax.has_size || has_gnu_name || has_gnu_link {
+			if has_local_pax || has_gnu_name || has_gnu_link {
 				return Tar_Entry{}, false, .Truncated_Archive
 			}
 			return Tar_Entry{}, false, .None
 		}
-		if reader.cursor + TAR_BLOCK_SIZE > len(reader.archive) {
+		if len(reader.archive) - reader.cursor < TAR_BLOCK_SIZE {
 			return Tar_Entry{}, false, .Truncated_Archive
 		}
 
 		header := reader.archive[reader.cursor : reader.cursor + TAR_BLOCK_SIZE]
-		if tar_is_zero_block(header) {
-			reader.cursor += TAR_BLOCK_SIZE
-			// Standard tar terminates with two consecutive 512-byte zero blocks.
-			if reader.cursor + TAR_BLOCK_SIZE <= len(reader.archive) {
-				second_block := reader.archive[reader.cursor : reader.cursor + TAR_BLOCK_SIZE]
-				if tar_is_zero_block(second_block) {
-					reader.cursor += TAR_BLOCK_SIZE
-				}
-			}
-			reader.done = true
-			if local_pax.has_path || local_pax.has_link_path || local_pax.has_size || has_gnu_name || has_gnu_link {
-				return Tar_Entry{}, false, .Truncated_Archive
-			}
-			return Tar_Entry{}, false, .None
-		}
-
 		stored_checksum_i64, checksum_field_ok := tar_parse_number(header[148:156])
 		if !checksum_field_ok do return Tar_Entry{}, false, .Invalid_Checksum
 		unsigned_sum, signed_sum, sum_ok := tar_header_checksum(header)
@@ -525,6 +528,7 @@ tar_reader_next :: proc(
 			continue
 		}
 		if entry_type == .Pax_Extended {
+			has_local_pax = true
 			pax_error := tar_parse_pax_records(payload, &local_pax)
 			if pax_error != .None do return Tar_Entry{}, false, pax_error
 			continue
@@ -553,8 +557,9 @@ tar_reader_next :: proc(
 			group_name = tar_read_c_string(header[297:329])
 			major_i64, major_ok := tar_parse_number(header[329:337])
 			minor_i64, minor_ok := tar_parse_number(header[337:345])
-			if major_ok && major_i64 >= 0 do device_major = u32(major_i64)
-			if minor_ok && minor_i64 >= 0 do device_minor = u32(minor_i64)
+			if !major_ok || !minor_ok do return Tar_Entry{}, false, .Invalid_Number
+			if major_i64 >= 0 do device_major = u32(major_i64)
+			if minor_i64 >= 0 do device_minor = u32(minor_i64)
 			// Only standard POSIX ustar ("ustar\0") carries the 155-byte path prefix at offset 345.
 			if header[262] == 0 {
 				prefix = tar_read_c_string(header[345:500])

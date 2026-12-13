@@ -1,0 +1,132 @@
+#+build !freestanding
+#+build !modus
+#module source_archive
+
+#import "modus:contract/blake3"
+#import "modus:contract/store"
+#import "modus:contract/tree_hash"
+#import "std:hash/tree"
+standard :: #import "std:hash/blake3"
+#import "std:archive/tar"
+#import "std:compress/gzip"
+#import "std:memory"
+#import "std:testing"
+
+run_archive_test :: proc() -> int {
+	state: testing.T
+	check_archive(&state)
+	check_folder_hash(&state)
+	return state.failed
+}
+
+@(test)
+check_folder_hash :: proc(t: ^testing.T) {
+	// One full node and the first child of the next one.
+	count :: tree_hash.MAX_TREE_ENTRIES + 1
+	capacity :: count * (size_of(tree_hash.Tree_Entry) + tree_hash.ENTRY_SIZE_MOST) + 4096
+	space, allocated := memory.make_slice(u8, capacity, context.allocator)
+	if !testing.expect(t, allocated == .None) do return
+	defer memory.free_slice(space, context.allocator)
+	arena := memory.arena_make(space)
+	names: [count][4]u8
+	files: [count]Member
+	entries: [count]tree.Entry
+	for index in 0 ..< count {
+		for digit in 0 ..< 4 do names[index][digit] = "0123456789abcdef"[(index >> uint(4 * (3 - digit))) & 15]
+		name := string(names[index][:])
+		files[index] = {path = name}
+		entries[index] = {kind = .Object, name = name, digest = standard.hash(nil)}
+	}
+	for length in count - 1 ..= count {
+		actual, ok := members_hash(&arena, files[:length])
+		wanted, problem := tree.hash_entries(entries[:length])
+		testing.expect(t, ok && problem == .None && actual == blake3.Hash(wanted))
+	}
+	empty, _ := tree.hash_entries(nil)
+	children := [1]tree.Entry{{kind = .Object, name = "b", digest = standard.hash(nil)}}
+	child, _ := tree.hash_entries(children[:])
+	parents := [?]tree.Entry{
+		{kind = .Tree, name = "a", digest = child},
+		{kind = .Object, name = "a!", digest = standard.hash(nil)},
+		{kind = .Tree, name = "empty", digest = empty},
+	}
+	wanted, _ := tree.hash_entries(parents[:])
+	members := [?]Member{{path = "a/b"}, {path = "a!"}, {path = "empty", directory = true}}
+	actual, ok := members_hash(&arena, members[:])
+	testing.expect(t, ok && actual == blake3.Hash(wanted))
+}
+
+@(test)
+check_archive :: proc(t: ^testing.T) {
+	space: [128 * 1024]u8
+	arena := memory.arena_make(space[:])
+	path: [2 * (store.NESTING_LIMIT + 1) + 1]u8
+	for index in 0 ..< len(path) do path[index] = 'a' if index % 2 == 0 else '/'
+	for levels in store.NESTING_LIMIT ..= store.NESTING_LIMIT + 1 {
+		_, folder := member_of({name = string(path[:2 * levels]), entry_type = .Directory})
+		_, file := member_of({name = string(path[:2 * levels + 1]), entry_type = .Regular})
+		testing.expect(t, (folder == .None) == (levels == store.NESTING_LIMIT) && file == folder)
+	}
+	for name in ([?]string{"/file", "../file", "a/../b", "a/./b", "a//b", "a/", "."}) {
+		_, bad := member_of({name = name, entry_type = .Regular})
+		testing.expect(t, bad == .Path)
+	}
+	for kind in ([?]tar.Entry_Type{.Symlink, .Link, .Fifo, .Block_Device, .Char_Device, .Gnu_Sparse}) {
+		_, bad := member_of({name = "file", entry_type = kind})
+		testing.expect(t, bad == .Kind)
+	}
+	for name in ([?]string{"./a", "a/b"}) {
+		writer := tar.tar_writer_init()
+		defer tar.tar_writer_destroy(&writer)
+		for path in ([?]string{"a!", name, "a"}) {
+			testing.expect(t, tar.tar_write_entry(&writer, {name = path, entry_type = .Regular}) == .None)
+		}
+		data, built := tar.tar_writer_finish(&writer)
+		testing.expect(t, built == .None)
+		archive, bad := unpack(data, &arena)
+		wanted := Problem.Duplicate if name == "./a" else Problem.Parent_File
+		testing.expect(t, bad == wanted && len(archive.members) == 0 && memory.arena_remaining(&arena) == len(space))
+	}
+	writer := tar.tar_writer_init()
+	defer tar.tar_writer_destroy(&writer)
+	text := "payload"
+	testing.expect(t, tar.tar_write_entry(&writer, {name = "./a/b", entry_type = .Regular, data = transmute([]u8)text}) == .None)
+	testing.expect(t, tar.tar_write_entry(&writer, {name = "a/", entry_type = .Directory}) == .None)
+	data, built := tar.tar_writer_finish(&writer)
+	if !testing.expect(t, built == .None) do return
+	for cut in 0 ..< len(data) {
+		_, bad := unpack(data[:cut], &arena)
+		testing.expect(t, bad != .None)
+	}
+	data[len(data) - 1] = 1
+	_, padding := unpack(data, &arena)
+	testing.expect(t, padding == .Tar)
+	data[len(data) - 1] = 0
+	wrong: Identity
+	small: [1]u8
+	short := memory.arena_make(small[:])
+	_, full := unpack(data, &short)
+	testing.expect(t, full == .Space && memory.arena_remaining(&short) == 1)
+	_, mismatch := unpack(data, &arena, &wrong)
+	testing.expect(t, mismatch == .Bytes)
+	raw, parsed := unpack(data, &arena)
+	if !testing.expect(t, parsed == .None && len(raw.members) == 2) do return
+	testing.expect(t, raw.members[0].directory && raw.members[0].path == "a")
+	testing.expect(t, raw.members[1].path == "a/b" && string(raw.members[1].data) == text)
+	compressed, made := gzip.compress(data)
+	if !testing.expect(t, made == .None) do return
+	defer memory.free_slice(compressed, context.allocator)
+	compressed[len(compressed) - 8] ~= 1
+	_, damaged := unpack(compressed, &arena)
+	testing.expect(t, damaged == .Gzip)
+	compressed[len(compressed) - 8] ~= 1
+	pin := Identity{bytes = blake3.hash(compressed)}
+	before := memory.arena_remaining(&arena)
+	_, changed := unpack(compressed, &arena, &pin)
+	testing.expect(t, changed == .Tree && memory.arena_remaining(&arena) == before)
+	pin.tree = raw.tree
+	decoded, good := unpack(compressed, &arena, &pin)
+	if !testing.expect(t, good == .None && len(decoded.members) == 2) do return
+	testing.expect(t, decoded.bytes != raw.bytes && decoded.bytes == pin.bytes && decoded.tree == raw.tree && string(decoded.members[1].data) == text)
+
+}

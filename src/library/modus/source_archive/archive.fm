@@ -1,0 +1,123 @@
+#module source_archive
+
+#import "modus:contract/blake3"
+#import "modus:contract/store"
+#import "std:archive/tar"
+#import "std:compress/gzip"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+
+Problem :: enum {None, Bytes, Gzip, Tar, Kind, Path, Duplicate, Parent_File, Space, Tree}
+
+Member :: struct {
+	path: string,
+	directory: bool,
+	data: []u8,
+}
+
+Archive :: struct {
+	bytes, tree: blake3.Hash,
+	members: []Member,
+}
+
+@(private)
+member_before :: proc(left, right: Member) -> bool {
+	// Compare each component before its children, including a prefix
+	// next to punctuation that sorts before a slash.
+	for index in 0 ..< min(len(left.path), len(right.path)) {
+		a, b := left.path[index], right.path[index]
+		if a == b do continue
+		if a == '/' || b == '/' do return a == '/'
+		return a < b
+	}
+	return len(left.path) < len(right.path)
+}
+
+@(private)
+member_of :: proc "contextless" (entry: tar.Tar_Entry) -> (Member, Problem) {
+	directory := entry.entry_type == .Directory
+	if !directory && entry.entry_type != .Regular do return {}, .Kind
+	if directory && entry.size != 0 do return {}, .Kind
+	path := entry.name
+	if len(path) == 0 || path[0] == '/' do return {}, .Path
+	for strings.has_prefix(path, "./") do path = path[2:]
+	if directory && (path == "." || len(path) == 0) do return {}, .None
+	if directory && strings.has_suffix(path, "/") do path = path[:len(path) - 1]
+	folders := 0
+	start := 0
+	for index in 0 ..= len(path) {
+		if index < len(path) && path[index] != '/' do continue
+		if refusal, _, _ := store.name_refusal(path[start:index]); refusal != .None do return {}, .Path
+		if index < len(path) || directory {
+			folders += 1
+			if folders > store.NESTING_LIMIT do return {}, .Path
+		}
+		start = index + 1
+	}
+	return {path = path, directory = directory, data = entry.data}, .None
+}
+
+@(private)
+scan :: proc(data: []u8, allocator: Allocator, output: []Member) -> (count: int, problem: Problem) {
+	if len(data) % tar.TAR_BLOCK_SIZE != 0 do return 0, .Tar
+	reader := tar.tar_reader_init(data)
+	for {
+		entry, found, result := tar.tar_reader_next(&reader, allocator)
+		if result == .Out_Of_Memory do return 0, .Space
+		if result != .None do return 0, .Tar
+		if !found {
+			// The general reader also accepts EOF. Pins require a complete end marker.
+			if reader.end_blocks != 2 do return 0, .Tar
+			for value in data[reader.cursor:] {
+				if value != 0 do return 0, .Tar
+			}
+			return count, .None
+		}
+		member, refusal := member_of(entry)
+		if refusal != .None do return 0, refusal
+		if len(member.path) == 0 do continue
+		if output != nil do output[count] = member
+		count += 1
+	}
+}
+
+empty_context :: proc "contextless" () -> Context {
+	return {}
+}
+
+// Input and arena must outlive the members. No writer sees a partial archive.
+unpack :: proc "contextless" (input: []u8, arena: ^memory.Arena, expected: ^Identity = nil) -> (result: Archive, problem: Problem) {
+	context = empty_context()
+	if arena == nil do return {}, .Space
+	bytes := blake3.hash(input)
+	if expected != nil && bytes != expected.bytes do return {}, .Bytes
+	start := memory.arena_mark(arena)
+	defer if problem != .None do memory.arena_reset(arena, start)
+	allocator := memory.arena_allocator(arena)
+	data := input
+	if len(input) >= 2 && input[0] == gzip.MAGIC_0 && input[1] == gzip.MAGIC_1 {
+		decoded, _, status := gzip.decompress(input, memory.arena_remaining(arena), allocator)
+		if status == .Out_Of_Memory || status == .Output_Too_Small do return {}, .Space
+		if status != .None do return {}, .Gzip
+		data = decoded
+	}
+	// Count real members, not 512-byte blocks of file payload. Discard
+	// the joined ustar names of this pass before allocating the table.
+	mark := memory.arena_mark(arena)
+	count, checked := scan(data, allocator, nil)
+	if checked != .None do return {}, checked
+	memory.arena_reset(arena, mark)
+	members := memory.arena_allocate_slice(arena, Member, count) or { return {}, .Space }
+	if _, read := scan(data, allocator, members); read != .None do return {}, read
+	sort.sort_slice(members, member_before)
+	for index := 1; index < count; index += 1 {
+		previous := members[index - 1]
+		path := members[index].path
+		if path == previous.path do return {}, .Duplicate
+		if !previous.directory && strings.has_prefix(path, previous.path) && path[len(previous.path)] == '/' do return {}, .Parent_File
+	}
+	tree := members_hash(arena, members) or { return {}, .Space }
+	if expected != nil && tree != expected.tree do return {}, .Tree
+	return {bytes = bytes, tree = tree, members = members}, .None
+}

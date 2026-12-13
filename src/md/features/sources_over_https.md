@@ -72,6 +72,31 @@ Why the git protocol for GitHub, and not the REST API of GitHub. The API gives 6
 
 Why not the archive that GitHub makes of a commit (`codeload.github.com`). That archive is not the tree of the commit: `export-ignore` removes files, and `export-subst` writes text into them. `$Format:%(describe)$` changes when a later tag is added, so the tree hash of one commit can change on a later day. A source whose identity moves with no change of the commit is refused.
 
+### Archive members
+
+Keep the directory names in the archive, including a common outer
+directory. Strip leading `./` and the trailing slash of a directory.
+A root marker names no child. Reject absolute paths, empty components,
+dot components inside a path, links, devices and names the store cannot
+keep. Count implied and explicit directories against the store's nesting
+limit. A file cannot also contain descendants. Refuse duplicate paths
+after normalization, including two entries with the same bytes.
+
+Check the complete tar before handing members to a writer. Require both
+end blocks and only zero padding after them. Accept one gzip member.
+Verify its framing and its
+checksum before reading tar. Sort by path components, so a file and its
+descendants are adjacent even when a sibling starts with the same bytes.
+The member table borrows the uncompressed data. Keep it and joined
+names in the caller's arena until the writer finishes. No host paths
+or host extraction tools participate in the hash.
+
+Compute the tree hash with the same folder cut as the storage service.
+Open implied folders as the path descends. Close them before the next
+sibling. The work stack depends on path depth, never on recursion.
+The byte hash is checked before decompression. Check the tree hash
+before exposing the members of a pinned download.
+
 ### The fetch
 
 The fetch recipe is the fetcher of [recipes.md](recipes.md), "The fetcher", with the source module as its code and the pin as its argument: the address, the identity in the format and the tree hash. The substitution policy reads first: an object cache that has the tree by its hash gives it, with no access to the host of the source. Only then does the fetcher reach the host. It refuses a tree whose hash is not the hash of the pin, and `recipes` writes no realisation.
