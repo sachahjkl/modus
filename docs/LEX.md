@@ -378,7 +378,9 @@ Three separated services hold least authority (`src/library/modus/contract/plans
     - `lexicons.new(name)` creates a lexicon with its own store (Read and Write).
     - `lexicons.load(tree_name, lexicon_evaluation, pins_evaluation)` loads a lexicon from canonical `declaration_eval` outputs.
     - `lexicons.pins(name)` lists the pinned inputs of a loaded lexicon (`Pin_Row` table).
-    - `lexicons.search(name, words)` searches the outputs of a loaded lexicon. Each row gives the dotted path, description, subjects, keywords and deprecation flag. Each word must match. Deprecated outputs come last.
+    - `lexicons.search(name, words)` returns matching outputs of a loaded lexicon. Each word must match. Deprecated outputs come last.
+      Rows with the same `rank` describe one output. In `part` order, join the path and description pieces without separators. Collect the nonempty subjects and keywords.
+      To resume, set `offset` to the number of rows already read. For example, `lexicons.search("hello", "bitmap", offset = 1)` skips the first row.
     - `lexicons.update(name, input, target)` updates one named pin to a `Pin_Target` tree hash and returns the changed line diff, update summary, and new canonical `pins.lex` bytes.
     - `lexicons.build_recipe(name)` returns the `Recipe_Head` and `Recipe_Input_Row` table for a loaded lexicon's pinned inputs.
     - `lexicons.status()` and `lexicons.active_console_count()` inspect service counters.

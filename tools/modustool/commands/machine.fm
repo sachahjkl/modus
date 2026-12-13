@@ -794,7 +794,7 @@ build_console_scenario_volume :: proc(
 	selection := CONSOLE_SCENARIO_MODULES
 	switch scenario {
 	case .None:
-	case .Recipes: selection = CONSOLE_SCENARIO_MODULES + ",recipes,drawing,c_compiler"
+	case .Recipes: selection = CONSOLE_SCENARIO_MODULES + ",recipes,drawing,c_compiler,lexicons"
 	case .Stages: selection = CONSOLE_SCENARIO_MODULES + ",recipes,bootstrap_chain"
 	}
 	mres := build_modules_formula(arena, tc, release, jobs, selection, clean, verbose = formula)

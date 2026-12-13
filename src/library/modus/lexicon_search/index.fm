@@ -1,18 +1,7 @@
 #module lexicon_search
 
 #import "modus:contract/declaration_eval"
-#import "modus:contract/lexicon_metadata"
 pr :: #import "modus:contract/plans_recipes"
-
-// Each path segment has the output name bound and one separator.
-// The twelve subject names fit in one about field, including separators.
-Lexicon_Search_Row :: struct {
-	path: [declaration_eval.OUTPUT_DEPTH_LIMIT * (lexicon_metadata.OUTPUT_NAME_BYTES_MOST + 1)]u8,
-	about: [lexicon_metadata.ABOUT_BYTES_MOST]u8,
-	subjects: [lexicon_metadata.ABOUT_BYTES_MOST]u8,
-	keywords: [lexicon_metadata.KEYWORDS_MOST * (lexicon_metadata.KEYWORD_BYTES_MOST + 1)]u8,
-	deprecated: bool,
-}
 
 Search_Output :: struct {
 	path, name: string,

@@ -36,9 +36,61 @@ call :: proc "contextless" (name: string, args: []isolated.Argument, result: []u
 	count, outcome := system.call_isolated(&connection, service, export, args, &error, false, result)
 	if outcome != .Succeeded {
 		system.log(.Error, "call outcome ", u64(outcome), " error kind ", error.kind, " found ", error.found)
+		system.log(.Error, "argument ", error.argument, " value ", error.value, " limit ", error.limit, " unit ", error.unit)
 		fail(name)
 	}
 	return count
+}
+
+load_catalog_sample :: proc(source: string) {
+	config := lex_evaluator.Declaration_Config{has_here = true, here_hash = blake3.hash(catalog)}
+	length := lex_evaluator.declaration_evaluate_to_buffer(&workspace, source, "", config, evaluation[:]) or { fail("evaluate sample lexicon") }
+	args := [3]isolated.Argument{
+		{text = transmute([]u8)string("sample")},
+		{table = {records = evaluation[:length], count = u64(length)}},
+		{},
+	}
+	if call("load", args[:]) != 0 do fail("unexpected pins")
+}
+
+search_row: pr.Lexicon_Search_Row
+
+check_search :: proc(words, expected: string) {
+	args := [3]isolated.Argument{{text = transmute([]u8)string("sample")}, {text = transmute([]u8)words}, {}}
+	count := call("search", args[:], ([^]u8)(&search_row)[:size_of(search_row)])
+	if len(expected) == 0 {
+		if count != 0 do fail("stale search result")
+		return
+	}
+	if count != 1 || system.name_of(search_row.path[:]) != expected do fail("search path", u64(count))
+}
+
+check_lexicon :: proc() {
+	load_catalog_sample(`lexicon {
+		about = "A toolkit.", license = "MIT", source = here(),
+		outputs = { viewer = described({
+			image = described(1, {about = "Draws pictures with a palette and displays each of the selected colours in the preview next to échantillon.", keywords = ["bitmap", "palette"]})
+		}, {about = "Shows pictures."}) }
+	}`)
+	check_search("bitmap", "viewer.image")
+	check_search("BITMAP", "viewer.image")
+	if search_row.rank != 1 || search_row.part != 1 || system.name_of(search_row.keyword[:]) != "bitmap" || system.name_of(search_row.about[:]) != "Draws pictures with a palette and displays each of the selected colours in the preview next to " do fail("first search part")
+	args := [3]isolated.Argument{{text = transmute([]u8)string("sample")}, {text = transmute([]u8)string("bitmap")}, {presence = .Given, integer = max(u64)}}
+	rows := ([^]u8)(&search_row)[:size_of(search_row)]
+	error: errors.Error_Record
+	_, outcome := system.call_isolated(&connection, service, module.export_find(service, "search"), args[:], &error, false, rows)
+	if outcome != .Argument_Refused || error.kind != i64(errors.Kind.Out_Of_Range) || error.argument != 3 || error.value != -1 || search_row.part != 1 do fail("negative search offset")
+	args[2].integer = 1
+	if call("search", args[:], rows) != 1 || search_row.rank != 1 || search_row.part != 2 || system.name_of(search_row.keyword[:]) != "palette" || system.name_of(search_row.about[:]) != "échantillon." do fail("continued search part")
+	args[2].integer = 2
+	if call("search", args[:], rows) != 0 do fail("past last search part")
+	load_catalog_sample(`lexicon {
+		about = "A toolkit.", license = "MIT", source = here(),
+		outputs = { notes = described(1, {about = "Writes notes.", keywords = ["journal"]}) }
+	}`)
+	check_search("bitmap", "")
+	check_search("journal", "notes")
+	system.log_text("verified nested search and evaluation replacement")
 }
 
 workspace: lex_evaluator.Declaration_Workspace
@@ -171,8 +223,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	ring := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true) or { fail("root ring") }
 	address := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}) or { fail("image") }
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
-	connection = system.service_connection(&ring, 1, "recipes") or status { fail("connect recipes", u64(status)) }
-	service = system.image_find(image, "recipes")
+	connection = system.service_connection(&ring, 1, "lexicons") or status { fail("connect lexicons", u64(status)) }
+	service = system.image_find(image, "lexicons")
 	system.ready()
 	// The catalog has one syntax tree for each module description.
 	pools := lex_evaluator.declaration_pools_of_scale(2)
@@ -181,6 +233,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	resource := system.image_resource_find(image, modus_source.RESOURCE_NAME)
 	if resource == nil do fail("source resource")
 	catalog = image[resource.offset:][:resource.size]
+	check_lexicon()
+	system.call_connection_end(&connection)
+	connection = system.service_connection(&ring, 2, "recipes") or status { fail("connect recipes", u64(status)) }
+	service = system.image_find(image, "recipes")
 	wrong := catalog_recipe("outputs.catalog.release_modules.calendar" if build_release else "outputs.catalog.modules.calendar", .Wrong_Compiler)
 	_ = build(&wrong, .Prefer_Cache, .Builder_Failed)
 	lookup(&wrong)

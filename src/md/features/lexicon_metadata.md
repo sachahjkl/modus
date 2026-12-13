@@ -165,6 +165,11 @@ The index borrows names and descriptions from one immutable evaluation.
 A new evaluation replaces the index, even if the principal reuses the
 name. Pin changes alone do not change the descriptions. A record adds
 its field names to the dotted path. Only a described value adds a result.
+
+An isolated call carries 256 bytes per record. Keep the rank across
+continuation rows. Split text at UTF-8 boundaries. Each row has room for
+one full keyword and one subject. The optional offset counts rows, so a
+caller can resume inside a result without keeping a cursor on the service.
 Two paths to the same value stay distinct. A nested lexicon supplies
 its own search fields, irrespective of the order of its fields.
 Search never descends into a recipe argument or a list. For a host
@@ -203,6 +208,10 @@ package search must not read the contents of unrelated documents.
 - **The search forces records.** `catalog.modules` forces the name of each module description, which reads each `module.lex` ([module_descriptions.md](module_descriptions.md), "The consequences").
 
 ## The tests that must break the design
+
+- **A name reused for a different evaluation.** Search a nested output twice
+  through the service. Load a second evaluation under the same name.
+  The old keyword must give no hit. The new one must name the new output.
 
 - **A lexicon with no `about`**, and one with no `license`: `Missing_Field` with the name; nothing is entered.
 - **`about` with two sentences**, with a line break, with no full stop, of 161 bytes; `about` of 160 bytes is accepted, last.

@@ -1,6 +1,7 @@
 #module lexicons_service
 
 #import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
 #import "modus:contract/lexicon_metadata"
@@ -24,7 +25,7 @@ Search_Cache :: struct {
 	evaluation, scratch: [LEXICON_EVALUATION_BYTES_MOST]u8,
 	outputs: [SEARCH_OUTPUTS]lexicon_search.Search_Output,
 	owners: [SEARCH_OWNERS]pr.Search_Fields,
-	paths: [SEARCH_OUTPUTS * len(lexicon_search.Lexicon_Search_Row{}.path)]u8,
+	paths: [SEARCH_OUTPUTS * declaration_eval.OUTPUT_DEPTH_LIMIT * (lexicon_metadata.OUTPUT_NAME_BYTES_MOST + 1)]u8,
 	index: lexicon_search.Search_Index,
 	matches: [SEARCH_OUTPUTS]lexicon_search.Match,
 }
@@ -43,12 +44,22 @@ search_prepare :: proc "contextless" (cache: ^Search_Cache, evaluation: []u8) ->
 	return .None
 }
 
+// Both fields have room for a complete UTF-8 scalar.
+take_text :: proc "contextless" (field: []u8, text: string) -> string {
+	n := min(len(field), len(text))
+	for n > 0 && n < len(text) && text[n] & 0xc0 == 0x80 do n -= 1
+	copy(field[:n], text[:n])
+	return text[n:]
+}
+
 // Search the outputs of a loaded lexicon. Each word must match a name,
 // subject, keyword or description. Deprecated outputs come last.
 @(export, link_name = "search")
-search :: proc "c" (lexicon_name, words: ^string, result: ^[]lexicon_search.Lexicon_Search_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+search :: proc "c" (lexicon_name, words: ^string, offset_presence: module.Presence, offset: i64, result: ^[]pr.Lexicon_Search_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	principal, failure, allowed := caller_principal(false, error)
 	if !allowed do return failure, 0
+	offset := offset if offset_presence == .Given else i64(0)
+	if offset < 0 do return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Records, 3, offset)
 	name, name_failure, name_ok := name_copy(lexicon_name, copied_lexicon_name[:], 1, error)
 	if !name_ok do return name_failure, 0
 	query, query_failure, query_ok := name_copy(words, search_words[:], 2, error)
@@ -64,30 +75,39 @@ search :: proc "c" (lexicon_name, words: ^string, result: ^[]lexicon_search.Lexi
 	count := lexicon_search.rank(&cache.index, string(query), cache.matches[:]) or {
 		return lexicon_refusal_fail(error, .Buffer_Too_Small, 1)
 	}
-	for hit in cache.matches[:count] {
-		if len(hit.output.path) > len(lexicon_search.Lexicon_Search_Row{}.path) do return lexicon_refusal_fail(error, .Buffer_Too_Small, 1)
-	}
-	for hit, i in cache.matches[:min(count, len(result^))] {
-		row: lexicon_search.Lexicon_Search_Row
-		copy(row.path[:], hit.output.path)
+	written, skipped := 0, i64(0)
+	for hit, rank in cache.matches[:count] {
 		fields := &hit.output.fields
-		copy(row.about[:], fields.about)
-		at := 0
+		path, about := hit.output.path, fields.about
+		subjects: [len(module.Subject)]string
+		subject_count := 0
 		for subject in module.Subject {
 			if subject in fields.subjects {
-				if at > 0 { row.subjects[at] = ' '; at += 1 }
-				at += copy(row.subjects[at:], lexicon_metadata.subject_lower_name(subject))
+				subjects[subject_count] = lexicon_metadata.subject_lower_name(subject)
+				subject_count += 1
 			}
 		}
-		at = 0
-		for keyword in fields.keywords {
-			if keyword == "" do break
-			if at > 0 { row.keywords[at] = ' '; at += 1 }
-			at += copy(row.keywords[at:], keyword)
+		for part := 0; ; part += 1 {
+			keyword := ""
+			if part < len(fields.keywords) do keyword = fields.keywords[part]
+			if part > 0 && len(path) == 0 && len(about) == 0 && part >= subject_count && keyword == "" do break
+			if written == len(result^) do break
+			row: pr.Lexicon_Search_Row
+			row.rank, row.part = u32(rank + 1), u32(part + 1)
+			row.deprecated = hit.deprecated
+			path = take_text(row.path[:], path)
+			about = take_text(row.about[:], about)
+			if part < subject_count do copy(row.subject[:], subjects[part])
+			copy(row.keyword[:], keyword)
+			if skipped < offset {
+				skipped += 1
+				continue
+			}
+			result[written] = row
+			written += 1
 		}
-		row.deprecated = hit.deprecated
-		result[i] = row
+		if written == len(result^) do break
 	}
 	system.log(.Info, "Search outputs ", u64(cache.index.count), " ns ", system.nanoseconds() - start)
-	return .Succeeded, i64(count)
+	return .Succeeded, i64(written)
 }

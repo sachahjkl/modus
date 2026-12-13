@@ -205,6 +205,22 @@ Publish_Row :: struct {
 #assert(offset_of(Publish_Row, objects_skipped) == 104)
 #assert(offset_of(Publish_Row, bytes_uploaded) == 112)
 
+// A row fits one output name, one keyword and one subject. The rest
+// of the record carries description text. Parts start at one per rank.
+Lexicon_Search_Row :: struct {
+	rank:       u32,
+	part:       u32,
+	path:       [64]u8,
+	about:      [96]u8,
+	subject:    [16]u8,
+	keyword:    [64]u8,
+	deprecated: bool,
+}
+
+#assert(len(Lexicon_Search_Row{}.path) == lexicon_metadata.OUTPUT_NAME_BYTES_MOST)
+#assert(len(Lexicon_Search_Row{}.keyword) == lexicon_metadata.KEYWORD_BYTES_MOST)
+#assert(size_of(Lexicon_Search_Row) <= 256)
+
 // One pin of a lexicon, as lexicons.pins gives it: its name, the tree that
 // it pins and the commit that the resolve named. The address of its source
 // is in pins.lex: a row of a description holds at most 256 bytes, and an
