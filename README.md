@@ -202,9 +202,9 @@ Run `nix develop -c modustool screenshots` for fresh desktop pictures. The comma
 - A UEFI boot program loads the kernel module and the boot image, then leaves the firmware.
 - [Test the desktop from USB](docs/INSTALL.md#usb-rehearsal) with USB and PS/2 keyboards without granting access to internal block devices.
 - Use a USB boot mouse alongside a USB boot keyboard on separate ports.
-- Run `modustool machine windows` in the development shell to resize all 15 windows, check the manual, Sound, Network and System in `settings`, Resources and Grants in `monitor`, and `inspect`, and capture each window.
+- Run `modustool machine windows` in the development shell to resize all 16 windows, reopen the assistant twice, check the manual, Sound, Network and System in `settings`, Resources and Grants in `monitor`, and `inspect`, and capture each window.
 - Open [System in `settings`](docs/TOOLS.md#saved-settings) with Ctrl+9. You can use the window while it reloads saved choices.
-- Run `modustool machine session` to compare resource counts across 150 window launches without rebooting.
+- Run `modustool machine session` to compare resource counts across 160 window launches without rebooting.
 - Run `modustool machine link` to open Sound and Network from the bar and verify a download across a disconnect and reconnect.
 - Run `modustool machine power` to check recovery after an interrupted storage commit.
 - Run `modustool machine round_trip <previous.img> <next.img>` for matching storage formats. For an unrecognized disk root, use `modustool machine refuse_disk <previous.img> <next.img>`.

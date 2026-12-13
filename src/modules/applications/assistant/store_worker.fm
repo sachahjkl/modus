@@ -82,15 +82,10 @@ store_worker_entry :: proc "c" (parameter: rawptr) -> ! {
 		store_state.client = client
 		error: errors.Error_Record
 		bytes, outcome, status := storage.read_whole(&store_state.client, storage.ROOT, CONVERSATION_OBJECT_NAME, store_read_room, nil, &error)
-		switch {
-		case status == .Damaged:
-			load_damaged = true
-		case status == .Ok && outcome == .Read:
-			load_has_bytes = true
-			load_bytes = len(bytes)
-		case status == .Ok && outcome == .Too_Long:
-			load_damaged = true
-		}
+		load_damaged = status == .Damaged
+		opened = status == .Ok && (outcome == .Read || outcome == .Absent)
+		load_has_bytes = opened && outcome == .Read
+		load_bytes = len(bytes)
 	}
 	system.lock(&store_state.lock)
 	store_state.opened = opened
@@ -179,22 +174,21 @@ store_poll :: proc "contextless" () {
 			return
 		}
 		store_state.load_applied = true
-		if !opened {
-			_ = system.arena_end(&store_state.read_arena)
-			_ = system.arena_end(&store_state.write_arena)
-			system.log_fact(.Info, Store_Unavailable{})
-			return
-		}
+		if submit_after_restore do talk.changed = true
 		if damaged {
 			system.log_fact(.Info, Store_Corrupt_Recovered{refusal = u64(conversation.Persist_Refusal.Hash_Mismatch)})
-		} else if has_bytes && talk.entry_count == 0 && byte_count > 0 && u64(byte_count) <= store_state.read_arena.used_bytes {
+		} else if !opened {
+			system.log_fact(.Info, Store_Unavailable{})
+		} else if has_bytes {
 			refusal := conversation.persist_decode(&talk, store_state.read_arena.base[:byte_count])
 			if refusal == .None {
 				system.log_fact(.Info, Store_Restored{entries = u64(talk.entry_count)})
 			} else {
+				store_state.opened = false
 				system.log_fact(.Info, Store_Corrupt_Recovered{refusal = u64(refusal)})
 			}
 		}
+		if !store_state.opened do _ = system.arena_end(&store_state.write_arena)
 		// Release read_arena immediately after startup restore so only
 		// write_arena consumes physical pages during the session.
 		_ = system.arena_end(&store_state.read_arena)

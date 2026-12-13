@@ -49,6 +49,8 @@ Each entry has a label and words:
 
 The window keeps 288 entries, room for one whole request of 16 steps of 16 acts; past them the oldest leaves. A request holds 4096 bytes, so you can paste an error or a piece of code. The conversation is kept in the private store of `assistant` off the interface thread in a BLAKE3-verified binary format and restored when the window starts; a damaged store object is refused without crashing and starts empty.
 
+You can resize the window and enter a request before the runner connects. If you press Enter during startup, the window restores the conversation first. Editing the pending request cancels submission. If the window cannot read the saved conversation, new requests stay in memory for this run.
+
 ## 3. The agent runner on the host
 
 ```

@@ -1106,7 +1106,7 @@ build_desktop_scenario_volume :: proc(
 	kres := build_kernel_formula(arena, tc, release)
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
-	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
+	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,assistant,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
 	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
 	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
 	if fetch_test do desktop_filter = desktop_modules + ",archive_source"
@@ -2332,6 +2332,10 @@ power_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, 
 window_actions :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, name: string, start: int, timeout_ms: i64) -> (int, bool) {
 	cursor := start
 	switch name {
+	case "assistant":
+		if !qmp_type_ascii_line(arena, sess, "list windows") do return start, false
+		cursor = machine_fact(arena, sess, "[assistant] #", "01m6c6973742077696e646f7773", cursor, timeout_ms) or { return start, false }
+		cursor = qemu_session_wait_for(arena, sess, "[assistant] #00000000:e30971 ", cursor, timeout_ms) or { return start, false }
 	case "clock":
 		if !qmp_tap_keys(arena, sess, []string{"2", "spc"}) do return start, false
 		cursor = qemu_session_wait_for(arena, sess, "[clock] #00000000:9abd6d\r", cursor, timeout_ms) or { return start, false }
@@ -2383,7 +2387,7 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 	Window_Case :: struct {name, title: string}
 	cases := [?]Window_Case{
 		{name = "clock"}, {name = "notes"}, {name = "files"}, {name = "code"},
-		{name = "edit"}, {name = "grants"}, {name = "manual"},
+		{name = "assistant"}, {name = "edit"}, {name = "grants"}, {name = "manual"},
 		{name = "settings"}, {name = "browser"}, {name = "installer"},
 		{name = "gears", title = "3D Gears"}, {name = "kino", title = "Kino"},
 		{name = "trame_demo", title = "Trame on Modus"},
@@ -2451,12 +2455,25 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 			cursor = window_actions(arena, sess, item.name, cursor, timeout_ms) or { return false }
 		}
 		if folder != "" && !capture_application(arena, sess, folder, item.name) do return false
-		if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
-		cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
 		stop := fmt_arena(arena, "stop(\"{}\")", item.name) or { return false }
 		stopped := fmt_arena(arena, "[root] #00000000:41956a 02i{}", name_hex) or { return false }
-		if !qmp_type_ascii_line(arena, sess, stop) do return false
-		cursor = qemu_session_wait_for(arena, sess, stopped, cursor, timeout_ms) or { return false }
+		for restart := 0; ; restart += 1 {
+			if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+			cursor = qemu_session_wait_for(arena, sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+			if !qmp_type_ascii_line(arena, sess, stop) do return false
+			cursor = qemu_session_wait_for(arena, sess, stopped, cursor, timeout_ms) or { return false }
+			if sample != nil || item.name != "assistant" || restart == 2 do break
+			if !qmp_type_ascii_line(arena, sess, command) do return false
+			expected := "[assistant] #00000000:cfca9d 01\r" if restart == 0 else "[assistant] #00000000:cfca9d 02\r"
+			loaded := qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or { return false }
+			cursor = qemu_session_wait_for(arena, sess, opened, cursor, timeout_ms) or { return false }
+			cursor = max(cursor, loaded)
+			if restart == 0 {
+				if !qmp_type_ascii_line(arena, sess, "help") do return false
+				cursor = machine_fact(arena, sess, "[assistant] #", "02m68656c70", cursor, timeout_ms) or { return false }
+				cursor = qemu_session_wait_for(arena, sess, "[assistant] #00000000:e30971 ", cursor, timeout_ms) or { return false }
+			}
+		}
 		if sample == nil do out_fmt(arena, "modustool: [PASS] window {}\n", item.name)
 	}
 	return true
@@ -2464,7 +2481,7 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 
 window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, repeat: bool) -> bool {
 	if repeat {
-		// Ten passes cover 150 launches in a single desktop, including cache warmup.
+		// Ten passes cover 160 launches in a single desktop, including cache warmup.
 		baseline: string
 		for pass in 1 ..= 10 {
 			sample: string
@@ -3518,7 +3535,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  git_pin          Resolve and restore a Git pin without network access on restart\n")
 		out_str("  git_build        Build with a pinned Git commit and repeat offline\n")
 		out_str("  mozilla          Verify the pinned NSS file over public HTTPS\n")
-		out_str("  session          Repeat 150 window launches and check resource use\n")
+		out_str("  session          Repeat 160 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
 		out_str("  refuse_disk <previous.img> <next.img> Check rejection of an incompatible disk\n")

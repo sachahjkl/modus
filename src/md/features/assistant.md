@@ -24,6 +24,8 @@ The terms Assistant, Agent runner, Model reply and Act dialog are in [`docs/glos
 
 ### Four parties
 
+The desktop image includes the window independently of the runner. A principal can keep a request in the private store before a runner connects. Starting the window does not grant network access.
+
 1. **The window**, the module `assistant` of the group `applications`, category `Application`. It is a window and a service in one process with one thread, as `paint`: its exports run between two events.
 2. **The agent runner**, `modustool assistant` on the host. It calls the exports of the window through `remote` with a client key that the principal allowed ([remote_client_keys.md](remote_client_keys.md)).
 3. **The model**: a language model behind an HTTP endpoint of the host, or the fake model of the tests, a script of replies.
@@ -139,6 +141,8 @@ The model reply accepts six closed act kinds (`assistant.Act_Kind`):
 The assistant holds the grant `Store` so its conversation persists in its private store across restarts of the window:
 
 - **Off-thread I/O.** A dedicated store worker thread owns `storage.Client` and two `system.Arena` buffers. The window thread never calls `storage.*`: it copies a snapshot into the worker staging buffer and wakes the worker via `system.Event`, and receives loaded snapshots back via `system.Event`.
+- **Restore before submission.** The field accepts text during the first read. Enter records the intent to submit that draft after the read. Editing the draft cancels that intent. Otherwise a request can take the first serial and replace the saved conversation before the worker returns.
+- **Preserve unread history.** Only a successful decode or a confirmed absent object permits writes. Otherwise the conversation lives in memory for this run.
 - **Canonical integrity-checked format.** `internal:assistant/conversation` encodes the conversation with the format header `"MODASCNV"` and its version, header counters (`entry_count`, `last_serial`, `last_act`, `last_entry`, `payload_bytes`), variable-length entries carrying only used text/line bytes, and a keyed/domain-separated BLAKE3 hash over header and payload (`"modus assistant conversation v1"`).
 - **Strict border and corruption recovery.** On decode, every enum word, flag bit, counter relation, UTF-8/control check, and trailing byte is checked before mutating the conversation. Stale act dialog serials are cleared (`dialog = 0`) on reload. If the stored bytes fail validation or integrity checks, the decoder leaves the conversation empty and the window logs `Store_Corrupt_Recovered` without crashing.
 

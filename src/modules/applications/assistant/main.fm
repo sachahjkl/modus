@@ -27,7 +27,7 @@ assistant_contract :: #import "modus:contract/assistant"
 #import "modus:contract/errors"
 #import "modus:contract/module"
 #import "modus:contract/reference_screen"
-#import "modus:contract/scale_factor"
+
 #import "modus:display"
 #import "modus:graphics"
 #import "modus:interface"
@@ -40,15 +40,11 @@ WIDTH :: 760
 HEIGHT :: 560
 // Two threads run the interface loop and the store worker; the tool counts
 // the module, its fixed tables, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = reference_screen.WIDTH, window_height = reference_screen.HEIGHT}
 
-// The window at the largest scale, cut to the reference screen, two
-// pictures, as the tool counts it: the budget stays under the largest
-// budget of a module.
-WINDOW_SCREEN_WIDTH :: min((u64(WIDTH) * u64(scale_factor.LARGEST) + scale_factor.EIGHTHS_OF_ONE / 2) / scale_factor.EIGHTHS_OF_ONE, u64(reference_screen.WIDTH))
-WINDOW_SCREEN_HEIGHT :: min((u64(HEIGHT) * u64(scale_factor.LARGEST) + scale_factor.EIGHTHS_OF_ONE / 2) / scale_factor.EIGHTHS_OF_ONE, u64(reference_screen.HEIGHT))
-WINDOW_PAGES :: (2 * WINDOW_SCREEN_WIDTH * WINDOW_SCREEN_HEIGHT * 4 + system.PAGE_SIZE - 1) / system.PAGE_SIZE
-STATE_BYTES :: size_of(talk) + size_of(view_layouts) + size_of(view_places) + size_of(view_scroll) + size_of(result_slots) + size_of(layout_lines) + size_of(result_scratch) + size_of(window_memory) + size_of(box_tree) + size_of(typed) + size_of(typed_count) + size_of(display_port) + size_of(store_state) + size_of(code_mode) + size_of(assistant_ctx_menu) + size_of(assistant_palette)
+// At unit scale the window can fill the reference screen. Larger scales fit fewer logical pixels.
+WINDOW_PAGES :: (2 * u64(reference_screen.WIDTH) * u64(reference_screen.HEIGHT) * 4 + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+STATE_BYTES :: size_of(talk) + size_of(view_layouts) + size_of(view_places) + size_of(view_scroll) + size_of(result_slots) + size_of(layout_lines) + size_of(result_scratch) + size_of(window_memory) + size_of(box_tree) + size_of(typed) + size_of(typed_count) + size_of(submit_after_restore) + size_of(display_port) + size_of(store_state) + size_of(code_mode) + size_of(assistant_ctx_menu) + size_of(assistant_palette)
 STATE_PAGES :: (STATE_BYTES + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 #assert(STATE_PAGES + WINDOW_PAGES <= module.LARGEST_BUDGET_LEAST_PAGES)
 
@@ -75,6 +71,7 @@ assistant_palette: interface.Command_Palette_State
 // The text that the principal types: one request.
 typed: [assistant_contract.REQUEST_TEXT_BYTES]u8
 typed_count: int
+submit_after_restore: bool
 
 INPUT_IDENTITY :: "request"
 STOP_IDENTITY :: "stop"
@@ -658,7 +655,10 @@ draw :: proc "contextless" (window: ^display.Window) {
 		frame.state.focus = interface.identity(INPUT_IDENTITY)
 	}
 	field := interface.text_input(&frame, boxes.input, interface.identity(INPUT_IDENTITY), typed[:], &typed_count, "ask the assistant")
-	if field.activated && typed_count > 0 {
+	if field.changed do submit_after_restore = false
+	if field.activated && typed_count > 0 do submit_after_restore = true
+	if submit_after_restore && store_state.load_applied {
+		submit_after_restore = false
 		if request_keep(string(typed[:typed_count])) {
 			typed_count = 0
 			// A new request shows: the view follows the newest entry again.
@@ -692,6 +692,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !ok {
 		system.stop(.Failed)
 	}
+	_, _ = display.resizable_set(&window, {
+		least_width = MINIMUM_WIDTH, least_height = MINIMUM_HEIGHT,
+		largest_width = reference_screen.WIDTH, largest_height = reference_screen.HEIGHT,
+	})
 	store_start(ctx)
 	draw(&window)
 	system.log_fact(.Info, Running{})
@@ -702,6 +706,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if talk.changed {
 			talk.changed = false
 			draw(&window)
+			// A submission deferred until restore needs a write even without another input event.
+			if talk.changed do continue
 		}
 		wait: system.Wait
 		display.wait_events(&wait, &window)
