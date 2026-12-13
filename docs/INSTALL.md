@@ -1,5 +1,7 @@
 # Install
 
+**If you have `modus-usb.img`, go to [Check the development kit](#check-the-development-kit).** The release signature and certificate instructions apply only to published images.
+
 This guide says how to get the disk image of a release, how to verify it, how to write it to a USB key, and how to set the firmware of a machine to start it. The terms are in `docs/glossary/trusted_boot.md` and `docs/glossary/project.md`.
 
 **For whom.** A principal who starts the system on a real machine, with no build of their own.
@@ -85,14 +87,14 @@ The write replaces all the data of the USB key.
 
 2. Find the device of the USB key. Run `lsblk` before and after you plug it in: the new disk is the key, for example `/dev/sdX`. Do not take a partition (`/dev/sdX1`): take the whole disk.
 
-3. Write the image, and wait for the end of the write:
+3. Check the image size with `stat -c %s modus-0.93.0-x86_64.img`. The key must hold at least this many bytes.
+
+4. Write the image, and wait for the end of the write:
 
    ```sh
    sudo dd if=modus-0.93.0-x86_64.img of=/dev/sdX bs=4M conv=fsync status=progress
    sync
    ```
-
-The image is 66 MiB: the volume of 64 MiB and 1 MiB on each side. A larger key keeps its other sectors unused.
 
 ## 4. Start with Secure Boot
 
@@ -158,6 +160,8 @@ Creation refuses missing inputs and existing directories. If a copy or check fai
 the tool removes its own outputs and the directory if empty. It never writes to a USB device.
 The list checks local copies only. It has no release signature.
 
+### Check the development kit
+
 Copy the directory to the target. On the installed x86-64 Linux system, open the directory and run:
 
 ```sh
@@ -186,13 +190,42 @@ Use `[framebuffer]` for the Linux framebuffer size and depth.
 The firmware can select another mode.
 If Linux does not expose an optional subsystem, its section says `unavailable`.
 
-The local image is uncompressed. Follow steps 2 and 3 of section 3.
-Use `modus-usb.img` from the checked kit as the input file.
+### Write and verify the development key
+
+The write replaces all data on the USB key. Leave the internal disk mounted as usual.
+
+1. Before you insert the key, run `lsblk -bp -o NAME,TYPE,TRAN,SIZE,MOUNTPOINTS`.
+2. Insert the key. Run the same command again.
+3. Identify the new USB disk by its capacity. If the device is ambiguous, stop.
+4. Unmount each mounted partition on the key.
+5. Check the image size with `stat -c %s modus-usb.img`. The key must hold at least this many bytes.
+6. Replace `/dev/sdX` below with the whole USB disk, never a partition. Run the commands from the kit directory.
+
+```sh
+sudo dd if=modus-usb.img of=/dev/sdX bs=4M conv=fsync status=progress
+```
+
+If the write succeeds, unplug the key. Insert it again and identify the disk again.
+Its device name can change. Unmount any partitions that Linux mounted on the key.
+Replace `/dev/sdX` with the current device name. Compare exactly the bytes of the image:
+
+```sh
+sudo cmp -n "$(stat -c %s modus-usb.img)" modus-usb.img /dev/sdX
+```
+
+If `cmp` returns a nonzero status, stop. A successful comparison produces no output.
+
+### First boot on the Acer Swift 3 SF314-54
+
+Record the current Secure Boot setting. Disable Secure Boot for the test.
 Select the USB key in the one-time boot menu.
 Record the last visible boot step, then check whether the console appears.
 If the console appears, move a USB mouse in both directions. Click inside the console twice.
 Type `shutdown()`. Record the results for the pointer and keyboard separately.
 If the built-in controls do not respond, repeat the test with a USB boot keyboard and mouse on separate ports.
+
+After the test, remove the key and restore the previous Secure Boot setting.
+Confirm that Linux starts from the internal disk. Keep the report and the last visible boot step together.
 
 The first virtual boot checks both USB devices with the PS/2 controller disabled.
 The second checks PS/2. Neither test identifies the built-in devices of the laptop.
