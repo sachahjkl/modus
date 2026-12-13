@@ -82,6 +82,16 @@ Info_Request :: enum u64 {
 // The VirtIO GET_ID field is exactly 20 bytes, padded with zeroes.
 Device_Identifier :: [20]u8
 
+// Three context words carry the signed identifier to the block service.
+// Zero words mean ordinary block service operation.
+TARGET_VALUE :: 5
+TARGET_WORDS :: (size_of(Device_Identifier) + 7) / 8
+
+target_words :: proc "contextless" (identifier: Device_Identifier) -> (words: [TARGET_WORDS]u64) {
+	for byte, index in identifier do words[index / 8] |= u64(byte) << uint(8 * (index % 8))
+	return words
+}
+
 Target_Flag :: enum u64 {
 	Whole_Disk = 0,
 	Read_Only = 1,
@@ -99,9 +109,7 @@ target_info :: proc "contextless" (blocks, request_blocks: u64, flush, whole_dis
 		flags += {.Read_Only}
 	}
 	values := [7]u64{0 = blocks, 1 = request_blocks, 2 = u64(flush), 3 = transmute(u64)flags}
-	for index in 0 ..< len(identifier) {
-		values[4 + index / 8] |= u64(identifier[index]) << uint(8 * (index % 8))
-	}
+	for word, index in target_words(identifier) do values[4 + index] = word
 	return values
 }
 

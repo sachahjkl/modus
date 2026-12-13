@@ -561,6 +561,7 @@ driver_start :: proc "contextless" (
 	firmware_memory: system.Handle = 0,
 	firmware_bytes: u64 = 0,
 	firmware_count: u64 = 0,
+	install_target: block.Device_Identifier = {},
 ) -> (driver: ^Started, ring_memory: system.Handle, status: call_outcome.Call_Outcome) {
 	configuration_open() or_return
 	service_name := kind.fixed_module ? kind.name : device_class_holder_name(kind.role, kind.name)
@@ -697,6 +698,9 @@ driver_start :: proc "contextless" (
 				}
 			}
 		}
+	}
+	if install_target != {} {
+		for word, index in block.target_words(install_target) do system.value_put(&values, block.TARGET_VALUE + index, word)
 	}
 	if firmware_memory != 0 {
 		// Firmware blobs are always delivered read-only (never Write or Execute).

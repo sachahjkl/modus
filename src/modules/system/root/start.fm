@@ -10,6 +10,7 @@
 #import "internal:root/start_policy_rules"
 info :: #import "modus:contract/boot_info"
 #import "modus:contract/call_outcome"
+#import "modus:contract/block"
 #import "modus:contract/errors"
 #import "modus:contract/fixed_addresses"
 #import "modus:contract/isolated"
@@ -196,6 +197,22 @@ start_wiring_keep :: proc "contextless" (work: ^Start_Work) {
 	}
 }
 
+install_target_of :: proc "contextless" () -> (identifier: block.Device_Identifier, ok: bool) {
+	entry := system.image_resource_find(image, "install_target")
+	if entry == nil || entry.size != size_of(identifier) || !image_entry_give(entry) ||
+	   system.image_resource_find(image, "no_block_devices") != nil ||
+	   system.image_resource_find(image, "install_efi") == nil || system.image_resource_find(image, "install_image") == nil do return {}, false
+	place := pci.Place{device = pci.SCRATCH_DISK_DEVICE}
+	if place != scratch_disk_place() || place == data_disk_place() do return {}, false
+	identity := classified_identity_at(place, .Block_Device) or { return {}, false }
+	if identity != (u32(pci.VENDOR_VIRTIO) | (u32(pci.DEVICE_VIRTIO_BLOCK) << 16)) do return {}, false
+	copy(identifier[:], image[entry.offset:][:entry.size])
+	for byte in identifier {
+		if byte < 0x21 || byte > 0x7E do return {}, false
+	}
+	return identifier, true
+}
+
 // start_prepare finds the file of the process, refuses a name that start()
 // does not start, reads the start grant set, and starts the services that the start grant set
 // needs first: the network service, the storage service, and the device
@@ -246,6 +263,17 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// The grants of a role follow its holder: a holder that the plan names
 	// gets the row of the role (role_policy.grant_row_name_of_module).
 	work.start_grant_set = start_grant_set_of(role_policy.grant_row_name_of_module(&role_holder_names, name))
+	install_target: block.Device_Identifier
+	if system.image_resource_find(image, "install_target") != nil {
+		work.start_grant_set.guest_disk = false
+		if .Scratch_Disk in work.start_grant_set.grants do return start_refuse(work, .Grant_Or_Right_Missing, .Reserved, .None, 1)
+		if name == "installer" && work.principal == principals.MACHINE && work.hold == .None {
+			if identifier, available := install_target_of(); available {
+				install_target = identifier
+				work.start_grant_set.grants += {.Scratch_Disk, .Image}
+			}
+		}
+	}
 	if work.start_grant_set.optional_network && .Network_Device not_in machine_parts {
 		work.start_grant_set.grants -= {.Network}
 	}
@@ -295,7 +323,13 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	status: call_outcome.Call_Outcome
 	if .Data_Disk in grants || .Scratch_Disk in grants {
 		place := .Data_Disk in grants ? data_disk_place() : scratch_disk_place()
-		work.driver, work.device_ring, status = driver_start(place, name == "iommu" ? DRIVER_IOMMU_DEVICE : DRIVER_BLOCK)
+		if install_target != {} {
+			driver := DRIVER_BLOCK
+			driver.fixed_module = true
+			work.driver, work.device_ring, status = driver_start(place, driver, install_target = install_target)
+		} else {
+			work.driver, work.device_ring, status = driver_start(place, name == "iommu" ? DRIVER_IOMMU_DEVICE : DRIVER_BLOCK)
+		}
 	} else if work.start_grant_set.guest_disk && .Scratch_Disk in machine_parts {
 		work.driver, work.device_ring, status = driver_start(scratch_disk_place(), DRIVER_BLOCK)
 		if status == .Nothing_Has_That_Name {

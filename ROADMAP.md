@@ -9,7 +9,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
-- **Install from the desktop onto a granted disk.** Choose a real destination, exclude the boot medium and verify the data read back from disk. [Design](src/md/features/disk_installer.md)
+- **Identify physical installation targets.** Exclude the boot medium and disks in use before granting a blank physical disk. Verify installation and persistence on that disk. [Design](src/md/features/disk_installer.md)
 
 - **Boot images as recipes over the module recipes.** Each boot image is a recipe over the module recipes that its placement selects, described in `images.lex` in place of the table of the tool, so an image is named by what it holds and rebuilt only when one of its modules changes. [Design](src/md/features/module_descriptions.md)
 - **Development modules from the catalog.** `development = { modules = [modus.catalog.modules.host.module] }` gives `lexicons.enter` the module that the entry of a recipe names, which the service `recipes` realises first. [Design](src/md/features/lexicon_inputs.md)

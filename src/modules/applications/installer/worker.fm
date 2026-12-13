@@ -1,0 +1,114 @@
+#module installer
+
+#import "modus:contract/block"
+#import "modus:contract/byte_order"
+#import "modus:contract/gpt_disk"
+#import "modus:contract/ring"
+#import "modus:contract/store"
+#import "modus:install_esp"
+#import "modus:system"
+#import "modus:volume_transfer"
+
+// One grant supplies one ring. Only the worker accesses this state.
+Target :: struct {
+	handle: system.Handle,
+	link: ring.Ring,
+	disk: Candidate_Disk,
+	efi, image: []u8,
+	head: [gpt_disk.GPT_HEAD_BYTES]u8,
+	tail: [gpt_disk.GPT_TAIL_BYTES]u8,
+}
+target: Target
+
+payload :: proc "contextless" (image: []u8, name: string) -> []u8 {
+	entry := system.image_resource_find(image, name)
+	if entry == nil || !system.image_entry_check(image, nil, entry) do return nil
+	return image[entry.offset:][:entry.size]
+}
+
+identify :: proc "contextless" () -> ([7]u64, bool) {
+	info := volume_transfer.disk_call(&target.link, .Info, {0 = u64(block.Info_Request.Target)}) or { return {}, false }
+	if !block.matches_install_target(info.values, target.disk.name) || info.values[0] > ~u64(0) / block.BLOCK_SIZE do return {}, false
+	return info.values, true
+}
+
+SECTORS_PER_BLOCK :: block.BLOCK_SIZE / gpt_disk.GPT_SECTOR_SIZE
+
+discover :: proc "contextless" (ctx: ^system.Context) -> ([]Candidate_Disk, string) {
+	target.handle = ctx.handles[block.GRANT_RING]
+	if target.handle == 0 || ctx.handles[system.GRANT_IMAGE] == 0 do return nil, ""
+	address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
+	if status != .Succeeded do return nil, "The installer cannot open the boot image."
+	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	target.disk.name = string(payload(image, "install_target"))
+	target.efi = payload(image, "install_efi")
+	bounds := payload(image, "install_image")
+	if len(bounds) == 2 * size_of(u64) {
+		offset := byte_order.read_u64_little_endian(bounds, 0)
+		length := byte_order.read_u64_little_endian(bounds, 8)
+		if offset <= u64(len(target.efi)) && length <= u64(len(target.efi)) - offset {
+			target.image = target.efi[offset:][:length]
+		}
+	}
+	if len(target.disk.name) != size_of(block.Device_Identifier) || len(target.efi) == 0 || len(target.image) == 0 {
+		return nil, "The installation files do not match the signed image."
+	}
+	target.link, status = system.ring_open(target.handle)
+	if status != .Succeeded do return nil, "The installer cannot connect to the disk."
+	info := identify() or { return nil, "The disk does not match the installation grant." }
+	target.disk.total_sectors = info[0] * SECTORS_PER_BLOCK
+	overhead :: gpt_disk.GPT_ALIGN_SECTORS + gpt_disk.GPT_TAIL_SECTORS + store.DISK_BLOCKS_MIN * SECTORS_PER_BLOCK
+	if target.disk.total_sectors <= overhead do return nil, "The disk has no room for an EFI partition."
+	least, most := install_esp.aligned_sizes(u64(len(target.efi)), u64(len(target.image)))
+	target.disk.esp_min_mib = least
+	target.disk.esp_max_mib = min(most, (target.disk.total_sectors - overhead) / SECTORS_PER_MIB)
+	if least == 0 || least > target.disk.esp_max_mib do return nil, "The disk cannot hold the boot files and the store."
+	target.disk.iface = .VirtIO_Blk
+	target.disk.device_path = "VirtIO"
+	return ([^]Candidate_Disk)(&target.disk)[:1], ""
+}
+
+emit_layout :: proc "contextless" (layout: ^gpt_disk.Gpt_Layout, transfer: ^volume_transfer.Transfer, scratch: []u8, emit: install_esp.Writer) -> bool {
+	// Publish the primary GPT last. An interrupted write cannot leave
+	// a primary table pointing at an incomplete EFI program.
+	if install_esp.write(layout.partitions[0], target.efi, target.image, scratch, transfer, emit) != .None do return false
+	if emit == volume_transfer.write_extent {
+		if _, ok := volume_transfer.disk_call(transfer.link, .Flush); !ok do return false
+	}
+	tail := (layout.total_sectors - gpt_disk.GPT_TAIL_SECTORS) * gpt_disk.GPT_SECTOR_SIZE
+	return emit(transfer, tail, target.tail[:]) && emit(transfer, 0, target.head[:])
+}
+
+install :: proc "contextless" (layout: gpt_disk.Gpt_Layout) -> string {
+	info := identify() or { return "The selected disk no longer matches the grant." }
+	if info[0] * SECTORS_PER_BLOCK != target.disk.total_sectors || layout.total_sectors != target.disk.total_sectors ||
+	   layout.partition_count != 2 || layout.disk_guid != installer_disk_guid(0) ||
+	   layout.partitions[1].type_guid != gpt_disk.GUID_MODUS_STORE ||
+	   gpt_disk.gpt_write_table_regions(target.head[:], target.tail[:], layout) != .None {
+		return "The partition plan does not match the selected disk."
+	}
+	transfer := volume_transfer.attach(&target.link, target.handle, info) or { return "The disk cannot accept a transfer buffer." }
+	defer if transfer.link != nil do volume_transfer.detach(&transfer)
+	// A batch uses the same number of pages as one negotiated disk request.
+	pages := u64(len(transfer.buffer) / system.PAGE_SIZE)
+	memory, status := system.memory_create(pages)
+	if status != .Succeeded do return "The installer cannot reserve the file buffer."
+	defer system.close(memory)
+	address, mapped := system.memory_map(memory)
+	if mapped != .Succeeded do return "The installer cannot open the file buffer."
+	defer system.memory_unmap(address)
+	scratch := ([^]u8)(address)[:len(transfer.buffer)]
+	if install_esp.preflight(layout.partitions[0], u64(len(target.efi)), u64(len(target.image)), len(scratch)) != .None {
+		return "The EFI partition cannot hold the boot files."
+	}
+	// The disposable test disk must be empty, including the future store.
+	for offset := u64(0); offset < info[0]; offset += pages {
+		length := min(pages, info[0] - offset) * block.BLOCK_SIZE
+		if !volume_transfer.verify_extent(&transfer, offset * block.BLOCK_SIZE, scratch[:length]) do return "The installer needs a blank disk."
+	}
+	if !emit_layout(&layout, &transfer, scratch, volume_transfer.write_extent) do return "The installer could not write the disk."
+	if _, ok := volume_transfer.disk_call(&target.link, .Flush); !ok do return "The disk did not confirm the writes."
+	if !emit_layout(&layout, &transfer, scratch, volume_transfer.verify_extent) do return "The disk contents differ from the installation files."
+	if !volume_transfer.detach(&transfer) do return "The installer cannot release the disk buffer."
+	return ""
+}

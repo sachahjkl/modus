@@ -133,6 +133,8 @@ gpt_head_buf: [gpt_disk.GPT_HEAD_BYTES]u8
 gpt_tail_buf: [gpt_disk.GPT_TAIL_BYTES]u8
 has_flush: bool
 read_only: bool
+required_target: [block.TARGET_WORDS]u64
+target_ready: bool
 // After the startup probe, each active slot owns one field in the scratch page.
 identifiers: [^]block.Device_Identifier
 identifiers_physical: u64
@@ -153,6 +155,16 @@ fail :: proc "contextless" (text: string) -> ! {
 	system.stop(.Failed)
 }
 
+// VirtIO common configuration: config_generation precedes queue_select.
+// Refuse a torn capacity instead of combining words from different sizes.
+capacity_sectors :: proc "contextless" () -> u64 {
+	generation :: 0x15
+	before := virtio.load_8(device.common + generation)
+	sectors := u64(virtio.load_32(device.device_config)) | u64(virtio.load_32(device.device_config + 4)) << 32
+	if before != virtio.load_8(device.common + generation) do return 0
+	return sectors
+}
+
 // start resets the device, agrees on the features, and gives it the queue.
 start :: proc "contextless" (queues: system.Handle) {
 	offered, start_error := virtio.start(&device, (1 << FEATURE_FLUSH) | (1 << FEATURE_READ_ONLY))
@@ -169,7 +181,8 @@ start :: proc "contextless" (queues: system.Handle) {
 	read_only = offered & (1 << FEATURE_READ_ONLY) != 0
 
 	// The size of the disk, in sectors of 512 bytes.
-	sectors := u64(virtio.load_32(device.device_config)) | u64(virtio.load_32(device.device_config + 4)) << 32
+	sectors := capacity_sectors()
+	if sectors == 0 do fail("the device did not report a stable disk size")
 	disk_blocks = sectors / (block.BLOCK_SIZE / SECTOR_SIZE)
 
 	if queue_pages, queue_status := system.memory_size(queues); queue_status != .Succeeded || queue_pages < pci.QUEUE_PAGES {
@@ -363,6 +376,17 @@ Request_Progress :: enum {
 // its error record. kind is the command of the record, which the loop read
 // through its border.
 submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (ended: call_outcome.Call_Outcome, progress: Request_Progress, values: [7]u64) {
+	if required_target != {} {
+		if kind == .Info {
+			target_ready = false
+			if in_flight != 0 do return .Callee_Busy, .Done, errors.ring_fail(command.kind, .Busy, .Requests, 0, i64(in_flight), 0)
+		} else if target_ready && capacity_sectors() != disk_blocks * SECTORS_PER_BLOCK {
+			target_ready = false
+		}
+	}
+	if !target_ready && kind != .Info {
+		return .Grant_Or_Right_Missing, .Done, errors.ring_fail(command.kind, .No_Grant, .Blocks)
+	}
 	first, count, offset := command.values[0], command.values[1], command.values[2]
 	if kind == .Read || kind == .Write {
 		if region_memory == 0 {
@@ -463,7 +487,12 @@ harvest :: proc "contextless" () -> (count: int) {
 				status = block.device_failure_outcome(slots[slot].command)
 				values = errors.ring_fail(u32(slots[slot].command), .Device, .Bytes, 0, i64(used.length))
 			} else if slots[slot].command == .Info {
-				values = block.target_info(disk_blocks, REQUEST_BLOCKS_LIMIT, has_flush, !partition_window.active, read_only, identifiers[slot])
+				whole := !partition_window.active && capacity_sectors() == disk_blocks * SECTORS_PER_BLOCK
+				values = block.target_info(disk_blocks, REQUEST_BLOCKS_LIMIT, has_flush, whole, read_only, identifiers[slot])
+				if required_target != {} {
+					target_ready = !read_only && has_flush && whole && disk_blocks > 0 &&
+					               block.target_words(identifiers[slot]) == required_target
+				}
 			}
 		case 2:
 			status = .Operation_Unsupported
@@ -562,6 +591,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("no configuration of the device")
 	}
 	configuration := ([^]u8)(configuration_address)[:pci.CONFIGURATION_SIZE]
+	for index in 0 ..< len(required_target) do required_target[index] = ctx.values[block.TARGET_VALUE + index]
+	target_ready = required_target == {}
+	if !target_ready && pci_is_nvme_controller(configuration) do fail("the installation target must be a VirtIO disk")
 	if pci_is_nvme_controller(configuration) {
 		nvme_device_entry(ctx, configuration)
 	}

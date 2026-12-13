@@ -17,6 +17,16 @@ installed_read :: proc(file: os.File, offset: int, data: []u8) -> bool {
 	return true
 }
 
+installed_blank :: proc(path: string, disk_bytes: int) -> bool {
+	file := os.open(path, {.Read}) or { return false }
+	defer _ = os.close(file)
+	buffer, zero: [VOLUME_TABLE_ENTRIES_OF_SECTOR * VOLUME_SECTOR]u8
+	for offset := 0; offset < disk_bytes; offset += len(buffer) {
+		if !installed_read(file, offset, buffer[:min(len(buffer), disk_bytes - offset)]) || !bytes.equal(buffer[:], zero[:]) do return false
+	}
+	return true
+}
+
 @(private = "file")
 installed_word :: proc(data: []u8, offset: int) -> int {
 	return int(byte_order.read_u16_little_endian(data, offset))

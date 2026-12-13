@@ -132,9 +132,23 @@ fat_crosses_sector_and_payload_ends :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+aligned_sizes_follow_the_payload :: proc(t: ^testing.T) {
+	for size in ([2]u64{1, 400 * 1024 * 1024}) {
+		least, most := aligned_sizes(size, size)
+		part := compact_partition()
+		for value in ([4]u64{least - 1, least, most, most + 1}) {
+			part.last_lba = part.first_lba + value * 2048 - 1
+			ok := preflight(part, size, size, 512) == .None
+			testing.expect(t, ok == (value == least || value == most))
+		}
+	}
+}
+
 run_install_esp_test :: proc() -> int {
 	state: testing.T
 	refusals_precede_output(&state)
+	aligned_sizes_follow_the_payload(&state)
 	fat_crosses_sector_and_payload_ends(&state)
 	return state.failed
 }

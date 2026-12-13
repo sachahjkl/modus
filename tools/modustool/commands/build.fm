@@ -26,6 +26,7 @@ generate_module_build_fm :: module_program.generate_module_build_fm
 Module_Desc :: module_program.Module_Desc
 Module_Define :: module_program.Module_Define
 #import "std:collections"
+#import "std:bytes"
 #import "std:hash/blake3"
 #import "std:format"
 #import "std:memory"
@@ -1056,6 +1057,13 @@ build_boot_formula :: proc(
 	}
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, boot_out_dir)
 
+	// A build program can finish without producing its requested file.
+	efi_path := join_path(arena, boot_out_dir, "BOOTX64.EFI") or { return stats }
+	if is_regular_file(efi_path) && os.remove(efi_path) != .None {
+		err_str("modustool: cannot remove the previous EFI program\n")
+		return stats
+	}
+
 	res, ran := run_capture(arena, tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || res.exit_code != 0 {
 		err_str("modustool: Formula boot compile failed:\n")
@@ -1064,7 +1072,6 @@ build_boot_formula :: proc(
 		return stats
 	}
 
-	efi_path, _ := join_path(arena, boot_out_dir, "BOOTX64.EFI")
 	efi_mark := memory.arena_mark(arena)
 	efi_bytes, read_ok := read_file_bytes(arena, efi_path)
 	if !read_ok || len(efi_bytes) < 0x400 || efi_bytes[0] != 'M' || efi_bytes[1] != 'Z' {
@@ -1076,6 +1083,12 @@ build_boot_formula :: proc(
 	if pe_off + 24 > len(efi_bytes) || efi_bytes[pe_off] != 'P' || efi_bytes[pe_off + 1] != 'E' || read_u16_le(efi_bytes, pe_off + 4) != 0x8664 {
 		memory.arena_reset(arena, efi_mark)
 		err_str("modustool: generated BOOTX64.EFI failed PE32+ AMD64 signature check\n")
+		return stats
+	}
+	embedded, loaded := read_file_bytes(arena, bimg_path)
+	if !loaded || len(embedded) == 0 || !bytes.contains(efi_bytes, embedded) {
+		memory.arena_reset(arena, efi_mark)
+		err_str("modustool: the EFI program does not contain the requested boot image\n")
 		return stats
 	}
 	efi_len := len(efi_bytes)

@@ -24,6 +24,8 @@
 #import "boot_image"
 #import "modus:contract/plans_recipes"
 #import "modus:contract/modus_source"
+#import "modus:contract/byte_order"
+#import "std:bytes"
 #import "std:collections"
 encoding :: #import "std:encoding/base"
 #import "std:hash/blake3"
@@ -163,7 +165,7 @@ create_zero_disk :: proc(disk_path: string, size_bytes: int) -> bool {
 }
 
 @(private = "file")
-Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk, Record_Writes, Existing_Data}
+Machine_Disks :: enum {Desktop, Usb_Only, Usb_With_Test_Disk, Record_Writes, Existing_Data, Installed}
 
 qemu_session_start :: proc(
 	arena: ^memory.Arena,
@@ -202,8 +204,8 @@ qemu_session_start :: proc(
 	data_disk, _ := join_path(arena, work_dir, "data_disk.img")
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
 	usb_boot := disks == .Usb_Only || disks == .Usb_With_Test_Disk
-	if (disks != .Usb_Only && disks != .Existing_Data && !create_zero_disk(data_disk, 64 << 20)) ||
-	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes)) {
+	if disks != .Installed && ((disks != .Usb_Only && disks != .Existing_Data && !create_zero_disk(data_disk, 64 << 20)) ||
+	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes))) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
 	}
@@ -270,7 +272,7 @@ qemu_session_start :: proc(
 	// Boot volume + VirtIO data/scratch disks at Modus's expected PCI slots (0x10, 0x11).
 	{
 		b := strings.builder_make(0, memory.arena_allocator(arena))
-		_ = sb_append_str(&b, "if=none,id=boot,format=raw,readonly=on,file=")
+		_ = sb_append_str(&b, "if=none,id=boot,format=raw,file=" if disks == .Installed else "if=none,id=boot,format=raw,readonly=on,file=")
 		_ = sb_append_str(&b, volume_path)
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		if usb_boot {
@@ -281,10 +283,10 @@ qemu_session_start :: proc(
 			}
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-storage,bus=usb.0,drive=boot,removable=on,bootindex=0")
 		} else {
-			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=boot,bootindex=0")
+			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=boot,bootindex=0,disable-legacy=on,addr=0x10" if disks == .Installed else "virtio-blk-pci,drive=boot,bootindex=0")
 		}
 	}
-	if disks != .Usb_Only {
+	if disks != .Usb_Only && disks != .Installed {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
 		if disks == .Record_Writes {
 			log := join_path(arena, work_dir, "writes.log") or { return sess, false }
@@ -301,7 +303,7 @@ qemu_session_start :: proc(
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=data,disable-legacy=on,addr=0x10")
 	}
-	if !usb_boot {
+	if !usb_boot && disks != .Installed {
 		b := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&b, "if=none,id=scratch,format=raw,file=")
 		if len(guest_disk) > 0 {
@@ -1083,6 +1085,7 @@ build_desktop_scenario_volume :: proc(
 	fetch_test: bool = false,
 	close_test: bool = false,
 	growth_test: bool = false,
+	install_efi, install_image: []u8 = nil,
 	target_test: bool = false,
 	remote_window_test: bool = false,
 	archive_test: bool = false,
@@ -1194,6 +1197,16 @@ build_desktop_scenario_volume :: proc(
 	}
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
 	_ = collections.append(&extra_res, Boot_Image_File{name = "rescue_list", data = r_bytes})
+	install_range: [2 * size_of(u64)]u8
+	if len(install_efi) != 0 {
+		offset := bytes.index(install_efi, install_image)
+		if offset < 0 || len(install_image) == 0 do return "", 0, false
+		byte_order.write_u64_little_endian(install_range[:], 0, u64(offset))
+		byte_order.write_u64_little_endian(install_range[:], 8, u64(len(install_image)))
+		if collections.append(&extra_res, Boot_Image_File{name = "install_target", data = transmute([]u8)string("modus-test-target-01")}) != .None ||
+		   collections.append(&extra_res, Boot_Image_File{name = "install_efi", data = install_efi}) != .None ||
+		   collections.append(&extra_res, Boot_Image_File{name = "install_image", data = install_range[:]}) != .None do return "", 0, false
+	}
 	if name_test || len(https_roots) != 0 || close_test || growth_test {
 		plan := `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`
 		// One block pays for the store root but leaves no room for a note.
@@ -1738,6 +1751,37 @@ archive_result :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns
 	record := fmt_arena(arena, "[console] Archive_Reference\r\n[console]   archive_hash  {}\r\n[console]   tree_hash     {}\r", expected.archive_hash, expected.tree_hash) or { return false }
 	_ = qemu_session_wait_for(arena, sess, record, cursor, timeout_ms) or { print_session_failure(arena, "fetch", sess); return false }
 	return true
+}
+
+machine_install :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+	start := os.monotonic_nanoseconds()
+	payload :: WORK_MACHINE_DIR + "/installed_payload"
+	producer :: WORK_MACHINE_DIR + "/installer"
+	consumer :: WORK_MACHINE_DIR + "/installed"
+	path :: producer + "/scratch_disk.img"
+	mark := memory.arena_mark(arena)
+	if _, _, ok := build_desktop_scenario_volume(arena, tc, payload, opts.release, opts.jobs, opts.clean); !ok do return false
+	memory.arena_reset(arena, mark)
+	efi := read_file_bytes(arena, payload + "/BOOTX64.EFI") or { return false }
+	image := read_file_bytes(arena, payload + "/boot_desktop.image") or { return false }
+	vol, count, ok := build_desktop_scenario_volume(arena, tc, producer, opts.release, opts.jobs, false, install_efi = efi, install_image = image)
+	if !ok do return false
+	if !boot_desktop_volume(arena, tc, opts, producer, vol, count, start, other_target = true) do return false
+	if !installed_blank(path, INSTALL_DEFAULT_SIZE_MIB << 20) do return false
+	out_str("modustool: [PASS] the signed installer refused a different disk without a write\n")
+	if !boot_desktop_volume(arena, tc, opts, producer, vol, count, start) do return false
+	if !installed_disk_check(arena, path, INSTALL_DEFAULT_SIZE_MIB << 20, efi, image) {
+		err_str("modustool: [FAIL] the installed disk differs from the desktop build\n")
+		return false
+	}
+	out_str("modustool: [PASS] both GPT tables, FAT copies, boot program, three images and slot selector\n")
+	memory.arena_reset(arena, mark)
+	if os.make_directory_all(consumer) != .None do return false
+	boot := opts
+	boot.subcommand = "installed"
+	if !boot_desktop_volume(arena, tc, boot, consumer, path, count, start, disks = .Installed) do return false
+	boot.subcommand = "installed_again"
+	return boot_desktop_volume(arena, tc, boot, consumer, path, count, start, disks = .Installed)
 }
 
 run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, scenario: Https_Case = .Valid, tagged := false) -> bool {
@@ -2487,7 +2531,9 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
 
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "git" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control", other_target, opts.subcommand == "target")
+	scratch_size := rebuild_size if rebuild_size > 0 else 16 << 20
+	if opts.subcommand == "install" do scratch_size = INSTALL_DEFAULT_SIZE_MIB << 20
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, scratch_size, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "git" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control", other_target, opts.subcommand == "target" || opts.subcommand == "install")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2808,6 +2854,33 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if unlock_check(arena, &sess, timeout_ms) do return true
 		print_session_failure(arena, "unlock", &sess)
 		return false
+	}
+	if opts.subcommand == "install" || disks == .Installed {
+		picture :: "[terminal] display: console: the first picture"
+		cursor := qemu_session_wait_for(arena, &sess, picture, 0, timeout_ms) or { return false }
+		if opts.subcommand == "install" {
+			if !qmp_type_ascii_line(arena, &sess, `start("installer")`) do return false
+			if other_target {
+				cursor = qemu_session_wait_for(arena, &sess, "[installer] Disk discovery: The disk does not match the installation grant.", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
+			} else {
+				cursor = qemu_session_wait_for(arena, &sess, "[installer] Installation target ready", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
+				if !qmp_tap_keys(arena, &sess, []string{"spc", "ret", "spc", "ret"}) do return false
+				if !qmp_send_key_combo(arena, &sess, "alt", "q", true) do return false
+				_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:0cfd6c\r", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
+				if !qmp_tap_keys(arena, &sess, []string{"ret"}) do return false
+				cursor = qemu_session_wait_for(arena, &sess, "[installer] Installation verified", cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
+				out_str("modustool: [PASS] returned from the close dialog and verified the installation\n")
+			}
+			if !qmp_tap_keys(arena, &sess, []string{"ret"}) do return false
+			_ = qemu_session_wait_for(arena, &sess, picture, cursor, timeout_ms) or { print_session_failure(arena, "install", &sess); return false }
+		} else {
+			if !qmp_type_ascii_line(arena, &sess, `connect("storage")`) do return false
+			if opts.subcommand == "installed" && !qmp_type_ascii_line(arena, &sess, `storage.write(0,"probe","installed-store-ok")`) do return false
+			if !qmp_type_ascii_line(arena, &sess, `storage.read(0,"probe")`) do return false
+			_ = qemu_session_wait_for(arena, &sess, "[console] installed-store-ok", cursor, timeout_ms) or { print_session_failure(arena, "installed", &sess); return false }
+			out_str("modustool: [PASS] the desktop read its store on the installed disk\n")
+		}
+		return qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) && qemu_session_wait_clean_exit(arena, &sess, timeout_ms)
 	}
 	if opts.subcommand == "target" {
 		_ = qemu_session_wait_for(arena, &sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
@@ -3315,6 +3388,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  store_growth     Measure store growth and release on two disk sizes\n")
 		out_str("  target           Check a disposable installation disk and read back partial blocks\n")
+		out_str("  install          Install a desktop on a fresh virtual disk, verify it and boot it\n")
 		out_str("  development      Edit, build and run a disk module twice in the desktop console\n")
 		out_str("  browser          Check offline navigation, history and form values with the desktop keyboard\n")
 		out_str("  viewer /absolute/viewer viewer-public-key --out=new-directory   Check two view-only connections to a fresh desktop\n")
@@ -3466,6 +3540,8 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		if !run_machine_desktop(arena, tc, opts) do return EXIT_FAILURE
 		out_str("modustool: checking an annotated tag with the same name as the branch\n")
 		return EXIT_OK if run_machine_desktop(arena, tc, opts, tagged = true) else EXIT_FAILURE
+	case "install":
+		return EXIT_OK if machine_install(arena, tc, opts) else EXIT_FAILURE
 	case "git_wire":
 		if !run_machine_desktop(arena, tc, opts, .Foreign_Redirect) do return EXIT_FAILURE
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE

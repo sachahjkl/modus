@@ -363,7 +363,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// The content-addressed binary AST codebase (`codebase.ast`) and its
 	// versions live in its private store.
 	{name = "code", scope = .Session, grants = {.Store}},
-	// Guided GPT disk installer wizard: a window is all that it needs.
+	// Only the signed installation image can add a target at start.
 	{name = "installer", scope = .Session},
 	// The test of persistence: its note, its count and their versions live
 	// in its private store: the versions of a run of 1000 commits of the

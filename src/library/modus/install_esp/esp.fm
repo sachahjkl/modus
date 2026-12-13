@@ -61,9 +61,7 @@ plan :: proc "contextless" (partition: gpt_disk.Gpt_Partition, efi_size, image_s
 	if efi_size == 0 || image_size == 0 || efi_size > 0xFFFF_FFFF || image_size > 0xFFFF_FFFF {
 		return {}, .Payload
 	}
-	efi_clusters := (efi_size + VOLUME_SECTOR - 1) / VOLUME_SECTOR
-	image_clusters := (image_size + VOLUME_SECTOR - 1) / VOLUME_SECTOR
-	used := 3 + efi_clusters + 3 * image_clusters + 1
+	efi_clusters, image_clusters, used := file_clusters(efi_size, image_size)
 	if used > clusters do return {}, .No_Space
 	first := EFI_FILE + u32(efi_clusters)
 	return Layout{
@@ -72,6 +70,23 @@ plan :: proc "contextless" (partition: gpt_disk.Gpt_Partition, efi_size, image_s
 		boot_b = first + 2 * u32(image_clusters), slot = first + 3 * u32(image_clusters),
 		free_clusters = u32(clusters - used),
 	}, .None
+}
+
+// Each additional MiB contributes 2048 sectors, minus 16 sectors
+// per FAT. Both tables also need space for the two reserved entries.
+aligned_sizes :: proc "contextless" (efi_size, image_size: u64) -> (least_mib, most_mib: u64) {
+	if efi_size == 0 || image_size == 0 || efi_size > 0xFFFF_FFFF || image_size > 0xFFFF_FFFF do return 0, 0
+	per_mib :: (1024 * 1024 / VOLUME_SECTOR) * (VOLUME_TABLE_ENTRIES_OF_SECTOR - VOLUME_TABLES) / VOLUME_TABLE_ENTRIES_OF_SECTOR
+	fixed :: VOLUME_RESERVED + VOLUME_TABLES
+	_, _, used := file_clusters(efi_size, image_size)
+	return (max(used, 65525) + fixed + per_mib - 1) / per_mib, (0x0FFF_FFF0 - 2 + fixed) / per_mib
+}
+
+@(private = "file")
+file_clusters :: proc "contextless" (efi_size, image_size: u64) -> (efi, image, total: u64) {
+	efi = (efi_size + VOLUME_SECTOR - 1) / VOLUME_SECTOR
+	image = (image_size + VOLUME_SECTOR - 1) / VOLUME_SECTOR
+	return efi, image, 3 + efi + 3 * image + 1
 }
 
 preflight :: proc "contextless" (partition: gpt_disk.Gpt_Partition, efi_size, image_size: u64, scratch_size: int) -> Problem {

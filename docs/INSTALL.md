@@ -206,3 +206,18 @@ compositor does not count towards the hold threshold.
 A new release is another system, with another measure in PCR 11. After a principal writes it to the USB key, the TPM does not release a machine key sealed to the release before it: the window of `unlock` asks for the recovery key once, and with Secure Boot on `unlock` seals the key again to the new system.
 
 The certificate of the firmware signing key stays the same from release to release. The firmware needs a new certificate only when the publisher of the system replaces the firmware signing key (`TRUSTED_BOOT.md`, "Loss").
+
+## 7. Test a desktop installation
+
+Run `modustool machine install` to install a desktop on a fresh virtual disk.
+The test grants one disk to the installer. The ordinary desktop and the USB test image do not grant any installation disk.
+
+Select the disk with Space. Use the arrow keys to adjust the EFI partition.
+Press Enter to review the disk name, size and partitions.
+Press Space to confirm erasure. Press Enter to start the installation.
+If you go back, review the disk again and confirm erasure again.
+
+The installer checks the disk identifier, capacity and contents before writing.
+It requires a blank disk. It flushes and reads back the boot files and both partition tables.
+The host checks the installed files independently and starts the desktop twice using only this disk.
+The second start reads an object written on the first start.

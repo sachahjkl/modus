@@ -24,11 +24,15 @@ This feature adds a freestanding GPT layout and validation contract in `src/libr
 
 ### Disk access in the desktop window
 
-A disk can appear in the installer only if the system grants it to the
-process. A PCI address or a name gives no such right. The current desktop
-grants no target disks. The window says so and offers no installation
-action. The three example disks and the in-memory partition exercise
-belong to the host tests. They cannot establish that a disk was written.
+The installer test signs three resources: `install_target` is the exact 20-byte VirtIO identifier of a fresh disposable disk. `install_efi` is the EFI program of a separate desktop build. `install_image` gives the byte offset and length of its embedded signed image as two little-endian 64-bit words. The builder checks the complete byte sequence. A successful compiler exit without a new EFI program cannot reuse an old output. Embedding the installer image itself would be circular. Only the machine principal can use this test image. The ordinary desktop and the USB live image grant no target.
+
+Root reserves the test scratch slot for the installer, excludes bridges and the data disk, and starts only the built-in block driver there. The identifier follows the grant into the driver. Before matching the identifier, capacity, whole-disk access, write access and flush support, the driver refuses data transfers. A physical installer needs independent evidence of boot device identity. A signed virtual test target cannot establish that fact on an arbitrary computer.
+
+The worker publishes the target list once. Selection plans an EFI partition and a store. Each review starts unchecked. Only a separate erase action submits the layout. The worker checks the same disk again, including its capacity, and requires every block of the disposable disk to be zero. The window defers close until the result arrives.
+
+The window registers pending changes before submitting the layout. If a close arrives during installation, it answers immediately with Close_Not_Kept. The trusted dialog lets the principal return or force a close. A silent wait can exceed the compositor deadline. Flush the EFI files before writing either GPT copy, then flush again before verification.
+
+The window starts at 384 MiB to match the host installer, clamped to the disk and payload. The lower bound includes directories, the selector, all files and FAT32 overhead. The upper bound leaves the store its minimum size and excludes reserved FAT cluster numbers. The 64 MiB buttons step by one sixth of the default and stop at either exact bound.
 
 The window borrows an immutable list of granted targets. Its length is the only disk count. The window draws whole rows that fit in the card. A click uses the first row and geometry of the displayed frame, so scrolling never turns a gap into a target. Wheel input changes only the view. A new list clears the previous selection and confirmation.
 
