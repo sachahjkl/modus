@@ -14,7 +14,11 @@
 #import "std:hash/tree"
 #import "std:os"
 
+Https_Case :: enum { Valid, Wrong_San, Expired, Wrong_Store, Missing_Close }
+
 Dns_Peer_Https :: struct {
+	scenario: Https_Case,
+	refusal_marker: string,
 	memory: []u8,
 	hardware: network.Hardware,
 	deadline: u64,
@@ -32,7 +36,7 @@ Dns_Peer_Https :: struct {
 }
 
 // The signed test image borrows the object until dns_peer_close.
-dns_peer_https :: proc(peer: ^Dns_Peer) -> (object: []u8, ok: bool) {
+dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (object: []u8, ok: bool) {
 	if peer == nil || !peer.wire.handle.open || peer.server.listen_port != 0 do return nil, false
 	memory := os.memory_allocate(size_of(Dns_Peer_Https)) or { return nil, false }
 	defer if peer.https == nil do _ = os.memory_free(memory)
@@ -43,11 +47,33 @@ dns_peer_https :: proc(peer: ^Dns_Peer) -> (object: []u8, ok: bool) {
 	seed: [32]u8
 	entropy: [64]u8
 	for i in 0 ..< len(entropy) do entropy[i] = u8(i + 80)
-	cert, made := tls.x509_make_self_signed_ed25519(state.certificate[:], seed, "other.test", "source.test")
+	state.scenario = scenario
+	san := "source.test"
+	before, after := "260101000000Z", "360101000000Z"
+	switch scenario {
+	case .Valid, .Missing_Close:
+	case .Wrong_San:
+		san = "wrong.test"
+		state.refusal_marker = "[https_check] TLS refused: bad certificate\r"
+	case .Expired:
+		before, after = "200101000000Z", "210101000000Z"
+		state.refusal_marker = "[https_check] TLS refused: certificate expired\r"
+	case .Wrong_Store:
+		state.refusal_marker = "[https_check] TLS refused: unknown authority\r"
+	}
+	cert, made := tls.x509_make_self_signed_ed25519(state.certificate[:], seed, "other.test", san, before, after)
 	if made != .None do return nil, false
-	parsed, status := tls.x509_parse(cert)
+	root := cert
+	other: [tls.MAX_CERTIFICATE_SIZE]u8
+	if scenario == .Wrong_Store {
+		unrelated := seed
+		unrelated[0] = 1
+		root, made = tls.x509_make_self_signed_ed25519(other[:], unrelated, "unrelated.test", "unrelated.test")
+		if made != .None do return nil, false
+	}
+	parsed, status := tls.x509_parse(root)
 	if status != .None do return nil, false
-	roots := [1]trust_store.Root{{subject = parsed.subject_raw, der = cert}}
+	roots := [1]trust_store.Root{{subject = parsed.subject_raw, der = root}}
 	object, ok = trust_store.encode(roots[:], state.object[:])
 	if !ok || tls.server_init(&state.server, entropy, seed, cert, "http/1.1") != .None do return nil, false
 	if tcp.table_init(&peer.server, peer.connection[:], state.buffers[:], source_tls.WIRE_SIZE, source_tls.WIRE_SIZE, DNS_PEER_SOURCE, {}).kind != 0 do return nil, false
@@ -71,6 +97,9 @@ dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
 	file := blake3_hex(arena, blake3.hash(compressed)) or { return false }
 	folder := blake3_hex(arena, digest) or { return false }
 	state.archive_marker = fmt_arena(arena, "[https_check] Archive {} tree {}", file, folder) or { return false }
+	if state.scenario == .Missing_Close {
+		state.refusal_marker = fmt_arena(arena, "[https_check] TLS refused: premature end after body {}\r", file) or { return false }
+	}
 	head :: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n"
 	buffer := memory.arena_allocate_bytes(arena, tls.MAX_PLAINTEXT_SIZE) or { return false }
 	copy(buffer, head)
@@ -123,9 +152,12 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 		if state.matched != len(expected) do continue
 		body, sealed := tls.server_write_application_data(&state.server, state.outgoing[:], state.archive_response)
 		if sealed != .None do return false
-		alert, closed := tls.server_write_close_notify(&state.server, state.outgoing[len(body):])
-		if closed != .None do return false
-		reply := state.outgoing[:len(body) + len(alert)]
+		reply := body
+		if state.scenario != .Missing_Close {
+			alert, closed := tls.server_write_close_notify(&state.server, state.outgoing[len(body):])
+			if closed != .None do return false
+			reply = state.outgoing[:len(body) + len(alert)]
+		}
 		count, problem := tcp.write(&peer.server, 0, reply)
 		if problem.kind != 0 || count != len(reply) || tcp.close(&peer.server, 0).kind != 0 do return false
 		peer.https_served = true

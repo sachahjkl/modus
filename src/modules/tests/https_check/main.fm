@@ -1,17 +1,9 @@
 #module https_check
 
-#import "modus:http_client"
 #import "modus:source_archive"
 #import "modus:contract/source_trust"
-#import "modus:random"
 #import "modus:source_transport"
 #import "modus:system"
-#import "modus:source_tls"
-
-client: source_transport.Client
-roots: [113]source_tls.Certificate // Root count of the pinned Mozilla fixture.
-handshake: [source_tls.HANDSHAKE_CAPACITY]u8
-response: system.Arena
 
 refuse :: proc "contextless" (problem: source_transport.Problem) -> ! {
 	system.log_fact(.Error, Https_Refused{problem = u64(problem)})
@@ -27,29 +19,27 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if known != .Succeeded do refuse(.Setup)
 	arena, created := system.arena_create(system.arena_reservation_pages(budget.pages))
 	if created != .Succeeded do refuse(.Setup)
-	response = arena
 	scratch, reserved := system.arena_create(system.arena_reservation_pages(budget.pages))
 	if reserved != .Succeeded do refuse(.Setup)
-	reader := http_client.Response_Reader{scratch = &scratch, sink = collect, user = &response}
-	generator: random.Generator
-	if !random.generator_from_context(&generator, ctx) do refuse(.Entropy)
-	hosts := [1]string{host}
-	target: [len("/favicon.ico")]u8
 	url := live ? "https://github.com/favicon.ico" : "https://source.test/source"
-	request, problem := http_client.request_make(target[:], hosts[:], url, .Get)
-	if problem != .None do refuse(.Request)
-	wire: [len("GET /favicon.ico HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")]u8
-	result := source_transport.exchange(&client, ctx, &generator, roots[:], handshake[:],
-		request, wire[:], http_client.response_receive, &reader, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
-	if result != .None do refuse(result)
-	if !reader.done || reader.refused do refuse(.Response)
-	body := response.base[:response.used_bytes]
+	response, problem := source_transport.download(ctx, url, &arena, &scratch, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
+	if scratch.used_bytes != 0 do refuse(.Setup)
+	if problem != .None && (arena.used_bytes != 0 || len(response.body) != 0) do refuse(.Response)
+	if problem == .Tls && !live {
+		if digest, complete := response.rejected_digest.?; complete && response.chunked && response.close {
+			system.log(.Info, "TLS refused: premature end after body ", system.Hash{bytes = digest[:]})
+		}
+		if response.terminal == .Bad_Certificate do system.log(.Info, "TLS refused: bad certificate")
+		if response.terminal == .Certificate_Expired do system.log(.Info, "TLS refused: certificate expired")
+		if response.terminal == .Unknown_Ca do system.log(.Info, "TLS refused: unknown authority")
+	}
+	if problem != .None do refuse(problem)
+	body := response.body
 	if live {
 		if !icon_valid(body) do refuse(.Response)
 		system.log(.Info, "GitHub icon bytes ", u64(len(body)))
 	} else {
-		if !reader.close || !reader.chunked do refuse(.Response)
-		system.arena_reset(&scratch)
+		if !response.close || !response.chunked do refuse(.Response)
 		archive, issue := source_archive.unpack_guest(body, &scratch)
 		if issue != .None || len(archive.members) != 1 do refuse(.Response)
 		file := archive.members[0]

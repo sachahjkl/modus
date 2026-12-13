@@ -285,12 +285,21 @@ handshake :: proc(t: ^testing.T, peer: ^commands.Dns_Peer) {
 
 @(test)
 https :: proc(t: ^testing.T) {
-	for scenario in ([3]struct{wrong_request, damaged_alert: bool}{{true, false}, {false, true}, {false, false}}) {
+	cases := [?]struct{fixture: commands.Https_Case, refusal: tls.Tls_Error, wrong_request, damaged_alert: bool}{
+		{fixture = .Wrong_San, refusal = .Bad_Certificate},
+		{fixture = .Expired, refusal = .Certificate_Expired},
+		{fixture = .Wrong_Store, refusal = .Unknown_Ca},
+		{fixture = .Missing_Close},
+		{wrong_request = true},
+		{damaged_alert = true},
+		{},
+	}
+	for scenario in cases {
 		peer: commands.Dns_Peer
 		_, early := commands.dns_peer_https(&peer)
 		if !testing.expect(t, !early && commands.dns_peer_open(&peer)) do return
 		defer commands.dns_peer_close(&peer)
-		object, ok := commands.dns_peer_https(&peer)
+		object, ok := commands.dns_peer_https(&peer, scenario.fixture)
 		_, repeated := commands.dns_peer_https(&peer)
 		if !testing.expect(t, ok && !repeated && !peer.https_served) do return
 		buffer, allocated := memory.make_slice(u8, 1024 * 1024, context.allocator)
@@ -316,20 +325,29 @@ https :: proc(t: ^testing.T) {
 		roots: [1]tls.X509_Certificate
 		handshake_bytes: [tls.HANDSHAKE_BUFFER_CAPACITY]u8
 		entropy: [64]u8
-		if !testing.expect(t, source_tls.begin(&stream, "source.test", 1780000000, entropy, object, roots[:], handshake_bytes[:]) == .None) do return
+		now :: 1798761600 // 2027-01-01 UTC, the isolated guest RTC.
+		if !testing.expect(t, source_tls.begin(&stream, "source.test", now, entropy, object, roots[:], handshake_bytes[:]) == .None) do return
 		// Split the record header across segments.
 		if !testing.expect(t, transmit(&link, stream.outbound[:1]) && next_segment(&link) && len(link.data) == 0) do return
 		if !testing.expect(t, transmit(&link, stream.outbound[1:])) do return
 		stream.outbound = nil
-		for stream.client.phase != .Connected {
+		for stream.client.phase != .Connected && stream.terminal == .None {
 			if !testing.expect(t, next_segment(&link)) do return
 			for len(link.data) > 0 {
 				used, status := source_tls.receive(&stream, link.data)
-				if !testing.expect(t, status == .None && used > 0) do return
+				if status != .None {
+					if !testing.expect(t, status == scenario.refusal && stream.terminal == status) do return
+					break
+				}
+				if !testing.expect(t, used > 0) do return
 				link.data = link.data[used:]
 			}
 		}
-		if !testing.expect(t, transmit(&link, stream.outbound) && next_segment(&link) && len(link.data) == 0) do return
+		if scenario.refusal != .None {
+			testing.expect(t, stream.terminal == scenario.refusal && !peer.https_served && peer.https.matched == 0)
+			continue
+		}
+		if !testing.expect(t, stream.terminal == .None && transmit(&link, stream.outbound) && next_segment(&link) && len(link.data) == 0) do return
 		stream.outbound = nil
 		hosts := [?]string{"source.test"}
 		target: [len("/source")]u8
@@ -362,9 +380,12 @@ https :: proc(t: ^testing.T) {
 				}
 				stream.plaintext = nil
 			}
+			if .Fin in link.flags do _ = source_tls.end_input(&stream)
 		}
 		if scenario.wrong_request {
 			testing.expect(t, .Rst in link.flags && matched == 0 && !peer.https_served)
+		} else if scenario.fixture == .Missing_Close {
+			testing.expect(t, .Fin in link.flags && stream.terminal == .Transport_Error && matched == len(expected) && peer.https_served && !peer.https_closed)
 		} else {
 			if !testing.expect(t, stream.terminal == .Closed && matched == len(expected) && peer.https_served && !peer.https_closed) do return
 			if .Fin not_in link.flags {

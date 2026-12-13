@@ -221,7 +221,8 @@ qemu_session_start :: proc(
 	_ = collections.append(&qargs, "-smp"); _ = collections.append(&qargs, "2")
 	_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
 	_ = collections.append(&qargs, "-no-reboot")
-	_ = collections.append(&qargs, "-rtc"); _ = collections.append(&qargs, "base=utc")
+	clock := "base=2027-01-01T00:00:00" if dns_peer != nil && dns_peer.https != nil else "base=utc"
+	_ = collections.append(&qargs, "-rtc"); _ = collections.append(&qargs, clock)
 	sess.dns_peer = dns_peer
 	if dns_peer != nil {
 		wire := fmt_arena(arena, "socket,id=wire,udp=127.0.0.1:{},localaddr=127.0.0.1:0", dns_peer.peer_port) or { return sess, false }
@@ -1569,19 +1570,20 @@ machine_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 	return captured
 }
 
-run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, scenario: Https_Case = .Valid) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
 	peer: Dns_Peer
 	dns_peer: ^Dns_Peer
 	roots: []u8
-	if opts.subcommand == "dns" || opts.subcommand == "https" {
+	isolated_https := opts.subcommand == "https" || opts.subcommand == "https_refusals"
+	if opts.subcommand == "dns" || isolated_https {
 		if !dns_peer_open(&peer) do return false
 		dns_peer = &peer
 	}
 	defer if dns_peer != nil do dns_peer_close(dns_peer)
-	if opts.subcommand == "https" {
-		roots = dns_peer_https(dns_peer) or { return false }
+	if isolated_https {
+		roots = dns_peer_https(dns_peer, scenario) or { return false }
 		if !dns_peer_archive(arena, dns_peer.https) do return false
 	}
 	host := "source.test"
@@ -2305,8 +2307,25 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if dns_peer != nil {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
 		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:e3841e 31302e302e322e33n01", 0, timeout_ms) or { print_session_failure(arena, "dns", &sess); return false }
-		if opts.subcommand == "https" {
+		if dns_peer.https != nil {
 			if !qmp_type_ascii_line(arena, &sess, "start(\"https_check\")") do return false
+			state := dns_peer.https
+			if state.scenario != .Valid {
+				reported := qemu_session_wait_for(arena, &sess, state.refusal_marker, cursor, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
+				refused := qemu_session_wait_for(arena, &sess, "[https_check] #00000000:6616b7 07\r", reported, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
+				_ = qemu_session_wait_for(arena, &sess, "[root] #00000000:21c2dd 01i02i68747470735f636865636b\r", refused, timeout_ms) or { print_session_failure(arena, "https_refusals", &sess); return false }
+				if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+				log := strings.to_string(&sess.com1_log)
+				if dns_peer.questions != 1 || dns_peer.https_closed || state.close_received ||
+				   dns_peer.https_served != (state.scenario == .Missing_Close) ||
+				   (state.scenario != .Missing_Close && state.matched != 0) ||
+				   strings.contains(log, "[https_check] Archive ") || strings.contains(log, "[https_check] #00000000:632fd6") {
+					print_session_failure(arena, "https_refusals", &sess)
+					return false
+				}
+				out_fmt(arena, "modustool: [PASS] {} without publishing an archive\n", state.refusal_marker[:len(state.refusal_marker)-1])
+				return true
+			}
 			_ = qemu_session_wait_for(arena, &sess, "[https_check] #00000000:632fd6\r", cursor, timeout_ms) or { print_session_failure(arena, "https", &sess); return false }
 			if !dns_peer.https_served || !dns_peer.https_closed || dns_peer.questions != 1 || !strings.contains(strings.to_string(&sess.com1_log), dns_peer.https.archive_marker) {
 				err_str("modustool: the peer did not complete one HTTPS exchange and its authenticated shutdown\n")
@@ -2880,6 +2899,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
 		out_str("  https            Fetch a source over TLS from the isolated peer\n")
+		out_str("  https_refusals   Check three certificate refusals and a missing TLS close notification\n")
 		out_str("  github           Fetch the public GitHub icon over HTTPS (requires Internet)\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
@@ -2984,6 +3004,13 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		defer dns_peer_close(&peer)
 		if !dns_peer_new_relay(&peer) do return EXIT_FAILURE
 		return EXIT_OK if boot_desktop_volume(arena, tc, opts, folder, volume, count, start, dns_peer = &peer) else EXIT_FAILURE
+	case "https_refusals":
+		for scenario in ([?]Https_Case{.Wrong_San, .Expired, .Wrong_Store, .Missing_Close}) {
+			mark := memory.arena_mark(arena)
+			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
+			memory.arena_reset(arena, mark)
+		}
+		return EXIT_OK
 	case "desktop", "windows", "session", "link", "dns", "https", "github":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":

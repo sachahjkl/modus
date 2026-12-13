@@ -71,6 +71,17 @@ The guest gives the unpacker an empty, dedicated workspace. Reset it
 only after the last use of the borrowed members. A refusal restores the
 empty workspace. The release check uses no public service.
 
+Each opt-in refusal check boots a fresh signed image and an isolated
+peer. Change one input: the DNS name in the certificate, its validity,
+the selected root or the final TLS alert. Keep the guest date page and
+the granted name. The guest reports the terminal TLS reason without
+knowing which case the host selected. A premature FIN counts only after
+the entire chunked body arrived. Reject any archive or success marker,
+even if the guest also reported the expected refusal. Wait for the TLS
+refusal fact and the guest's own unsuccessful exit before shutdown.
+The isolated clock starts at 2027-01-01 UTC, inside the test certificate
+period. Public HTTPS still uses the real date.
+
 ### The resolve of each source
 
 - **An archive.** One GET. The resolver computes the BLAKE3 hash of the bytes and the tree hash of the unpacked tree. The pin is `{ address, bytes = blake3:…, tree = blake3:… }`. An address names no state that cannot move: the server can change the file. The pin fixes the first state that the resolve saw, and the fetch refuses any other.
@@ -332,6 +343,18 @@ duplicate framing fields, both forms together, content transformations
 and trailing bytes. A public HTTP/1.1 server need not echo Connection:
 close. The isolated fixture checks that field separately. Both paths
 require complete HTTP framing and authenticated TLS shutdown.
+
+### The download workspace
+
+Keep the response separate from the transport workspace. Count roots
+from the signed store before reserving certificate slots. The workspace
+holds the stable TLS client, certificates, handshake and request buffers
+until authenticated shutdown. An incomplete body or a transport refusal
+leaves the response empty. Diagnostics distinguish a certificate refusal
+before the first body byte from a premature FIN after a fully framed
+body. Only the digest of that rejected body survives the reset.
+After success, reuse the workspace for the
+archive while the response stays alive.
 
 ### One request on a named endpoint
 

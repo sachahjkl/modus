@@ -31,6 +31,12 @@ trust_store_records :: proc(t: ^testing.T) {
 	object, encoded := encode(roots[:], output[:])
 	testing.expect(t, encoded)
 	if !encoded do return
+	for length in 0 ..< format_header.HEADER_SIZE + 4 + 2 * (4 + 8 + 1) {
+		_, fits := root_count(object[:length])
+		testing.expect(t, !fits)
+	}
+	count, fits := root_count(object)
+	testing.expect(t, fits && count == len(roots))
 	for length in 0 ..< len(object) {
 		result, accepted := decode(object[:length], scratch[:])
 		testing.expect(t, !accepted && len(result) == 0)

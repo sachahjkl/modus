@@ -362,6 +362,14 @@ The guest checks the 13-byte file inside the archive. The host compares
 both hashes against the compressed bytes and an independent tree encoder.
 The peer has no connection to the public Internet.
 
+Run `modustool machine https_refusals` for four isolated boots. The
+guest must report a bad certificate for a wrong DNS name, an expired
+certificate for an expired leaf and an unknown authority for an
+unrelated trust store. The fourth peer sends the full chunked response
+and closes TCP without TLS `close_notify`. The host checks the provisional
+body hash and the premature end reported by the guest. Each boot must
+end without an archive or a success record.
+
 For a public test, run `modustool machine github` with Internet access.
 The signed plan grants `https_check` only `github.com:443` and selects
 the Mozilla trust store by hash. The guest fetches `/favicon.ico`,

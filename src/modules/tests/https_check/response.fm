@@ -1,16 +1,6 @@
 #module https_check
 
 #import "modus:contract/byte_order"
-#import "modus:system"
-
-collect :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
-	if len(bytes) == 0 do return true
-	part, status := system.arena_take((^system.Arena)(user), u8, len(bytes))
-	if status != .Succeeded do return false
-	copy(part, bytes)
-	return true
-}
-
 icon_valid :: proc "contextless" (body: []u8) -> bool {
 	// An ICO has a six-byte header and a 16-byte entry per image.
 	if len(body) < 6 || string(body[:4]) != "\x00\x00\x01\x00" do return false

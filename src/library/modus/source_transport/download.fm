@@ -1,0 +1,72 @@
+#module source_transport
+
+#import "modus:contract/source_trust"
+#import "modus:contract/blake3"
+#import "std:net/tls"
+#import "modus:http_client"
+#import "modus:random"
+#import "modus:source_tls"
+#import "modus:system"
+#import "modus:trust_store"
+
+collect_body :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
+	if len(bytes) == 0 do return true
+	part, status := system.arena_take((^system.Arena)(user), u8, len(bytes))
+	if status != .Succeeded do return false
+	copy(part, bytes)
+	return true
+}
+
+Download :: struct {
+	body: []u8,
+	close, chunked: bool,
+	terminal: tls.Tls_Error,
+	rejected_digest: Maybe(blake3.Hash),
+}
+
+// The caller gives two empty arenas. The body borrows response until reset.
+download :: proc "contextless" (ctx: ^system.Context, url: string, response, work: ^system.Arena, deadline: u64) -> (result: Download, problem: Problem) {
+	if ctx == nil || response == nil || work == nil || work == response || work.used_bytes != 0 || response.used_bytes != 0 do return {}, .Setup
+	host, port, object, selected := source_trust.inputs(ctx)
+	if !selected || port != 443 do return {}, .Setup
+	count := trust_store.root_count(object) or { return {}, .Setup }
+	defer system.arena_reset(work)
+	defer if problem != .None do system.arena_reset(response)
+	target, placed := system.arena_take(work, u8, len(url) + 1)
+	if placed != .Succeeded do return {}, .Setup
+	hosts := [1]string{host}
+	request, made := http_client.request_make(target, hosts[:], url, .Get)
+	if made != .None do return {}, .Request
+	fixed :: len("GET  HTTP/1.1\r\nHost: \r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
+	wire, allocated := system.arena_take(work, u8, fixed + len(request.target) + len(host))
+	if allocated != .Succeeded do return {}, .Setup
+	roots, sized := system.arena_take(work, source_tls.Certificate, count)
+	if sized != .Succeeded do return {}, .Setup
+	handshake, reserved := system.arena_take(work, u8, source_tls.HANDSHAKE_CAPACITY)
+	if reserved != .Succeeded do return {}, .Setup
+	clients, created := system.arena_take(work, Client, 1)
+	if created != .Succeeded do return {}, .Setup
+	client := &clients[0]
+	client^ = {}
+	scratch, opened := system.arena_create(work.reserved_pages, work.budget)
+	if opened != .Succeeded do return {}, .Setup
+	defer if system.arena_end(&scratch) != .Succeeded && problem == .None {
+		result, problem = {}, .Setup
+	}
+	reader := http_client.Response_Reader{scratch = &scratch, sink = collect_body, user = response}
+	generator: random.Generator
+	if !random.generator_from_context(&generator, ctx) do return {}, .Entropy
+	status := exchange(client, ctx, &generator, roots, handshake, request, wire, http_client.response_receive, &reader, deadline)
+	if status == .Tls {
+		result.terminal = client.stream.terminal
+		if result.terminal == .Transport_Error && client.connections[0].state == .Close_Wait &&
+		   reader.done && !reader.refused {
+			result.rejected_digest = blake3.hash(response.base[:response.used_bytes])
+			result.close, result.chunked = reader.close, reader.chunked
+		}
+		return result, status
+	}
+	if status != .None do return {}, status
+	if !reader.done || reader.refused do return {}, .Response
+	return {body = response.base[:response.used_bytes], close = reader.close, chunked = reader.chunked}, .None
+}
