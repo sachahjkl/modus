@@ -28,6 +28,17 @@ yield_cpu :: proc "contextless" (user: rawptr) {
 }
 
 start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) -> iwl7265.Init_Refusal {
+	frames_memory := ctx.handles[iwl7265.FRAME_RING]
+	configured := frames_memory != 0
+	if configured != (ctx.handles[iwl7265.PROFILE_GRANT] != 0) do return .Configuration
+	frames: ring.Ring
+	if configured {
+		// Network gives its region as soon as the peer maps the ring.
+		opened, status := system.ring_open(frames_memory, receive_handles = true)
+		if status != .Succeeded do return .Bad_Mapping
+		frames = opened
+	}
+	defer if configured do system.ring_close(&frames)
 	queues := ctx.handles[pci.GRANT_QUEUES]
 	pages, status := system.memory_size(queues)
 	if status != .Succeeded || pages != iwl7265.DMA_PAGES do return .Bad_Mapping
@@ -56,7 +67,10 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 	}
 	session: iwl7265.Radio_Session
 	refusal := iwl7265.start_radio(&session, driver_harness.mmio_register_io(registers), {now = now, yield_cpu = yield_cpu}, dma, &firmware.image, calibration[:])
-	if refusal == .None do refusal = iwl7265.stop_radio(&session)
+	if refusal == .None {
+		if configured do refusal = serve_frames(ctx, &session, &frames, &control)
+		if iwl7265.stop_radio(&session) != .None do refusal = .Stop
+	}
 	if refusal != .None {
 		system.log_fact(.Error, Init_Refused{stage = u64(refusal)})
 	} else {

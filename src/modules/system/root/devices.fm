@@ -563,6 +563,7 @@ driver_start :: proc "contextless" (
 	firmware_bytes: u64 = 0,
 	firmware_count: u64 = 0,
 	install_target: block.Device_Identifier = {},
+	wifi_frames: system.Handle = 0,
 ) -> (driver: ^Started, ring_memory: system.Handle, status: call_outcome.Call_Outcome) {
 	configuration_open() or_return
 	service_name := kind.fixed_module ? kind.name : device_class_holder_name(kind.role, kind.name)
@@ -582,6 +583,7 @@ driver_start :: proc "contextless" (
 	}
 	group, behind_conventional_bridge := bridge_group_of(place.bus)
 	if kind.role == .Wireless_Device && (behind_conventional_bridge || firmware_memory == 0) do return nil, 0, .Grant_Or_Right_Missing
+	if wifi_frames != 0 && (kind != DRIVER_INTEL_WIFI || wifi_profile_memory == 0) do return nil, 0, .Grant_Or_Right_Missing
 	for &item in started {
 		if item.process != 0 && item.is_driver && (item.device == place || (behind_conventional_bridge && item.bridge_group == group)) {
 			return nil, 0, .Wrong_State // One service for one device, and for all the devices behind one conventional bridge.
@@ -709,6 +711,10 @@ driver_start :: proc "contextless" (
 		system.grant_put(&context_grants, pci.GRANT_FIRMWARE, {firmware_memory, {.Read}})
 		system.value_put(&values, pci.VALUE_FIRMWARE_BYTES, firmware_bytes)
 		system.value_put(&values, pci.VALUE_FIRMWARE_COUNT, firmware_count)
+	}
+	if wifi_frames != 0 {
+		system.grant_put(&context_grants, iwl7265.FRAME_RING, {wifi_frames, {.Read, .Write}})
+		system.grant_put(&context_grants, iwl7265.PROFILE_GRANT, {wifi_profile_memory, {.Read}})
 	}
 	if kind.role == .Network_Device {
 		network_device_windows = armed.windows

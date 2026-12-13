@@ -15,6 +15,7 @@ scan_request :: proc "contextless" (m: ^Adapter, data: []u8) -> bool {
 	}
 	channels := []u16{6, 36}
 	if m.report.scans == 1 do channels = []u16{11}
+	if m.report.scans == 2 && m.link != nil && m.link.profile != nil do channels = []u16{36}
 	if int(data[4]) != len(channels) do return false
 	for channel, i in channels {
 		entry := 764 + 12 * i
@@ -41,10 +42,12 @@ scan_response :: proc "contextless" (m: ^Adapter, p: []u8) -> []u8 {
 		m.notification += 1
 	}
 	p[2], p[3] = 0, 0x80
+	if m.report.scans == 2 && m.link != nil && m.link.profile != nil do step += 4
 	if step > 8 || m.report.scans == 1 {
 		if m.fault == .Scan_Timeout || step > 9 do return nil
 		p[0] = 0x6d
 		p[6] = 2 if m.fault == .Scan_Aborted else 1
+		m.report.scans += 1
 		return p[:16]
 	}
 	channel := u8(6 if step <= 4 else 36)
@@ -96,12 +99,10 @@ exercise_discovery :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session
 	m.report.networks = len(found)
 
 	if iwl7265.associate_open(s, protected) != .Configuration || m.report.management_frames != 0 do return .Association
-	m.report.scans += 1
 	empty, problem := iwl7265.discover(s, []u16{11}, scratch)
 	if problem != .None do return problem
 	if len(empty) != 0 do return .Scan
 	if s.selected.length != 0 do return .Association
-	m.report.scans += 1
 	m.report.active_after_scan = m.running && m.report.stops == 1 && s.state == .Ready
 	if !m.report.active_after_scan do return .Scan
 	return .None

@@ -1,0 +1,62 @@
+#module iwl7265
+
+#import "driver:pci"
+
+// An Intel station requires a private IOMMU domain. The two slots for
+// devices behind a conventional bridge are therefore never occupied.
+FRAME_RING :: pci.GRANT_BRIDGE_DEVICE
+PROFILE_GRANT :: FRAME_RING + 1
+#assert(PROFILE_GRANT < pci.GRANT_FIRMWARE)
+
+provider_online :: proc "contextless" (s: ^Radio_Session) -> bool {
+	return s != nil && s.state == .Associated && s.provider != nil && radio_enabled(s)
+}
+
+Service_Phase :: enum { Waiting, Starting, Serving, Stopped }
+Service_Action :: enum { Enable, Keep, Revoke }
+
+Service_Control :: struct {
+	phase: Service_Phase,
+	configured: bool,
+	deadline: u64,
+}
+
+// Plan values in milliseconds. One heartbeat per second leaves room
+// for a two-second TX wait and scheduling delays before revocation.
+HEARTBEAT_INTERVAL :: 1000
+SERVICE_TIMEOUT :: 5 * HEARTBEAT_INTERVAL
+
+service_begin :: proc "contextless" (configured: bool, now: u64) -> Service_Control {
+	// Ten seconds cover INIT, calibration and runtime. A configured
+	// station also needs a full scan and the association exchanges.
+	budget := u64(60_000 if configured else 10_000)
+	return {phase = .Waiting, configured = configured, deadline = now + budget}
+}
+
+// Only the first request can enable DMA. A late message cannot revive
+// the grant, even when it arrived before root processed the timeout.
+service_request :: proc "contextless" (control: ^Service_Control, word: u32, now: u64) -> Service_Action {
+	if now < control.deadline {
+		switch control.phase {
+		case .Waiting:
+			if word == u32(Request.Start) {
+				control.phase = .Starting
+				return .Enable
+			}
+		case .Starting:
+			if control.configured && word == u32(Request.Serving) {
+				control.phase = .Serving
+				control.deadline = now + SERVICE_TIMEOUT
+				return .Keep
+			}
+		case .Serving:
+			if word == u32(Request.Heartbeat) {
+				control.deadline = now + SERVICE_TIMEOUT
+				return .Keep
+			}
+		case .Stopped:
+		}
+	}
+	control.phase = .Stopped
+	return .Revoke
+}

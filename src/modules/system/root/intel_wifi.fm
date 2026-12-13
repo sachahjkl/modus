@@ -7,94 +7,156 @@
 #import "modus:contract/iwl_firmware"
 rd :: #import "modus:contract/root_delegation"
 #import "modus:system"
+#import "modus:contract/frame"
+#import "modus:wifi_profile"
 
 DRIVER_INTEL_WIFI :: Driver{"intel_wifi", .Wireless_Device, ring.CAPACITY, iwl7265.SERVICE_RING, true}
 
 wifi_process: ^Started
 wifi_ring: ring.Ring
 wifi_memory: system.Handle
-wifi_deadline: u64 = system.WAIT_FOREVER
+wifi_control: iwl7265.Service_Control
+wifi_profile_memory: system.Handle
+wifi_profile_address: rawptr
+
+wifi_configured :: proc "contextless" () -> bool {
+	return system.image_resource_find(image, "intel_wifi_profile") != nil
+}
+
+// A principal service restart removes the authority to use its key.
+wifi_profile_forget :: proc "contextless" () {
+	if wifi_profile_memory == 0 do return
+	if wifi_process != nil do started_process_stop(wifi_process)
+	#secure (^wifi_profile.Profile)(wifi_profile_address)^ = {}
+	system.memory_unmap(wifi_profile_address)
+	system.close(wifi_profile_memory)
+	wifi_profile_memory, wifi_profile_address = 0, nil
+}
+
+wifi_profile_open :: proc "contextless" (key: ^[32]u8) {
+	wifi_profile_forget()
+	resource := system.image_resource_find(image, "intel_wifi_profile")
+	if resource == nil || resource.size != wifi_profile.SEALED_BYTES ||
+	   !system.image_entry_check(image, &image_checks, resource) do return
+	sealed := image[resource.offset:][:resource.size]
+	profile: wifi_profile.Profile
+	defer { #secure profile = {} }
+	if !wifi_profile.open(key, sealed, &profile) do return
+	memory, status := system.memory_create(1)
+	if status != .Succeeded do return
+	address, mapped := system.memory_map(memory, {.Write})
+	if mapped != .Succeeded {
+		system.close(memory)
+		return
+	}
+	(^wifi_profile.Profile)(address)^ = profile
+	wifi_profile_memory, wifi_profile_address = memory, address
+}
+
+wifi_deadline :: proc "contextless" () -> u64 {
+	if wifi_process == nil || wifi_process.first_stop_ask != .None do return system.WAIT_FOREVER
+	return wifi_control.deadline
+}
 
 wifi_ring_close :: proc "contextless" () {
 	system.ring_close(&wifi_ring)
 	system.close(wifi_memory)
 	wifi_process = nil
-	wifi_deadline = system.WAIT_FOREVER
+	wifi_control = {}
 	wifi_memory = 0
 	wifi_ring = {}
 }
 
-// Only the first request can enable DMA. A stop request or protocol error
-// disables bus mastering before Process_Stop removes the IOMMU domain.
+// Stop through the same gate on timeout, client loss and protocol errors.
+// Keep the private ring until reap, after PCI bus mastering is disabled.
 wifi_requests :: proc "contextless" (wait: ^system.Wait) {
 	if wifi_process == nil || wifi_process.first_stop_ask != .None do return
-	if system.time() >= wifi_deadline || ring.counters_refused(&wifi_ring.commands) {
+	now := system.time()
+	if now >= wifi_control.deadline || ring.counters_refused(&wifi_ring.commands) ||
+	   ring.counters_refused(&wifi_ring.completions) {
 		started_process_stop(wifi_process)
-		wifi_ring_close()
 		return
 	}
 	if request, found := root_receive(&wifi_ring.commands, "the Intel wireless service"); found {
-		if request.kind != u32(iwl7265.Request.Start) || wifi_process.bus_master_active {
+		switch iwl7265.service_request(&wifi_control, request.kind, now) {
+		case .Revoke:
 			started_process_stop(wifi_process)
-			wifi_ring_close()
 			return
-		}
-		place := wifi_process.device
-		if _, found := classified_identity_at(place, .Wireless_Device); !found {
-			started_process_stop(wifi_process)
-			wifi_ring_close()
-			return
-		}
-		command := pci.read_16(place, pci.OFFSET_COMMAND)
-		pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_BUS_MASTER)
-		wifi_process.bus_master_active = true
-		if pci.read_16(place, pci.OFFSET_COMMAND) & pci.COMMAND_BUS_MASTER == 0 ||
-		   !system.send(&wifi_ring.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded)}) {
-			started_process_stop(wifi_process)
-			wifi_ring_close()
-			return
+		case .Keep:
+			if !wifi_process.bus_master_active || wifi_profile_memory == 0 {
+				started_process_stop(wifi_process)
+				return
+			}
+		case .Enable:
+			place := wifi_process.device
+			if _, valid := classified_identity_at(place, .Wireless_Device); !valid || wifi_process.bus_master_active {
+				started_process_stop(wifi_process)
+				return
+			}
+			command := pci.read_16(place, pci.OFFSET_COMMAND)
+			pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_BUS_MASTER)
+			wifi_process.bus_master_active = true
+			if pci.read_16(place, pci.OFFSET_COMMAND) & pci.COMMAND_BUS_MASTER == 0 ||
+			   !system.send(&wifi_ring.completions, ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded)}) {
+				started_process_stop(wifi_process)
+				return
+			}
 		}
 	}
 	system.wait_records(wait, &wifi_ring.commands)
 }
 
-// The boot image signs the module and its matching pair of firmware images.
-// This diagnostic device never offers the frame service to network clients.
 intel_wifi_start :: proc "contextless" () {
-	if len(image_file_checked("intel_wifi")) == 0 do return
+	if !wifi_configured() do _, _, _ = wifi_start(false)
+}
+
+wifi_start :: proc "contextless" (configured: bool) -> (^Started, system.Handle, call_outcome.Call_Outcome) {
+	if wifi_process != nil || configured != wifi_configured() do return nil, 0, .Wrong_State
+	if configured && (wifi_profile_memory == 0 || !machine_key_held()) do return nil, 0, .Grant_Or_Right_Missing
+	if len(image_file_checked("intel_wifi")) == 0 do return nil, 0, .Nothing_Has_That_Name
+	frames: system.Handle
+	if configured {
+		frame_status: call_outcome.Call_Outcome
+		frames, frame_status = system.memory_create(ring.pages(frame.RING_CAPACITY))
+		if frame_status != .Succeeded do return nil, 0, frame_status
+	}
+	defer if frames != 0 do system.close(frames)
+	refusal := call_outcome.Call_Outcome.Nothing_Has_That_Name
 	for item in classified_devices[:classified_device_count] {
 		if item.role != .Wireless_Device do continue
 		resource := system.image_resource_find(image, "intel7265")
-		if resource == nil do return
-		if !system.image_entry_check(image, &image_checks, resource) || resource.size != iwl_firmware.BUNDLE_BYTES do return
+		if resource == nil do return nil, 0, .Argument_Refused
+		if !system.image_entry_check(image, &image_checks, resource) || resource.size != iwl_firmware.BUNDLE_BYTES do return nil, 0, .Argument_Refused
 		bundle := image[resource.offset:][:resource.size]
 		hashes := iwl_firmware.IMAGE_HASHES
 		header, issue := rd.firmware_bundle_verify(bundle, hashes[:])
-		if issue != .None do return
+		if issue != .None do return nil, 0, .Argument_Refused
 		blobs: [len(hashes)][]u8
 		for &blob, index in blobs {
-			blob = rd.firmware_bundle_entry_bytes(bundle, &header, index) or { return }
+			blob = rd.firmware_bundle_entry_bytes(bundle, &header, index) or { return nil, 0, .Argument_Refused }
 		}
 		memory, size, status := firmware_bundle_memory_create(blobs[:], hashes[:])
-		if status != .Succeeded do return
+		if status != .Succeeded do return nil, 0, status
 		defer system.close(memory)
-		driver, channel, started_status := driver_start(item.place, DRIVER_INTEL_WIFI, firmware_memory = memory, firmware_bytes = size, firmware_count = len(hashes))
+		driver, channel, started_status := driver_start(item.place, DRIVER_INTEL_WIFI, firmware_memory = memory, firmware_bytes = size, firmware_count = len(hashes), wifi_frames = frames)
 		if started_status != .Succeeded {
 			system.log_fact(.Warning, Intel_Wifi_Refused{status = started_status})
+			if started_status != .Nothing_Has_That_Name do refusal = started_status
 			continue
 		}
 		opened, mapped := system.ring_open(channel)
 		if mapped != .Succeeded {
 			started_process_stop(driver)
 			system.close(channel)
-			return
+			return nil, 0, mapped
 		}
 		wifi_process, wifi_ring, wifi_memory = driver, opened, channel
-		// Plan value: two ALIVE waits, calibration and four seconds for setup,
-		// transfers and shutdown. Individual retries cannot extend this deadline.
-		wifi_deadline = system.time() + 10_000
-		return
+		wifi_control = iwl7265.service_begin(configured, system.time())
+		result := frames
+		frames = 0
+		return driver, result, .Succeeded
 	}
+	return nil, 0, refusal
 }
 
 @(log_fact = "root: Intel 7265 service could not start: {status}")

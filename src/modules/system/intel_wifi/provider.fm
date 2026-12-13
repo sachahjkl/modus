@@ -1,0 +1,68 @@
+#module intel_wifi
+
+#import "driver:iwl7265"
+#import "modus:contract/ring"
+#import "modus:random"
+#import "modus:system"
+#import "modus:wifi_profile"
+
+@(log_fact = "intel_wifi: the protected association is ready for network frames")
+Serving :: struct {}
+
+@(private = "file")
+join_network :: proc "contextless" (ctx: ^system.Context, session: ^iwl7265.Radio_Session) -> iwl7265.Init_Refusal {
+	handle := ctx.handles[iwl7265.PROFILE_GRANT]
+	kind, rights, _ := system.handle_state(handle)
+	if kind != .Memory || rights != {.Read} do return .Configuration
+	pages, status := system.memory_size(handle)
+	if status != .Succeeded || pages != 1 do return .Configuration
+	address, mapped := system.memory_map(handle, {})
+	if mapped != .Succeeded do return .Bad_Mapping
+	profile := (^wifi_profile.Profile)(address)^
+	defer { #secure profile = {} }
+	system.memory_unmap(address)
+	system.close(handle)
+	if !wifi_profile.valid(&profile) do return .Configuration
+	generator: random.Generator
+	defer { #secure generator = {} }
+	material := iwl7265.Wpa2_Input{pmk = profile.pmk}
+	defer { #secure material = {} }
+	if !random.generator_from_context(&generator, ctx) ||
+	   !random.fill_for_a_key(&generator, material.nonce[:], .Processor, nil) do return .Configuration
+	return iwl7265.associate_profile(session, profile.ssid[:profile.length], profile.bssid, profile.channel, &material)
+}
+
+serve_frames :: proc "contextless" (ctx: ^system.Context, session: ^iwl7265.Radio_Session, calls, control: ^ring.Ring) -> iwl7265.Init_Refusal {
+	if issue := join_network(ctx, session); issue != .None do return issue
+	provider: iwl7265.Frame_Provider
+	regions: Frame_Regions
+	if !regions_start(&regions, &provider, session, calls, ctx.handles[iwl7265.FRAME_RING]) do return .Bad_Mapping
+	defer regions_stop(&regions)
+
+	if !system.send(&control.commands, {kind = u32(iwl7265.Request.Serving)}) do return .Stop
+	system.log_fact(.Info, Serving{})
+	heartbeat := system.time() + iwl7265.HEARTBEAT_INTERVAL
+	for {
+		wait := system.wait_begin()
+		next := session.rx.next
+		offset := session.rx.offset
+		if issue := iwl7265.provider_step(&provider); issue != .None do return issue
+		system.wake_writer(&calls.commands)
+		system.wake_reader(&calls.completions)
+		current := system.time()
+		if current >= heartbeat {
+			if !iwl7265.provider_online(session) ||
+			   !system.send(&control.commands, {kind = u32(iwl7265.Request.Heartbeat)}) do return .Stop
+			heartbeat = current + iwl7265.HEARTBEAT_INTERVAL
+		}
+		if next != session.rx.next || offset != session.rx.offset do continue
+		// Legacy RX uses polling with interrupts masked. Wait one clock
+		// tick for an idle radio, waking sooner for a network request.
+		if ring.count(&calls.completions) + u32(provider.count) < ring.capacity(&calls.completions) {
+			system.wait_records(&wait, &calls.commands)
+		} else {
+			system.wait_room(&wait, &calls.completions)
+		}
+		system.wait_end(&wait, min(heartbeat, current + 1))
+	}
+}

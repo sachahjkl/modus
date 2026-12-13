@@ -8,6 +8,7 @@ Discovery :: struct {
 	channel: u16,
 	results: []Network,
 	count: int,
+	profile: ^Network,
 }
 
 @(private)
@@ -55,6 +56,14 @@ discovery_packet :: proc "contextless" (scan: ^Discovery, id: u8, body: []u8) ->
 		if len(frame) == 0 do return false, .None
 		network, valid := parse_beacon(frame, channel)
 		if !valid do return false, .None
+		if scan.profile != nil {
+			// A later beacon must never hide a conflicting advertisement.
+			if network.bssid != scan.profile.bssid do return false, .None
+			if network.channel != scan.profile.channel || network.length != scan.profile.length ||
+			   network.ssid != scan.profile.ssid || !network.infrastructure || !network.privacy ||
+			   !network.wpa2 || network.beacon_interval == 0 do return false, .Scan
+			if scan.count != 0 && scan.results[0].beacon_interval != network.beacon_interval do return false, .Scan
+		}
 		for &previous in scan.results[:scan.count] {
 			if previous.bssid == network.bssid {
 				if previous.privacy != network.privacy || previous.infrastructure != network.infrastructure ||
@@ -77,11 +86,31 @@ discovery_packet :: proc "contextless" (scan: ^Discovery, id: u8, body: []u8) ->
 // The caller lends scratch space for one scan. Only the returned slice
 // contains published networks. A command fault invalidates the session.
 discover :: proc "contextless" (s: ^Radio_Session, channels: []u16, scratch: []Network, target: ^[6]u8 = nil) -> (networks: []Network, refusal: Init_Refusal) {
+	return scan_networks(s, channels, scratch, target, nil)
+}
+
+associate_profile :: proc "contextless" (s: ^Radio_Session, ssid: []u8, bssid: [6]u8, channel: u16, material: ^Wpa2_Input) -> Init_Refusal {
+	profile := Network{bssid = bssid, channel = channel, length = len(ssid)}
+	if s == nil || s.state != .Ready || len(ssid) == 0 || len(ssid) > len(profile.ssid) ||
+	   bssid == ([6]u8{}) || bssid[0] & 1 != 0 || material == nil ||
+	   material.nonce == ([32]u8{}) || material.pmk == ([32]u8{}) do return .Configuration
+	copy(profile.ssid[:], ssid)
+	// The profile identifies exactly one BSSID on one channel.
+	channels := [?]u16{channel}
+	match: [1]Network
+	found, issue := scan_networks(s, channels[:], match[:], &profile.bssid, &profile)
+	if issue != .None do return issue
+	if len(found) != 1 do return .Scan
+	return associate_wpa2(s, bssid, material)
+}
+
+@(private)
+scan_networks :: proc "contextless" (s: ^Radio_Session, channels: []u16, scratch: []Network, target: ^[6]u8, profile: ^Network) -> (networks: []Network, refusal: Init_Refusal) {
 	if s == nil || s.state != .Ready do return nil, .Scan
 	request: [PASSIVE_REQUEST_BYTES]u8
 	data, ok := passive_request(request[:], channels, s.radio.sku, s.config.phy)
 	if !ok do return nil, .Configuration
-	scan := Discovery{channels = channels, results = scratch}
+	scan := Discovery{channels = channels, results = scratch, profile = profile}
 	s.state = .Scanning
 	s.selected = {}
 	_, issue := exchange(s, .Passive_Scan, data, false, &scan)

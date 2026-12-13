@@ -332,6 +332,7 @@ machine_key_take :: proc "contextless" (values: ^[7]u64, completion: ^[7]u64) ->
 			machine_key_without_passphrase = unlock_run.mode == .Seal_Machine_Key
 		}
 		table.key_held = principals_table_key_send(principals.MACHINE, &key)
+		if table.key_held do wifi_profile_open(&key)
 		table.state = .Reading
 		persisted_table_read_begin(principals.MACHINE)
 		return .Succeeded
@@ -412,6 +413,7 @@ persisted_table_key_again :: proc "contextless" (principal: u64, key: ^[disk_pro
 		return root_ring.refuse(completion, .Argument_Refused, kind, .Not_Authentic, .Bytes)
 	}
 	table.key_held = principals_table_key_send(principal, key)
+	if principal == principals.MACHINE && table.key_held do wifi_profile_open(key)
 	if !table.key_held {
 		return .Succeeded
 	}
@@ -767,6 +769,7 @@ persisted_tables_step :: proc "contextless" () {
 // persisted_tables_service_ended ends each call that the principals service
 // held when it stopped. The new service holds no key.
 persisted_tables_service_ended :: proc "contextless" () {
+	wifi_profile_forget()
 	for number in 0 ..< u64(principals.PRINCIPAL_CAPACITY) {
 		table := &persisted_tables[number]
 		table.key_held = false

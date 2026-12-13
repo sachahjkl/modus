@@ -24,6 +24,7 @@
 #import "boot_image"
 #import "modus:contract/plans_recipes"
 #import "modus:contract/modus_source"
+#import "modus:wifi_profile"
 #import "modus:contract/byte_order"
 
 #import "std:bytes"
@@ -1087,6 +1088,7 @@ build_desktop_scenario_volume :: proc(
 	rebuild: ^Desktop_Rebuild = nil,
 	no_block_devices: bool = false,
 	wifi_bundle: []u8 = nil,
+	wifi_record: []u8 = nil,
 	persistence_test: bool = false,
 	download_test: bool = false,
 	viewer_test: bool = false,
@@ -1118,7 +1120,7 @@ build_desktop_scenario_volume :: proc(
 	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,assistant,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
 	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
 	if len(wifi_bundle) != 0 {
-		if !no_block_devices do return "", 0, false
+		if !no_block_devices && len(wifi_record) != wifi_profile.SEALED_BYTES do return "", 0, false
 		desktop_filter = desktop_modules + ",usb_xhci,usb_hid,intel_wifi"
 	}
 	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
@@ -1262,7 +1264,11 @@ build_desktop_scenario_volume :: proc(
 	}
 	if no_block_devices {
 		if collections.append(&extra_res, Boot_Image_File{name = "no_block_devices", data = transmute([]u8)string("1")}) != .None do return "", 0, false
-		if len(wifi_bundle) != 0 && collections.append(&extra_res, Boot_Image_File{name = "intel7265", data = wifi_bundle}) != .None do return "", 0, false
+	}
+	if len(wifi_bundle) != 0 && collections.append(&extra_res, Boot_Image_File{name = "intel7265", data = wifi_bundle}) != .None do return "", 0, false
+	if len(wifi_record) != 0 {
+		if no_block_devices || len(wifi_bundle) == 0 do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File{name = "intel_wifi_profile", data = wifi_record}) != .None do return "", 0, false
 	}
 	if !append_desktop_resources(arena, &extra_res) do return "", 0, false
 	t_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return "", 0, false }
@@ -1833,6 +1839,16 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
 	if opts.subcommand == "development" do work_dir = WORK_MACHINE_DIR + "/development"
+	wifi_bundle, wifi_record: []u8
+	if opts.subcommand == "wifi" {
+		if len(opts.positional) != 3 do return false
+		work_dir = WORK_MACHINE_DIR + "/wifi"
+		wifi_bundle = intel_wifi_bundle(arena, opts.positional[1]) or { return false }
+		wifi_record = read_image(arena, opts.positional[2], wifi_profile.SEALED_BYTES) or {
+			err_str("modustool: cannot read the sealed Intel Wi-Fi profile at its exact size\n")
+			return false
+		}
+	}
 	peer: Dns_Peer
 	dns_peer: ^Dns_Peer
 	roots: []u8
@@ -1866,7 +1882,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if len(roots) == 0 do return false
 	}
 	development: Development_Image
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, development = &development if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -3745,7 +3761,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	case "git_wire":
 		if !run_machine_desktop(arena, tc, opts, .Foreign_Redirect) do return EXIT_FAILURE
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
-	case "desktop", "development", "store_growth", "target", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_build", "mozilla":
+	case "desktop", "wifi", "development", "store_growth", "target", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_build", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

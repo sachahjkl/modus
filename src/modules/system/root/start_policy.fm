@@ -126,7 +126,8 @@ machine_parts_page_create :: proc "contextless" () {
 		if classified_at(scratch_disk_place(), .Block_Device) {
 			parts += {.Scratch_Disk}
 		}
-		if classified_at({device = pci.NETWORK_DEVICE}, .Network_Device) {
+		_, wireless := classified_device_of_role(.Wireless_Device)
+		if (wifi_configured() && wireless) || (!wifi_configured() && classified_at({device = pci.NETWORK_DEVICE}, .Network_Device)) {
 			parts += {.Network_Device}
 		}
 		if classified_at({device = pci.SOUND_DEVICE}, .Sound_Device) {

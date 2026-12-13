@@ -1,0 +1,91 @@
+#module wifi_profile
+
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+aead :: #import "modus:cryptography/chacha20poly1305"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+
+// The signed resource carries a nonce, the encrypted fields in declaration
+// order without padding, and the authentication tag. The channel is little endian.
+Profile :: struct {
+	ssid:    [32]u8,
+	length:  u8,
+	bssid:   [6]u8,
+	channel: u16,
+	pmk:     [32]u8,
+}
+
+@(private)
+PLAIN_BYTES :: 32 + 1 + 6 + 2 + 32
+@(private)
+TAG_OFFSET :: aead.XIV_SIZE + PLAIN_BYTES
+SEALED_BYTES :: TAG_OFFSET + aead.TAG_SIZE
+
+valid :: proc "contextless" (profile: ^Profile) -> bool {
+	if profile == nil || profile.length == 0 || int(profile.length) > len(profile.ssid) do return false
+	if crypto.is_zero_constant_time(profile.ssid[profile.length:]) != 1 ||
+	   profile.bssid[0] & 1 != 0 || profile.bssid == {} ||
+	   crypto.is_zero_constant_time(profile.pmk[:]) != 0 do return false
+
+	// The Intel station uses 20 MHz channels on either band, without channel 14.
+	channel := profile.channel
+	return (channel >= 1 && channel <= 13) ||
+	       (channel % 4 == 0 && ((channel >= 36 && channel <= 64) || (channel >= 100 && channel <= 144))) ||
+	       (channel % 4 == 1 && channel >= 149 && channel <= 165)
+}
+
+@(private)
+initialize :: proc "contextless" (cipher: ^aead.Context, machine: ^[32]u8, nonce: []u8) -> bool {
+	if machine == nil || crypto.is_zero_constant_time(machine[:]) != 0 ||
+	   crypto.is_zero_constant_time(nonce) != 0 do return false
+	key := blake3.derive_key("modus intel wifi profile v1", machine[:])
+	defer crypto.zero_explicit(&key, size_of(key))
+	if crypto.is_zero_constant_time(key[:]) != 0 do return false
+	context = Context{}
+	aead.init_xchacha(cipher, key[:])
+	return true
+}
+
+// Use a fresh nonce for each seal under the same machine key.
+seal :: proc "contextless" (machine: ^[32]u8, nonce: [24]u8, profile: ^Profile, output: []u8) -> bool {
+	if len(output) != SEALED_BYTES || !valid(profile) do return false
+	cipher: aead.Context
+	if !initialize(&cipher, machine, nonce[:]) do return false
+	defer aead.reset(&cipher)
+	plain: [PLAIN_BYTES]u8
+	defer crypto.zero_explicit(&plain, size_of(plain))
+	copy(plain[:32], profile.ssid[:])
+	plain[32] = profile.length
+	copy(plain[33:39], profile.bssid[:])
+	byte_order.write_u16_little_endian(plain[:], 39, profile.channel)
+	copy(plain[41:], profile.pmk[:])
+	context = Context{}
+	copy(output[:aead.XIV_SIZE], nonce[:])
+	aead.seal(&cipher, output[aead.XIV_SIZE:TAG_OFFSET], output[TAG_OFFSET:], nonce[:], nil, plain[:])
+	return true
+}
+
+open :: proc "contextless" (machine: ^[32]u8, input: []u8, profile: ^Profile) -> bool {
+	if len(input) != SEALED_BYTES || profile == nil do return false
+	// Authenticate the same bytes that the cipher reads, even for a shared input.
+	record: [SEALED_BYTES]u8
+	copy(record[:], input)
+	nonce := record[:aead.XIV_SIZE]
+	cipher: aead.Context
+	if !initialize(&cipher, machine, nonce) do return false
+	defer aead.reset(&cipher)
+	plain: [PLAIN_BYTES]u8
+	defer crypto.zero_explicit(&plain, size_of(plain))
+	context = Context{}
+	if !aead.open(&cipher, plain[:], nonce, nil, record[aead.XIV_SIZE:TAG_OFFSET], record[TAG_OFFSET:]) do return false
+	candidate: Profile
+	defer crypto.zero_explicit(&candidate, size_of(candidate))
+	copy(candidate.ssid[:], plain[:32])
+	candidate.length = plain[32]
+	copy(candidate.bssid[:], plain[33:39])
+	candidate.channel = byte_order.read_u16_little_endian(plain[:], 39)
+	copy(candidate.pmk[:], plain[41:])
+	if !valid(&candidate) do return false
+	profile^ = candidate
+	return true
+}

@@ -357,7 +357,12 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 			status = .Succeeded
 		}
 	} else if .Network_Device in grants {
-		work.driver, work.device_ring, status = driver_start(network_device_place(), DRIVER_FRAME)
+		if wifi_configured() {
+			if name != role_holder_name(.Network) do return start_kernel_refused(work, .Grant_Or_Right_Missing)
+			work.driver, work.device_ring, status = wifi_start(true)
+		} else {
+			work.driver, work.device_ring, status = driver_start(network_device_place(), DRIVER_FRAME)
+		}
 	} else if .Sound_Device in grants {
 		// The sound service runs persistently when present at boot so settings
 		// and compositor can connect to "sound" at any time. A client with

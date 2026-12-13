@@ -7,8 +7,9 @@
 #import "driver:iwl7265"
 #import "driver:iwl7265_model"
 #import "modus:contract/iwl_firmware"
+#import "modus:wifi_profile"
 
-@(private = "file")
+@(private)
 read_image :: proc(arena: ^memory.Arena, path: string, expected: int) -> (data: []u8, ok: bool) {
 	file := os.open(path, {.Read}) or { return nil, false }
 	defer _ = os.close(file)
@@ -98,7 +99,15 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 				return EXIT_FAILURE
 			}
 		}
-		link := iwl7265_model.Network_Client{user = &state, step = wireless_dhcp}
+		// Public fixtures for the encrypted profile and simulated AP.
+		fixture := wifi_profile.Profile{ssid = {'l','a','b'}, length = 3, bssid = {2,0,0,0,0,2}, channel = 36}
+		for &value, index in fixture.pmk do value = u8(index)
+		machine := [32]u8{1}
+		sealed: [wifi_profile.SEALED_BYTES]u8
+		profile: wifi_profile.Profile
+		if !wifi_profile.seal(&machine, {u8(api)}, &fixture, sealed[:]) ||
+		   !wifi_profile.open(&machine, sealed[:], &profile) do return EXIT_FAILURE
+		link := iwl7265_model.Network_Client{user = &state, step = wireless_dhcp, profile = &profile}
 		connected := iwl7265_model.simulate(&image, dma, storage[:], .None, true, &link)
 		lease := state.client.lease
 		if connected.refusal != .None || connected.bad_transfer || connected.dhcp_replies != 2 ||
@@ -111,7 +120,7 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 			return EXIT_FAILURE
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: DHCP bound 192.0.2.42/24, router 192.0.2.1, DNS 192.0.2.53, {} s over CCMP; damaged and unrelated ACKs refused\n", api, lease.lease_seconds)
-		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: same frame provider, ARP resolved 192.0.2.1, {} ICMP replies (17 and 1472 bytes), active until detach\n", api, state.echoes)
+		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: sealed profile, Attach, 12 heartbeats, ARP resolved 192.0.2.1, {} ICMP replies (17 and 1472 bytes), detached once, late heartbeat refused\n", api, state.echoes)
 	}
 	return EXIT_OK
 }

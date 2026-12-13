@@ -49,18 +49,23 @@ exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Sessi
 	target := [6]u8{2,0,0,0,0,2}
 
 	if iwl7265.associate_open(s, target) != .Configuration do return .Association
-	results: [2]iwl7265.Network
-	found, problem := iwl7265.discover(s, []u16{6,36}, results[:], &target)
-	if problem != .None do return problem
-	if len(found) != 2 || s.selected.bssid != target do return .Association
-	m.report.scans += 1
-	results = {}
+	configured := m.link != nil && m.link.profile != nil
+	if !configured {
+		results: [2]iwl7265.Network
+		found, problem := iwl7265.discover(s, []u16{6,36}, results[:], &target)
+		if problem != .None do return problem
+		if len(found) != 2 || s.selected.bssid != target do return .Association
+	}
 	input: iwl7265.Wpa2_Input
 	for &value, i in input.pmk do value = u8(i)
 	for &value, i in input.nonce do value = u8(i + 32)
 	if m.fault == .Wrong_Pmk do input.pmk[0] ~= 1
 	issue: iwl7265.Init_Refusal
-	if m.access_point.wpa2 {
+	if configured {
+		profile := m.link.profile
+		input.pmk = profile.pmk
+		issue = iwl7265.associate_profile(s, profile.ssid[:profile.length], profile.bssid, profile.channel, &input)
+	} else if m.access_point.wpa2 {
 		if iwl7265.associate_open(s, target) != .Configuration do return .Association
 		issue = iwl7265.associate_wpa2(s, target, &input)
 	} else {
@@ -71,6 +76,7 @@ exercise_association :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Sessi
 		if m.running || s.association_id != 0 || s.state != .Idle do m.report.bad_transfer = true
 		return issue
 	}
+
 	m.report.association_id = s.association_id
 	if m.access_point.wpa2 {
 		m.report.keys_verified = session_keys_match(s) && m.report.key_messages == 4

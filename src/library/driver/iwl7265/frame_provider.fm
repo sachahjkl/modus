@@ -5,12 +5,23 @@
 #import "modus:contract/frame"
 #import "modus:contract/ring"
 
-// The owner supplies a mapped ring and a validated frame region. Never
-// retain either across a radio reset, even if the same station reconnects.
+Frame_Mapping :: struct {
+	handle: u64,
+	bytes: []u8,
+}
+
+Frame_Mapper :: struct {
+	user: rawptr,
+	open: proc "contextless" (user: rawptr, command: frame.Command, handle: u64) -> (Frame_Mapping, call_outcome.Call_Outcome, [7]u64),
+	close: proc "contextless" (user: rawptr, mapping: Frame_Mapping),
+}
+
 Frame_Provider :: struct {
 	session: ^Radio_Session,
 	calls: ^ring.Ring,
-	region: []u8,
+	mapper: Frame_Mapper,
+	region: Frame_Mapping,
+	reads: [frame.READ_REGION_CAPACITY]Frame_Mapping,
 	// Each outstanding Receive reserves one completion on the frame ring.
 	waiting: [frame.RING_CAPACITY]ring.Record,
 	first, count: int,
@@ -19,17 +30,38 @@ Frame_Provider :: struct {
 }
 
 attach_provider :: proc "contextless" (p: ^Frame_Provider, s: ^Radio_Session, calls: ^ring.Ring, region: []u8) -> bool {
+	if len(region) < frame.FRAME_LIMIT || calls == nil || calls.head == nil || !ring.empty(&calls.commands) do return false
+	if !start_provider(p, s, calls) do return false
+	p.region.bytes = region
+	return true
+}
+
+// The network client can post Attach while the radio associates.
+start_mapped_provider :: proc "contextless" (p: ^Frame_Provider, s: ^Radio_Session, calls: ^ring.Ring, mapper: Frame_Mapper) -> bool {
+	if mapper.open == nil || mapper.close == nil || !start_provider(p, s, calls) do return false
+	p.mapper = mapper
+	return true
+}
+
+@(private = "file")
+start_provider :: proc "contextless" (p: ^Frame_Provider, s: ^Radio_Session, calls: ^ring.Ring) -> bool {
 	if p == nil || p.session != nil || s == nil || s.provider != nil || s.state != .Associated ||
 	   !s.selected.wpa2 || s.next_packet == 0 || calls == nil || calls.head == nil ||
-	   ring.capacity(&calls.commands) != frame.RING_CAPACITY || len(region) < frame.FRAME_LIMIT ||
-	   !ring.empty(&calls.commands) || !ring.empty(&calls.completions) do return false
-	p^ = {session = s, calls = calls, region = region}
+	   ring.capacity(&calls.commands) != frame.RING_CAPACITY || ring.counters_refused(&calls.commands) ||
+	   !ring.empty(&calls.completions) do return false
+	p^ = {session = s, calls = calls}
 	s.provider = p
 	return true
 }
 
 detach_provider :: proc "contextless" (p: ^Frame_Provider) {
 	if p == nil do return
+	if p.mapper.close != nil {
+		if p.region.handle != 0 do p.mapper.close(p.mapper.user, p.region)
+		for mapping in p.reads {
+			if mapping.handle != 0 do p.mapper.close(p.mapper.user, mapping)
+		}
+	}
 	if p.session != nil && p.session.provider == p do p.session.provider = nil
 	p^ = {}
 }
@@ -50,7 +82,7 @@ frame_arrived :: proc "contextless" (user: rawptr, bytes: []u8) {
 		frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Too_Small, .Bytes, 2, i64(request.values[1]), i64(len(bytes))))
 		return
 	}
-	copy(p.region[request.values[0]:], bytes)
+	copy(p.region.bytes[request.values[0]:], bytes)
 	p.received += 1
 	p.received_bytes += u64(len(bytes))
 	frame_complete(p, request.tag, .Succeeded, {0 = u64(len(bytes))})
@@ -94,16 +126,24 @@ frame_request :: proc "contextless" (p: ^Frame_Provider, request: ring.Record) -
 		frame_complete(p, request.tag, .Succeeded, {address,1,frame.FRAME_LIMIT,frame.RING_CAPACITY-1,1})
 	case .Statistics:
 		frame_complete(p, request.tag, .Succeeded, {0 = p.sent, 1 = p.received, 4 = p.sent_bytes, 5 = p.received_bytes})
-	case .None, .Attach, .Read_Region_Add, .Read_Region_Remove:
+	case .Attach, .Read_Region_Add, .Read_Region_Remove:
+		outcome, values := change_region(p, kind, request)
+		frame_complete(p, request.tag, outcome, values)
+	case .None:
 		frame_complete(p, request.tag, .Operation_Unsupported, errors.ring_fail(request.kind, .Unsupported, .None, 0, i64(request.kind)))
 	case .Receive, .Send:
 		offset, size := request.values[0], request.values[1]
-		if offset > u64(len(p.region)) {
-			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 1, i64(offset), i64(len(p.region))))
+		region := p.region.bytes
+		if len(region) == 0 {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Absent, .Region))
 			return .None
 		}
-		if size > u64(len(p.region)) - offset {
-			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 2, i64(size), i64(u64(len(p.region))-offset)))
+		if offset > u64(len(region)) {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 1, i64(offset), i64(len(region))))
+			return .None
+		}
+		if size > u64(len(region)) - offset {
+			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 2, i64(size), i64(u64(len(region))-offset)))
 			return .None
 		}
 		if kind == .Receive {
@@ -115,10 +155,6 @@ frame_request :: proc "contextless" (p: ^Frame_Provider, request: ring.Record) -
 			p.count += 1
 			return .None
 		}
-		if request.values[3] != 0 {
-			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Absent, .Region, 5, i64(request.values[4])))
-			return .None
-		}
 		if size < 14 || size > frame.FRAME_LIMIT {
 			frame_complete(p, request.tag, .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 2, i64(size), frame.FRAME_LIMIT))
 			return .None
@@ -126,7 +162,14 @@ frame_request :: proc "contextless" (p: ^Frame_Provider, request: ring.Record) -
 		receiver := Ethernet_Receiver{user = p, deliver = frame_arrived}
 		// Freeze the sender's bytes before checking addresses and EtherType.
 		bytes: [frame.FRAME_LIMIT]u8
-		copy(bytes[:], p.region[offset:offset+size])
+		copy(bytes[:], region[offset:offset+size])
+		if request.values[3] != 0 {
+			if problem, refused := append_read_bytes(p, request, bytes[size:]); refused {
+				frame_complete(p, request.tag, .Argument_Refused, problem)
+				return .None
+			}
+			size += request.values[3]
+		}
 		// Ethernet requires zero padding up to its minimum frame size.
 		issue := send_ethernet(p.session, bytes[:max(size, frame.FRAME_LEAST)], &receiver)
 		if issue == .Configuration {
@@ -139,4 +182,56 @@ frame_request :: proc "contextless" (p: ^Frame_Provider, request: ring.Record) -
 		frame_complete(p, request.tag, .Succeeded)
 	}
 	return .None
+}
+
+@(private = "file")
+change_region :: proc "contextless" (p: ^Frame_Provider, kind: frame.Command, request: ring.Record) -> (call_outcome.Call_Outcome, [7]u64) {
+	if p.mapper.open == nil do return .Operation_Unsupported, errors.ring_fail(request.kind, .Unsupported, .None)
+	handle, place := request.values[0], request.values[1]
+	if kind == .Read_Region_Remove {
+		place = request.values[0]
+		if place >= len(p.reads) || p.reads[place].handle == 0 do return .Argument_Refused, errors.ring_fail(request.kind, .Absent, .Region, 1, i64(place))
+		// Sends finish synchronously and never leave the adapter a reference.
+		p.mapper.close(p.mapper.user, p.reads[place])
+		p.reads[place] = {}
+		return .Succeeded, {}
+	}
+	// A repeated number must never close a handle that is still in use.
+	if handle == 0 || handle == p.region.handle do return .Argument_Refused, errors.ring_fail(request.kind, .Handle_Absent, .Lent_Handles, 1, i64(handle))
+	for mapping in p.reads {
+		if handle == mapping.handle do return .Argument_Refused, errors.ring_fail(request.kind, .Handle_Absent, .Lent_Handles, 1, i64(handle))
+	}
+	mapping, outcome, values := p.mapper.open(p.mapper.user, kind, handle)
+	if outcome != .Succeeded do return outcome, values
+	if kind == .Attach {
+		if p.count != 0 {
+			p.mapper.close(p.mapper.user, mapping)
+			return .Callee_Busy, errors.ring_fail(request.kind, .Busy, .Requests, 0, i64(p.count))
+		}
+		if p.region.handle != 0 do p.mapper.close(p.mapper.user, p.region)
+		p.region = mapping
+	} else {
+		if place >= len(p.reads) {
+			p.mapper.close(p.mapper.user, mapping)
+			return .Argument_Refused, errors.ring_fail(request.kind, .Out_Of_Range, .None, 2, i64(place), len(p.reads))
+		}
+		if p.reads[place].handle != 0 {
+			p.mapper.close(p.mapper.user, mapping)
+			return .Argument_Refused, errors.ring_fail(request.kind, .Bad_Value, .None, 2, i64(place))
+		}
+		p.reads[place] = mapping
+	}
+	return .Succeeded, {}
+}
+
+@(private)
+append_read_bytes :: proc "contextless" (p: ^Frame_Provider, request: ring.Record, destination: []u8) -> ([7]u64, bool) {
+	offset, count, place := request.values[2], request.values[3], request.values[4]
+	if place >= len(p.reads) || p.reads[place].handle == 0 do return errors.ring_fail(request.kind, .Absent, .Region, 5, i64(place)), true
+	bytes := p.reads[place].bytes
+	if offset > u64(len(bytes)) do return errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 3, i64(offset), i64(len(bytes))), true
+	room := min(u64(len(destination)), u64(len(bytes)) - offset)
+	if count > room do return errors.ring_fail(request.kind, .Out_Of_Range, .Bytes, 4, i64(count), i64(room)), true
+	copy(destination[:count], bytes[offset:offset+count])
+	return {}, false
 }

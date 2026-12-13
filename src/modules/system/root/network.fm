@@ -361,5 +361,6 @@ network_end :: proc "contextless" (item: ^Started) {
 	}
 	system.ring_close(&item.network)
 	system.close(item.network_memory)
-	network_refuse("the network service stopped")
+	// A new machine key or association can restore a wireless provider.
+	if !wifi_configured() do network_refuse("the network service stopped")
 }

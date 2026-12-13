@@ -327,6 +327,29 @@ restored records. The service stops the adapter after the test.
 Physical startup on the Acer remains unverified.
 This test does not associate with an access point.
 
+### Build a Wi-Fi desktop
+
+Use a machine with a persistent machine key. Prepare a profile with
+`modus:wifi_profile.seal` and a fresh 24-byte nonce. The profile contains
+the SSID, BSSID, channel and WPA2-Personal PMK. Use the machine key of
+the target. Give the builder only the sealed record.
+
+```sh
+nix develop -c modustool machine wifi acer-7265.bundle profile.sealed --debug --jobs=2
+```
+
+The signed desktop includes the driver, firmware and sealed record.
+QEMU checks desktop startup without an Intel adapter. The machine
+authenticates the record after it opens its key. A missing key or a
+damaged record prevents wireless startup. The service never switches
+to an open network or to Ethernet.
+
+On the first network request, the driver scans the selected channel.
+Look for `the protected association is ready for network frames`.
+The driver keeps the association while the network service holds it.
+If the driver stops responding for five seconds, root revokes DMA.
+A later request can start a new association.
+
 ### First boot on the Acer Swift 3 SF314-54
 
 Connect a USB boot mouse directly to the laptop. Check motion and both buttons.

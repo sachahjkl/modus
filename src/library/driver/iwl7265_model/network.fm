@@ -3,10 +3,12 @@
 #import "driver:iwl7265"
 #import "modus:contract/frame"
 #import "modus:wpa2"
+#import "modus:wifi_profile"
 
 // The client exchanges Ethernet frames only. The AP cannot inspect the
 // client state or supply the station with an address out of band.
 Network_Client :: struct {
+	profile: ^wifi_profile.Profile,
 	user: rawptr,
 	step: proc "contextless" (user: rawptr, station: [6]u8, input, output: []u8, now: u64) -> int,
 }

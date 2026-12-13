@@ -473,6 +473,28 @@ key and its own packet counter. Keep the group counter from DHCP.
 The physical startup diagnostic has no network profile or frame grant.
 Its startup deadline remains in force.
 
+## Native Wi-Fi frame service
+
+A signed intel_wifi_profile resource selects the Intel provider for the
+network service. It contains only authenticated ciphertext. Derive a
+separate wrapping key from the opened machine key. Refuse a damaged
+profile instead of falling back to Ethernet or an open association.
+No profile keeps the bounded boot diagnostic. The profile fixes the
+channel, SSID, BSSID and PMK. Only the isolated driver receives a private
+read-only profile page. Generate the station nonce from fresh entropy.
+
+Start the configured provider on demand for the network service. Give
+the driver a private control ring distinct from the frame ring. Open
+the frame ring before calibration so the client can give its region.
+Only a confirmed protected association can enter the serving phase.
+The startup deadline remains until then. Bound the serving phase by
+renewable heartbeats. On loss of the client, heartbeat or control ring,
+root disables bus mastering before Process_Stop and IOMMU teardown.
+Read and write network regions through CPU mappings only. Never grant
+the adapter DMA access to client memory. Copy scatter sends into private
+storage before validation and keep a receive place across idle waits.
+
+
 The device-independent package `modus:wpa2` validates RSN and EAPOL-Key
 bytes. The driver owns the 802.11 envelope, deadlines and DMA lifetime.
 

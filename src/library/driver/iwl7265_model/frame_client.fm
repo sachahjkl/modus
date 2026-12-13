@@ -6,6 +6,28 @@
 #import "modus:contract/ring"
 
 @(private = "file")
+Client_Region :: struct {
+	bytes: []u8,
+	mapped: bool,
+	closed: int,
+}
+
+@(private = "file")
+client_open :: proc "contextless" (user: rawptr, command: frame.Command, handle: u64) -> (iwl7265.Frame_Mapping, call_outcome.Call_Outcome, [7]u64) {
+	region := (^Client_Region)(user)
+	if command != .Attach || handle != 1 || region.mapped do return {}, .Argument_Refused, {}
+	region.mapped = true
+	return {handle = handle, bytes = region.bytes}, .Succeeded, {}
+}
+
+@(private = "file")
+client_close :: proc "contextless" (user: rawptr, mapping: iwl7265.Frame_Mapping) {
+	region := (^Client_Region)(user)
+	if mapping.handle == 1 && raw_data(mapping.bytes) == raw_data(region.bytes) do region.mapped = false
+	region.closed += 1
+}
+
+@(private = "file")
 completed :: proc "contextless" (calls: ^ring.Ring, tag: u32) -> (record: ring.Record, ok: bool) {
 	reply, found := ring.pop(&calls.completions)
 	return reply, found && reply.tag == tag && reply.kind == u32(call_outcome.Call_Outcome.Succeeded)
@@ -20,8 +42,20 @@ exercise_network :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) 
 	calls, opened := ring.open(&memory[0], ring.pages(frame.RING_CAPACITY))
 	region: [2 * frame.PLACE_SIZE]u8
 	provider: iwl7265.Frame_Provider
-	if !opened || !iwl7265.attach_provider(&provider, s, &calls, region[:]) do return .Configuration
+	client := Client_Region{bytes = region[:]}
+	control := iwl7265.service_begin(true, 0)
+	if iwl7265.service_request(&control, u32(iwl7265.Request.Start), 0) != .Enable do return .Configuration
+	if !opened || !ring.push(&calls.commands, {kind = u32(frame.Command.Attach), values = {0 = 1}}) ||
+	   !iwl7265.start_mapped_provider(&provider, s, &calls, {user = &client, open = client_open, close = client_close}) do return .Configuration
 	defer iwl7265.detach_provider(&provider)
+	if iwl7265.service_request(&control, u32(iwl7265.Request.Serving), 1) != .Keep ||
+	   iwl7265.provider_step(&provider) != .None do return .Configuration
+	if _, attached := completed(&calls, 0); !attached || !client.mapped do return .Configuration
+	// Cross the diagnostic deadline with the network region still lent.
+	for tick in 1 ..= 12 {
+		if iwl7265.service_request(&control, u32(iwl7265.Request.Heartbeat), u64(tick)*iwl7265.HEARTBEAT_INTERVAL) != .Keep ||
+		   iwl7265.provider_step(&provider) != .None || !iwl7265.provider_online(s) do return .Stop
+	}
 	if !ring.push(&calls.commands, {kind = u32(frame.Command.Info), tag = 1}) ||
 	   iwl7265.provider_step(&provider) != .None do return .Configuration
 	info, known := completed(&calls, 1)
@@ -71,6 +105,8 @@ exercise_network :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session) 
 	   s.provider != &provider || m.report.stops != 1 do return .Receive
 	m.report.provider_active = true
 	iwl7265.detach_provider(&provider)
+	if client.mapped || client.closed != 1 ||
+	   iwl7265.service_request(&control, u32(iwl7265.Request.Heartbeat), control.deadline) != .Revoke do return .Stop
 	if iwl7265.provider_step(&provider) != .Configuration || s.provider != nil do return .Receive
 	return .None
 }

@@ -1,0 +1,78 @@
+#+build !freestanding
+#+build !modus
+#module wifi_profile_test
+#collection modus ".."
+
+#import "std:testing"
+#import "modus:wifi_profile"
+
+Profile :: wifi_profile.Profile
+SEALED_BYTES :: wifi_profile.SEALED_BYTES
+seal :: wifi_profile.seal
+open :: wifi_profile.open
+
+@(test)
+profile_refusals_and_round_trip :: proc(t: ^testing.T) {
+	machine, wrong, zero: [32]u8
+	machine[0] = 1
+	wrong[0] = 2
+	nonce: [24]u8
+	nonce[23] = 1
+	source := Profile{length = 1, channel = 36}
+	source.ssid[0] = 65
+	source.bssid[0] = 2
+	source.pmk[31] = 1
+	buffer: [SEALED_BYTES + 1]u8
+	record := buffer[:SEALED_BYTES]
+	original := buffer
+	for channel in ([?]u16{0, 14, 15, 35, 37, 68, 96, 101, 145, 148, 150, 166, max(u16)}) {
+		bad := source
+		bad.channel = channel
+		testing.expect(t, !seal(&machine, nonce, &bad, record))
+	}
+	for length in ([?]u8{0, 33, 255}) {
+		bad := source
+		bad.length = length
+		testing.expect(t, !seal(&machine, nonce, &bad, record))
+	}
+	bad := source
+	bad.ssid[1] = 1
+	testing.expect(t, !seal(&machine, nonce, &bad, record))
+	bad = source
+	bad.bssid[0] = 1
+	testing.expect(t, !seal(&machine, nonce, &bad, record))
+	bad.bssid = {}
+	testing.expect(t, !seal(&machine, nonce, &bad, record))
+	bad = source
+	bad.pmk = {}
+	testing.expect(t, !seal(&machine, nonce, &bad, record))
+	testing.expect(t, !seal(&zero, nonce, &source, record))
+	testing.expect(t, !seal(&machine, {}, &source, record))
+	testing.expect(t, !seal(&machine, nonce, &source, record[1:]))
+	testing.expect(t, !seal(&machine, nonce, &source, buffer[:]))
+	testing.expect(t, buffer == original)
+
+	testing.expect(t, seal(&machine, nonce, &source, record))
+	result := Profile{channel = 1}
+	before := result
+	testing.expect(t, !open(&machine, buffer[:], &result))
+	testing.expect(t, !open(&machine, record[1:], &result))
+	testing.expect(t, !open(&wrong, record, &result))
+	testing.expect(t, !open(&zero, record, &result))
+	testing.expect(t, result == before)
+	for index in 0..<len(record) {
+		record[index] ~= 1
+		testing.expect(t, !open(&machine, record, &result))
+		testing.expect(t, result == before)
+		record[index] ~= 1
+	}
+	testing.expect(t, open(&machine, record, &result))
+	testing.expect(t, result == source)
+	source.length = 32
+	source.ssid[31] = 255
+	source.channel = 165
+	nonce[0] = 2
+	testing.expect(t, seal(&machine, nonce, &source, record))
+	testing.expect(t, open(&machine, record, &result))
+	testing.expect(t, result == source)
+}

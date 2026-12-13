@@ -5,7 +5,7 @@
 #import "modus:system"
 
 SERVICE_RING :: 0
-Request :: enum u32 { Start = 1, Stop = 2 }
+Request :: enum u32 { Start = 1, Stop = 2, Serving = 3, Heartbeat = 4 }
 
 // The flow handler owns one staging page until each transfer completes.
 // The receive ring can remain active throughout the transfer.
