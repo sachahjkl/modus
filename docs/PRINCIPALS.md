@@ -38,7 +38,7 @@ The design grows in five layers, from a machine with no principal to one princip
 | 1 | No principal: the root service is the only source of grants. A caller acts for the principal or not (`acts_for_principal`) | Built |
 | 2 | Principal 0 is the machine: its record holds the measure of the system | Built in part: the record, the measure, the machine key sealed by the TPM with its recovery key, and the machine passphrase with the TPM. Its attestation key in the TPM is not built |
 | 3 | One named principal: a passphrase unlocks its session, and the lock ends it | Built in part: the record, the unlock, the session, the encrypted stores, the lock, the seal of its keys by the TPM with its passphrase, with a recovery key, and the change of the passphrase and of the recovery key. Not built: a recovery key on a machine with no TPM |
-| 4 | Several named principals on one machine | Not built: design in section 9 |
+| 4 | Several named principals on one machine | One open session at a time |
 | 5 | One principal on several machines; signed grants between principals | Not built: design in section 9 |
 
 With no named principal, the system runs as principal 0 only, with no unlock: the behavior of layer 2.
@@ -65,7 +65,13 @@ The key that signs the system description is the key of a principal like any oth
 
 A named principal is a principal with a name and keys of its own: two key pairs, kept on the disk sealed under a key that only its passphrase gives, and, on a machine with a TPM and Secure Boot on, that the TPM of this machine releases only to this system ("The keys sealed by the TPM"). Nothing of the passphrase is stored: a wrong passphrase simply fails to open the seal.
 
-A named principal has the number 1. The root service holds two records: principal 0 and one named principal.
+The root service keeps one record for the machine and up to seven records for named principals.
+Only one named principal can have an open session.
+To create another account, the current principal must hold the `Principals` grant.
+Creating another account locks the current session.
+
+To switch accounts, run `lock()`. Select the account with Tab, Up or Down.
+Changing accounts clears the passphrase field. Enter the passphrase for the selected account.
 
 ### The keys
 
@@ -618,7 +624,7 @@ So two principals that run one module have two stores, and the stores of the sys
 | `Principal_Change_End` | `unlock` only | The end of the change (values[4]) and the cause of a refusal (values[5]); the root service gives them to the caller of `Principal_Change` |
 | `Remote_Client` | A process with the grant `Root_Ring` that acts for its principal | values[0..3] a client key of `remote`, values[4] the action, a `Remote_Client_Action`: `Allow` allows it for the principal of the caller, `Revoke` revokes it, each one in the disk grant table of that principal too, `Read` reads the place values[5] of the client table (the key, the principal, its uses for a key of the principal of the caller, and its `Remote_Client_State` in values[6]: `Holds` or `Locked`); another action is refused with `Bad_Value`; the completion of a revocation has the count of the connections that ended in values[0], and 1 in values[1] when the key can come back from the disk ("The client keys of remote"). Refused with `No_Grant` (unit `Acts_For_Principal`), `Full`, `Absent` (a revocation of a key that the principal did not allow), each with the unit `Grants`, and `Refused` (an allow while the disk grant table of the principal takes no change) |
 
-A refusal is an error record with the unit `Principals`: a second named principal ("the receiver has no free place: the table has its 1 named principals"), a lock with no session, a number with no record, a second record of the machine key (`Exists`), a machine key sealed by the TPM on a machine with no TPM service (`Unsupported`).
+A refusal is an error record with the unit `Principals`: a full principal table, a lock with no session, a number with no record, a second record of the machine key (`Exists`), a machine key sealed by the TPM on a machine with no TPM service (`Unsupported`).
 
 **The console:** `principal_create("name")`, `lock()`, `principals()`, `grants("name")`, `machine_passphrase()`, `machine_seal()`, `start_policy_choose("nickname", "hash")`, `start_policy_default()`, `remote_allow("key")`, `remote_display_allow("key", "view")`, `remote_disallow("key")`, `remote_clients()`, and, in a console of the session of a named principal, `passphrase_change()`, `recovery_key_change()`, and `principal_remove()`.
 
@@ -640,5 +646,4 @@ A refusal is an error record with the unit `Principals`: a second named principa
 - **A seal to the measure of the next system.** A signed policy of the publisher of the system, with the version floor of the TPM (`TRUSTED_BOOT.md`, "10. The TPM floors") so that an older system opens nothing: an update then needs no recovery key.
 - **A change and a removal of the machine passphrase, and a change of the recovery key.**
 - **The desktop while locked.** The desktop stays: processes of principal 0 run and can be started. A desktop that shows only `unlock` while a named principal is locked is not built.
-- **Several named principals (layer 4).** The design: one record for each principal in the root service; one file for each in the store of `unlock`; one session at a time on the desktop, or one desktop for each session. Each principal has disjoint stores by the name of the store, and disjoint grants by the principal of each process. No kernel change.
 - **One principal on several machines (layer 5).** The design is `src/md/features/several_machines.md`: the machine identity key from the machine key, a pairing by a code, a paired machine as a row of the client table, the keys of the principal made and sealed by the TPM of each of its machines, a principal root key that stays offline and signs the machine list, a role held on another machine, and the exchange of a store with a merge. A machine with no TPM, or with Secure Boot off, refuses the join of a named principal unless a setting of principal 0 accepts it. A signed grant to another principal names its principal root key and is signed by the signing key of the giver, with a life of at most one day or a revocation list.

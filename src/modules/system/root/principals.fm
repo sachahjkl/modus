@@ -918,7 +918,7 @@ unlock_stopped :: proc "contextless" () {
 	}
 	// The run that proves a wide grant ends by itself, and unlocks nothing:
 	// its stop is no failed unlock.
-	if asked || !principal_locked() || unlock_run.mode == .Prove_Wide_Grant {
+	if asked || !chooser_needs_unlock() || unlock_run.mode == .Prove_Wide_Grant {
 		return
 	}
 	unlock_run.failed_stops += 1
@@ -927,8 +927,9 @@ unlock_stopped :: proc "contextless" () {
 	}
 }
 
-// principal_locked says if a named principal has a record and no session.
-principal_locked :: proc "contextless" () -> bool {
+// Other accounts stay locked throughout a successful session.
+chooser_needs_unlock :: proc "contextless" () -> bool {
+	if seat.state != .Chooser do return false
 	for &record, number in principal_records {
 		if number != principals.MACHINE && record.state == .Locked {
 			return true
@@ -937,13 +938,9 @@ principal_locked :: proc "contextless" () -> bool {
 	return false
 }
 
-// unlock_for_a_locked_principal keeps one rule after each reap: a named
-// principal that is locked has a window of `unlock`. A lock, a close of
-// that window, a stop of `unlock` during a change and a start that failed
-// all reach the same rule, so no path leaves the principal locked with no
-// way in. The main loop calls it after each reap.
+// After a close or a refused start, the chooser still needs a way in.
 unlock_for_a_locked_principal :: proc "contextless" () {
-	if !principal_locked() || find("unlock") != nil || unlock_run.failed_stops >= UNLOCK_RESTART_LIMIT {
+	if !chooser_needs_unlock() || find("unlock") != nil || unlock_run.failed_stops >= UNLOCK_RESTART_LIMIT {
 		return
 	}
 	// With no screen nobody can type the passphrase: the `unlock` of the

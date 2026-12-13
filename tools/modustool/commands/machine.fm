@@ -1551,10 +1551,24 @@ viewer_local_input :: proc(arena: ^memory.Arena, sess: ^Qemu_Session) -> bool {
 	// Only the remote keyboard contributes the first digit.
 	cursor := len(strings.to_string(&sess.com1_log))
 	if !qmp_type_ascii_line(arena, sess, "0") do return false
-	_ = qemu_session_wait_for(arena, sess, "[console] #00000000:4a1033 02i3730\r", cursor, sess.keyboard_timeout_ms) or { return false }
+	_ = machine_fact(arena, sess, "[console] #", "02i3730", cursor, sess.keyboard_timeout_ms) or { return false }
 	return true
 }
 
+// Root and unlock can emit the same payload. Check the producer on the
+// matching serial line without depending on the build's fact ID.
+machine_fact :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, producer, payload: string, cursor: int, timeout_ms: i64) -> (int, bool) {
+	needle := fmt_arena(arena, " {}\r", payload) or { return cursor, false }
+	offset := cursor
+	for {
+		end := qemu_session_wait_for(arena, sess, needle, offset, timeout_ms, max(int)) or { return offset, false }
+		log := strings.to_string(&sess.com1_log)
+		start := end - len(needle)
+		for start > offset && log[start - 1] != '\n' do start -= 1
+		if strings.contains(log[start:end], producer) do return end, true
+		offset = end
+	}
+}
 machine_viewer_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Options, port: u16, timeout_ms: i64, cursor: int, grant: string) -> bool {
 	granted := qemu_session_wait_for(arena, sess, grant, cursor, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "start(\"remote_display\")") do return false
@@ -2936,7 +2950,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
 		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false
-		if _, typed := qemu_session_wait_for(arena, &sess, "[console] #00000000:4a1033 0ai73687574646f776e2829", 0, timeout_ms, max(int)); !typed ||
+		if _, typed := machine_fact(arena, &sess, "[console] #", "0ai73687574646f776e2829", 0, timeout_ms); !typed ||
 		   !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) {
 			print_session_failure(arena, "usb keyboard", &sess)
 			return false
