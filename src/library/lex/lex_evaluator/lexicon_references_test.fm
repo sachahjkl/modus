@@ -9,6 +9,7 @@
 #import "std:testing"
 #import "modus:contract/blake3"
 #import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_pins"
 #import "modus:contract/plans_recipes"
 #import "modus:contract/tree_hash"
 
@@ -663,8 +664,41 @@ local_lexicon_override_refused_and_cache_hashes_overrides :: proc(t: ^testing.T)
 	testing.expect(t, d1 != d2, "different overrides must hash differently in L2 cache")
 }
 
+@(test)
+archive_input_uses_only_its_matching_pin :: proc(t: ^testing.T) {
+	_ = lr_arena_reset()
+	ROOT :: `lexicon {
+  inputs = { lib = archive("https://example.org/lib.tar", provenance = .Source) },
+  outputs = { x = lib.zstd },
+}`
+	expect_refusal(t, evaluate(evaluation_make(nil), `archive("http://example.org/lib.tar", provenance = .Source)`, ""), .Type_Error, "address")
+	expect_refusal(t, evaluate(evaluation_make(nil), ROOT, "outputs.x"), .Input_Not_Pinned, "lib", 2)
+	for fields in ([?]string{
+		`address = "https://example.org/lib.tar"`,
+		`address = "https://example.org/lib.tar", bytes = "wrong"`,
+		`address = "https://example.org/other.tar", bytes = blake3:0100000000000000000000000000000000000000000000000000000000000000`,
+		`address = "https://example.org/lib.tar", bytes = blake3:0000000000000000000000000000000000000000000000000000000000000000`,
+		`address = "https://example.org/lib.tar", bytes = blake3:0100000000000000000000000000000000000000000000000000000000000000, branch = "main"`,
+	}) {
+		_ = lr_arena_reset()
+		content := lr_concat({"{ lib = { ", fields, ", tree = ", literal_of("lib"), " } }"})
+		under_test := evaluation_make({{path = "pins.lex", content = content}})
+		expect_refusal(t, evaluate(under_test, ROOT, "outputs.x"), .Type_Error, "pins.lex", 2)
+	}
+	_ = lr_arena_reset()
+	pin, refusal, _ := lexicon_pins.archive_pin_make("lib", "https://example.org/lib.tar", tree_of("download"), tree_of("lib"))
+	testing.expect(t, refusal == .None)
+	text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+	size, problem := lexicon_pins.pins_write_text({pin}, text[:])
+	testing.expect(t, problem.refusal == .None)
+	under_test := evaluation_make({{path = "pins.lex", content = string(text[:size])}, {tree = "lib", path = "lexicon.lex", content = LEXPKGS_LEXICON}})
+	result := evaluate(under_test, ROOT, "outputs.x")
+	testing.expect(t, result.ok && text_of(under_test, result) == "the zstd of lexpkgs")
+}
+
 run_lexicon_references_test :: proc() -> int {
 	state: testing.T
+	archive_input_uses_only_its_matching_pin(&state)
 	an_input_with_no_tree_or_no_pin_is_refused(&state)
 	the_outputs_of_a_lexicon_are_its_value(&state)
 	an_input_with_a_reserved_name_is_refused(&state)

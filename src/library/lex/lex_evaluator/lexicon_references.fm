@@ -9,6 +9,7 @@
 #import "modus:contract/blake3"
 #import "modus:contract/declaration_eval"
 #import "modus:contract/lexicon_metadata"
+#import "modus:contract/lexicon_pins"
 #import "lex:lex_parser"
 
 // The declaration of a chunk that no lexicon text holds: a binding of the
@@ -402,7 +403,22 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 		}
 		tree_value, has_tree := decl_lazy_field(ws, pin, "tree") or_return
 		tree, is_hash := hash_of(eval, tree_value)
-		if !has_tree || tree_value.kind != .Hash || !is_hash {
+		if !has_tree || tree_value.kind != .Hash || !is_hash || tree == {} {
+			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
+			return {}, false
+		}
+		kind, _ := decl_lazy_field(ws, source, "kind") or_return
+		bytes_value, has_bytes := decl_lazy_field(ws, pin, "bytes") or_return
+		if value_text(eval, kind) == "archive" {
+			address, _ := decl_lazy_field(ws, source, "address") or_return
+			pinned_address, found := decl_lazy_field(ws, pin, "address") or_return
+			bytes, hash_ok := hash_of(eval, bytes_value)
+			if !found || pinned_address.kind != .Text || value_text(eval, pinned_address) != value_text(eval, address) ||
+			   !has_bytes || bytes_value.kind != .Hash || !hash_ok || bytes == {} || len(decl_shape_names(ws, pin)) != 3 {
+				decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
+				return {}, false
+			}
+		} else if has_bytes {
 			decl_host_fail(ws, .Type_Error, PINS_FILE_NAME, place)
 			return {}, false
 		}
@@ -686,7 +702,7 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 			continue
 		}
 		wanted: Kind = parameter == "provenance" ? .Member : .Text
-		if argument.kind != wanted {
+		if argument.kind != wanted || function.name == "archive" && parameter == "address" && !lexicon_pins.archive_address_valid(argument.text) {
 			decl_host_fail(ws, .Type_Error, parameter, {})
 			return {}, false
 		}

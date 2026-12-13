@@ -880,7 +880,9 @@ Do not use: lock file, lock entry, `flake.lock`, pinned key (for this).
 
 The canonical pins form is the one text of `pins.lex` that a tool writes for a set of pins: one pin for each block, one field for each line, in the byte order of the names, with no comment and no expression.
 
-`modustool pins update` and `lexicons.update` write it with one writer, the contract package `lexicon_pins`, and `modustool pins check` refuses a `pins.lex` that is not byte for byte its canonical rewrite. The reader of `pins.lex` in Nix reads this form only, line by line, so it needs no parser of Lex. A pin holds `address`, `commit` and `tree`, and the other fields that its resolve wrote. A lexicon with no input has the pins `{}`.
+A git pin records `address`, `commit`, `tree` and any optional fields from the resolve. An archive pin records only `address`, `bytes` and `tree`. The two hashes identify the archive and its unpacked tree. A lexicon with no input has the pins `{}`.
+
+The Nix reader and `modustool pins check` accept only GitHub git pins. The check compares the file byte for byte with the canonical text from `lexicon_pins`.
 
 The design: `src/md/infrastructure/host_pins.md`.
 

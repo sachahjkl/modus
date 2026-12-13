@@ -475,8 +475,52 @@ pins_at_their_bounds_fit_the_computed_sizes :: proc(t: ^testing.T) {
 	testing.expect(t, problem.refusal == .None && count == PINS_MOST)
 }
 
+@(test)
+archive_pins_bind_bytes_and_tree :: proc(t: ^testing.T) {
+	ADDRESS :: "https://example.org/src.tar.gz"
+	BYTES :: blake3.Hash{0 = 1}
+	for address in ([?]string{"http://example.org/a", "https:///a", "https://?a", "https://u@example.org/a", "https://a/b#c", "https://a/b c", "https://a/b%", "https://a/b%0x", "https://a/b|c"}) {
+		_, refusal, field := archive_pin_make("src", address, BYTES, TREE_A)
+		testing.expect(t, refusal == .Address_Not_Valid && field == "address")
+	}
+	_, refusal, field := archive_pin_make("src", ADDRESS, {}, TREE_A)
+	testing.expect(t, refusal == .Hash_Zero && field == "bytes")
+	_, refusal, field = archive_pin_make("src", ADDRESS, BYTES, {})
+	testing.expect(t, refusal == .Hash_Zero && field == "tree")
+
+	scratch: [256 * 1024]u8
+	arena := memory.arena_make(scratch[:])
+	fields := [?]Test_Field{{name = "address", text = ADDRESS}, {name = "bytes", hash = BYTES}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}}
+	problem := read_refusal(test_output(&arena, {{name = "src", fields = fields[:]}}))
+	testing.expect(t, problem.refusal == .Field_Not_Allowed && problem.field == "commit")
+	fields[1].text = "not a hash"
+	problem = read_refusal(test_output(&arena, {{name = "src", fields = fields[:]}}))
+	testing.expect(t, problem.refusal == .Field_Wrong_Kind && problem.field == "bytes")
+
+	pin, made, _ := archive_pin_make("src", ADDRESS, BYTES, TREE_A)
+	testing.expect(t, made == .None && pin_commit(&pin) == "")
+	testing.expect(t, !pin_path_set(&pin, "lib") && !pin_nix_archive_hash_set(&pin, NIX_HASH_A))
+	output: [PINS_OUTPUT_BYTES_MOST]u8
+	output[0] = 123
+	pin.branch_length = 1
+	pin.branch[0] = 'a'
+	written, fault := pins_write_output({pin}, output[:])
+	testing.expect(t, written == 0 && fault.refusal == .Field_Not_Allowed && fault.field == "branch" && output[0] == 123)
+	pin.branch_length = 0
+	written, fault = pins_write_output({pin}, output[:])
+	testing.expect(t, fault.refusal == .None)
+	back: [1]Pin
+	count, result := pins_read(output[:written], back[:])
+	testing.expect(t, count == 1 && result.refusal == .None)
+	hash, archive := back[0].bytes.?
+	testing.expect(t, archive && hash == BYTES && back[0].tree == TREE_A && pin_address(&back[0]) == ADDRESS)
+	written, fault = pins_write_text(back[:], output[:])
+	testing.expect(t, fault.refusal == .None && string(output[:written]) == "{\n  src = {\n    address = \"https://example.org/src.tar.gz\",\n    bytes = blake3:0100000000000000000000000000000000000000000000000000000000000000,\n    tree = blake3:e365000000000000000000000000000000000000000000000000000000000054,\n  },\n}\n")
+}
+
 run_lexicon_pins_test :: proc() -> int {
 	state: testing.T
+	archive_pins_bind_bytes_and_tree(&state)
 	pins_read_refuses_each_fault(&state)
 	pins_writers_refuse_each_fault(&state)
 	pins_write_and_read_again(&state)

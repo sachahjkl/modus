@@ -1,6 +1,7 @@
 #module http_client
 
 #import "modus:contract/powerbox"
+#import "modus:contract/text_encoding"
 #import "std:memory"
 #import "std:net/address"
 #import "std:net/http"
@@ -44,30 +45,11 @@ granted_host :: proc "contextless" (host: string, hosts: []string) -> (string, P
 	return "", .Host_Not_Granted
 }
 
-// RFC 3986 pchar plus path and query separators. Never decode a separator.
-@(private)
-component_valid :: proc "contextless" (text: string) -> bool {
-	for index := 0; index < len(text); index += 1 {
-		value := text[index]
-		if value == '%' {
-			if len(text) - index < 3 do return false
-			for offset in 1 ..= 2 {
-				if strings.index_byte("0123456789ABCDEFabcdef", text[index + offset]) < 0 do return false
-			}
-			index += 2
-			continue
-		}
-		if value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9' do continue
-		if strings.index_byte("-._~!$&'()*+,;=:@/?", value) < 0 do return false
-	}
-	return true
-}
-
 @(private)
 request_check :: proc "contextless" (request: Request, hosts: []string) -> (string, Problem) {
 	if request.method != .Get && request.method != .Post do return "", .Method
 	if request.method == .Get && len(request.body) != 0 do return "", .Body
-	if !strings.has_prefix(request.target, "/") || !component_valid(request.target) do return "", .Address
+	if !strings.has_prefix(request.target, "/") || !text_encoding.uri_component_valid(request.target) do return "", .Address
 	return granted_host(request.host, hosts)
 }
 
@@ -107,7 +89,7 @@ redirect :: proc "contextless" (storage: []u8, hosts: []string, previous: Reques
 resolve :: proc "contextless" (storage: []u8, hosts: []string, request: Request, reference: string) -> (Request, Problem) {
 	next := request
 	text, fragment, _ := strings.cut_byte(reference, '#')
-	if !component_valid(text) || !component_valid(fragment) do return {}, .Address
+	if !text_encoding.uri_component_valid(text) || !text_encoding.uri_component_valid(fragment) do return {}, .Address
 	path, query, has_query := strings.cut_byte(text, '?')
 	prefix := ""
 	first, _, _ := strings.cut_byte(path, '/')

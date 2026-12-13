@@ -1991,6 +1991,12 @@ run_check_pins :: proc(arena: ^memory.Arena) -> bool {
 				continue
 			}
 			pin := &pins[found_idx]
+			if _, archive := pin.bytes.?; archive {
+				if msg, mok := fmt_arena(arena, "pins.lex: GitHub input `{}` needs a git pin, not an archive pin", spec.name); mok {
+					_ = collections.append(&probs, msg)
+				}
+				continue
+			}
 			expected_addr, _ := fmt_arena(arena, "https://github.com/{}", spec.repository)
 			if lexicon_pins.pin_address(pin) != expected_addr {
 				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` address `{}` does not match declared `{}`", spec.name, lexicon_pins.pin_address(pin), expected_addr); mok {
@@ -2025,6 +2031,10 @@ run_check_pins :: proc(arena: ^memory.Arena) -> bool {
 				if msg, mok := fmt_arena(arena, "pins.lex: pin `{}` is not declared in lexicon.lex", pname); mok {
 					_ = collections.append(&probs, msg)
 				}
+			}
+			// Only a git pin can name a vendored host input.
+			if _, archive := pin.bytes.?; archive {
+				continue
 			}
 			vdir, _ := join_path(arena, "vendor", pname)
 			is_vendored := os.is_dir(vdir) || pin.nix_archive_hash_length == 0

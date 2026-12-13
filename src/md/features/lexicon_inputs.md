@@ -51,7 +51,7 @@ An input source is one of:
 |---|---|
 | `github("owner/repository", …)` | the git repository `https://github.com/owner/repository` |
 | `git("https://…", …)` | a git repository on any host that serves the smart HTTP of git |
-| `archive("https://…")` | an archive at an HTTPS address |
+| `archive("https://…", provenance = .Source)` | an archive at an HTTPS address with explicit [provenance](lexicon_metadata.md) |
 | `github_release("owner/repository", tag = …, file = …)` | a release file of GitHub |
 | `declaration(blake3:…)` | one exact declaration, from any source of the substitution policy |
 
@@ -278,7 +278,12 @@ lexicon {
 
 ### What `pins.lex` records
 
-- **One pin for each input source that needs a resolve**: its provenance (`address`, `branch` when the default branch was followed, `commit`, `version` for `newest_tag`, `signature` for a signed input) and its `tree`.
+`lexicons.pins` and `lexicons.inputs` expose the source kind with the git commit or the archive hash. A tree alone cannot establish which archive produced it. The tree-only update therefore refuses an archive pin before it writes to the store.
+
+An archive address must also pass the request reader's character and
+percent-escape checks. A pin cannot authorize an unusable request.
+
+- **One pin for each input source that needs a resolve.** Each pin has an `address` and a `tree`. A git pin adds `commit`, `branch` for the default branch, `version` for `newest_tag` and `signature` for a signed input. An archive pin adds only `bytes`, the BLAKE3 hash of the downloaded archive. The two hashes distinguish a repacked archive from a change to the unpacked tree. Evaluation checks the archive address against the declaration before it reads the tree. It never fetches the archive.
 - **No pin for `declaration(hash)`**: the hash is its own pin.
 - **The pin of modus names its source.** It holds the commit, the version, the signature and the tree of the source of modus. It names no catalog file and no module hash: the catalog follows from the tree.
 - **No line for an override whose value is a declaration value.** `lexicon.lex` shows the override, and the pins of the parent already fix each value that it names.

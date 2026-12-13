@@ -285,7 +285,7 @@ Declarations describe a whole system, session, or lexicon as one lazy value in a
 | `x with { inputs.modus = declaration(…) }` | An input override of the declaration reference `x`: the lexicon of the same tree, whose input `modus` is the given declaration value. An input that `x` does not have is refused with `Field_Unknown`; the shallow `with { inputs = { … } }` and a path below an input are refused |
 | `plan { ... }` | Tagged plan record consumed by the `plans` service |
 | `lexicon { ... }` | Tagged lexicon record with `source`, `inputs`, `outputs`, and `development` |
-| `github("owner/repository", branch = …)`, `git("https://…", …)`, `archive("https://…")`, `github_release("owner/repository", tag = …, file = …)` | An input source: the record of its kind and its arguments. A call with more than one of `branch`, `tag`, `commit` and `newest_tag` is refused. The evaluation reaches no network: the pin of the input gives its tree |
+| `github("owner/repository", branch = …)`, `git("https://…", …)`, `archive("https://…", provenance = .Source)`, `github_release("owner/repository", tag = …, file = …, provenance = .Native_Code)` | An input source: the record of its kind and its arguments. A call with more than one of `branch`, `tag`, `commit` and `newest_tag` is refused. The evaluation reaches no network: the pin of the input gives its tree |
 | `here()` | A tree reference (`Tree_Ref`): the tree of the declaration whose text holds the call |
 | `store(name, .Read \| .Write)` | Store access grant declared in the development field of a lexicon or a plan |
 
@@ -341,9 +341,11 @@ The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lex
 }
 ```
 
-- **The fields of a pin**: `address`, `commit` and `tree` always; `branch` when the input follows the default branch, `version` for `newest_tag`, `signature` for a signed input, and `nix_archive_hash` on the host tier only. A field of another name is refused.
+- **A git pin** has `address`, `commit` and `tree`. It can also have `branch` for the default branch, `version` for `newest_tag`, `signature` for a signed input and `nix_archive_hash` on the host tier.
+- **An archive pin** has exactly three fields. The `address` must match the HTTPS address in the declaration. The BLAKE3 hashes `bytes` and `tree` identify the downloaded archive and the unpacked tree, respectively.
 - **A lexicon with no input** has the pins `{}`.
-- **One reader.** The text is read only by the evaluator of Lex. The tool on the host and the evaluation process on modus give the value to one reader, `modus:contract/lexicon_pins`, so a refusal of the text names its line and its column, and a refusal of a pin names the pin and the field. The service `lexicons` takes the evaluation of `pins.lex`, never its text.
+- **The shared reader.** The host tool and the service give the Lex evaluation to `modus:contract/lexicon_pins`. A refusal names the line and column of the text or the pin and field.
+- **The host build.** The Nix reader and `modustool pins check` accept only GitHub git pins. A branch or tag also needs a pinned commit. An archive at the same address cannot replace it.
 
 ### Applying plans, building recipes, and managing lexicons
 
@@ -377,11 +379,12 @@ Three separated services hold least authority (`src/library/modus/contract/plans
   - Service exports (after `connect("lexicons")`):
     - `lexicons.new(name)` creates a lexicon with its own store (Read and Write).
     - `lexicons.load(tree_name, lexicon_evaluation, pins_evaluation)` loads a lexicon from canonical `declaration_eval` outputs.
-    - `lexicons.pins(name)` lists the pinned inputs of a loaded lexicon (`Pin_Row` table).
+    - `lexicons.pins(name)` lists the pinned inputs of a loaded lexicon. Each row gives the name, `tree_hash` and `source_kind`. For `Git`, read `commit`. For `Archive`, read `archive_hash`, the BLAKE3 hash of the downloaded bytes.
+    - `lexicons.inputs(name)` gives the same pin fields with provenance and license. It also returns the lexicon metadata and output descriptions.
     - `lexicons.search(name, words)` returns matching outputs of a loaded lexicon. Each word must match. Deprecated outputs come last.
       Rows with the same `rank` describe one output. In `part` order, join the path and description pieces without separators. Collect the nonempty subjects and keywords.
       To resume, set `offset` to the number of rows already read. For example, `lexicons.search("hello", "bitmap", offset = 1)` skips the first row.
-    - `lexicons.update(name, input, target)` updates one named pin to a `Pin_Target` tree hash and returns the changed line diff, update summary, and new canonical `pins.lex` bytes.
+    - `lexicons.update(name, input, target)` updates the tree hash of a git pin. It returns the changed line, update summary and new canonical `pins.lex` bytes. For an archive pin, it returns `Pins_Refused` and leaves the stored pin intact.
     - `lexicons.build_recipe(name)` returns the `Recipe_Head` and `Recipe_Input_Row` table for a loaded lexicon's pinned inputs.
     - `lexicons.status()` and `lexicons.active_console_count()` inspect service counters.
 

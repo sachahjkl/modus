@@ -162,6 +162,16 @@
       ]);
     }
     {
+      name = "an archive pin at a GitHub address is refused";
+      ok = refused (lock [
+        "  std = {"
+        "    address = \"https://github.com/sachahjkl/formula\","
+        "    bytes = blake3:${tree},"
+        "    tree = blake3:${tree},"
+        "  },"
+      ]);
+    }
+    {
       name = "missing required tree field is refused";
       ok = refused (lock [
         "  std = {"

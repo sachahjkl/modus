@@ -1,4 +1,5 @@
-# The reader of the canonical form of pins.lex for Nix
+# The Nix reader accepts only canonical GitHub git pins. Archive pins
+# have no commit for fetchTree, even at a GitHub address.
 # (src/md/infrastructure/host_pins.md, "How Nix reads `pins.lex`").
 #
 # It reads the one canonical form that modustool pins update and formula vendor

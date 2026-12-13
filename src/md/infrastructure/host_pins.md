@@ -117,6 +117,8 @@ With no network: `lexicon.lex` evaluates and each input names one reference of a
 
 ### How Nix reads `pins.lex`
 
+The host tier accepts only GitHub git pins. Every reference needs a commit, even a branch or tag. An archive at the same address supplies no commit for Nix to fetch.
+
 `tools/modustool/pins/pins_reader.nix` reads `pins.lex` line by line with `builtins.split` and `builtins.match`. It accepts only the canonical pins form: it checks every line, the required fields (`address`, `commit`, `tree`), the optional canonical fields (`branch`, `nix_archive_hash`, `path`, `signature`, `version`), the exact alphabetical byte order of fields within each pin, and the alphabetical byte order of pin names before it gives any pin, and throws on any unknown field, duplicate field, wrong order, missing required field, or other line with its number and the form that it expected. `{}` on one line gives no pin. An address is a repository of GitHub only, the set that the tool keeps. For each pin with `nix_archive_hash`, it calls the fetch that it takes as its argument, by default `builtins.fetchTree { type = "git"; url = address; rev = commit; narHash = nix_archive_hash; shallow = true; }`, and adds `modusTree`, the tree hash. For a vendored pin with no `nix_archive_hash` (such as `std`), it does not call `fetch` and returns `{ address, commit, modusTree }` (plus `path` when present). `flake.nix` gives the result as `lexpkgsSource`, the tree of the input `lexpkgs`.
 
 - **Why the reader beside the writer.** The format and its readers change together; the folder of the package of the tool holds them.

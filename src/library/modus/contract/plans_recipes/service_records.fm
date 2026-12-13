@@ -222,16 +222,18 @@ Lexicon_Search_Row :: struct {
 #assert(size_of(Lexicon_Search_Row) <= 256)
 
 // One pin of a lexicon, as lexicons.pins gives it: its name, the tree that
-// it pins and the commit that the resolve named. The address of its source
+// it pins and the git commit or archive hash. The address of its source
 // is in pins.lex: a row of a description holds at most 256 bytes, and an
 // address alone can take them.
 Pin_Row :: struct {
-	tree_hash: value_kinds.Hash_Field,
-	name:      [64]u8,
-	commit:    [40]u8,
+	source_kind:  plans_recipes_status.Pin_Source_Kind_Word,
+	tree_hash:    value_kinds.Hash_Field,
+	archive_hash: value_kinds.Hash_Field,
+	name:         [64]u8,
+	commit:       [40]u8,
 }
 
-#assert(size_of(Pin_Row) == 136)
+#assert(size_of(Pin_Row) == 176)
 #assert(len(Pin_Row{}.name) == lexicon_pins.NAME_BYTES_MOST)
 #assert(len(Pin_Row{}.commit) == lexicon_pins.COMMIT_LENGTH)
 
@@ -262,16 +264,18 @@ Lexicon_About_Row :: struct {
 #assert(len(Lexicon_About_Row{}.about) == lexicon_metadata.ABOUT_BYTES_MOST)
 
 // One input row returned by lexicons.inputs: its name, pinned tree hash,
-// commit, source provenance, and lexicon license.
+// git commit or archive hash, source provenance, and lexicon license.
 Lexicon_Input_Row :: struct {
-	tree_hash:  value_kinds.Hash_Field,
-	name:       [64]u8,
-	provenance: [16]u8,
-	license:    [64]u8,
-	commit:     [40]u8,
+	source_kind:  plans_recipes_status.Pin_Source_Kind_Word,
+	tree_hash:    value_kinds.Hash_Field,
+	archive_hash: value_kinds.Hash_Field,
+	name:         [64]u8,
+	provenance:   [16]u8,
+	license:      [64]u8,
+	commit:       [40]u8,
 }
 
-#assert(size_of(Lexicon_Input_Row) == 216)
+#assert(size_of(Lexicon_Input_Row) == 256)
 
 // One output row returned by lexicons.inputs: its name, about sentence, and
 // effective SPDX license.
@@ -633,8 +637,26 @@ realisation_row_of :: proc "contextless" (record: ^object_cache.Realisation_Reco
 // pin_row_of_pin gives the row of one pin.
 pin_row_of_pin :: proc "contextless" (pin: ^lexicon_pins.Pin) -> (row: Pin_Row) {
 	copy(row.name[:], lexicon_pins.pin_name(pin))
-	copy(row.commit[:], lexicon_pins.pin_commit(pin))
+	if bytes, archive := pin.bytes.?; archive {
+		row.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive)
+		row.archive_hash = value_kinds.Hash_Field(bytes)
+	} else {
+		row.source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Git)
+		copy(row.commit[:], lexicon_pins.pin_commit(pin))
+	}
 	row.tree_hash = value_kinds.Hash_Field(pin.tree)
+	return row
+}
+
+lexicon_input_row_of_pin :: proc "contextless" (pin: ^lexicon_pins.Pin, provenance, license: string) -> (row: Lexicon_Input_Row) {
+	identity := pin_row_of_pin(pin)
+	row.name = identity.name
+	row.source_kind = identity.source_kind
+	row.tree_hash = identity.tree_hash
+	row.archive_hash = identity.archive_hash
+	row.commit = identity.commit
+	copy(row.provenance[:], provenance)
+	copy(row.license[:], license)
 	return row
 }
 

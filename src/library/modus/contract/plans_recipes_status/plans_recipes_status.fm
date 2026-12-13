@@ -66,6 +66,17 @@ plan_consent_of_word :: proc "contextless" (word: u64) -> (consent: Plan_Consent
 	return member, true
 }
 
+Pin_Source_Kind :: enum u8 {
+	Git     = 1,
+	Archive = 2,
+}
+
+Pin_Source_Kind_Word :: distinct u64
+
+pin_source_kind_of_word :: proc "contextless" (word: u64) -> (kind: Pin_Source_Kind, ok: bool) {
+	return enum_word.member_of_word(Pin_Source_Kind, word)
+}
+
 // Whether a recipe input or output is a Blob or a Tree. Values 1 and 2 match
 // object_cache.Cache_Object_Kind identically; 0 means unset and is refused at
 // the border.

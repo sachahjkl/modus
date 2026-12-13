@@ -10,6 +10,7 @@ _rt :: #import "base:runtime"
 #import "modus:contract/declaration_eval"
 #import "modus:contract/lexicon_pins"
 #import "modus:contract/object_cache"
+#import "modus:contract/plans_recipes_status"
 #import "modus:contract/tree_hash"
 #import "modus:contract/value_kinds"
 
@@ -536,6 +537,29 @@ pins_lex_update_changes_one_line_of_the_canonical_form :: proc(t: ^testing.T) {
 	length, ok := text_field_length(row.name[:])
 	testing.expect(t, ok && string(row.name[:length]) == "odin")
 	testing.expect(t, string(row.commit[:]) == COMMIT && blake3.Hash(row.tree_hash) == blake3.Hash(row_hash(5)))
+	kind, recognized := plans_recipes_status.pin_source_kind_of_word(u64(row.source_kind))
+	testing.expect(t, recognized && kind == .Git && row.archive_hash == {})
+	input := lexicon_input_row_of_pin(&pins[1], "Source", "MIT")
+	testing.expect(t, input.source_kind == row.source_kind && input.commit == row.commit && input.archive_hash == {})
+}
+
+@(test)
+archive_pin_rows_identify_the_download_and_the_tree :: proc(t: ^testing.T) {
+	unknown := [?]u64{0, 3, 257, 0xffffffffffffffff}
+	for word in unknown {
+		_, accepted := plans_recipes_status.pin_source_kind_of_word(word)
+		testing.expect(t, !accepted)
+	}
+	pin, made, _ := lexicon_pins.archive_pin_make("src", "https://example.org/src.tar", blake3.Hash(row_hash(1)), blake3.Hash(row_hash(2)))
+	testing.expect(t, made == .None)
+	row := pin_row_of_pin(&pin)
+	kind, recognized := plans_recipes_status.pin_source_kind_of_word(u64(row.source_kind))
+	testing.expect(t, recognized && kind == .Archive && row.commit == {})
+	testing.expect(t, row.archive_hash == row_hash(1) && row.tree_hash == row_hash(2))
+	input := lexicon_input_row_of_pin(&pin, "Source", "MIT")
+	testing.expect(t, input.source_kind == row.source_kind && input.commit == {})
+	testing.expect(t, input.archive_hash == row_hash(1) && input.tree_hash == row_hash(2))
+	testing.expect(t, string(input.name[:3]) == "src" && string(input.license[:3]) == "MIT" && string(input.provenance[:6]) == "Source")
 }
 
 @(private = "file")
@@ -772,6 +796,7 @@ run_service_records_test :: proc() -> int {
 	inputs_tree_builder_gives_one_tree_whatever_the_order(&state)
 	pins_lex_line_difference_counts_each_changed_line(&state)
 	pins_lex_update_changes_one_line_of_the_canonical_form(&state)
+	archive_pin_rows_identify_the_download_and_the_tree(&state)
 	lexicon_of_evaluation_reads_source_and_development(&state)
 	lexicon_of_evaluation_refuses_each_damaged_evaluation(&state)
 	text_field_length_refuses_a_hidden_tail(&state)

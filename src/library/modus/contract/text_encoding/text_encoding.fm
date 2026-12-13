@@ -31,6 +31,28 @@
 // the cut mark use it.
 #module text_encoding
 
+// RFC 3986 pchar plus path and query separators. Never decode a separator.
+uri_component_valid :: proc "contextless" (text: string) -> bool {
+	for index := 0; index < len(text); index += 1 {
+		value := text[index]
+		if value == '%' {
+			if len(text) - index < 3 do return false
+			for offset in 1 ..= 2 {
+				digit := text[index + offset]
+				if !(digit >= '0' && digit <= '9' || digit >= 'a' && digit <= 'f' || digit >= 'A' && digit <= 'F') do return false
+			}
+			index += 2
+			continue
+		}
+		if value >= 'a' && value <= 'z' || value >= 'A' && value <= 'Z' || value >= '0' && value <= '9' do continue
+		switch value {
+		case '-', '.', '_', '~', '!', '$', '&', '\'', '(', ')', '*', '+', ',', ';', '=', ':', '@', '/', '?':
+		case: return false
+		}
+	}
+	return true
+}
+
 // The character that a reader draws for an invalid sequence, and for a character that
 // the font lacks: one replacement glyph (src/md/data/text_encoding.md).
 REPLACEMENT_CHARACTER :: rune(0xFFFD)

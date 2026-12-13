@@ -15,6 +15,7 @@
 
 #import "modus:contract/blake3"
 #import "modus:contract/declaration_eval"
+#import "modus:contract/powerbox"
 #import "modus:contract/text_encoding"
 
 // Plan value: the pins of one lexicon. A lexicon names a few inputs (the
@@ -56,6 +57,8 @@ ADDRESS_PREFIX :: "https://"
 // hexadecimal digits.
 HASH_LITERAL_LENGTH :: len("blake3:") + 2 * blake3.HASH_SIZE
 
+// The largest git pin exceeds the archive form in both encodings:
+// branch and commit together take more space than the bytes hash.
 // Computed: the canonical text of one pin with each field at its bound:
 // the line of its name, one line for each field with its value, and its
 // last line.
@@ -97,12 +100,13 @@ Pin_Field :: enum u8 {
 	None             = 0,
 	Address          = 1,
 	Branch           = 2,
-	Commit           = 3,
-	Nix_Archive_Hash = 4,
-	Path             = 5,
-	Signature        = 6,
-	Tree             = 7,
-	Version          = 8,
+	Bytes            = 3,
+	Commit           = 4,
+	Nix_Archive_Hash = 5,
+	Path             = 6,
+	Signature        = 7,
+	Tree             = 8,
+	Version          = 9,
 }
 
 @(rodata)
@@ -110,6 +114,7 @@ PIN_FIELD_NAMES := [Pin_Field]string {
 	.None             = "",
 	.Address          = "address",
 	.Branch           = "branch",
+	.Bytes            = "bytes",
 	.Commit           = "commit",
 	.Nix_Archive_Hash = "nix_archive_hash",
 	.Path             = "path",
@@ -122,7 +127,7 @@ PIN_FIELD_NAMES := [Pin_Field]string {
 // wrote them: branch when the input follows the default branch, version
 // for newest_tag, signature for a signed input, and nix_archive_hash on
 // the host tier only.
-PIN_FIELDS_REQUIRED :: bit_set[Pin_Field]{.Address, .Commit, .Tree}
+PIN_FIELDS_REQUIRED :: bit_set[Pin_Field]{.Address, .Tree}
 
 // One pin: one input of a lexicon at one exact state. A text field is its
 // bytes up to its length; an absent optional text has the length 0.
@@ -133,6 +138,7 @@ Pin :: struct {
 	address_length:          u16,
 	branch:                  [REFERENCE_BYTES_MOST]u8,
 	branch_length:           u8,
+	bytes:                   Maybe(blake3.Hash),
 	commit:                  [COMMIT_LENGTH]u8,
 	nix_archive_hash:        [NIX_ARCHIVE_HASH_LENGTH]u8,
 	nix_archive_hash_length: u8,
@@ -166,6 +172,7 @@ Pins_Refusal :: enum u8 {
 	Buffer_Too_Small           = 17,
 	Text_Empty                 = 18,
 	Path_Not_Valid             = 19,
+	Field_Not_Allowed          = 20,
 }
 
 // A refusal with the pin and the field that it names. An evaluation that
@@ -195,6 +202,9 @@ pin_branch :: proc "contextless" (pin: ^Pin) -> string {
 }
 
 pin_commit :: proc "contextless" (pin: ^Pin) -> string {
+	if _, archive := pin.bytes.?; archive {
+		return ""
+	}
 	return string(pin.commit[:])
 }
 
@@ -266,6 +276,23 @@ address_valid :: proc "contextless" (address: string) -> bool {
 		}
 	}
 	return true
+}
+
+// A grant names a host. Credentials and fragments have no place in a pin.
+archive_address_valid :: proc "contextless" (address: string) -> bool {
+	if !address_valid(address) || !text_encoding.uri_component_valid(address) {
+		return false
+	}
+	host_end := len(address)
+	for index in len(ADDRESS_PREFIX) ..< len(address) {
+		if address[index] == '#' {
+			return false
+		}
+		if host_end == len(address) && (address[index] == '/' || address[index] == '?') {
+			host_end = index
+		}
+	}
+	return powerbox.host_name_valid(transmute([]u8)address[len(ADDRESS_PREFIX):host_end])
 }
 
 commit_valid :: proc "contextless" (commit: string) -> bool {
@@ -370,7 +397,32 @@ pin_check :: proc "contextless" (pin: ^Pin) -> (refusal: Pins_Refusal, field: st
 	if int(pin.branch_length) > REFERENCE_BYTES_MOST || !literal_text_valid(pin_branch(pin)) {
 		return .Text_Not_Literal, PIN_FIELD_NAMES[.Branch]
 	}
-	if !commit_valid(pin_commit(pin)) {
+	if bytes, archive := pin.bytes.?; archive {
+		if !archive_address_valid(pin_address(pin)) {
+			return .Address_Not_Valid, "address"
+		}
+		if hash_zero(bytes) {
+			return .Hash_Zero, "bytes"
+		}
+		if pin.commit != {} {
+			return .Field_Not_Allowed, "commit"
+		}
+		if pin.branch_length != 0 {
+			return .Field_Not_Allowed, "branch"
+		}
+		if pin.nix_archive_hash_length != 0 {
+			return .Field_Not_Allowed, "nix_archive_hash"
+		}
+		if pin.path_length != 0 {
+			return .Field_Not_Allowed, "path"
+		}
+		if _, signed := pin.signature.?; signed {
+			return .Field_Not_Allowed, "signature"
+		}
+		if pin.version_length != 0 {
+			return .Field_Not_Allowed, "version"
+		}
+	} else if !commit_valid(pin_commit(pin)) {
 		return .Commit_Not_Valid, PIN_FIELD_NAMES[.Commit]
 	}
 	if int(pin.nix_archive_hash_length) > NIX_ARCHIVE_HASH_LENGTH || pin.nix_archive_hash_length != 0 && !nix_archive_hash_valid(pin_nix_archive_hash(pin)) {
@@ -464,7 +516,7 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 		switch field {
 		case .None:
 			return {refusal = .Field_Unknown, pin = name, field = field_name}
-		case .Signature, .Tree:
+		case .Bytes, .Signature, .Tree:
 			if value_tag != .Hash {
 				return {refusal = .Field_Wrong_Kind, pin = name, field = field_name}
 			}
@@ -474,7 +526,9 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			if hash_zero(hash) {
 				return {refusal = .Hash_Zero, pin = name, field = field_name}
 			}
-			if field == .Tree {
+			if field == .Bytes {
+				pin.bytes = hash
+			} else if field == .Tree {
 				pin.tree = hash
 			} else {
 				pin.signature = hash
@@ -495,10 +549,17 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			}
 		}
 	}
+	required := PIN_FIELDS_REQUIRED
+	if .Bytes not_in seen {
+		required += {.Commit}
+	}
 	for field_name, member in PIN_FIELD_NAMES {
-		if member in PIN_FIELDS_REQUIRED && member not_in seen {
+		if member in required && member not_in seen {
 			return {refusal = .Field_Missing, pin = name, field = field_name}
 		}
+	}
+	if refusal, field := pin_check(pin); refusal != .None {
+		return {refusal = refusal, pin = name, field = field}
 	}
 	return {}
 }
@@ -554,7 +615,7 @@ pin_text_take :: proc "contextless" (pin: ^Pin, field: Pin_Field, text: string) 
 		}
 		copy(pin.version[:], text)
 		pin.version_length = u8(len(text))
-	case .None, .Signature, .Tree:
+	case .None, .Bytes, .Signature, .Tree:
 	}
 	return {}
 }
@@ -641,7 +702,13 @@ pins_text_put :: proc "contextless" (writer: ^Text_Writer, pins: []Pin, order: ^
 		if pin.branch_length > 0 {
 			text_put_field(writer, .Branch, pin_branch(pin))
 		}
-		text_put_field(writer, .Commit, pin_commit(pin))
+		if bytes, archive := pin.bytes.?; archive {
+			text_put(writer, "    bytes = ")
+			text_put_hash(writer, bytes)
+			text_put(writer, ",\n")
+		} else {
+			text_put_field(writer, .Commit, pin_commit(pin))
+		}
 		if pin.nix_archive_hash_length > 0 {
 			text_put_field(writer, .Nix_Archive_Hash, pin_nix_archive_hash(pin))
 		}
@@ -709,6 +776,11 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 		pin := &pins[order[position]]
 		declaration_eval.output_write_string(&writer, pin_name(pin))
 		present := PIN_FIELDS_REQUIRED
+		if _, archive := pin.bytes.?; archive {
+			present += {.Bytes}
+		} else {
+			present += {.Commit}
+		}
 		if pin.branch_length > 0 {
 			present += {.Branch}
 		}
@@ -737,6 +809,8 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 				declaration_eval.output_write_text(&writer, pin_address(pin))
 			case .Branch:
 				declaration_eval.output_write_text(&writer, pin_branch(pin))
+			case .Bytes:
+				declaration_eval.output_write_hash(&writer, pin.bytes.? or_else {})
 			case .Commit:
 				declaration_eval.output_write_text(&writer, pin_commit(pin))
 			case .Nix_Archive_Hash:
@@ -756,6 +830,25 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 		return 0, {refusal = .Buffer_Too_Small}
 	}
 	return writer.written, {}
+}
+
+archive_pin_make :: proc "contextless" (name, address: string, bytes, tree: blake3.Hash) -> (pin: Pin, refusal: Pins_Refusal, field: string) {
+	if !name_valid(name) {
+		return {}, .Name_Not_Valid, ""
+	}
+	if !archive_address_valid(address) {
+		return {}, .Address_Not_Valid, "address"
+	}
+	copy(pin.name[:], name)
+	pin.name_length = u8(len(name))
+	copy(pin.address[:], address)
+	pin.address_length = u16(len(address))
+	pin.bytes = bytes
+	pin.tree = tree
+	if refusal, field = pin_check(&pin); refusal != .None {
+		return {}, refusal, field
+	}
+	return pin, .None, ""
 }
 
 // pin_make gives a pin of the required fields, checked. A caller adds an
@@ -785,6 +878,9 @@ pin_make :: proc "contextless" (name, address, commit: string, tree: blake3.Hash
 // pin_nix_archive_hash_set writes the Nix archive hash of a pin of the
 // host tier, checked.
 pin_nix_archive_hash_set :: proc "contextless" (pin: ^Pin, text: string) -> bool {
+	if _, archive := pin.bytes.?; archive {
+		return false
+	}
 	if !nix_archive_hash_valid(text) {
 		return false
 	}
@@ -795,6 +891,9 @@ pin_nix_archive_hash_set :: proc "contextless" (pin: ^Pin, text: string) -> bool
 
 // pin_path_set writes the relative subfolder path of a pin, checked.
 pin_path_set :: proc "contextless" (pin: ^Pin, rel_path: string) -> bool {
+	if _, archive := pin.bytes.?; archive {
+		return false
+	}
 	if !path_valid(rel_path) {
 		return false
 	}

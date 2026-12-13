@@ -24,7 +24,7 @@ loaded_tables_init :: proc(table: ^Loaded_Lexicons) -> ^pr.Memory_Private_Store 
 @(private = "file")
 loaded_pins_text :: proc(buf: []u8, kernel_tree, odin_tree: blake3.Hash) -> string {
 	pins: [2]lexicon_pins.Pin
-	pins[0], _, _ = lexicon_pins.pin_make("kernel", "https://github.com/sachahjkl/modus", LOADED_TEST_COMMIT, kernel_tree)
+	pins[0], _, _ = lexicon_pins.archive_pin_make("kernel", "https://example.org/kernel.tar", loaded_hash(1), kernel_tree)
 	pins[1], _, _ = lexicon_pins.pin_make("odin", "https://github.com/sachahjkl/odin", LOADED_TEST_COMMIT, odin_tree)
 	written, problem := lexicon_pins.pins_write_text(pins[:], buf)
 	assert(problem.refusal == .None)
@@ -165,6 +165,8 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 		{1, "kernel", "", loaded_hash(9), .Invalid_Pin_Name},
 		{1, "kernel", "o-d", loaded_hash(9), .Invalid_Pin_Name},
 		{1, "kernel", "odin", {}, .Zero_Hash},
+		{1, "kernel", "kernel", loaded_hash(9), .Pins_Refused},
+		{1, "kernel", "kernel", loaded_hash(2), .Pins_Refused},
 	}
 	for item in cases {
 		_, refusal := update_pin(table, state, item.principal, transmute([]u8)item.lexicon, transmute([]u8)item.input, item.hash, old_text[:], new_text[:])
@@ -173,6 +175,12 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 	_, refusal := update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:10], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Buffer_Too_Small)
 	testing.expect(t, find_loaded(table, 1, kernel).pins == before, "a refused update moves no pin")
+	testing.expect(t, table.updates == 0 && state.counters.total_updates == 0)
+	loaded_lexicons_init(table, pr.memory_private_store_port(store))
+	state_init(state)
+	restored, read_refusal := lexicon_of(table, state, 1, kernel)
+	testing.expect_value(t, read_refusal, pr.Lexicon_Refusal.None)
+	testing.expect(t, restored != nil && restored.pin_count == 2 && restored.pins == before, "the stored archive hash and tree stay together")
 }
 
 @(test)

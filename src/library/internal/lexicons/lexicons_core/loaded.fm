@@ -257,6 +257,11 @@ update_pin :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .Pin_Not_Found
 	}
+	// A tree alone cannot identify the archive that produced it.
+	if _, archive := lexicon.pins[found].bytes.?; archive {
+		state.counters.total_refusals += 1
+		return {}, .Pins_Refused
+	}
 	old_length, old_problem := lexicon_pins.pins_write_text(lexicon.pins[:lexicon.pin_count], old_text)
 	if old_problem.refusal != .None {
 		state.counters.total_refusals += 1
