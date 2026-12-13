@@ -238,7 +238,7 @@ power_transfer :: proc "contextless" (p: ^Power_Port, destination: u32, source: 
 	}
 }
 
-// Accept only the complete banks of a decoded INIT image. Recheck all
+// Accept only the complete banks of a decoded firmware image. Recheck all
 // destinations before giving the flow handler its first device address.
 @(private = "file")
 power_sections_valid :: proc "contextless" (sections: ^iwl_firmware.Sections) -> bool {
@@ -261,7 +261,7 @@ power_sections_valid :: proc "contextless" (sections: ^iwl_firmware.Sections) ->
 
 // On a transfer refusal the device can still own the staging page.
 // Keep all DMA mappings until power_off or PCI bus master revocation.
-upload_init :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, staging: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections) -> Power_Refusal {
+upload_firmware :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, staging: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections) -> Power_Refusal {
 	if !driver_harness.dma_memory_valid(staging) || staging.size != 4096 || staging.phys + staging.size > DMA_END do return .Bad_Staging
 	if !power_sections_valid(sections) do return .Bad_Sections
 	p := power_port(io, clock)

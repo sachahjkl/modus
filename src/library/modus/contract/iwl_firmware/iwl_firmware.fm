@@ -27,15 +27,47 @@ Sections :: struct {
 	count:    int,
 }
 
+Calibration :: struct {
+	flow:  u32,
+	event: u32,
+}
+
+Radio_Config :: struct {
+	phy:     u32,
+	init:    Calibration,
+	runtime: Calibration,
+}
+
 Image :: struct {
 	init:    Sections,
 	runtime: Sections,
+	radio:   Radio_Config,
+}
+
+@(private)
+Calibration_Target :: enum u32 {
+	Runtime = 0,
+	Init = 1,
+	Wake = 2,
+	Sniffer = 3,
+}
+
+@(private)
+calibration_target :: proc "contextless" (word: u32) -> (Calibration_Target, bool) {
+	switch word {
+	case u32(Calibration_Target.Runtime), u32(Calibration_Target.Init),
+	     u32(Calibration_Target.Wake), u32(Calibration_Target.Sniffer):
+		return Calibration_Target(word), true
+	}
+	return {}, false
 }
 
 @(private)
 Record :: enum u32 {
 	Runtime = 19,
 	Init = 20,
+	Default_Calibration = 22,
+	Phy_Sku = 23,
 	Cpu_Count = 27,
 	Version = 36,
 }
@@ -43,7 +75,8 @@ Record :: enum u32 {
 @(private)
 record_kind :: proc "contextless" (word: u32) -> (Record, bool) {
 	switch word {
-	case u32(Record.Runtime), u32(Record.Init), u32(Record.Cpu_Count), u32(Record.Version):
+	case u32(Record.Runtime), u32(Record.Init), u32(Record.Default_Calibration),
+	     u32(Record.Phy_Sku), u32(Record.Cpu_Count), u32(Record.Version):
 		return Record(word), true
 	}
 	return {}, false
@@ -97,6 +130,8 @@ decode :: proc "contextless" (bytes: []u8, api: u32) -> (image: Image, refusal: 
 	if (api != 17 && api != 29) || version != api {
 		return {}, .Api
 	}
+	// DEF_CALIB has four image targets. A zero trigger is a valid value.
+	seen: [4]bool
 	remaining := bytes[88:]
 	for len(remaining) != 0 {
 		if len(remaining) < 8 do return {}, .Truncated
@@ -119,6 +154,29 @@ decode :: proc "contextless" (bytes: []u8, api: u32) -> (image: Image, refusal: 
 			refusal = append_section(&image.runtime, body, api)
 		case .Init:
 			refusal = append_section(&image.init, body, api)
+		case .Phy_Sku:
+			if size != 4 || image.radio.phy != 0 do return {}, .Metadata
+			phy := byte_order.read_u32_little_endian(body, 0)
+			// PHY_SKU encodes transmit and receive chains in bits 16–19 and 20–23.
+			if phy & 0x000f_0000 == 0 || phy & 0x00f0_0000 == 0 do return {}, .Metadata
+			image.radio.phy = phy
+		case .Default_Calibration:
+			if size != 12 do return {}, .Metadata
+			target, valid := calibration_target(byte_order.read_u32_little_endian(body, 0))
+			if !valid || seen[int(target)] do return {}, .Metadata
+			seen[int(target)] = true
+			triggers := Calibration{
+				flow = byte_order.read_u32_little_endian(body, 4),
+				event = byte_order.read_u32_little_endian(body, 8),
+			}
+			switch target {
+			case .Runtime:
+				image.radio.runtime = triggers
+			case .Init:
+				image.radio.init = triggers
+			case .Wake, .Sniffer:
+				continue
+			}
 		case .Cpu_Count:
 			if size != 4 || byte_order.read_u32_little_endian(body, 0) != 1 do return {}, .Metadata
 		case .Version:
@@ -129,5 +187,6 @@ decode :: proc "contextless" (bytes: []u8, api: u32) -> (image: Image, refusal: 
 	required := 2
 	if api == 29 do required = 3
 	if image.init.count != required || image.runtime.count != required do return {}, .Missing_Section
+	if image.radio.phy == 0 || !seen[int(Calibration_Target.Init)] || !seen[int(Calibration_Target.Runtime)] do return {}, .Metadata
 	return image, .None
 }

@@ -1,0 +1,83 @@
+#module iwl7265
+
+#import "driver:driver_harness"
+#import "modus:contract/byte_order"
+#import "modus:contract/iwl_firmware"
+
+// Legacy 7000 command IDs (fw/api/commands.h). The transport owns the
+// descriptor queue and returns a borrowed command header and payload.
+// A successful poll with no bytes means that the queue is empty.
+Radio_Command :: enum u8 {
+	Init_Complete = 0x04,
+	Phy = 0x6a,
+	Calibration_Result = 0x6b,
+	Calibration_Data = 0x6c,
+	Nvm = 0x88,
+	Antennas = 0x98,
+}
+
+Radio_Transport :: struct {
+	user: rawptr,
+	send: proc "contextless" (user: rawptr, command: Radio_Command, payload: []u8) -> (sequence: u16, ok: bool),
+	poll: proc "contextless" (user: rawptr) -> (packet: []u8, ok: bool),
+}
+
+Radio_Session :: struct {
+	io: driver_harness.Register_IO,
+	clock: Power_Clock,
+	transport: Radio_Transport,
+	config: iwl_firmware.Radio_Config,
+	store: Calibration_Store,
+	radio: Radio_Info,
+}
+
+@(private = "file")
+radio_enabled :: proc "contextless" (s: ^Radio_Session) -> bool {
+	control := s.io.read_32(s.io.user, 0x24)
+	return control != max(u32) && control & 0x0800_001d == 0x0800_000d
+}
+
+// One command is outstanding. INIT results can precede the command
+// response, but never follow INIT_COMPLETE. Both are required.
+@(private)
+exchange :: proc "contextless" (s: ^Radio_Session, command: Radio_Command, data: []u8, calibrate: bool = false) -> (reply: []u8, refusal: Init_Refusal) {
+	if !radio_enabled(s) do return nil, .Radio_Disabled
+	wire := s.transport
+	start := s.clock.now(s.clock.user)
+	sequence, sent := wire.send(wire.user, command, data)
+	if !sent || sequence & 0x8000 != 0 do return nil, .Command
+	answered := false
+	complete := !calibrate
+	for {
+		// The MVM driver allows two seconds for the entire calibration.
+		if s.clock.now(s.clock.user) - start >= 2_000_000_000 do return nil, .Command_Timeout
+		if !radio_enabled(s) do return nil, .Radio_Disabled
+		packet, ok := wire.poll(wire.user)
+		if !ok do return nil, .Command
+		if len(packet) == 0 {
+			s.clock.yield_cpu(s.clock.user)
+			continue
+		}
+		if len(packet) < 4 || packet[1] != 0 do return nil, .Command
+		tag := byte_order.read_u16_little_endian(packet, 2)
+		body := packet[4:]
+		if tag & 0x8000 == 0 {
+			if answered || tag != sequence || packet[0] != u8(command) do return nil, .Command
+			if command == .Nvm do return body, .None
+			if len(body) != 0 do return nil, .Command
+			answered = true
+		} else {
+			if complete do return nil, .Calibration
+			switch packet[0] {
+			case u8(Radio_Command.Calibration_Result):
+				if !calibration_add(&s.store, body) do return nil, .Calibration
+			case u8(Radio_Command.Init_Complete):
+				if len(body) != 0 || !calibration_covers_radio(&s.store, s.radio.sku) do return nil, .Calibration
+				complete = true
+			case:
+				return nil, .Command
+			}
+		}
+		if answered && complete do return nil, .None
+	}
+}

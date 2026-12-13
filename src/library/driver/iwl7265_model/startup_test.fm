@@ -1,0 +1,79 @@
+#+build !freestanding
+#module iwl7265_model
+
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "driver:driver_harness"
+#import "driver:iwl7265"
+#import "modus:contract/iwl_firmware"
+#import "modus:system"
+
+@(test)
+startup_requires_both_replies :: proc(t: ^testing.T) {
+	size :: iwl7265.DMA_PAGES * system.PAGE_SIZE
+	raw := _rt.heap_alloc(size + system.PAGE_SIZE)
+	defer _rt.heap_free(raw)
+	dma := driver_harness.Dma_Memory{phys = (1 << 36) - size, virt = (uintptr(raw) + 4095) &~ uintptr(4095), size = size}
+	data: [4100]u8
+	for &value in data[:4096] do value = 0x31
+	for &value in data[4096:] do value = 0x32
+	code := [4]u8{0x33, 0x33, 0x33, 0x33}
+	runtime := [4]u8{4,5,6,7}
+	image: iwl_firmware.Image
+	image.init.count = 2
+	image.init.sections[0] = {address = 0x800000, payload = data[:]}
+	image.init.sections[1] = {address = 0, payload = code[:]}
+	image.runtime.count = 2
+	image.runtime.sections[0] = {address = 0x800000, payload = code[:]}
+	image.runtime.sections[1] = {address = 0, payload = runtime[:]}
+	image.radio = {phy = 0x330018, init = {0x8c15fb, 0}, runtime = {0x8c35fb, 0xb133}}
+	storage: [STORAGE_BYTES]u8
+	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts: int}
+	for item in ([?]Case{{.Silent_Init, .Alive_Timeout, 1}, {.Rejected_Init, .Alive_Refused, 1}, {.Stop, .Stop, 1}, {.None, .None, 1}}) {
+		init := simulate_init(&image, dma, item.fault)
+		testing.expect_value(t, init.refusal, item.refusal)
+		testing.expect(t, init.starts == item.starts && init.transfers == 3 && init.commands == 0 && !init.bad_transfer)
+		testing.expect_value(t, init.stops, 0 if item.fault == .Stop else 1)
+	}
+	cases := [?]Case{
+		{.Silent_Init, .Alive_Timeout, 1}, {.Rejected_Init, .Alive_Refused, 1},
+		{.Stop, .Stop, 1}, {.Wrong_Sequence, .Command, 1},
+		{.Bad_Address, .Configuration, 1}, {.Bad_Nvm, .Configuration, 1},
+		{.Short_Nvm, .Configuration, 1}, {.No_Band, .Configuration, 1},
+		{.Radio_Disabled, .Radio_Disabled, 1}, {.Duplicate, .Calibration, 1},
+		{.Missing_Group, .Calibration, 1}, {.No_Complete, .Command_Timeout, 1},
+		{.Short_Coverage, .Calibration, 1},
+		{.No_Response, .Command_Timeout, 1}, {.Silent_Runtime, .Alive_Timeout, 2},
+		{.Stale_Init, .Alive_Refused, 2}, {.Replay, .Command, 2}, {.Runtime_Phy, .Command, 2},
+	}
+	for item in cases {
+		result := simulate(&image, dma, storage[:], item.fault)
+		testing.expect_value(t, result.refusal, item.refusal)
+		testing.expect_value(t, result.starts, item.starts)
+		testing.expect_value(t, result.stops, 0 if item.fault == .Stop else item.starts)
+		testing.expect(t, !result.bad_transfer && result.radio.version == 0 && result.radio.records == 0)
+	}
+	short := simulate(&image, dma, storage[:STORAGE_BYTES-1])
+	testing.expect(t, short.refusal == .Calibration && short.starts == 1 && short.stops == 1)
+	result := simulate(&image, dma, storage[:])
+	testing.expect_value(t, result.refusal, iwl7265.Init_Refusal.None)
+	testing.expect(t, result.starts == 2 && result.stops == 2 && !result.bad_transfer)
+	testing.expect(t, result.transfers == 5 && result.bytes == 4112 && result.commands == 13 && result.replayed == 7)
+	testing.expect(t, result.radio.address == ([6]u8{2,0x11,0x22,0x33,0x44,0x55}) && result.radio.version == 0xc11 && result.radio.records == 7)
+
+	// API 29 uses different triggers and a third bank in both stages.
+	image.init.count, image.runtime.count = 3, 3
+	image.init.sections[2] = {0x40000, runtime[:]}
+	image.runtime.sections[2] = {0x40000, data[:]}
+	image.radio.runtime = {0x8c15fb, 0x9133}
+	revision := simulate(&image, dma, storage[:])
+	testing.expect_value(t, revision.refusal, iwl7265.Init_Refusal.None)
+	testing.expect(t, !revision.bad_transfer && revision.transfers == 8 && revision.bytes == 8216)
+	testing.expect(t, revision.commands == 13 && revision.replayed == 7 && revision.stops == 2)
+}
+
+run_startup_test :: proc() -> int {
+	t: testing.T
+	startup_requires_both_replies(&t)
+	return t.failed
+}

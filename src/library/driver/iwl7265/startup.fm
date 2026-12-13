@@ -28,12 +28,21 @@ Init_Refusal :: enum {
 	Transfer,
 	Alive_Timeout,
 	Alive_Refused,
+	Configuration,
+	Command,
+	Command_Timeout,
+	Calibration,
+	Radio_Disabled,
 	Stop,
 }
 
-// The INIT diagnostic has no command queue. Stop after ALIVE as well as
-// on failure, before the service releases either DMA view.
-run_init :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections) -> (refusal: Init_Refusal) {
+// The physical diagnostic has no command queue. It stops after INIT.
+run_init :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections) -> Init_Refusal {
+	return run_stage(io, clock, dma, sections, .Init, nil)
+}
+
+@(private)
+run_stage :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections, stage: Firmware_Stage, session: ^Radio_Session) -> (refusal: Init_Refusal) {
 	if !dma_valid(dma) || io.user == nil ||
 	   io.read_32 == nil || io.write_32 == nil || clock.now == nil || clock.yield_cpu == nil do return .Bad_Mapping
 	rx_bytes :: RECEIVE_PAGES * system.PAGE_SIZE
@@ -42,20 +51,21 @@ run_init :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clo
 	power := power_on(io, clock)
 	if power == .Ownership_Timeout || power == .Device_Removed do return .Power
 	refusal = .Power
-	if power == .None do refusal = transfer_and_wait(io, clock, rx, staging, sections)
+	if power == .None do refusal = transfer_and_wait(io, clock, rx, staging, sections, stage)
+	if refusal == .None && session != nil do refusal = configure_stage(session, stage)
 	if power_off(io, clock) != .None do return .Stop
 	return refusal
 }
 
 @(private = "file")
-transfer_and_wait :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, rx, staging: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections) -> Init_Refusal {
+transfer_and_wait :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, rx, staging: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections, stage: Firmware_Stage) -> Init_Refusal {
 	if receive_start(io, rx) != .None do return .Receive
-	if upload_init(io, clock, staging, sections) != .None do return .Transfer
+	if upload_firmware(io, clock, staging, sections) != .None do return .Transfer
 
 	// Use the two-second MVM firmware startup bound (iwlwifi/mvm/fw.c).
 	start := clock.now(clock.user)
 	for {
-		result := receive_alive(rx)
+		result := receive_alive(rx, stage)
 		if result == .None do return .None
 		if result != .Pending do return .Alive_Refused
 		if clock.now(clock.user) - start >= 2_000_000_000 do return .Alive_Timeout

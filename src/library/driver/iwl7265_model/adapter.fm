@@ -1,0 +1,185 @@
+#module iwl7265_model
+
+#import "driver:driver_harness"
+#import "driver:iwl7265"
+#import "modus:contract/byte_order"
+#import "modus:contract/iwl_firmware"
+#import "modus:system"
+
+Fault :: enum {
+	None, Silent_Init, Rejected_Init, Stop, Wrong_Sequence, Bad_Address,
+	Bad_Nvm, Short_Nvm, No_Band, Radio_Disabled, Missing_Group, Short_Coverage, Duplicate,
+	No_Complete, No_Response, Replay, Silent_Runtime, Stale_Init, Runtime_Phy,
+}
+
+Report :: struct {
+	starts: int,
+	stops: int,
+	transfers: int,
+	bytes: int,
+	commands: int,
+	replayed: int,
+	radio: iwl7265.Radio_Info,
+	refusal: iwl7265.Init_Refusal,
+	bad_transfer: bool,
+}
+
+@(private)
+Adapter :: struct {
+	registers: [iwl7265.BAR_BYTES / 4]u32,
+	dma: driver_harness.Dma_Memory,
+	now: u64,
+	image: ^iwl_firmware.Image,
+	fault: Fault,
+	report: Report,
+	bank: int,
+	offset: int,
+	extended: bool,
+	running: bool,
+	pending: iwl7265.Radio_Command,
+	sequence: u16,
+	notification: int,
+	// The longest simulated response is the eight-byte software section
+	// plus the eight-byte NVM header and the four-byte command header.
+	packet: [20]u8,
+}
+
+@(private = "file")
+radio_time :: proc "contextless" (user: rawptr) -> u64 {
+	return (^Adapter)(user).now
+}
+
+@(private = "file")
+radio_step :: proc "contextless" (user: rawptr) {
+	model := (^Adapter)(user)
+	model.now += 100_000
+}
+
+@(private = "file")
+radio_read :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
+	model := (^Adapter)(user)
+	switch offset {
+	case 0x24:
+		if model.fault == .Radio_Disabled && model.report.commands >= 4 do return 0x0d
+		return model.registers[0x24 / 4] | 0x0800_0001
+	case 0x1c44: return 1 << 24
+	case 0x1eb0: return 1 << 25
+	case 0x28: return 0x210
+	}
+	return model.registers[offset / 4]
+}
+
+// Resolve device addresses from the programmed registers, not the driver's
+// allocation offsets. A descriptor that points into the staging page is a fault.
+@(private = "file")
+radio_reply :: proc "contextless" (model: ^Adapter) {
+	status := driver_harness.dma_phys_to_virt(model.dma, u64(model.registers[0x1bc0 / 4]) << 4, 16) or { model.report.bad_transfer = true; return }
+	base := driver_harness.dma_phys_to_virt(model.dma, u64(model.registers[0x1bc4 / 4]) << 8, 4) or { model.report.bad_transfer = true; return }
+	buffer := u64((^u32)(base)^) << 8
+	location := driver_harness.dma_phys_to_virt(model.dma, buffer, 4096) or { model.report.bad_transfer = true; return }
+	if model.registers[0x1bc8 / 4] == 0 || model.registers[0x1c00 / 4] == 0 ||
+	   buffer >= model.dma.phys + model.dma.size - system.PAGE_SIZE {
+		model.report.bad_transfer = true
+		return
+	}
+	if (^u16)(status)^ != 0 do model.report.bad_transfer = true
+	if model.fault == .Silent_Init || model.report.starts == 2 && model.fault == .Silent_Runtime do return
+	packet := ([^]u8)(location)[:4096]
+	byte_order.write_u32_little_endian(packet, 0, 72)
+	packet[4] = 1
+	packet[7] = 0x80
+	byte_order.write_u16_little_endian(packet, 8, 0xdead if model.fault == .Rejected_Init else 0xcafe)
+	packet[20] = 9 if model.report.starts == 1 || model.fault == .Stale_Init else 0
+	(^u16)(status)^ = 1
+}
+
+@(private = "file")
+transfer :: proc "contextless" (m: ^Adapter, sections: ^iwl_firmware.Sections) -> bool {
+	if m.running || m.bank >= sections.count do return false
+	r := &m.registers
+	section := &sections.sections[m.bank]
+	length := int(r[0x194c / 4] & 0x0fff_ffff)
+	if length != min(4096, len(section.payload) - m.offset) ||
+	   r[0x19c8 / 4] != section.address + u32(m.offset) ||
+	   m.extended != (section.address == 0x40000) || r[0x1e28 / 4] != 0x0010_1003 do return false
+	address := u64(r[0x1948 / 4]) | u64(r[0x194c / 4] >> 28) << 32
+	if address != m.dma.phys + m.dma.size - system.PAGE_SIZE do return false
+	source := driver_harness.dma_phys_to_virt(m.dma, address, u64(length)) or { return false }
+	for value, i in ([^]u8)(source)[:length] {
+		if value != section.payload[m.offset + i] do return false
+	}
+	m.report.transfers += 1
+	m.report.bytes += length
+	m.offset += length
+	if m.offset == len(section.payload) {
+		m.offset = 0
+		m.bank += 1
+	}
+	return true
+}
+
+@(private = "file")
+radio_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
+	m := (^Adapter)(user)
+	r := &m.registers
+	if offset == 8 || offset == 0x10 {
+		r[offset / 4] &~= value
+		return
+	}
+	r[offset / 4] = value
+	sections := &m.image.init
+	if m.report.starts == 1 do sections = &m.image.runtime
+	switch offset {
+	case 0x44c:
+		if r[0x444 / 4] == 0x0300_1ff8 do m.extended = value & 1 != 0
+	case 0x1e20:
+		if value & 0x8000_0000 != 0 {
+			if !transfer(m, sections) {
+				m.report.bad_transfer = true
+				r[8 / 4] |= 1 << 29
+				return
+			}
+			r[8 / 4] |= 1 << 27
+			r[0x10 / 4] |= 1
+		}
+	case 0x20:
+		if value & 0x80 != 0 do r[0x20 / 4] = 1
+		if value & 0x200 != 0 && m.fault != .Stop {
+			r[0x20 / 4] |= 0x100
+			if m.running do m.report.stops += 1
+			m.running = false
+			m.bank = 0
+		}
+		if value == 0 {
+			if m.running || m.bank != sections.count || m.extended do m.report.bad_transfer = true
+			m.running = true
+			m.report.starts += 1
+			radio_reply(m)
+		}
+	}
+}
+
+// The physical service uses the same flow handler but has no firmware
+// command queue yet. Exercise the INIT-only path on the same adapter.
+@(private)
+simulate_init :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, fault: Fault) -> Report {
+	m := Adapter{dma = dma, image = image, fault = fault}
+	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
+	clock := iwl7265.Power_Clock{user = &m, now = radio_time, yield_cpu = radio_step}
+	m.report.refusal = iwl7265.run_init(io, clock, dma, &image.init)
+	return m.report
+}
+
+// Two common records, four PAPD groups and one power range.
+STORAGE_BYTES :: 5 + 5 + 4 * 6 + 10
+RECORDS :: 2 + 4 + 1
+COMMANDS :: 2 + 2 * 2 + RECORDS // Two reads, antennas and PHY per stage, and replay.
+
+simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault = .None) -> Report {
+	m := Adapter{dma = dma, image = image, fault = fault}
+	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
+	clock := iwl7265.Power_Clock{user = &m, now = radio_time, yield_cpu = radio_step}
+	wire := iwl7265.Radio_Transport{user = &m, send = send, poll = poll}
+	m.report.radio, m.report.refusal = iwl7265.run_radio(io, clock, dma, image, wire, storage)
+	return m.report
+}

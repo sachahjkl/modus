@@ -1,6 +1,7 @@
 #module checks_extra_test
 
 #collection modus "../../../src/library/modus"
+#collection driver "../../../src/library/driver"
 #collection lex "../../../src/library/lex"
 #collection internal "../../../src/library/internal"
 #collection sysmod "../../../src/modules/system"

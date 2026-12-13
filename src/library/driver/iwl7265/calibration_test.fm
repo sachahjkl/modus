@@ -1,0 +1,101 @@
+#+build !freestanding
+#module iwl7265
+
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
+
+#import "std:testing"
+
+@(test)
+calibration_refuses_bad_notifications :: proc(t: ^testing.T) {
+	db: Calibration_Store
+	storage: [32]u8
+	configuration := [?]u8{1, 0, 1, 0, 7}
+	testing.expect(t, !calibration_add(&db, configuration[:]))
+	calibration_begin(&db, storage[:4])
+	testing.expect(t, !calibration_add(&db, configuration[:]))
+	calibration_begin(&db, storage[:])
+	for size in 0 ..< len(configuration) {
+		testing.expect(t, !calibration_add(&db, configuration[:size]))
+	}
+	bad := [?][]u8{
+		{0, 0, 1, 0, 1},
+		{3, 0, 1, 0, 1},
+		{255, 255, 1, 0, 1},
+		{1, 0, 0, 0, 1},
+		{1, 0, 255, 255, 1},
+		{1, 0, 1, 0, 1, 2},
+		{4, 0, 1, 0, 0},
+		{4, 0, 2, 0, 4, 0},
+		{4, 0, 2, 0, 255, 255},
+		{5, 0, 5, 0, 0, 0, 0, 0, 0},
+		{5, 0, 6, 0, 39, 0, 0, 0, 38, 0},
+		{5, 0, 6, 0, 0, 0, 0, 0, 39, 0},
+		{5, 0, 6, 0, 1, 0, 0, 0, 0, 0},
+	}
+	for packet in bad {
+		testing.expect(t, !calibration_add(&db, packet))
+	}
+	testing.expect(t, db.received == 0 && len(db.remaining) == len(storage))
+	for value in storage do testing.expect(t, value == 0)
+	testing.expect(t, calibration_add(&db, configuration[:]))
+	configuration[4] = 9
+	testing.expect(t, !calibration_add(&db, configuration[:]))
+	testing.expect(t, db.received == 1 && storage[4] == 7)
+}
+
+@(test)
+calibration_replays_owned_records_in_firmware_order :: proc(t: ^testing.T) {
+	db: Calibration_Store
+	storage: [42]u8
+	calibration_begin(&db, storage[:])
+	records := [?][]u8{
+		{1, 0, 1, 0, 7},
+		{2, 0, 1, 0, 8},
+		{4, 0, 2, 0, 0, 0},
+		{4, 0, 2, 0, 1, 0},
+		{5, 0, 6, 0, 0, 0, 0, 0, 13, 0},
+		{5, 0, 6, 0, 1, 0, 0, 0, 38, 0},
+	}
+	order := [?]int{5, 3, 1, 0, 4, 2}
+	for index in order {
+		testing.expect(t, !calibration_complete(&db))
+		partial, available := calibration_record(&db, 0)
+		testing.expect(t, !available && len(partial) == 0)
+		source: [10]u8
+		packet := source[:len(records[index])]
+		copy(packet, records[index])
+		testing.expect(t, calibration_add(&db, packet))
+		testing.expect(t, !calibration_add(&db, packet))
+		if index == 3 {
+			packet[4] = 2
+			testing.expect(t, !calibration_add(&db, packet))
+			overlap := [?]u8{5, 0, 6, 0, 0, 0, 0, 0, 38, 0}
+			testing.expect(t, !calibration_add(&db, overlap[:]))
+		}
+		for i in 0 ..< len(packet) do packet[i] = 255
+	}
+	testing.expect(t, calibration_complete(&db))
+	outside := [?]int{-1, len(records), max(int)}
+	for index in outside {
+		missing, found := calibration_record(&db, index)
+		testing.expect(t, !found && len(missing) == 0)
+	}
+	for expected, index in records {
+		record, found := calibration_record(&db, index)
+		testing.expect(t, found && len(record) == len(expected))
+		for value, offset in record do testing.expect(t, value == expected[offset])
+	}
+	calibration_begin(&db, storage[:])
+	testing.expect(t, !calibration_complete(&db))
+	minimum := [?]int{0, 1, 2, 4}
+	for index in minimum do testing.expect(t, calibration_add(&db, records[index]))
+	testing.expect(t, calibration_complete(&db))
+}
+
+run_calibration_test :: proc() -> int {
+	state: _ft.T
+	calibration_refuses_bad_notifications(&state)
+	calibration_replays_owned_records_in_firmware_order(&state)
+	return state.failed
+}

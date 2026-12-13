@@ -140,36 +140,36 @@ power_upload_checks_all_inputs_before_dma :: proc(t: ^testing.T) {
 	m: Power_Model
 	io, clock, page := model_power_setup(&m)
 	sections: iwl_firmware.Sections
-	testing.expect(t, upload_init(io, clock, page, nil) == .Bad_Sections)
+	testing.expect(t, upload_firmware(io, clock, page, nil) == .Bad_Sections)
 	counts := [?]int{-1, 0, 1, 4}
 	for count in counts {
 		sections.count = count
-		testing.expect(t, upload_init(io, clock, page, &sections) == .Bad_Sections)
+		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
 	sections.count = 2
 	sections.sections[0] = {0, m.code[:]}
 	destinations := [?]u32{0, 1, 0x40000, 0xffff_ffff}
 	for address in destinations {
 		sections.sections[1] = {address, m.data[:]}
-		testing.expect(t, upload_init(io, clock, page, &sections) == .Bad_Sections)
+		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
 	lengths := [?]int{0, 1, 7}
 	for length in lengths {
 		sections.sections[1] = {0x800000, m.data[:length]}
-		testing.expect(t, upload_init(io, clock, page, &sections) == .Bad_Sections)
+		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
 	sections.sections[1] = {0x800000, m.data[:]}
 	sources := [?]u64{0, 1, 0x10_0000_0000, max(u64)}
 	for address in sources {
 		bad := page
 		bad.phys = address
-		testing.expect(t, upload_init(io, clock, bad, &sections) == .Bad_Staging)
+		testing.expect(t, upload_firmware(io, clock, bad, &sections) == .Bad_Staging)
 	}
 	sizes := [?]u64{0, 4095, 4097, 8192}
 	for size in sizes {
 		bad := page
 		bad.size = size
-		testing.expect(t, upload_init(io, clock, bad, &sections) == .Bad_Staging)
+		testing.expect(t, upload_firmware(io, clock, bad, &sections) == .Bad_Staging)
 	}
 	testing.expect(t, m.writes == 0)
 }
@@ -192,7 +192,7 @@ power_transfer_requires_fresh_completion :: proc(t: ^testing.T) {
 		sections.count = 2
 		sections.sections[0] = {0, m.code[:]}
 		sections.sections[1] = {0x800000, m.data[:]}
-		testing.expect(t, upload_init(io, clock, page, &sections) == item.refusal)
+		testing.expect(t, upload_firmware(io, clock, page, &sections) == item.refusal)
 		testing.expect(t, !m.started && m.transfers == 1 && !m.bad_transfer)
 	}
 }
@@ -213,7 +213,7 @@ power_upload_preserves_payload_and_bank :: proc(t: ^testing.T) {
 	sections.sections[2] = {0, code[:]}
 	testing.expect(t, power_on(io, clock) == .None)
 	testing.expect(t, m.registers[0] & 0x0040_ff0f == 0x0040_9204)
-	testing.expect(t, upload_init(io, clock, page, &sections) == .None)
+	testing.expect(t, upload_firmware(io, clock, page, &sections) == .None)
 	testing.expect(t, m.started && m.transfers == 4 && !m.bad_transfer && m.bank == 0x80)
 	for value, index in code do testing.expect(t, m.code[index] == value)
 	for value, index in data do testing.expect(t, m.data[index] == value)

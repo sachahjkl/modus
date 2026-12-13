@@ -1,0 +1,120 @@
+#module iwl7265
+
+// Linux v6.12 iwlwifi/iwl-phy-db.c: four PAPD bands and legacy
+// channel indices 0 through (165 - 13) / 4. Each transmit power
+// group must cover at least one channel.
+@(private = "file")
+PAPD_BANDS :: 4
+@(private = "file")
+CHANNEL_INDICES :: 39
+
+Calibration_Section :: enum u16 {
+	Configuration = 1,
+	Non_Channel = 2,
+	Papd = 4,
+	Transmit_Power = 5,
+}
+
+Calibration_Store :: struct {
+	remaining: []u8,
+	configuration: []u8,
+	non_channel: []u8,
+	papd: [PAPD_BANDS][]u8,
+	power: [CHANNEL_INDICES][]u8,
+	papd_count: int,
+	power_count: int,
+	received: int,
+}
+
+// Storage belongs exclusively to this attempt and must outlive replay.
+calibration_begin :: proc "contextless" (db: ^Calibration_Store, storage: []u8) {
+	db^ = Calibration_Store{remaining = storage}
+}
+
+@(private = "file")
+calibration_word :: proc "contextless" (payload: []u8, offset: int) -> int {
+	return int(payload[offset]) | int(payload[offset + 1]) << 8
+}
+
+@(private = "file")
+calibration_section :: proc "contextless" (word: int) -> (Calibration_Section, bool) {
+	switch word {
+	case 1, 2, 4, 5: return Calibration_Section(word), true
+	}
+	return {}, false
+}
+
+// The first notification of each family gives the highest group ID.
+// A later group cannot extend the family or replace an earlier record.
+calibration_add :: proc "contextless" (db: ^Calibration_Store, payload: []u8) -> bool {
+	if len(payload) <= 4 || len(payload) > len(db.remaining) ||
+	   calibration_word(payload, 2) != len(payload) - 4 do return false
+	section, known := calibration_section(calibration_word(payload, 0))
+	if !known do return false
+
+	slot: ^[]u8
+	count: ^int
+	group: int
+	switch section {
+	case .Configuration:
+		slot = &db.configuration
+	case .Non_Channel:
+		slot = &db.non_channel
+	case .Papd, .Transmit_Power:
+		if len(payload) < 6 do return false
+		group = calibration_word(payload, 4)
+		if section == .Papd {
+			if group >= len(db.papd) do return false
+			slot = &db.papd[group]
+			count = &db.papd_count
+		} else {
+			if len(payload) < 10 || group >= len(db.power) do return false
+			// Firmware selects the first group whose last index covers
+			// the channel. Leave room for all intervening groups.
+			last := calibration_word(payload, 8)
+			if last < group || last >= CHANNEL_INDICES do return false
+			for record, index in db.power[:db.power_count] {
+				if len(record) == 0 do continue
+				other := calibration_word(record, 8)
+				if index < group && last - other < group - index do return false
+				if index > group && other - last < index - group do return false
+			}
+			slot = &db.power[group]
+			count = &db.power_count
+		}
+		if count^ != 0 && group >= count^ do return false
+	}
+	if len(slot^) != 0 do return false
+
+	// Notification and PHY_DB_CMD share the same little-endian header.
+	slot^ = db.remaining[:len(payload)]
+	copy(slot^, payload)
+	db.remaining = db.remaining[len(payload):]
+	if count != nil && count^ == 0 do count^ = group + 1
+	db.received += 1
+	return true
+}
+
+calibration_complete :: proc "contextless" (db: ^Calibration_Store) -> bool {
+	return db.papd_count > 0 && db.power_count > 0 &&
+	       db.received == 2 + db.papd_count + db.power_count
+}
+
+// Channel 14 ends the first PAPD band at index 13. Channel 165 ends
+// the fourth band at index 38 (iwl-phy-db.c, ch_id_to_ch_index).
+@(private)
+calibration_covers_radio :: proc "contextless" (db: ^Calibration_Store, sku: u16) -> bool {
+	if !calibration_complete(db) do return false
+	last := calibration_word(db.power[db.power_count - 1], 8)
+	if sku & 2 != 0 do return db.papd_count == PAPD_BANDS && last == CHANNEL_INDICES - 1
+	return sku & 1 != 0 && last >= 13
+}
+
+calibration_record :: proc "contextless" (db: ^Calibration_Store, index: int) -> (payload: []u8, ok: bool) {
+	if !calibration_complete(db) || index < 0 || index >= db.received do return nil, false
+	if index == 0 do return db.configuration, true
+	if index == 1 do return db.non_channel, true
+	group := index - 2
+	if group < db.papd_count do return db.papd[group], true
+	return db.power[group - db.papd_count], true
+}

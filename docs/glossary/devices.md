@@ -288,6 +288,16 @@ See [the device service design](../../src/md/features/device_services.md).
 
 Do not use: connection confirmation, link status.
 
+### Radio calibration
+
+Radio calibration measures corrections for the radio hardware before it carries traffic.
+
+The Intel 7265 initialization firmware reports calibration records to the driver.
+The driver saves these records across the reset and sends them to the runtime firmware.
+See [the startup sequence](../../src/md/features/device_services.md#intel-7265-calibration-and-runtime).
+
+Do not use: association, connection.
+
 ### Network device
 
 A network device is a device that sends and receives frames on a link.

@@ -599,11 +599,11 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 	case "hardware":
 		opts.command = .Hardware
 		if len(args) == 1 do return opts
-		if (args[1] == "intel7265" && len(args) == 5) || (args[1] == "check-intel7265" && len(args) == 3) {
+		if (args[1] == "intel7265" && len(args) == 5) || ((args[1] == "check-intel7265" || args[1] == "simulate-intel7265") && len(args) == 3) {
 			opts.subcommand = args[1]
 			opts.positional = args[2:]
 		} else {
-			opts.error_message = "use hardware, hardware intel7265 <api17> <api29> <bundle> or hardware check-intel7265 <bundle>"
+			opts.error_message = "use hardware, hardware intel7265 <api17> <api29> <bundle>, hardware check-intel7265 <bundle> or hardware simulate-intel7265 <bundle>"
 		}
 		return opts
 	case "machine":

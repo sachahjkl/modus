@@ -1,0 +1,119 @@
+#module iwl7265_model
+
+#import "driver:iwl7265"
+#import "modus:contract/byte_order"
+
+@(private = "file")
+same :: proc "contextless" (a, b: []u8) -> bool {
+	if len(a) != len(b) do return false
+	for value, i in a {
+		if value != b[i] do return false
+	}
+	return true
+}
+
+// The receive buffer is overwritten on every poll. Runtime must get
+// independent copies, including the record headers, in section order.
+@(private = "file")
+record_matches :: proc "contextless" (index: int, data: []u8) -> bool {
+	switch index {
+	case 0: return same(data, []u8{1, 0, 1, 0, 7})
+	case 1: return same(data, []u8{2, 0, 1, 0, 8})
+	case 2, 3, 4, 5: return same(data, []u8{4, 0, 2, 0, u8(index - 2), 0})
+	case 6: return same(data, []u8{5, 0, 6, 0, 0, 0, 0, 0, 38, 0})
+	}
+	return false
+}
+
+@(private)
+send :: proc "contextless" (user: rawptr, command: iwl7265.Radio_Command, payload: []u8) -> (sequence: u16, ok: bool) {
+	m := (^Adapter)(user)
+	n := m.report.commands
+	if !m.running || m.report.starts != (1 if n < 4 else 2) do return 0, false
+	switch n {
+	case 0:
+		if command != .Nvm || !same(payload, []u8{0,0,0,0,42,0,6,0}) do return 0, false
+	case 1:
+		if command != .Nvm || !same(payload, []u8{0,0,1,0,0,0,8,0}) do return 0, false
+	case 2, 4:
+		if command != .Antennas || !same(payload, []u8{3,0,0,0}) do return 0, false
+	case 3, COMMANDS - 1:
+		if command != .Phy || len(payload) != 12 || byte_order.read_u32_little_endian(payload, 0) != 0x330018 do return 0, false
+		flow := u32(0x8c15fb)
+		event := u32(0)
+		if n == COMMANDS - 1 {
+			if m.fault == .Runtime_Phy do return 0, false
+			if m.image.runtime.count == 3 {
+				event = 0x9133
+			} else {
+				flow = 0x8c35fb
+				event = 0xb133
+			}
+		}
+		if byte_order.read_u32_little_endian(payload, 4) != flow || byte_order.read_u32_little_endian(payload, 8) != event do return 0, false
+	case 5, 6, 7, 8, 9, 10, 11:
+		if command != .Calibration_Data || m.fault == .Replay || !record_matches(n - 5, payload) do return 0, false
+		m.report.replayed += 1
+	case:
+		return 0, false
+	}
+	m.report.commands += 1
+	m.pending = command
+	m.sequence = u16(0x400 + n)
+	m.notification = 0
+	return m.sequence, true
+}
+
+@(private)
+poll :: proc "contextless" (user: rawptr) -> (packet: []u8, ok: bool) {
+	m := (^Adapter)(user)
+	m.packet = {}
+	p := m.packet[:]
+	p[0] = u8(m.pending)
+	byte_order.write_u16_little_endian(p, 2, m.sequence)
+	if m.fault == .Wrong_Sequence do p[2] += 1
+	switch m.report.commands {
+	case 1:
+		copy(p[4:], []u8{42,0,6,0,0,0,0,0, 0x11,2,0x33,0x22,0x55,0x44})
+		if m.fault == .Bad_Address do p[13] = 1
+		if m.fault == .Bad_Nvm do p[10] = 1
+		if m.fault == .Short_Nvm do return p[:17], true
+		return p[:18], true
+	case 2:
+		copy(p[4:], []u8{0,0,8,0,1,0,0,0, 0x11,0x0c,0x18,0,15,0,1,0})
+		if m.fault == .No_Band do p[16] = 0
+		return p, true
+	case 4:
+		// A notification precedes the synchronous command response.
+		step := m.notification
+		if step == 8 && m.fault == .No_Complete || step == 1 && m.fault == .No_Response do return nil, true
+		m.notification += 1
+		if step == 1 do return p[:4], true
+		p[0], p[2], p[3] = 0x6b, 0, 0x80
+		switch step {
+		case 0:
+			copy(p[4:], []u8{2,0,1,0,8})
+			return p[:9], true
+		case 2:
+			copy(p[4:], []u8{1,0,1,0,7})
+			if m.fault == .Duplicate do p[4] = 2
+			return p[:9], true
+		case 3:
+			copy(p[4:], []u8{5,0,6,0,0,0,0,0,38,0})
+			if m.fault == .Short_Coverage do p[12] = 13
+			return p[:14], true
+		case 4, 5, 6, 7:
+			if m.fault == .Missing_Group && step == 7 {
+				p[0] = 4
+				return p[:4], true
+			}
+			copy(p[4:], []u8{4,0,2,0,u8(7-step),0})
+			return p[:10], true
+		case 8:
+			p[0] = 4
+		case:
+			return nil, false
+		}
+	}
+	return p[:4], true
+}

@@ -503,6 +503,10 @@
         ./tools/modustool/site
         ./tools/modustool/build/browser_machine
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/modus)
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/driver/driver_harness)
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/driver/pci)
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/driver/iwl7265)
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/driver/iwl7265_model)
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/lex)
         ./src/library/internal/c_compiler/contract
         (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/internal/assemble/assembler)

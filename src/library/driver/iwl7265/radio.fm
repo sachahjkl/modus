@@ -1,0 +1,92 @@
+#module iwl7265
+
+#import "driver:driver_harness"
+#import "modus:contract/byte_order"
+#import "modus:contract/iwl_firmware"
+
+Radio_Info :: struct {
+	address: [6]u8,
+	version: u16,
+	radio: u16,
+	sku: u16,
+	address_count: u16,
+	records: int,
+}
+
+@(private = "file")
+Nvm_Section :: enum u16 { Hardware = 0, Software = 1 }
+
+// NVM_ACCESS_CMD v2 uses byte offsets, unlike the word offsets of
+// the legacy NVM layout. Only read the fields needed for startup.
+@(private = "file")
+nvm_read :: proc "contextless" (s: ^Radio_Session, section: Nvm_Section, offset, length: u16) -> (data: []u8, refusal: Init_Refusal) {
+	request: [8]u8
+	byte_order.write_u16_little_endian(request[:], 2, u16(section))
+	byte_order.write_u16_little_endian(request[:], 4, offset)
+	byte_order.write_u16_little_endian(request[:], 6, length)
+	reply, issue := exchange(s, .Nvm, request[:])
+	if issue != .None do return nil, issue
+	if len(reply) != 8 + int(length) ||
+	   byte_order.read_u16_little_endian(reply, 0) != offset ||
+	   byte_order.read_u16_little_endian(reply, 2) != length ||
+	   byte_order.read_u16_little_endian(reply, 4) != u16(section) ||
+	   byte_order.read_u16_little_endian(reply, 6) != 0 do return nil, .Configuration
+	return reply[8:], .None
+}
+
+@(private = "file")
+read_radio :: proc "contextless" (s: ^Radio_Session) -> Init_Refusal {
+	// HW_ADDR starts at word 0x15. Each pair is stored low byte first.
+	hardware, problem := nvm_read(s, .Hardware, 2 * 0x15, 6)
+	if problem != .None do return problem
+	for &value, index in s.radio.address do value = hardware[index ~ 1]
+	if s.radio.address == ([6]u8{}) || s.radio.address[0] & 1 != 0 do return .Configuration
+	software, issue := nvm_read(s, .Software, 0, 8)
+	if issue != .None do return issue
+	s.radio.version = byte_order.read_u16_little_endian(software, 0)
+	s.radio.radio = byte_order.read_u16_little_endian(software, 2)
+	s.radio.sku = byte_order.read_u16_little_endian(software, 4)
+	s.radio.address_count = byte_order.read_u16_little_endian(software, 6)
+	// At least one of the 2.4 and 5 GHz bands must be present.
+	if s.radio.version == 0 || s.radio.version == 0xffff || s.radio.sku & 3 == 0 ||
+	   s.radio.sku == 0xffff || s.radio.address_count == 0 || s.radio.address_count == 0xffff do return .Configuration
+	return .None
+}
+
+@(private)
+configure_stage :: proc "contextless" (s: ^Radio_Session, stage: Firmware_Stage) -> Init_Refusal {
+	if stage == .Init {
+		if problem := read_radio(s); problem != .None do return problem
+	}
+	antennas: [4]u8
+	byte_order.write_u32_little_endian(antennas[:], 0, (s.config.phy >> 16) & 15)
+	if _, issue := exchange(s, .Antennas, antennas[:]); issue != .None do return issue
+	triggers := s.config.init
+	if stage == .Runtime {
+		triggers = s.config.runtime
+		for {
+			record := calibration_record(&s.store, s.radio.records) or_break
+			if _, issue := exchange(s, .Calibration_Data, record); issue != .None do return issue
+			s.radio.records += 1
+		}
+	}
+	// PHY_CONFIGURATION_CMD v1 is three little-endian words.
+	phy: [12]u8
+	byte_order.write_u32_little_endian(phy[:], 0, s.config.phy)
+	byte_order.write_u32_little_endian(phy[:], 4, triggers.flow)
+	byte_order.write_u32_little_endian(phy[:], 8, triggers.event)
+	_, result := exchange(s, .Phy, phy[:], stage == .Init)
+	return result
+}
+
+// The caller supplies independent scratch memory for calibration. Nothing
+// from a failed attempt is published or reused on the next boot.
+run_radio :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, dma: driver_harness.Dma_Memory, image: ^iwl_firmware.Image, wire: Radio_Transport, storage: []u8) -> (info: Radio_Info, refusal: Init_Refusal) {
+	if image == nil || wire.send == nil || wire.poll == nil || len(storage) == 0 ||
+	   image.radio.phy & 0xf0000 == 0 || image.radio.phy & 0xf00000 == 0 do return {}, .Configuration
+	session := Radio_Session{io = io, clock = clock, transport = wire, config = image.radio}
+	calibration_begin(&session.store, storage)
+	if issue := run_stage(io, clock, dma, &image.init, .Init, &session); issue != .None do return {}, issue
+	if issue := run_stage(io, clock, dma, &image.runtime, .Runtime, &session); issue != .None do return {}, issue
+	return session.radio, .None
+}

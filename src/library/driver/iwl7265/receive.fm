@@ -74,7 +74,10 @@ receive_start :: proc "contextless" (io: driver_harness.Register_IO, dma: driver
 	return .None
 }
 
-receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory) -> Receive_Refusal {
+// Firmware ABI: fw/api/alive.h, ver_subtype.
+Firmware_Stage :: enum u8 { Runtime = 0, Init = 9 }
+
+receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory, stage: Firmware_Stage = .Init) -> Receive_Refusal {
 	if !receive_memory_valid(dma) {
 		return .Bad_Dma
 	}
@@ -104,9 +107,9 @@ receive_alive :: proc "contextless" (dma: driver_harness.Dma_Memory) -> Receive_
 		return .Bad_Packet
 	}
 	// The v3 LMAC ver_subtype follows status, flags and two version words.
-	// A runtime ALIVE cannot confirm execution of INIT.
+	// Reject an ALIVE from the other stage even if it reports success.
 	if intrinsics.volatile_load((^u16)(packet + 8)) != 0xcafe ||
-	   intrinsics.volatile_load((^u8)(packet + 20)) != 9 {
+	   intrinsics.volatile_load((^u8)(packet + 20)) != u8(stage) {
 		return .Firmware_Error
 	}
 	return .None

@@ -24,7 +24,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **Two signed releases with the same disk format.** Run `machine round_trip` on the next pair of compatible release images. [Design](src/md/features/data_evolution.md)
 
 - **Boot the Acer from a USB key.** Verify that the Swift 3 SF314-54 starts from removable media with internal disks excluded. Check input from a USB mouse separately from the built-in pointer. [Design](src/md/features/device_services.md)
-- **Connect the Acer to Wi-Fi.** Verify INIT on the physical Intel 7265. Read the radio configuration, calibrate, start the runtime firmware and verify a local connection to the desktop computer. [Design](src/md/features/device_services.md)
+- **Connect the Acer to Wi-Fi.** Verify INIT on the physical Intel 7265. Use the PCI command queue for calibration and runtime startup, then join the network and verify a local connection. [Design](src/md/features/device_services.md)
 - **Reach the modus console over SSH.** Connect through the desktop computer from outside the home network. Give each authenticated client only the rights its principal approved.
 - **A complete frame on a physical GPU.** Draw a textured scene with depth testing and measure submission, execution and presentation separately. [Design](src/md/features/gpu_access.md)
 

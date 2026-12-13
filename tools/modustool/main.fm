@@ -2,6 +2,7 @@
 #module main
 
 #collection modus  "../../src/library/modus"
+#collection driver "../../src/library/driver"
 #collection lex    "../../src/library/lex"
 #collection internal "../../src/library/internal"
 #collection sysmod "../../src/modules/system"
@@ -108,6 +109,7 @@ print_help :: proc() {
 	commands.out_str("  hardware                             List firmware, PCI, USB, ACPI, input and display devices on the host\n")
 	commands.out_str("  hardware intel7265 <api17> <api29> <bundle>  Verify and pack both Intel 7265 images\n")
 	commands.out_str("  hardware check-intel7265 <bundle>    Verify both images and their firmware sections\n")
+	commands.out_str("  hardware simulate-intel7265 <bundle> Test calibration and runtime startup on a simulated adapter\n")
 	commands.out_str("  verify <image> <checksum-list>       Verify the release signature and image checksum\n")
 	commands.out_str("  trust-store <certdata.txt> <sha256> <output>  Build a server trust store\n")
 	commands.out_str("  browser-machine [build|console|boot [IMG]|console-boot [IMG]]\n")

@@ -3,6 +3,9 @@
 #import "std:io"
 #import "std:memory"
 #import "std:os"
+#import "driver:driver_harness"
+#import "driver:iwl7265"
+#import "driver:iwl7265_model"
 #import "modus:contract/iwl_firmware"
 
 @(private = "file")
@@ -36,6 +39,27 @@ intel_wifi_valid :: proc(bundle: []u8) -> bool {
 	return true
 }
 
+@(private = "file")
+simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
+	// Exercise all four high DMA address bits of the legacy flow handler.
+	size :: iwl7265.DMA_PAGES * 4096
+	pages := memory.arena_allocate_bytes(arena, size + 4095, 8) or { return EXIT_FAILURE }
+	dma := driver_harness.Dma_Memory{virt = (uintptr(raw_data(pages)) + 4095) &~ uintptr(4095), phys = (1 << 36) - size, size = size}
+	storage: [iwl7265_model.STORAGE_BYTES]u8
+	for api in ([?]u32{17, 29}) {
+		image, problem := iwl_firmware.load(bundle, api)
+		if problem != .None do return EXIT_FAILURE
+		result := iwl7265_model.simulate(&image, dma, storage[:])
+		if result.refusal != .None || result.bad_transfer || result.starts != 2 || result.stops != 2 ||
+		   result.commands != iwl7265_model.COMMANDS || result.replayed != iwl7265_model.RECORDS {
+			err_fmt(arena, "modustool: Intel 7265 simulation refused API {} at stage {} after {} transfers\n", api, int(result.refusal), result.transfers)
+			return EXIT_FAILURE
+		}
+		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: INIT ALIVE, NVM, calibration, runtime ALIVE, {} records restored, {} DMA transfers ({} bytes), two stops\n", api, result.replayed, result.transfers, result.bytes)
+	}
+	return EXIT_OK
+}
+
 cmd_intel_wifi :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	paths := opts.positional
 	target := paths[len(paths) - 1]
@@ -60,6 +84,7 @@ cmd_intel_wifi :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		}
 	} else {
 		bundle = intel_wifi_bundle(arena, target) or { return EXIT_FAILURE }
+		if opts.subcommand == "simulate-intel7265" do return simulate_intel_wifi(arena, bundle)
 	}
 	if create {
 		created: string

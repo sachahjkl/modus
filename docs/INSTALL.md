@@ -232,6 +232,19 @@ modustool hardware check-intel7265 acer-7265.bundle
 The commands verify both BLAKE3 hashes and decode the initialization
 and runtime sections. The bundle occupies 2,216,932 bytes.
 
+To test both firmware images on the simulated adapter, run:
+
+```sh
+nix develop -c modustool hardware simulate-intel7265 acer-7265.bundle
+```
+
+The simulator compares each DMA transfer with the selected firmware.
+It supplies the adapter identity, calibration records and ALIVE notifications.
+The driver must stop INIT, load the runtime firmware and restore all seven
+records. The simulator checks the antenna selection and the calibration
+triggers for each stage. It does not execute the Intel code or measure a radio.
+
+
 To include the Intel startup diagnostic in the development image, run:
 
 ```sh

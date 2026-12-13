@@ -315,6 +315,26 @@ corresponding firmware state has been established. A refused start must
 stop the device before its DMA mappings are released.
 
 
+## Intel 7265 calibration and runtime
+
+The command transport is a separate boundary from the flow handler.
+Exercise it first with a simulated adapter. The physical diagnostic
+stops after INIT until the PCI command queue can carry these exchanges.
+Do not treat simulated responses as measurements from a radio.
+
+Read the hardware address and radio capabilities from NVM after INIT ALIVE.
+The legacy 7000 NVM has no antenna masks. Take them from the PHY SKU.
+Use the firmware PHY SKU and the calibration triggers of the current
+stage. Keep a private copy of each calibration result before returning
+its receive buffer. Require configuration, non-channel calibration and
+both channel group families before accepting INIT_COMPLETE. Cover every
+advertised band through its last legacy channel index. Reuse no
+result across attempts. Stop INIT before loading runtime from the same
+verified image. Clear the receive ring and require a new full-feature
+ALIVE. Restore antenna selection and the calibration records in firmware
+order before sending the runtime PHY configuration. Bound each exchange
+and stop the device on every exit. The diagnostic sends no data frames.
+
 ## Driver target: `house-desktop`
 
 The known device groups of `house-desktop` make it the reference machine
