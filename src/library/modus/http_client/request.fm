@@ -60,16 +60,22 @@ request_make :: proc "contextless" (storage: []u8, hosts: []string, url: string,
 	return resolve(storage, hosts, Request{method = method, body = body}, url)
 }
 
+@(private)
+redirect_policy :: proc "contextless" (status: http.Status) -> (supported, use_get: bool) {
+	if status == .Moved_Permanently || status == .Found || status == .See_Other do return true, true
+	return status == .Temporary_Redirect || status == .Permanent_Redirect, false
+}
+
 redirect :: proc "contextless" (storage: []u8, hosts: []string, previous: Request, response: http.Response, limit: uint = DEFAULT_REDIRECT_LIMIT) -> (Request, Problem) {
 	host, problem := request_check(previous, hosts)
 	if problem != .None do return {}, problem
 	next := previous
 	next.host = host
-	if response.status == .Moved_Permanently || response.status == .Found || response.status == .See_Other {
+	supported, use_get := redirect_policy(response.status)
+	if !supported do return {}, .Status
+	if use_get {
 		next.method = .Get
 		next.body = nil
-	} else if response.status != .Temporary_Redirect && response.status != .Permanent_Redirect {
-		return {}, .Status
 	}
 	if next.redirects >= limit do return {}, .Redirect_Limit
 	location := ""

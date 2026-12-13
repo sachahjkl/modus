@@ -14,7 +14,7 @@
 #import "std:hash/tree"
 #import "std:os"
 
-Https_Case :: enum { Valid, Wrong_San, Expired, Wrong_Store, Missing_Close }
+Https_Case :: enum { Valid, Wrong_San, Expired, Wrong_Store, Missing_Close, Redirect, Foreign_Redirect, Redirect_Without_Close }
 
 Dns_Peer_Https :: struct {
 	scenario: Https_Case,
@@ -25,6 +25,7 @@ Dns_Peer_Https :: struct {
 	close_received: bool,
 	server: tls.Server_State,
 	certificate: [tls.MAX_CERTIFICATE_SIZE]u8,
+	certificate_der: []u8,
 	// MODROOTS header, count, DER length, cutoff and one certificate.
 	object: [format_header.HEADER_SIZE + 4 + 4 + 8 + tls.MAX_CERTIFICATE_SIZE]u8,
 	// One full TLS record per TCP direction covers either fixture flight.
@@ -40,7 +41,7 @@ Dns_Peer_Https :: struct {
 
 // The signed test image borrows the object until dns_peer_close.
 dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (object: []u8, ok: bool) {
-	if peer == nil || !peer.wire.handle.open || peer.server.listen_port != 0 do return nil, false
+	if peer == nil || !peer.wire.handle.open || peer.https != nil || peer.server.listen_port != 0 do return nil, false
 	memory := os.memory_allocate(size_of(Dns_Peer_Https)) or { return nil, false }
 	defer if peer.https == nil do _ = os.memory_free(memory)
 	state := (^Dns_Peer_Https)(raw_data(memory))
@@ -48,13 +49,13 @@ dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (objec
 	state.deadline = max(u64)
 	// Fixed test keys reproduce the source_tls fixture on the isolated link.
 	seed: [32]u8
-	entropy: [64]u8
-	for i in 0 ..< len(entropy) do entropy[i] = u8(i + 80)
 	state.scenario = scenario
 	san := "source.test"
 	before, after := "260101000000Z", "360101000000Z"
 	switch scenario {
-	case .Valid, .Missing_Close:
+	case .Valid, .Missing_Close, .Redirect, .Foreign_Redirect:
+	case .Redirect_Without_Close:
+		state.refusal_marker = "[https_check] TLS refused: premature end without archive digest\r"
 	case .Wrong_San:
 		san = "wrong.test"
 		state.refusal_marker = "[https_check] TLS refused: bad certificate\r"
@@ -78,11 +79,22 @@ dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (objec
 	if status != .None do return nil, false
 	roots := [1]trust_store.Root{{subject = parsed.subject_raw, der = root}}
 	object, ok = trust_store.encode(roots[:], state.object[:])
-	if !ok || tls.server_init(&state.server, entropy, seed, cert, "http/1.1") != .None do return nil, false
+	if !ok do return nil, false
+	state.certificate_der = cert
 	if tcp.table_init(&peer.server, peer.connection[:], state.buffers[:], source_tls.WIRE_SIZE, source_tls.WIRE_SIZE, DNS_PEER_SOURCE, {}).kind != 0 do return nil, false
 	peer.server.listen_port = 443
 	peer.https = state
 	return object, true
+}
+
+@(private)
+dns_peer_tls_start :: proc(state: ^Dns_Peer_Https, connection: int) -> bool {
+	state.buffered, state.matched = 0, 0
+	state.close_received = false
+	// Give each handshake a different random and ephemeral key.
+	entropy: [64]u8
+	for i in 0 ..< len(entropy) do entropy[i] = u8(i + 80 + (connection - 1) * len(entropy))
+	return tls.server_init(&state.server, entropy, {}, state.certificate_der, "http/1.1") == .None
 }
 
 dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, build_input := false) -> bool {
@@ -123,9 +135,20 @@ dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, build_inp
 
 @(private)
 dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
-	expected :: "GET /source HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+	headers :: " HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+	expected := "GET /source" + headers
 	if len(peer.https.archive_response) == 0 do return false
 	state := peer.https
+	response := state.archive_response
+	if peer.https_accept_count == 2 {
+		expected = "GET /archive" + headers
+	} else if state.scenario == .Redirect || state.scenario == .Foreign_Redirect || state.scenario == .Redirect_Without_Close {
+		head :: "HTTP/1.1 302 Found\r\nLocation: "
+		tail :: "\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmoved"
+		location := head + "/archive" + tail
+		if state.scenario == .Foreign_Redirect do location = head + "https://other.test/archive" + tail
+		response = transmute([]u8)location
+	}
 	for {
 		total, framed := tls.record_peek_length(state.incoming[:state.buffered])
 		if framed == .Incomplete {
@@ -161,10 +184,10 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 			state.matched += 1
 		}
 		if state.matched != len(expected) do continue
-		body, sealed := tls.server_write_application_data(&state.server, state.outgoing[:], state.archive_response)
+		body, sealed := tls.server_write_application_data(&state.server, state.outgoing[:], response)
 		if sealed != .None do return false
 		reply := body
-		if state.scenario != .Missing_Close {
+		if state.scenario != .Missing_Close && state.scenario != .Redirect_Without_Close {
 			alert, closed := tls.server_write_close_notify(&state.server, state.outgoing[len(body):])
 			if closed != .None do return false
 			reply = state.outgoing[:len(body) + len(alert)]
@@ -172,5 +195,6 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 		count, problem := tcp.write(&peer.server, 0, reply)
 		if problem.kind != 0 || count != len(reply) || tcp.close(&peer.server, 0).kind != 0 do return false
 		peer.https_served = true
+		peer.https_served_count += 1
 	}
 }

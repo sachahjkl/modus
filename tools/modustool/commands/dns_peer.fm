@@ -14,7 +14,7 @@ Dns_Peer :: struct {
 	relay_port, viewer_port: u16,
 	guest_hardware: network.Hardware,
 	peer_port, guest_port: u16,
-	questions: int,
+	questions, all_questions: int,
 	server: tcp.Table,
 	connection: [1]tcp.Connection,
 	// The handshake carries no application data.
@@ -22,6 +22,7 @@ Dns_Peer :: struct {
 	questions_at_accept: int,
 	https: ^Dns_Peer_Https,
 	https_served, https_closed: bool,
+	https_accept_count, https_served_count, https_closed_count: int,
 }
 
 DNS_PEER_ROUTER :: u32(0x0A00_0202)
@@ -145,7 +146,7 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 		return network.arp_frame(reply, network.ARP_REPLY, DNS_PEER_HARDWARE, packet.target_address, packet.source, packet.sender_address)
 	}
 	if packet.kind == .Tcp && packet.destination_address == DNS_PEER_SOURCE && packet.source_address == DNS_PEER_GUEST && packet.destination_port == 443 {
-		if peer.server.listen_port == 0 {
+		if peer.https == nil && peer.server.listen_port == 0 {
 			if tcp.table_init(&peer.server, peer.connection[:], peer.buffers[:], 1, 1, DNS_PEER_SOURCE, {}).kind != 0 do return 0
 			peer.server.listen_port = 443
 		}
@@ -164,6 +165,8 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 		if length != 0 && request[242] == 3 do peer.guest_hardware = packet.source
 		source, target, hardware = DNS_PEER_ROUTER, max(u32), network.BROADCAST
 	} else if packet.destination_port == network.DNS_SERVER_PORT && packet.source_port != 0 && target == DNS_PEER_GUEST && packet.destination_address == DNS_PEER_SERVER {
+		// An unanswered question still reveals the name to the resolver.
+		peer.all_questions += 1
 		length = dns_peer_answer(request, data)
 		if length > 0 do peer.questions += 1
 	}
@@ -182,6 +185,15 @@ dns_peer_tcp :: proc(peer: ^Dns_Peer, input: []tcp.Incoming, hardware: network.H
 	deadline, count := tcp.step(&peer.server, input, now, &output, events[:])
 	if count == 1 && .Accepted in events[0].kinds {
 		peer.questions_at_accept = peer.questions
+		if peer.https != nil {
+			peer.server.listen_port = 0
+			peer.https_accept_count += 1
+			peer.https_served, peer.https_closed = false, false
+			if !dns_peer_tls_start(peer.https, peer.https_accept_count) {
+				_ = tcp.abort(&peer.server, 0)
+				return 0
+			}
+		}
 	}
 	if peer.https != nil && count == 1 && .Readable in events[0].kinds {
 		// A split TLS record can leave the sender waiting for an ACK.
@@ -192,7 +204,11 @@ dns_peer_tcp :: proc(peer: ^Dns_Peer, input: []tcp.Incoming, hardware: network.H
 	if peer.https != nil {
 		peer.https.deadline = deadline
 		if len(input) != 0 do peer.https.hardware = hardware
-		if peer.https.close_received && peer.connection[0].state == .Time_Wait do peer.https_closed = true
+		if !peer.https_closed && peer.https.close_received && peer.connection[0].state == .Time_Wait {
+			peer.https_closed = true
+			peer.https_closed_count += 1
+			if peer.https.scenario == .Redirect && peer.https_closed_count == 1 do peer.server.listen_port = 443
+		}
 	}
 	if output.count == 0 do return 0
 	return network.ipv4_frame(reply, hardware, DNS_PEER_HARDWARE, DNS_PEER_SOURCE, DNS_PEER_GUEST, network.PROTOCOL_TCP, int(segments[0].length), 0)

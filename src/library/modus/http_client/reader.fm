@@ -10,6 +10,7 @@ Response_Reader :: struct {
 	scratch: ^system.Arena,
 	sink: Body_Sink,
 	user: rawptr,
+	allow_redirects: bool,
 	head: http.Response,
 	fields: int,
 	remaining: int,
@@ -24,7 +25,11 @@ response_head :: proc "contextless" (reader: ^Response_Reader) -> bool {
 	headers, status := system.arena_take(arena, http.Header, reader.fields)
 	if status != .Succeeded do return false
 	head, length, count, problem := http.parse_response_head(wire, headers)
-	if problem != .None || head.version_major != 1 || head.version_minor != 1 || head.status != .Ok do return false
+	if problem != .None || head.version_major != 1 || head.version_minor != 1 do return false
+	if head.status != .Ok {
+		supported, _ := redirect_policy(head.status)
+		if !reader.allow_redirects || !supported do return false
+	}
 	seen_length, encoded := false, false
 	for field in head.headers {
 		if strings.ascii_equal_fold(field.name, "Content-Length") {
@@ -79,7 +84,8 @@ response_receive :: proc "contextless" (user: rawptr, fragment: []u8) -> (ok: bo
 			continue
 		}
 		if !reader.chunked {
-			if len(input) > reader.remaining || !reader.sink(reader.user, input) do return false
+			if len(input) > reader.remaining do return false
+			if reader.head.status == .Ok && !reader.sink(reader.user, input) do return false
 			reader.remaining -= len(input)
 			reader.done = reader.remaining == 0
 			return true
@@ -91,7 +97,7 @@ response_receive :: proc "contextless" (user: rawptr, fragment: []u8) -> (ok: bo
 		used, body, done, problem := http.chunk_read(&reader.chunks, space[reader.line_start:], input)
 		input = input[used:]
 		if problem != .None || used == 0 do return false
-		if len(body) != 0 && !reader.sink(reader.user, body) do return false
+		if reader.head.status == .Ok && len(body) != 0 && !reader.sink(reader.user, body) do return false
 		reader.done = done
 	}
 	return true

@@ -73,11 +73,20 @@ On the first open the guest and peer run the TCP state machine through the final
 The second lookup follows the ACK on the same link. A DNS result alone cannot prove that the name grant admits TCP traffic.
 The peer never forwards a frame. The host test drives it with the same DHCP and DNS clients as the guest.
 
-The HTTPS machine opts into one TLS connection on the same link. Its signed image trusts only the peer's test certificate for `source.test`.
+The HTTPS machine uses the same link. Its signed image trusts only the peer's test certificate for `source.test`.
 The peer owns the certificate, trust object and record buffers until it closes. The DNS machine needs none of this storage.
 The peer checks the decrypted request across record boundaries. It queues the response and authenticated close before it closes TCP.
 The peer splits the gzip header between chunks. The guest checks the file after TLS shutdown.
 The host checks the byte hash and uses Formula's tree encoder to check the tree hash independently.
+
+All redirect cases serve a nonempty body at `/source` so that treating it as the archive changes the hash.
+Only the relative redirect admits a second connection for `/archive`.
+If the peer ends a redirect with FIN alone, the guest must refuse it before another DNS query.
+A redirect body never produces an archive digest, even in a diagnostic.
+The peer waits for the authenticated close and TCP shutdown before it resumes listening on the same table.
+Each connection uses fresh TLS state and distinct test entropy.
+The zero TTL makes a second lookup visible. Count unanswered questions too: even a lookup of `other.test` crosses the origin boundary.
+Count accepts, responses and authenticated shutdowns separately so a partial exchange cannot pass.
 
 The fetch check signs the origin for `archive_source` instead of the
 test client. The console sends the URL to `recipes`. Only `recipes`

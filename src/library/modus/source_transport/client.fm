@@ -45,6 +45,7 @@ Client :: struct {
 	endpoint: ring.Ring,
 	region: []u8,
 	sending: [PLACES]bool,
+	receiving: [PLACES]bool,
 	deadline: u64,
 }
 
@@ -63,12 +64,8 @@ control :: proc "contextless" (client: ^Client, command: datagram.Command, port:
 	message := ring.Record{kind = u32(command), tag = tag, values = {0 = port}}
 	if !system.send(&client.endpoint.commands, message) do return {}, .Endpoint
 	for system.time() < client.deadline {
-		if record, ready := system.receive(&client.endpoint.completions); ready {
-			if command == .Close_Name && record.tag < tag do continue
-			if record.tag != tag do return {}, .Endpoint
-			if record.kind != u32(call_outcome.Call_Outcome.Succeeded) do return {}, .Admission
-			return record, .None
-		}
+		record, problem, ready := control_reply(client, command)
+		if problem != .None || ready do return record, problem
 		wait_reply(client, client.deadline)
 	}
 	if command == .Open_Name {
@@ -79,11 +76,42 @@ control :: proc "contextless" (client: ^Client, command: datagram.Command, port:
 	return {}, .Deadline
 }
 
+// Close can return the outstanding data slots before its own reply.
+// Stop after one queue of slots even if the producer keeps writing.
+control_reply :: proc "contextless" (client: ^Client, command: datagram.Command) -> (ring.Record, Problem, bool) {
+	tag :: 2 * PLACES
+	for _ in 0 ..< tag + 1 {
+		record, ready := system.receive(&client.endpoint.completions)
+		if !ready do return {}, .None, false
+		if command == .Close_Name && record.tag < tag {
+			if record.tag < PLACES {
+				if !receive_take(client, record.tag) do return {}, .Endpoint, false
+			} else {
+				if !client.sending[record.tag - PLACES] do return {}, .Endpoint, false
+				client.sending[record.tag - PLACES] = false
+			}
+			continue
+		}
+		if record.tag != tag do return {}, .Endpoint, false
+		if record.kind != u32(call_outcome.Call_Outcome.Succeeded) do return {}, .Admission, false
+		return record, .None, true
+	}
+	return {}, .Endpoint, false
+}
+
+receive_take :: proc "contextless" (client: ^Client, place: u32) -> bool {
+	if place >= PLACES || !client.receiving[place] do return false
+	client.receiving[place] = false
+	return true
+}
+
 post :: proc "contextless" (client: ^Client, place: u32) -> bool {
-	return system.send(&client.endpoint.commands, ring.Record{
+	if client.receiving[place] do return true
+	client.receiving[place] = system.send(&client.endpoint.commands, ring.Record{
 		kind = u32(datagram.Command.Receive), tag = place,
 		values = {0 = u64(place) * ROOM, 1 = ROOM},
 	})
+	return client.receiving[place]
 }
 
 // Leave a partial TCP write and coalesced input in place across waits.
@@ -157,6 +185,7 @@ pump :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> 
 				client.sending[slot] = false
 				continue
 			}
+			if !receive_take(client, record.tag) do return .Endpoint
 			offset, length, address := record.values[0], record.values[1], record.values[2]
 			if count >= PLACES || offset != u64(record.tag) * ROOM || length > ROOM || length < datagram.SEGMENT_LEAST || address != u64(client.connections[0].remote_address) do return .Endpoint
 			incoming[count] = {remote_address = u32(address), segment = client.region[offset:][:length]}
@@ -200,14 +229,16 @@ pump :: proc "contextless" (client: ^Client, consume: Consume, user: rawptr) -> 
 	return .Deadline
 }
 
-// Supply a fresh client and endpoint. The consumer borrows each fragment
+// The endpoint retains its posted buffers. The consumer borrows each fragment
 // until it returns. Commit the response only when exchange returns None.
 exchange :: proc "contextless" (
 	client: ^Client, ctx: ^system.Context, generator: ^random.Generator,
 	roots: []tls.X509_Certificate, handshake: []u8,
 	request: http_client.Request, wire: []u8, consume: Consume, user: rawptr, deadline: u64,
 ) -> Problem {
-	if client == nil || ctx == nil || consume == nil || client.stream.client.phase != .Initial do return .Request
+	if client == nil || ctx == nil || consume == nil || request.redirects >= datagram.PORT_BLOCK do return .Request
+	client.stream = {}
+	client.unread = nil
 	host, port, object, selected := source_trust.inputs(ctx)
 	if !selected || port != 443 do return .Setup
 	milliseconds, known_date := date.milliseconds_now(date.page_of(ctx), system.time())
@@ -223,18 +254,23 @@ exchange :: proc "contextless" (
 	random.fill(generator, secret[:])
 	if source_tls.begin(&client.stream, host, now, entropy, object, roots, handshake) != .None do return .Setup
 	client.request, client.deadline = bytes, deadline
-	endpoint, opened := system.ring_open(ctx.handles[datagram.GRANT_RING])
-	if opened != .Succeeded do return .Endpoint
-	client.endpoint = endpoint
+	if client.endpoint.head == nil {
+		endpoint, opened := system.ring_open(ctx.handles[datagram.GRANT_RING])
+		if opened != .Succeeded do return .Endpoint
+		client.endpoint = endpoint
+	}
 	info, info_status := control(client, .Info)
 	if info_status != .None do return info_status
 	grant, valid := datagram.grant_unpack(info.values[6])
 	local, first := info.values[0], info.values[1]
 	if !valid || !datagram.by_name(grant) || grant.inspect || grant.port != 443 || local == 0 || local > u64(max(u32)) || first == 0 || first > 65536 - datagram.PORT_BLOCK do return .Admission
-	address, mapped := system.memory_map(ctx.handles[datagram.GRANT_REGION], {.Write})
-	if mapped != .Succeeded do return .Endpoint
-	defer system.memory_unmap(address)
-	client.region = ([^]u8)(address)[:datagram.REGION_PAGES * system.PAGE_SIZE]
+	if len(client.region) == 0 {
+		address, mapped := system.memory_map(ctx.handles[datagram.GRANT_REGION], {.Write})
+		if mapped != .Succeeded do return .Endpoint
+		client.region = ([^]u8)(address)[:datagram.REGION_PAGES * system.PAGE_SIZE]
+	}
+	// The preceding tuple can still be in TIME_WAIT at the peer.
+	first += u64(request.redirects)
 	if tcp.table_init(&client.table, client.connections[:], client.buffers[:], WINDOW, WINDOW, u32(local), secret).kind != 0 do return .Tcp
 	client.table.port_first, client.table.port_count = u16(first), 1
 	peer, admission := control(client, .Open_Name, first)

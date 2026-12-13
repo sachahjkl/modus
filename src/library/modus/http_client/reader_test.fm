@@ -8,6 +8,7 @@
 run_reader_test :: proc() -> int {
 	state: testing.T
 	read_body(&state)
+	read_redirect(&state)
 	long_trailer(&state)
 	return state.failed
 }
@@ -50,6 +51,57 @@ read_body :: proc(t: ^testing.T) {
 			testing.expect(t, response_receive(&reader, bytes[cut:]) && reader.done && left == "")
 		}
 	}
+}
+
+@(test)
+read_redirect :: proc(t: ^testing.T) {
+	start :: "HTTP/1.1 302 Found\r\nLocation: /asset\r\n"
+	length :: "Content-Length: 3\r\n"
+	chunked :: "Transfer-Encoding: chunked\r\n"
+	chunks :: "1\r\na\r\n2\r\nbc\r\n0\r\nX-End: yes\r\n\r\n"
+	memory: [2 * system.PAGE_SIZE]u8
+	arena := system.Arena{base = raw_data(memory[:]), reserved_pages = 2, committed_pages = 2}
+	left := "abc"
+	default_reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left}
+	wire_default := start + length + "\r\nabc"
+	testing.expect(t, !response_receive(&default_reader, transmute([]u8)wire_default) && default_reader.refused && left == "abc")
+	for wire in ([?]string{
+		"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\n\r\n",
+		"HTTP/1.1 404 Not Found\r\n" + length + "\r\nabc",
+		start + "\r\nabc", start + length + chunked + "\r\n" + chunks,
+		start + chunked + "\r\nG\r\n", start + chunked + "\r\n1\r\na!!",
+		start + length + "\r\nabc!", start + chunked + "\r\n" + chunks + "!",
+	}) {
+		arena.used_bytes = 0
+		reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left, allow_redirects = true}
+		testing.expect(t, !response_receive(&reader, transmute([]u8)wire) && reader.refused && left == "abc")
+		testing.expect(t, !response_receive(&reader, nil))
+	}
+	hosts := [?]string{"site.test"}
+	previous := Request{host = "site.test", target = "/"}
+	buffer: [6]u8
+	for wire in ([?]string{
+		wire_default, start + chunked + "\r\n" + chunks,
+		"HTTP/1.1 301 Moved\r\nLocation: /asset\r\n" + length + "\r\nabc",
+		"HTTP/1.1 303 Other\r\nLocation: /asset\r\nContent-Length: 0\r\n\r\n",
+		"HTTP/1.1 307 Temporary\r\nLocation: /asset\r\n" + length + "\r\nabc",
+		"HTTP/1.1 308 Permanent\r\nLocation: /asset\r\n" + chunked + "\r\n" + chunks,
+	}) {
+		arena.used_bytes = 0
+		reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left, allow_redirects = true}
+		bytes := transmute([]u8)wire
+		for index in 0 ..< len(bytes) {
+			testing.expect(t, !reader.done && response_receive(&reader, bytes[index:index + 1]))
+		}
+		testing.expect(t, reader.done && left == "abc")
+		next, problem := redirect(buffer[:], hosts[:], previous, reader.head)
+		testing.expect(t, problem == .None && next.target == "/asset")
+		testing.expect(t, !response_receive(&reader, bytes[:1]) && reader.refused)
+	}
+	arena.used_bytes = 0
+	reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left, allow_redirects = true}
+	ok := "HTTP/1.1 200 OK\r\n" + length + "\r\nabc"
+	testing.expect(t, response_receive(&reader, transmute([]u8)ok) && reader.done && left == "")
 }
 
 @(test)

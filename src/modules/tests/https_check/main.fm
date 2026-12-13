@@ -25,7 +25,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	response, problem := source_transport.download(ctx, url, &arena, &scratch, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	if scratch.used_bytes != 0 do refuse(.Setup)
 	if problem != .None && (arena.used_bytes != 0 || len(response.body) != 0) do refuse(.Response)
+	if problem == .Request && response.redirect_problem == .Host_Not_Granted && !live {
+		system.log(.Info, "Redirect refused: host outside grant")
+	}
 	if problem == .Tls && !live {
+		if _, digest := response.rejected_digest.?; !digest && response.terminal == .Transport_Error {
+			system.log(.Info, "TLS refused: premature end without archive digest")
+		}
 		if digest, complete := response.rejected_digest.?; complete && response.chunked && response.close {
 			system.log(.Info, "TLS refused: premature end after body ", system.Hash{bytes = digest[:]})
 		}

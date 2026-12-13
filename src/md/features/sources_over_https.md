@@ -378,7 +378,11 @@ terminal result and the peer alert for the caller.
 
 Pass each decrypted fragment once through a response reader. Retain the
 status line and fields in the caller's arena. After the blank line,
-deliver borrowed body slices to the caller. A chunk line can span
+deliver borrowed body slices only for status 200. By default, refuse
+all other statuses. With `allow_redirects`, also accept 301, 302, 303,
+307 and 308. Check the same framing while discarding the redirect body
+so it cannot enter the download. Keep the head for `redirect` after
+the response ends. A chunk line can span
 records. Reuse scratch space for each line. Never size a buffer from a
 declared body or chunk length.
 
@@ -400,10 +404,20 @@ body. Only the digest of that rejected body survives the reset.
 After success, reuse the workspace for the
 archive while the response stays alive.
 
-### One request on a named endpoint
+### One download on a named endpoint
 
 `modus:source_transport` takes exclusive use of a fresh endpoint for one
-request. Serialize the request against the single granted name before
+download. Each redirect uses another port of the grant, a fresh TCP
+connection and a fresh TLS stream. Keep one generator and one deadline.
+Wait for authenticated shutdown and release the port before following
+Location. Check the destination before asking for another admission.
+
+Close_Name leaves receive requests on the endpoint. Track each outstanding
+tag until its completion, even during close. Only post a free buffer.
+A refusal ends the download, so an unresolved operation cannot carry over
+to another request.
+
+Serialize the request against the single granted name before
 opening the port. Draw the TCP secret and TLS entropy separately from
 the process generator. Use only the address and port from Open_Name.
 

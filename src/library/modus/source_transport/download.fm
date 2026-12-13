@@ -22,6 +22,7 @@ Download :: struct {
 	close, chunked: bool,
 	terminal: tls.Tls_Error,
 	rejected_digest: Maybe(blake3.Hash),
+	redirect_problem: http_client.Problem,
 }
 
 // The caller gives two empty arenas. The body borrows response until reset.
@@ -38,8 +39,6 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	request, made := http_client.request_make(target, hosts[:], url, .Get)
 	if made != .None do return {}, .Request
 	fixed :: len("GET  HTTP/1.1\r\nHost: \r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")
-	wire, allocated := system.arena_take(work, u8, fixed + len(request.target) + len(host))
-	if allocated != .Succeeded do return {}, .Setup
 	roots, sized := system.arena_take(work, source_tls.Certificate, count)
 	if sized != .Succeeded do return {}, .Setup
 	handshake, reserved := system.arena_take(work, u8, source_tls.HANDSHAKE_CAPACITY)
@@ -48,25 +47,47 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	if created != .Succeeded do return {}, .Setup
 	client := &clients[0]
 	client^ = {}
+	defer system.ring_close(&client.endpoint)
+	defer if len(client.region) != 0 do system.memory_unmap(raw_data(client.region))
 	scratch, opened := system.arena_create(work.reserved_pages, work.budget)
 	if opened != .Succeeded do return {}, .Setup
 	defer if system.arena_end(&scratch) != .Succeeded && problem == .None {
 		result, problem = {}, .Setup
 	}
-	reader := http_client.Response_Reader{scratch = &scratch, sink = collect_body, user = response}
 	generator: random.Generator
 	if !random.generator_from_context(&generator, ctx) do return {}, .Entropy
-	status := exchange(client, ctx, &generator, roots, handshake, request, wire, http_client.response_receive, &reader, deadline)
-	if status == .Tls {
-		result.terminal = client.stream.terminal
-		if result.terminal == .Transport_Error && client.connections[0].state == .Close_Wait &&
-		   reader.done && !reader.refused {
-			result.rejected_digest = blake3.hash(response.base[:response.used_bytes])
-			result.close, result.chunked = reader.close, reader.chunked
+	mark := work.used_bytes
+	for {
+		reader := http_client.Response_Reader{scratch = &scratch, sink = collect_body, user = response, allow_redirects = true}
+		wire, allocated := system.arena_take(work, u8, fixed + len(request.target) + len(host))
+		if allocated != .Succeeded do return {}, .Setup
+		status := exchange(client, ctx, &generator, roots, handshake, request, wire, http_client.response_receive, &reader, deadline)
+		if status == .Tls {
+			result.terminal = client.stream.terminal
+			if result.terminal == .Transport_Error && client.connections[0].state == .Close_Wait &&
+			   reader.head.status == .Ok && reader.done && !reader.refused {
+				result.rejected_digest = blake3.hash(response.base[:response.used_bytes])
+				result.close, result.chunked = reader.close, reader.chunked
+			}
+			return result, status
 		}
-		return result, status
+		if status != .None do return {}, status
+		if !reader.done || reader.refused do return {}, .Response
+		if reader.head.status == .Ok {
+			return {body = response.base[:response.used_bytes], close = reader.close, chunked = reader.chunked}, .None
+		}
+
+		// A relative Location can retain the previous path and query.
+		space, reserved_target := system.arena_take(&scratch, u8, len(request.target) + int(reader.head.consumed) + 1)
+		if reserved_target != .Succeeded do return {}, .Setup
+		next, issue := http_client.redirect(space, hosts[:], request, reader.head)
+		if issue != .None do return {redirect_problem = issue}, .Request
+		system.arena_reset_to(work, mark)
+		saved, kept := system.arena_take(work, u8, len(next.target))
+		if kept != .Succeeded do return {}, .Setup
+		copy(saved, next.target)
+		request = next
+		request.target = string(saved)
+		system.arena_reset(&scratch)
 	}
-	if status != .None do return {}, status
-	if !reader.done || reader.refused do return {}, .Response
-	return {body = response.base[:response.used_bytes], close = reader.close, chunked = reader.chunked}, .None
 }

@@ -354,10 +354,16 @@ Pass a parsed response to `redirect` to check the next address. The
 default limit is ten redirects. A 307 or 308 cannot forward a POST
 body to another origin, even when both hosts have grants.
 
+A source download follows up to ten redirects on the granted host.
+Each request uses a new local port, TCP connection and TLS session.
+The download keeps the same endpoint and deadline. It discards each
+redirect body and checks the next host before DNS resolution.
+
 Run `modustool machine https` to fetch `https://source.test/source` from
 the isolated peer. The signed test plan names the peer's test root.
-The guest checks the certificate against the UTC date page. It reads
-a gzip archive across HTTP chunks and verifies the TLS close notification.
+The guest checks the certificate against the UTC date page. It follows
+a redirect to `/archive` and reads a gzip archive across HTTP chunks.
+The peer checks both requests and both TLS close notifications.
 The guest checks the 13-byte file inside the archive. The host compares
 both hashes against the compressed bytes and an independent tree encoder.
 The peer has no connection to the public Internet.
@@ -382,13 +388,16 @@ Use a tar file or a tar file compressed as a single gzip member.
 The signed plan must name the origin. The test address is local to this
 machine check.
 
-Run `modustool machine https_refusals` for four isolated boots. The
+Run `modustool machine https_refusals` for six isolated boots. The
 guest must report a bad certificate for a wrong DNS name, an expired
 certificate for an expired leaf and an unknown authority for an
 unrelated trust store. The fourth peer sends the full chunked response
 and closes TCP without TLS `close_notify`. The host checks the provisional
-body hash and the premature end reported by the guest. Each boot must
-end without an archive or a success record.
+body hash and the premature end reported by the guest. The fifth peer
+redirects to `other.test`. The host checks that the guest sends no DNS
+query for that name. The sixth peer ends a redirect without `close_notify`.
+The guest must stop before another DNS query. Each boot ends without
+an archive or a success record.
 
 For a public test, run `modustool machine github` with Internet access.
 The signed plan grants `https_check` only `github.com:443` and selects

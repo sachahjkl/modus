@@ -3,6 +3,7 @@
 #module source_transport
 
 #import "modus:tcp"
+#import "modus:contract/ring"
 #import "std:testing"
 #import "std:net/tls"
 
@@ -10,6 +11,7 @@ run_client_test :: proc() -> int {
 	state: testing.T
 	check_truncation(&state)
 	check_final_read(&state)
+	check_receive_ownership(&state)
 	return state.failed
 }
 
@@ -24,6 +26,34 @@ check_truncation :: proc(t: ^testing.T) {
 	client.input[0] = 23
 	problem, complete := advance(&client, nil, nil)
 	testing.expect(t, problem == .Tls && !complete && client.stream.terminal == .Transport_Error)
+}
+
+@(test)
+check_receive_ownership :: proc(t: ^testing.T) {
+	client: Client
+	counters: ring.Counters
+	records: [2]ring.Record
+	queue := &client.endpoint.commands
+	queue^ = {counters = &counters, records = raw_data(records[:]), mask = len(records) - 1}
+	testing.expect(t, !receive_take(&client, PLACES) && !receive_take(&client, 0))
+	testing.expect(t, post(&client, 0) && post(&client, 1))
+	// The next request inherits both loans, even with no free queue slot.
+	testing.expect(t, post(&client, 0) && ring.count(queue) == 2)
+	testing.expect(t, receive_take(&client, 0) && !receive_take(&client, 0))
+	testing.expect(t, !post(&client, 0) && !client.receiving[0])
+	_, popped := ring.pop(queue)
+	testing.expect(t, popped && post(&client, 0) && client.receiving[1])
+	for _ in 0 ..< len(records) do _, _ = ring.pop(queue)
+	replies: [2]ring.Record
+	done: ring.Counters
+	client.endpoint.completions = {counters = &done, records = raw_data(replies[:]), mask = len(replies) - 1}
+	testing.expect(t, ring.push(&client.endpoint.completions, {tag = 1}))
+	testing.expect(t, ring.push(&client.endpoint.completions, {tag = 2 * PLACES}))
+	_, status, closed := control_reply(&client, .Close_Name)
+	testing.expect(t, closed && status == .None)
+	testing.expect(t, post(&client, 0) && post(&client, 1) && ring.count(queue) == 1)
+	record, ready := ring.pop(queue)
+	testing.expect(t, ready && record.tag == 1)
 }
 
 accept :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
