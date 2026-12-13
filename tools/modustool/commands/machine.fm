@@ -1877,7 +1877,9 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if (opts.subcommand == "windows" || opts.subcommand == "session" || power != nil) else 0)
+	wait_for_keyboard := opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
+	                     opts.subcommand == "windows" || opts.subcommand == "session" || power != nil
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response", timeout_ms if wait_for_keyboard else 0)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false

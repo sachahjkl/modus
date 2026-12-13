@@ -172,9 +172,10 @@ resources. The test counts completed workflows, never elapsed seconds.
 ## Keyboard input in the window check
 
 A QMP reply acknowledges injection, not consumption. A burst can reach
-the next key while the guest still reads the previous one. The window
-check has no pointer traffic. It enables only the PS/2 read trace and
-waits for the translated make and break bytes of each chord. This avoids
+the next key while the guest still reads the previous one. The desktop,
+screenshot and window checks have no pointer traffic. They enable only
+the PS/2 read trace and wait for the translated make and break bytes
+of each chord. This avoids
 a fixed delay and does not record key values. The response check exercises
 bursts separately and counts the resulting text.
 
