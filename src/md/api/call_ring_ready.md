@@ -16,6 +16,13 @@ The root service completes `Connect` when it has made the connection and named i
 
 ## The chosen form
 
+Root creates the call ring and region for a service that it controls.
+It gives both directly to the process handle. A service waiting for
+network admission cannot map its service ring yet. Waiting for that
+mapping inside Connect would prevent root from reading the admission
+reply. The caller still waits for the ready completion before lending
+any handle through the call ring.
+
 **The ready completion.** The serving side of a call ring sends one completion before any other: the tag 0, the kind `Succeeded` (`call_outcome.Call_Outcome`), the values zero. It sends it after it maps the ring with `Receive_Handles` and maps the call region. A call host sends it after it loads its module; a call host that does not load sends, with the tag 0 in its place, the outcome of its failed load: `Argument_Refused`, or `Nothing_Has_That_Name` for an import that the load source does not hold (`isolated.load_failed_record`). A service sends it in `system.connection_add`, the one place where each service accepts a connection that the root service names.
 
 **The caller waits for it, at the one place that opens a connection.** `system.connection_ready_wait` reads the first completion of the ring. It is a wait for an answer from another process (`system.answer_wait_of`): it ends when the serving process stops, and at the hang bound of an answer, `system.ANSWER_BOUND_MILLISECONDS`, which is the hang bound of a process (60 s). One step of it, `system.connection_ready_step`, reads the ring and the state once and is pure, so a host test gives it a late ready completion and a stop. It is called at the places that open a connection, and nowhere else: `system.call_host_start`; `system.service_connection`, the one path of a `Connect` for a process (the demonstration `errors` and the test `output_wiring` take it too); `storage.open` and `storage.open_handles`, the one place where a client of the storage service opens a connection that the root service made; the console, which sends `Connect` with its own root ring; and `remote`, where it is a state of its loop (below). A connection that does not become ready is ended, and the caller sees a refusal of the connection, not of a call.

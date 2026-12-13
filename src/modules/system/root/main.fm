@@ -2723,7 +2723,20 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		return nil, nil, 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, kind, .No_Grant, .Connection, 1)
 	}
 	service_principal := target_scope == .Session ? target_principal : principals.MACHINE
-	for pass in 0 ..< 2 {
+	one_shot := name == "archive_source"
+	if one_shot {
+		if caller.from_disk || !is_role_holder(system.name_of(caller.name[:]), .Recipes) || client.place != 0 {
+			return nil, nil, 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, kind, .No_Grant, .Connection, 1)
+		}
+		// A previous instance can still be reading its Disconnect.
+		if start(name, principal = service_principal, place = &service, refusal = refusal) != .Succeeded {
+			return nil, nil, 0, 0, needed_service_failed(refusal)
+		}
+	}
+	// An unpublished connection cannot deliver Disconnect to its process.
+	pending_source := service
+	defer if pending_source != nil do started_process_stop(pending_source)
+	for pass := 0; service == nil && pass < 2; pass += 1 {
 		for &item in started {
 			if item.process != 0 && item.service.head != nil && system.name_of(item.name[:]) == name {
 				if target_scope == .Session && item.principal != service_principal {
@@ -2839,6 +2852,8 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 				return nil, nil, 0, 0, root_ring.refuse(refusal, .Argument_Refused, kind, .Too_Long, .Bytes, 1, 0, i64(len(store_name) - 1))
 			}
 		}
+	} else if one_shot {
+		copy(store_name[:], "recipes")
 	} else {
 		copy(store_name[:len(store_name) - 1], system.name_of(caller.name[:]))
 	}
@@ -2849,10 +2864,10 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	region_memory, status = system.memory_create(isolated.REGION_PAGES)
 	in_service_ring, in_service_region: system.Handle
 	if status == .Succeeded {
-		in_service_ring, status = give_through_service_ring(service.process, service.service_memory, ring_memory, {.Read, .Write}, &service.service_ring_ready)
+		in_service_ring, status = system.give(service.process, ring_memory, {.Read, .Write})
 	}
 	if status == .Succeeded {
-		in_service_region, status = give_through_service_ring(service.process, service.service_memory, region_memory, {.Read, .Write}, &service.service_ring_ready)
+		in_service_region, status = system.give(service.process, region_memory, {.Read, .Write})
 	}
 	if status != .Succeeded {
 		system.close(ring_memory)
@@ -2920,6 +2935,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		storage_blocks_charged = charged_blocks,
 		serial                 = serial,
 	}
+	pending_source = nil
 	return free, service, ring_memory, region_memory, .Succeeded
 }
 

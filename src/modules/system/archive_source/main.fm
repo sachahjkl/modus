@@ -1,0 +1,124 @@
+#module archive_source
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/lexicon_pins"
+#import "modus:contract/source_trust"
+#import "modus:source_transport"
+#import "modus:system"
+#import "modus:http_client"
+
+Session :: struct {
+	ctx: ^system.Context,
+	serial: u32,
+	response: system.Arena,
+	body: []u8,
+	deadline: u64,
+	disconnected: bool,
+}
+
+session: Session
+
+recipes_caller :: proc "contextless" (caller: ^system.Connection) -> bool {
+	return caller != nil && caller.serial != 0 && system.name_of(caller.caller[:]) == "recipes"
+}
+
+origin_check :: proc "contextless" (address, host: string, port: u16) -> call_outcome.Call_Outcome {
+	if !lexicon_pins.archive_address_valid(address) do return .Argument_Refused
+	if port != 443 do return .Grant_Or_Right_Missing
+	granted := [1]string{host}
+	target: [lexicon_pins.ADDRESS_BYTES_MOST + 1]u8
+	_, problem := http_client.request_make(target[:], granted[:], address, .Get)
+	if problem != .None do return .Grant_Or_Right_Missing
+	return .Succeeded
+}
+
+owns_archive :: proc "contextless" (caller: ^system.Connection, serial: u32) -> bool {
+	return recipes_caller(caller) && caller.serial == serial
+}
+
+@(export, link_name = "download")
+download :: proc "c" (address: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller := system.service_caller()
+	if !recipes_caller(caller) do return call_outcome.fail(error, .Grant_Or_Right_Missing, .Refused)
+	if session.serial != 0 do return call_outcome.fail(error, .Wrong_State, .Refused)
+	session.serial = caller.serial
+	defer session.deadline = system.time() + system.ANSWER_BOUND_MILLISECONDS
+
+	// The call region belongs to the caller. Check and send the same bytes.
+	saved: [lexicon_pins.ADDRESS_BYTES_MOST]u8
+	if address == nil || len(address^) == 0 || len(address^) > len(saved) {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
+	}
+	url := string(saved[:copy(saved[:], address^)])
+	host, port, _, _ := source_trust.inputs(session.ctx)
+	checked := origin_check(url, host, port)
+	if checked == .Argument_Refused do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
+	if checked != .Succeeded {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .Refused, .None, 1)
+	}
+
+	budget, known := system.budget_read()
+	if known != .Succeeded do return call_outcome.fail(error, .Callee_Unavailable, .Refused)
+	pages := system.arena_reservation_pages(budget.pages)
+	response, created := system.arena_create(pages)
+	if created != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
+	session.response = response
+	work, reserved := system.arena_create(pages)
+	if reserved != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
+	result, problem := source_transport.download(session.ctx, url, &session.response, &work, system.time() + system.ANSWER_BOUND_MILLISECONDS)
+	ended := system.arena_end(&work)
+	if problem != .None || ended != .Succeeded || len(result.body) == 0 {
+		return call_outcome.fail(error, .Callee_Unavailable, .Refused, found = i64(problem))
+	}
+	session.body = result.body
+	return .Succeeded, i64(len(session.body))
+}
+
+@(export, link_name = "copy_archive")
+copy_archive :: proc "c" (output: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller := system.service_caller()
+	if !owns_archive(caller, session.serial) {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .Refused)
+	}
+	size := len(session.body)
+	if size == 0 do return call_outcome.fail(error, .Wrong_State, .Refused)
+	needed := (u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	pages, status := system.memory_size(output.handle)
+	if status != .Succeeded do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
+	if pages < needed {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, 1, i64(pages * system.PAGE_SIZE), i64(size))
+	}
+	mapped, opened := system.memory_map(output.handle, {.Write}, page_count = needed)
+	if opened != .Succeeded do return call_outcome.fail(error, opened, .Refused, .None, 1)
+	copy(([^]u8)(mapped)[:size], session.body)
+	session.body = nil
+	session.deadline = system.time() + system.ANSWER_BOUND_MILLISECONDS
+	if system.memory_unmap(mapped) != .Succeeded {
+		return call_outcome.fail(error, .Stopped_After_A_Partial_Change, .Refused)
+	}
+	return .Succeeded, i64(size)
+}
+
+disconnected :: proc "contextless" (service: ^system.Service, caller: ^system.Connection) {
+	if recipes_caller(caller) && (session.serial == 0 || session.serial == caller.serial) {
+		session.disconnected = true
+	}
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	service, ok := system.service_open(ctx)
+	if !ok do system.stop(.Failed)
+	service.disconnected = disconnected
+	session.ctx = ctx
+	session.deadline = system.time() + system.ANSWER_BOUND_MILLISECONDS
+	for !session.disconnected && system.time() < session.deadline {
+		wait: system.Wait
+		system.service_wait(&wait, &service)
+		system.wait_end(&wait, session.deadline)
+		system.service_run(&service)
+	}
+	if system.arena_end(&session.response) != .Succeeded do system.stop(.Failed)
+	system.stop(.Done)
+}

@@ -33,6 +33,7 @@ Dns_Peer_Https :: struct {
 	buffered, matched: int,
 	archive_response: []u8,
 	archive_marker: string,
+	archive_hash, tree_hash: string,
 }
 
 // The signed test image borrows the object until dns_peer_close.
@@ -96,6 +97,7 @@ dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https) -> bool {
 	if hashed != .None do return false
 	file := blake3_hex(arena, blake3.hash(compressed)) or { return false }
 	folder := blake3_hex(arena, digest) or { return false }
+	state.archive_hash, state.tree_hash = file, folder
 	state.archive_marker = fmt_arena(arena, "[https_check] Archive {} tree {}", file, folder) or { return false }
 	if state.scenario == .Missing_Close {
 		state.refusal_marker = fmt_arena(arena, "[https_check] TLS refused: premature end after body {}\r", file) or { return false }

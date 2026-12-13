@@ -1207,6 +1207,40 @@ recipes_export_command :: proc "contextless" (sandbox_number: int, recipes_file:
 	return cmd, true
 }
 
+recipes_fetch_command :: proc "contextless" (arguments: []Value) -> Value {
+	if len(arguments[0].text) == 0 {
+		return fail("recipes.fetch: the source address is empty")
+	}
+	sandbox_number, file, connected := recipes_ensure_connected_sandbox("recipes.fetch")
+	if !connected {
+		return {}
+	}
+	cmd := recipes_export_command(sandbox_number, file, "fetch", "recipes.fetch") or {
+		return {}
+	}
+	result := call_isolated(&cmd, arguments)
+	if failed {
+		return {}
+	}
+	return recipes_fetch_record(result)
+}
+
+// Keep the export's field kinds so the record drawer shows both hashes in full.
+recipes_fetch_record :: proc "contextless" (result: Value) -> Value {
+	table, ok := table_of(result)
+	if !ok || table.size != size_of(pr.Archive_Reference) || len(result.record) != table.size || table.record.field_count != 2 {
+		return fail("recipes.fetch: the service did not return one archive reference")
+	}
+	for name, index in ([?]string{"archive_hash", "tree_hash"}) {
+		field, found := table_field(table, name)
+		kind, known := module.field_kind(field)
+		if !found || !known || kind != .Hash || field.detail != size_of(blake3.Hash) || field.offset != u32(index * size_of(blake3.Hash)) {
+			return fail("recipes.fetch: the archive reference has no hash field named ", name)
+		}
+	}
+	return {kind = .Record, record = result.record, file = result.file, detail = result.detail}
+}
+
 // recipes_collect_garbage_command runs mark-and-sweep garbage collection over
 // recipes's private store and reports marked, kept, and removed counts.
 recipes_collect_garbage_command :: proc "contextless" (_: []Value) -> Value {

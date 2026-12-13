@@ -16,6 +16,20 @@ Archive_Import :: struct {
 	refusal: pr.Recipe_Refusal,
 }
 
+// Only the explicit fetch can discover an identity. A pinned import
+// always checks both hashes, even when either expected hash is zero.
+resolve_archive :: proc "contextless" (
+	state: ^Recipes_State,
+	space, input: []u8,
+) -> (source_archive.Identity, source_archive.Problem, pr.Recipe_Refusal) {
+	prepared, problem := source_archive.prepare(space, input, nil)
+	if problem != .None do return {}, problem, .None
+	identity := source_archive.Identity{bytes = prepared.archive.bytes, tree = prepared.archive.tree}
+	written, refusal := store_archive(state, &prepared)
+	if written != .None || refusal != .None do return {}, written, refusal
+	return identity, .None, .None
+}
+
 // Only the trusted service supplies pins. A successful import needs a
 // recipe or a pin before the next collection.
 import_archive :: proc "contextless" (
@@ -24,8 +38,13 @@ import_archive :: proc "contextless" (
 	input: []u8,
 	expected: source_archive.Identity,
 ) -> (source_archive.Problem, pr.Recipe_Refusal) {
-	prepared, problem := source_archive.prepare(space, input, expected)
+	prepared, problem := source_archive.prepare(space, input, &expected)
 	if problem != .None do return problem, .None
+	return store_archive(state, &prepared)
+}
+
+@(private)
+store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_archive.Prepared) -> (source_archive.Problem, pr.Recipe_Refusal) {
 
 	// A stopped import can leave committed pieces against the share.
 	if state.store.remove != nil {
@@ -35,7 +54,7 @@ import_archive :: proc "contextless" (
 
 	added := prepared.journal
 	transaction := Archive_Import{state = state, added = added}
-	problem = source_archive.write(&prepared, {data = &transaction, put = archive_put})
+	problem := source_archive.write(prepared, {data = &transaction, put = archive_put})
 	if problem != .None {
 		for transaction.count > 0 {
 			transaction.count -= 1

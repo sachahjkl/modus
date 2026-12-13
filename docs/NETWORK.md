@@ -362,6 +362,18 @@ The guest checks the 13-byte file inside the archive. The host compares
 both hashes against the compressed bytes and an independent tree encoder.
 The peer has no connection to the public Internet.
 
+Run `modustool machine fetch` to test the console command
+`recipes.fetch("https://source.test/source")`. This image grants
+`archive_source` access to `source.test:443` and supplies its trust
+store. The console sends the address to `recipes`. The source process
+downloads the archive. The recipe service stores the files and directories
+by hash. It returns `archive_hash` for the downloaded bytes and
+`tree_hash` for the root directory.
+
+Use a tar file or a tar file compressed as a single gzip member.
+The signed plan must name the origin. The test address is local to this
+machine check.
+
 Run `modustool machine https_refusals` for four isolated boots. The
 guest must report a bad certificate for a wrong DNS name, an expired
 certificate for an expired leaf and an unknown authority for an

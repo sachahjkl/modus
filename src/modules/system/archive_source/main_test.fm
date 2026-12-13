@@ -1,0 +1,39 @@
+#+build !freestanding
+#+build !modus
+#module archive_source
+
+#import "modus:contract/errors"
+#import "modus:system"
+#import "std:testing"
+
+run_archive_source_test :: proc() -> int {
+	state: testing.T
+	signed_origin(&state)
+	connection_identity(&state)
+	return state.failed
+}
+
+@(test)
+signed_origin :: proc(t: ^testing.T) {
+	testing.expect(t, origin_check("http://source.test/a", "source.test", 443) == .Argument_Refused)
+	testing.expect(t, origin_check("https://source.test/a#b", "source.test", 443) == .Argument_Refused)
+	testing.expect(t, origin_check("https://source.test.other/a", "source.test", 443) == .Grant_Or_Right_Missing)
+	testing.expect(t, origin_check("https://source.test/a", "source.test", 80) == .Grant_Or_Right_Missing)
+	testing.expect(t, origin_check("https://source.test/a", "", 0) == .Grant_Or_Right_Missing)
+	testing.expect(t, origin_check("https://SOURCE.test/a", "source.test", 443) == .Succeeded)
+}
+
+@(test)
+connection_identity :: proc(t: ^testing.T) {
+	error: errors.Error_Record
+	url := "https://source.test/a"
+	outcome, size := download(&url, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && size == 0 && error.kind == i64(errors.Kind.Refused))
+	testing.expect(t, session.serial == 0 && len(session.body) == 0)
+	caller := system.Connection{serial = 4}
+	copy(caller.caller[:], "other")
+	testing.expect(t, !owns_archive(&caller, 4))
+	copy(caller.caller[:], "recipes")
+	testing.expect(t, !owns_archive(&caller, 3))
+	testing.expect(t, owns_archive(&caller, 4))
+}

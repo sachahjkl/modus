@@ -37,13 +37,17 @@ archive_store_closure :: proc(t: ^testing.T) {
 	archive, checked := source_archive.unpack(input, &arena)
 	if !testing.expect(t, checked == .None) do return
 	pin := source_archive.Identity{bytes = archive.bytes, tree = archive.tree}
-	_, short := source_archive.prepare(space[:1], input, pin)
+	_, short := source_archive.prepare(space[:1], input, &pin)
 	testing.expect(t, short == .Space)
 
 	problem, refusal := import_archive(state, space[:], input, {tree = pin.tree})
 	testing.expect(t, problem == .Bytes && refusal == .None)
 	problem, refusal = import_archive(state, space[:], input, {bytes = pin.bytes})
 	testing.expect(t, problem == .Tree && refusal == .None)
+	resolved, problem, refusal := resolve_archive(state, space[:], input[:len(input) - 1])
+	testing.expect(t, problem == .Tar && refusal == .None && resolved == source_archive.Identity{})
+	resolved, problem, refusal = resolve_archive(state, space[:1], input)
+	testing.expect(t, problem == .Space && refusal == .None && resolved == source_archive.Identity{})
 	testing.expect(t, store.generation == 0 && store.count == 0)
 
 	// A damaged object at a known name must not be overwritten.
@@ -58,8 +62,8 @@ archive_store_closure :: proc(t: ^testing.T) {
 	// The share holds the empty blob, the large blob and its directory,
 	// but not the root. Only the empty blob predates this attempt.
 	store.block_limit = 28
-	problem, refusal = import_archive(state, space[:], input, pin)
-	testing.expect(t, problem == .Write && refusal == .Store_Full)
+	resolved, problem, refusal = resolve_archive(state, space[:], input)
+	testing.expect(t, problem == .Write && refusal == .Store_Full && resolved == source_archive.Identity{})
 	testing.expect(t, store.removes == 2 && store.count == 1 && store.entries[0].name == name)
 
 	store.block_limit = 0
@@ -88,8 +92,8 @@ archive_store_closure :: proc(t: ^testing.T) {
 	problem, refusal = import_archive(state, space[:], input, pin)
 	testing.expect(t, problem == .Write && refusal == .Store_Failed && store.count == 0)
 	state.store = large_store_port(&store)
-	problem, refusal = import_archive(state, space[:], input, pin)
-	if !testing.expect(t, problem == .None && refusal == .None && store.count == 4) do return
+	resolved, problem, refusal = resolve_archive(state, space[:], input)
+	if !testing.expect(t, problem == .None && refusal == .None && resolved == pin && store.count == 4) do return
 	root := pr.blob_object_name(pin.tree)
 	for index in 0 ..< store.count {
 		if store.entries[index].generation == store.generation {

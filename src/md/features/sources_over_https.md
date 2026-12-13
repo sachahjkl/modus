@@ -61,6 +61,30 @@ A source value is a record with no effect: forcing it in mode `declaration` read
 
 The resolver and the fetcher of one source share their code in the source module. The resolve also writes the tree that it read into the store of `recipes`, so the first build after an update reads no network again.
 
+### One archive per process
+
+Root starts a fresh archive_source for each connection, even if the
+previous process has not exited. Only the active Recipes role can open
+the connection. Root gives that role its canonical name on this channel.
+The archive_source service has Serve and Network only. It accepts one
+download from the connection that root names recipes. Check the archive
+address against the signed host and port before opening the endpoint.
+Only the signed trust store and the system date enter the transport.
+
+Return the compressed length first. This lets recipes lend just enough
+pages for copy_archive. Keep the authenticated body private until the
+same connection serial supplies those pages. A second connection with
+the same name cannot take the result. Only recipes checks the pin and
+writes the tree. The network process needs no store.
+
+Even a refused download consumes the attempt. Wait for disconnect so
+that process exit cannot race the reply. Use the common answer bound
+for an absent caller, a stalled transfer and an abandoned connection.
+Give the caller a fresh interval after each step. The recipe service
+also bounds each call independently so a stalled source cannot hold
+the recipe service lock. If connection setup stops before publication,
+root stops the unused source process.
+
 ### The isolated archive check
 
 Send a gzip member with chunked HTTP framing. The guest verifies TLS

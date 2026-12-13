@@ -160,6 +160,10 @@ Recipe_Input_Row :: struct {
 
 #assert(size_of(Recipe_Input_Row) == 104)
 
+Archive_Reference :: struct {
+	archive_hash, tree_hash: value_kinds.Hash_Field,
+}
+
 // The recipe that recipes.build and recipes.cache_lookup name: its hash.
 Recipe_Reference :: struct {
 	recipe_hash: value_kinds.Hash_Field,

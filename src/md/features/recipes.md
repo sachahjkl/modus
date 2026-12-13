@@ -204,6 +204,14 @@ The step 1 of the substitution policy reads the local store. The local store is 
 - **Refused: one object for the realisation and its output.** A realisation could not then share its output with another, nor an output be read by its hash as an input; and a stop between the steps of the write of a large object left a head whose bytes no reader could tell from the whole.
 - **Refused: a ledger of the uses for a retention by the last use.** One more object written at each hit, which a stop can leave behind the store.
 
+### Discovering an archive pin in the console
+
+The console gives the address to `recipes.fetch`. Only the service needs
+network access. This call can write objects, so the read-only list excludes it.
+The console presents the single `Archive_Reference` row as a record. It keeps
+the service description so the drawer prints both hashes in full. A shortened
+hash cannot serve as a pin.
+
 ### Pinned source archives
 
 The trusted recipes core takes archive bytes and the two hashes of a pin.
@@ -227,6 +235,18 @@ object. A cache hit needs no write or rename.
 On refusal it removes only objects it added, in reverse order. A stop
 can leave unreferenced children for the next collection. The caller must
 pin the root or register its recipe before collection to keep the tree.
+
+An explicit `recipes.fetch` resolves a new pin outside a build. Only a
+caller that acts for its principal can ask. The service checks a private
+copy of the archive address before it connects to `archive_source`.
+The connection binds the download and the copy to the same request.
+The source receives only the transfer pages. After the loan ends, recipes
+disconnects and copies the exact byte count into private memory.
+
+The remaining page budget bounds unpacking. The service returns the
+archive hash and the canonical tree hash only after the same import
+transaction commits the root. A refusal publishes no reference. The
+address never takes the place of either hash in a build.
 
 ### The fetcher
 

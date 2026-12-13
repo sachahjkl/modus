@@ -3,6 +3,7 @@
 #import "std:strings"
 #import "std:sync"
 #import "std:testing"
+#import "modus:contract/agent_bridge"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
 pr :: #import "modus:contract/plans_recipes"
@@ -50,6 +51,7 @@ ergonomics_reset_state :: proc() {
 	command("allow", {.Text, .Text}, .None, "give a disk process a grant, by nickname", allow)
 	command("revoke", {.Text, .Text}, .Integer, "end a grant of a process that runs", revoke)
 	command("lexicons.install", {.Text, .Text}, .Record, "ingest, build, verify, and deliver a lexicon module into module_files", lexicons_install_command, optional_last = true)
+	command("recipes.fetch", {.Text}, .Record, "fetch a source archive and return its archive and tree hashes", recipes_fetch_command)
 	command("recipes.publisher_key", {}, .Text, "return the principal's Ed25519 cache publisher public key", recipes_publisher_key_command)
 	command("recipes.configure_publisher", {.Text}, .Text, "configure the principal's Ed25519 cache publisher key from a 64-hex seed", recipes_configure_publisher_command)
 	command("recipes.publish", {.Text}, .Record, "publish a locally realised recipe and its closure to the QUIC cache", recipes_publish_command)
@@ -763,6 +765,62 @@ lexicon_install_record_fits_record_size_limit :: proc(t: ^testing.T) {
 	testing.expect(t, !failed && rec.kind == .Record)
 }
 
+@(private = "file")
+recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&ergonomics_test_lock)
+	defer sync.spin_lock_release(&ergonomics_test_lock)
+	ergonomics_reset_state()
+	defer ergonomics_reset_state()
+
+	request := "recipes.fetch(\"https://source.test/source\")"
+	testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)request) == .Requires_Principal_Approval)
+	args := [2]Value{{kind = .Text}, {kind = .Integer}}
+	for bad in ([?][]Value{nil, args[:], args[1:], args[:1]}) {
+		ergonomics_clear_line()
+		result := call_run("recipes.fetch", bad)
+		testing.expect(t, failed && result.kind == .None && strings.contains(ergonomics_failure_text(), "recipes.fetch"))
+		testing.expect(t, !service_connected("recipes"))
+	}
+
+	ergonomics_clear_line()
+	columns := [2]Column{
+		{name = "archive_hash", type = .Bytes, detail = 32, kind = .Hash},
+		{name = "tree_hash", type = .Bytes, detail = 32, kind = .Hash},
+	}
+	table, made := made_table("Archive_Reference", columns[:])
+	testing.expect(t, made && table.size == size_of(pr.Archive_Reference))
+	row := made_row(&table)
+	for &byte, index in row {
+		byte = index < 32 ? 0xab : 0xcd
+	}
+	reply := made_value(&table, "recipes.fetch")
+	damaged := reply
+	two_rows: [2 * size_of(pr.Archive_Reference)]u8
+	for length in ([?]int{0, len(row) - 1, len(row) + 1, len(two_rows)}) {
+		failed = false
+		failure_reset()
+		damaged.record = two_rows[:length]
+		result := recipes_fetch_record(damaged)
+		testing.expect(t, failed && result.kind == .None && strings.contains(ergonomics_failure_text(), "one archive reference"))
+	}
+	failed = false
+	failure_reset()
+	columns[1].kind = .Hash_Head
+	shortened, _ := made_table("Archive_Reference", columns[:])
+	_ = made_row(&shortened)
+	_ = recipes_fetch_record(made_value(&shortened, "recipes.fetch"))
+	testing.expect(t, failed && strings.contains(ergonomics_failure_text(), "tree_hash"))
+
+	failed = false
+	failure_reset()
+	reference := recipes_fetch_record(reply)
+	testing.expect(t, !failed && reference.kind == .Record)
+	buffer: [len("archive_hash = , tree_hash = ") + 2 * size_of(pr.Archive_Reference)]u8
+	writer := system.Writer{buffer = buffer[:]}
+	record_fields_text(&writer, reference)
+	testing.expect_value(t, string(buffer[:writer.count]), "archive_hash = abababababababababababababababababababababababababababababababab, tree_hash = cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd")
+}
+
 run_ergonomics_tests :: proc() -> int {
 	t: testing.T
 	help_accepts_zero_or_one_text_argument_and_refuses_bad_calls(&t)
@@ -774,6 +832,7 @@ run_ergonomics_tests :: proc() -> int {
 	module_handle_precheck_refuses_bare_and_nested_calls(&t)
 	module_handle_binding_checks_refuse_builtin_and_full_variables(&t)
 	module_handle_isolation_compaction_help_unload_and_reassignment(&t)
+	recipes_fetch_checks_address_and_archive_reference(&t)
 	recipes_publish_console_commands_validate_inputs_and_help_topics(&t)
 	lexicon_install_record_fits_record_size_limit(&t)
 	return t.failed

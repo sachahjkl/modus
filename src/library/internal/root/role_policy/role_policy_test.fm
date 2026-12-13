@@ -399,6 +399,16 @@ a_second_display_holder_takes_the_routing_of_the_role :: proc(t: ^testing.T) {
 	testing.expect_value(t, holder.contract_hash, display_hash)
 }
 
+@(test)
+recipe_source_follows_active_holder :: proc(t: ^testing.T) {
+	names := image_holder_names()
+	names.defaults[.Recipes] = "recipes"
+	names.overrides[.Recipes] = "other_recipes"
+	testing.expect(t, !is_holder(&names, "recipes", .Recipes))
+	testing.expect(t, is_holder(&names, "other_recipes", .Recipes))
+	testing.expect_value(t, store_name_of_module(&names, "other_recipes"), "recipes")
+}
+
 run_role_policy_test :: proc() -> int {
 	state: testing.T
 	origin_and_scope_borders_refuse_invalid_values(&state)
@@ -406,5 +416,6 @@ run_role_policy_test :: proc() -> int {
 	scoped_single_holder_and_assistive_multi_holder_rules(&state)
 	local_service_resolution_is_caller_scoped_and_never_global(&state)
 	a_second_display_holder_takes_the_routing_of_the_role(&state)
+	recipe_source_follows_active_holder(&state)
 	return state.failed
 }

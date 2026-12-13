@@ -78,6 +78,12 @@ The peer owns the certificate, trust object and record buffers until it closes. 
 The peer checks the decrypted request across record boundaries. It queues the response and authenticated close before it closes TCP.
 The peer splits the gzip header between chunks. The guest checks the file after TLS shutdown.
 The host checks the byte hash and uses Formula's tree encoder to check the tree hash independently.
+
+The fetch check signs the origin for `archive_source` instead of the
+test client. The console sends the URL to `recipes`. Only `recipes`
+connects to the source process, which gets neither the recipe store
+nor the principal's other connections. Require the two independently
+calculated hashes in the console output from the same call.
 The peer authenticates the guest's reciprocal close with the remaining TLS read keys. It records shutdown only after both FINs and the acknowledgment of its own FIN.
 The next TCP deadline bounds the machine poll so a lost segment can trigger retransmission even on a silent link.
 

@@ -346,7 +346,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// pays. Network gives one scoped UDP client endpoint to the object cache
 	// (port 5010), used only by recipes itself and never passed to a builder
 	// or a guest.
-	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network}, terms = {optional_network = true, store_blocks = 16384, store_unversioned = true, on_demand = true, log_gives = true, store_gives = true}},
+	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network, .Connect}, terms = {callable = {0 = "archive_source"}, optional_network = true, store_blocks = 16384, store_unversioned = true, on_demand = true, log_gives = true, store_gives = true}},
+	// Only a signed origin supplies a usable endpoint to the archive reader.
+	{name = "archive_source", scope = .Session, grants = {.Serve, .Network}, terms = {on_demand = true}},
 	// The holder of the role Lexicons: the pins of each lexicon in its
 	// private store (src/md/features/declarations.md).
 	{name = "lexicons", scope = .Session, grants = {.Serve, .Store}, terms = {on_demand = true}},

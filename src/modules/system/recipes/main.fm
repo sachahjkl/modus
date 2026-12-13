@@ -299,6 +299,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service_state.retention_keep_user = &guest_queue_keeper
 	service_state.collect_before_evict = retention_collect_for_room
 	builder_start_init(ctx)
+	archive_root = ctx.handles[system.GRANT_ROOT]
 	c_builder_bind(ctx)
 	remote_cache_bind(ctx)
 	if store_open {

@@ -99,7 +99,7 @@ caller_check :: proc "contextless" (acts: bool, error: ^errors.Error_Record) -> 
 
 // recipe_refusal_fail writes the error record of a refusal of the recipes
 // contract, with the refusal as the value found.
-@(private = "file")
+@(private)
 recipe_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal: pr.Recipe_Refusal, argument: i64 = 0, bad_index: u32 = 0) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if error != nil {
 		error^ = recipes_core.recipe_refusal_record(refusal, argument, bad_index)
