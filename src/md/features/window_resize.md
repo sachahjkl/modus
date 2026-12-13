@@ -13,6 +13,16 @@ The principal drags an edge or a corner of a window, and the process draws its n
 
 ## The chosen form
 
+**The unlock card.** The compositor centers this modal card without a
+title bar. Its choices must fit without a resize. If the account names
+do not fit in one row, show the selected name between controls for the
+previous and next accounts. The selected name must stay visible after
+a keyboard change. Use the same account targets for pointer selection.
+
+Open the session list below the selector when it fits. Otherwise move
+the whole list up within the card. The list already takes pointer input
+before the controls behind it. Keep every row above the action bar.
+
 ### The declaration: resizable or fixed
 
 A window is fixed unless its process declares it resizable. After `display.open`, the process calls `display.resizable_set(&window, limits)`: the least and the largest width and height of its surface. The command `Resizable` carries them. The compositor checks them at its border (`display.size_limits_of_words`):

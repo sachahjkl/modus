@@ -2990,13 +2990,20 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	USER_H :: 26
 	ux := interface.draw_text(table, 16, USER_Y + 5, "Account   ", graphics.colors.dim)
 	if mode == .Unlock && discovered_count > 0 {
+		widths: [principals.PRINCIPAL_CAPACITY]int
 		for i in 0 ..< discovered_count {
-			pname := string(discovered_principals[i].name[:discovered_principals[i].name_length])
-			pill_w := max(64, len(pname) * graphics.CELL_WIDTH + 20)
-			if ux + pill_w > WIDTH - 16 {
-				break
-			}
+			widths[i] = max(64, discovered_principals[i].name_length * graphics.CELL_WIDTH + 20)
+		}
+		row := account_row(widths[:discovered_count], discovered_selected, WIDTH - ux - 16)
+		for place in 0 ..< row.count {
+			i := (row.first + place) % discovered_count
 			active := i == discovered_selected
+			pname := string(discovered_principals[i].name[:discovered_principals[i].name_length])
+			pill_w := widths[i]
+			if row.compact && !active {
+				pname = place == 0 ? "Previous" : "Next"
+				pill_w = len(pname) * graphics.CELL_WIDTH + 20
+			}
 			bg := active ? graphics.Color(0x285577) : graphics.Color(0x161B22)
 			border := active ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
 			fg := active ? graphics.COLOR_WHITE : graphics.colors.dim
@@ -3004,7 +3011,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 			interface.draw_rectangle(table, ux, USER_Y, pill_w, USER_H, bg)
 			interface.draw_outline(table, ux, USER_Y, pill_w, USER_H, 1, border)
 			interface.draw_text(table, ux + (pill_w - len(pname) * graphics.CELL_WIDTH) / 2, USER_Y + 5, pname, fg)
-			ux += pill_w + 8
+			ux += pill_w + ACCOUNT_GAP
 		}
 	} else if subject != "" {
 		pill_w := min(WIDTH - ux - 16, max(72, len(subject) * graphics.CELL_WIDTH + 20))
@@ -3050,7 +3057,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		SESSION_Y :: 140
 		SESSION_H :: 26
 		sx := interface.draw_text(table, 16, SESSION_Y + 5, "Session   ", graphics.colors.dim)
-		select_w := max(200, min(280, WIDTH - sx - 16))
+		select_w := WIDTH - sx - 16
 		session_ui.select_box = {sx, SESSION_Y, select_w, SESSION_H}
 		focused := session_ui.state != .Idle
 		select_border := focused ? graphics.Color(0x4C7899) : graphics.Color(0x333333)
@@ -3084,10 +3091,10 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	bar_y := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
 	// Render the open Session dropdown list on top of the Sign In button and message.
 	if session_picker_visible() && session_ui.state == .Open && sessions.count > 0 {
-		panel_y := session_ui.select_box.y + session_ui.select_box.height
-		avail_h := max(24, bar_y - panel_y - 4)
-		item_h := max(18, min(26, (avail_h - 2) / sessions.count))
-		panel := Login_Rect{session_ui.select_box.x, panel_y, session_ui.select_box.width, item_h * sessions.count + 2}
+		item_h := session_ui.select_box.height
+		panel_height := item_h * sessions.count + 2
+		panel_y := session_panel_top(session_ui.select_box.y + item_h, bar_y, panel_height)
+		panel := Login_Rect{session_ui.select_box.x, panel_y, session_ui.select_box.width, panel_height}
 		interface.draw_rectangle(table, panel.x, panel.y, panel.width, panel.height, graphics.Color(0x0E131B))
 		interface.draw_outline(table, panel.x, panel.y, panel.width, panel.height, 1, graphics.Color(0x4C7899))
 		for i in 0 ..< sessions.count {

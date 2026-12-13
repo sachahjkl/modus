@@ -8,6 +8,27 @@
 // This file allocates no memory and calls no kernel operation.
 #module unlock
 
+Account_Row :: struct {
+	first, count: int,
+	compact: bool,
+}
+
+ACCOUNT_GAP :: 8
+
+account_row :: proc "contextless" (widths: []int, selected, room: int) -> Account_Row {
+	if selected < 0 || selected >= len(widths) do return {}
+	needed := (len(widths) - 1) * ACCOUNT_GAP
+	for width in widths do needed += width
+	// Two maximum-length names fit the card. The three compact targets
+	// must refer to distinct accounts so each has one hit box.
+	if needed <= room || len(widths) <= 2 do return {0, len(widths), false}
+	return {(selected + len(widths) - 1) % len(widths), 3, true}
+}
+
+session_panel_top :: proc "contextless" (below, bar_y, height: int) -> int {
+	return min(below, bar_y - 4 - height)
+}
+
 Session_Mode :: enum u8 {
 	I3       = 0, // Tiling window manager (i3).
 	Floating = 1, // Floating desktop session.

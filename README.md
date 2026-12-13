@@ -262,7 +262,7 @@ The guides below give the details. `docs/DEMONSTRATIONS.md` says what the test s
 | `docs/TRUSTED_BOOT.md` | The trusted boot: what verifies what at the start, with which key; the signing key; the measure; what each layer does not protect |
 | `docs/INSTALL.md` | The disk image of a release: its files, their verification with the tool or with OpenSSL, the write to a USB key, and the start with Secure Boot on or off |
 | `docs/DEMONSTRATIONS.md` | For each of the 25 properties: what the machine test shows, the picture, and what no test shows yet |
-| `docs/PRINCIPALS.md` | The principals: the machine, a named principal, its unlock and its lock, the session of each process, the store of a principal, and what is not built |
+| `docs/PRINCIPALS.md` | The principals: the machine, account and session selection, its unlock and its lock, the session of each process, the store of a principal, and what is not built |
 | `docs/ASSISTANT.md` | The assistant: a window where a principal asks an agent on the host for help, the acts that it proposes, and the acts that wait for the principal on the trusted display |
 | `docs/CONSOLE.md` | The line of the console: the caret, the completion list, the history and its search, the colors of the code |
 | `docs/LEX.md` | Lex, the language and runtime of modus: the grammar, values, pipes, declarations, plans, lexicons, record stream short forms, evaluation diagrams, and errors |

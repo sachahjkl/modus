@@ -248,6 +248,10 @@ root: the change in the window of unlock ends: the new recovery key is kept; the
 
 ## 4. The unlock and the lock
 
+If the account names do not fit in one row, use **Previous** and **Next** to select an account.
+Up and Down also change the selection. Changing accounts clears the passphrase.
+Open **Session** to see all session names above the action bar.
+
 A session of a named principal starts when its passphrase opens its file, and ends with a lock. One process, `unlock`, handles the passphrase and the keys; it tells the root service the result and stops.
 
 The root service starts `unlock` at boot, after the boot pass of `settings`.
