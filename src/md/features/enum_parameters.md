@@ -90,6 +90,18 @@ Refused:
 - **The rows of `settings` with no connection.** The palette lists what the console can call now ([palette.md](palette.md), "The scheduling strategy"): the rows appear after `connect("settings")`, as each export of a service does.
 - **A default value of the source as the mark of an optional parameter.** A default of a parameter of a procedure "c" is a fact of the Odin callers only, and no reader of the call sees it.
 
+## The module build
+
+The host and the native builder use the same generator. A presence word
+belongs to the following parameter. It does not get its own name or slot
+in the public signature. The getter attribute binds a parameter to an
+export by link name. The file stores the position in the final export
+table, not a position in the source file.
+
+The build program reads the members and values from the Formula enum.
+The console uses lower case for member names. Neither the builder nor the
+console assigns values by position: the first scale factor has value 8.
+
 ## The subtle points
 
 - **A member is named, never numbered.** A line names `.french`; the console writes the value of the member that the module file gives. A value that names no member is refused at the border of the export too: `settings.choice_of_arguments` takes each argument through `enum_word.member_of_argument`.

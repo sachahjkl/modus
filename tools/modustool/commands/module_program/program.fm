@@ -157,7 +157,103 @@ Discovered_Record :: struct {
 	fields: []Discovered_Field,
 }
 
+Enum_Source :: struct {
+	type_name: string,
+	name: string,
+	declaration: string,
+}
+
+enum_source :: proc(arena: ^memory.Arena, texts, lines: []string, type_name: string) -> Enum_Source {
+	alias, name, imported := strings.cut_byte(type_name, '.')
+	if imported {
+		for line in lines {
+			prefix, tail, found := strings.cut(line, "#import \"")
+			if !found do continue
+			path, _, _ := strings.cut_byte(tail, '"')
+			if !strings.has_prefix(path, "modus:contract/") do continue
+			local := strings.trim_space(strings.trim_suffix(strings.trim_space(prefix), "::"))
+			if local == "" do local = strings.trim_prefix(path, "modus:contract/")
+			if local == alias do return {type_name, name, strings.trim_space(strip_line_comment(line))}
+		}
+	} else {
+		// A local enum has no import path in the build workspace.
+		for text in texts {
+			rows := split_by_byte(arena, text, '\n') or { continue }
+			offset := 0
+			for row in rows {
+				left, right, found := strings.cut(row, "::")
+				if found && strings.trim_space(left) == type_name && strings.has_prefix(strings.trim_space(right), "enum ") {
+					body := extract_brace_body(arena, text, offset) or { return {} }
+					header, _, _ := strings.cut_byte(row, '{')
+					declaration := strings.concatenate({header, "{", body, "}"}, memory.arena_allocator(arena)) or { return {} }
+					return {type_name, type_name, declaration}
+				}
+				offset += len(row) + 1
+			}
+		}
+	}
+	return {}
+}
+
+enum_index :: proc(enums: []Enum_Source, name: string) -> int {
+	for item, index in enums {
+		if item.type_name == name do return index + 1
+	}
+	return 0
+}
+
+ENUM_READER :: `describe_enum :: proc(t: typeid, name: string, size: int, unsigned: bool) -> writer.Enum_Description {
+	count := compiler.enum_variant_count(t)
+	assert(count > 0)
+	storage := compiler.bytes_new(count * size_of(writer.Member_Description))
+	members := ([^]writer.Member_Description)(raw_data(storage))[:count]
+	for index in 0 ..< count {
+		spelling := compiler.enum_variant_name(t, index)
+		lower := compiler.bytes_new(len(spelling))
+		for letter, position in transmute([]u8)spelling {
+			lower[position] = letter + ('a' - 'A') if letter >= 'A' && letter <= 'Z' else letter
+		}
+		members[index] = {name = string(lower), value = compiler.enum_variant_value(t, index)}
+	}
+	return {name = name, size = u8(size), unsigned = unsigned, members = members}
+}
+
+link_getter :: proc(exports: []writer.Export_Part, detail: ^u32, name: string) {
+	for getter, index in exports {
+		if getter.name != name do continue
+		assert(getter.result == .Enum && getter.result_detail == detail^)
+		detail^ |= u32(index + 1) << 16
+		return
+	}
+	assert(false)
+}
+
+`
+
+Parameter_Metadata :: struct {
+	source: Enum_Source,
+	optional: bool,
+	getter: string,
+	enum_type: string,
+}
+
+export_getter :: proc(arena: ^memory.Arena, attributes, parameter: string) -> string {
+	_, tail, found := strings.cut(attributes, "enum_getters")
+	if !found do return ""
+	_, quoted, opened := strings.cut_byte(tail, '"')
+	if !opened do return ""
+	pairs, _, closed := strings.cut_byte(quoted, '"')
+	if !closed do return ""
+	for pair in split_top_level_commas(arena, pairs) {
+		name, getter, ok := strings.cut_byte(pair, '=')
+		if ok && strings.trim_space(name) == parameter do return strings.trim_space(getter)
+	}
+	return ""
+}
+
 Discovered_Export :: struct {
+	metadata: []Parameter_Metadata,
+	return_type: string,
 	link_name:          string,
 	proc_name:          string,
 	param_types:        []string, // e.g. ".Integer", ".Text", ".Table", ".Bytes"
@@ -364,7 +460,7 @@ extract_table_elem_type :: proc(ptype: string, prefix: string) -> (elem: string,
 	return strings.trim_space(ptype[open + 1 : close]), true
 }
 
-parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records: []Discovered_Record) -> (ptypes: []string, pnames: []string, pdirs: []string, precs: []string, rights: []u32, rtype: string, rrec: string, has_err: bool) {
+parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records: []Discovered_Record, attributes: string, metadata: ^collections.Array(Parameter_Metadata)) -> (ptypes: []string, pnames: []string, pdirs: []string, precs: []string, rights: []u32, rtype: string, rrec: string, has_err: bool) {
 	// Parse isolated service exports whose return mentions Call_Outcome, OR
 	// infallible table/text/record service exports taking `result: ^...` (such as
 	// `storage.usage :: proc "c" (result: ^[]Usage) -> i64` or `date.now :: proc "c" (result: ^Date)`).
@@ -382,6 +478,7 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 	rights_arr := collections.array_make(u32, 0, memory.arena_allocator(arena))
 	r_arr := collections.array_make(string, 0, memory.arena_allocator(arena))
 	pending_names := collections.array_make(string, 0, memory.arena_allocator(arena))
+	presence := ""
 	has_result_text := false
 	result_table_rec := ""
 	result_record_rec := ""
@@ -402,6 +499,12 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 			group := collections.to_slice(&pending_names)
 			defer collections.clear(&pending_names)
 
+			if ptype == "module.Presence" {
+				if len(group) != 1 || presence != "" || !strings.has_suffix(pname, "_presence") do return nil, nil, nil, nil, nil, "", "", false
+				presence = strings.trim_suffix(pname, "_presence")
+				continue
+			}
+			if presence != "" && (len(group) != 1 || presence != pname) do return nil, nil, nil, nil, nil, "", "", false
 			if len(group) == 1 && (pname == "error" || strings.contains(ptype, "Error_Record")) {
 				has_err = true
 				continue
@@ -431,7 +534,12 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 			mdir := ".Read"
 			mrec := ""
 			access: u32
-			if ptype == "system.Lent({.Read})" || ptype == "system.Lent({.Read, .Write})" {
+			info := Parameter_Metadata{optional = presence != "", getter = export_getter(arena, attributes, pname)}
+			presence = ""
+			if info.getter != "" {
+				mtype = ".Enum"
+				info.enum_type = ptype
+			} else if ptype == "system.Lent({.Read})" || ptype == "system.Lent({.Read, .Write})" {
 				mtype = ".Handle"
 				needed := operation.Rights{.Read}
 				if strings.contains(ptype, ".Write") do needed += {.Write}
@@ -478,9 +586,11 @@ parse_export_signature :: proc(arena: ^memory.Arena, after_proc: string, records
 				_ = collections.append(&d_arr, mdir)
 				_ = collections.append(&r_arr, mrec)
 				_ = collections.append(&rights_arr, access)
+				_ = collections.append(metadata, info)
 			}
 		}
 	}
+	if presence != "" do return nil, nil, nil, nil, nil, "", "", false
 	res := ".Integer"
 	res_rec := ""
 	if len(result_table_rec) > 0 {
@@ -546,12 +656,14 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_text
 
 		pending_export := false
 		pending_link := ""
+		attributes := ""
 		for line, line_idx in lines {
 			trimmed := strings.trim_space(line)
 			if len(trimmed) == 0 || strings.has_prefix(trimmed, "//") do continue
 			if strings.has_prefix(trimmed, "@(") {
 				if strings.contains(trimmed, "export") {
 					pending_export = true
+					attributes = trimmed
 					pending_link = ""
 					ln_idx := strings.index_string(trimmed, "link_name")
 					if ln_idx >= 0 {
@@ -591,7 +703,7 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_text
 								if strings.index_byte(sig_text, '{') < 0 {
 									sb := strings.builder_make(0, memory.arena_allocator(arena))
 									_ = sb_append_str(&sb, after)
-									for k := line_idx + 1; k < len(lines) && k <= line_idx + 24; k += 1 {
+									for k := line_idx + 1; k < len(lines); k += 1 {
 										next_t := strings.trim_space(lines[k])
 										if len(next_t) == 0 || strings.has_prefix(next_t, "//") do continue
 										_ = sb_append_str(&sb, " ")
@@ -601,9 +713,18 @@ scan_module_exports_and_records :: proc(arena: ^memory.Arena, texts, recipe_text
 									sig_text = strings.to_string(&sb)
 								}
 
-								ptypes, pnames, pdirs, precs, rights, rtype, rrec, has_err := parse_export_signature(arena, sig_text, records)
+								metadata := collections.array_make(Parameter_Metadata, 0, memory.arena_allocator(arena))
+								_, result, _ := strings.cut(sig_text, "->")
+								result, _, _ = strings.cut_byte(result, '{')
+								ptypes, pnames, pdirs, precs, rights, rtype, rrec, has_err := parse_export_signature(arena, sig_text, records, attributes, &metadata)
+								if len(ptypes) == 0 do collections.clear(&metadata)
+								for &info in collections.to_slice(&metadata) {
+									if info.getter != "" do info.source = enum_source(arena, texts, lines, info.enum_type)
+								}
 								_ = collections.append(&arr, Discovered_Export{
 									link_name          = cl_link,
+									metadata           = collections.to_slice(&metadata),
+									return_type        = strings.trim_space(result),
 									proc_name          = cl_proc,
 									param_types        = ptypes,
 									param_names        = pnames,
@@ -923,6 +1044,30 @@ generate_module_build_fm :: proc(
 	if has_entry {
 		_ = sb_append_str(&b, "op :: #import \"modus:contract/operation\"\n#import \"modus:contract/ring\"\n#import \"modus:contract/scale_factor\"\n")
 	}
+	enum_list := collections.array_make(Enum_Source, 0, memory.arena_allocator(arena))
+	for exp in exports {
+		for info in exp.metadata {
+			if info.getter == "" || enum_index(collections.to_slice(&enum_list), info.enum_type) != 0 do continue
+			if info.source.name == "" do return ""
+			_ = collections.append(&enum_list, info.source)
+		}
+	}
+	enums := collections.to_slice(&enum_list)
+	for item, index in enums {
+		if item.declaration == `#import "modus:contract/scale_factor"` && has_entry do continue
+		duplicate := false
+		for earlier in enums[:index] {
+			if earlier.declaration == item.declaration do duplicate = true
+		}
+		if !duplicate {
+			_ = sb_append_str(&b, item.declaration)
+			_ = sb_append_str(&b, "\n")
+		}
+	}
+	if len(enums) > 0 {
+		_ = sb_append_str(&b, "#import \"base:intrinsics\"\n")
+		_ = sb_append_str(&b, ENUM_READER)
+	}
 	_ = sb_append_str(&b, "\n#run build()\n\n")
 	_ = sb_append_str(&b, MODULE_RUNTIME_PRELUDE_FM)
 	_ = sb_append_str(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_set_system(w, .Modus))\n\tassert(compiler.workspace_compile(w, ")
@@ -1142,7 +1287,23 @@ generate_module_build_fm :: proc(
 		}
 		_ = sb_append_str(&b, "\t}\n")
 	}
+	if len(enums) > 0 {
+		_, _ = format.write(&b, "\tall_enums: [{}]writer.Enum_Description\n", len(enums))
+		for item, index in enums {
+			_, _ = format.write(&b, "\tall_enums[{}] = describe_enum({}, \"{}\", size_of({}), !intrinsics.type_is_signed({}))\n", index, item.type_name, item.name, item.type_name, item.type_name)
+		}
+	}
 	if total_params > 0 {
+		_, _ = format.write(&b, "\tall_needs: [{}]writer.Parameter_Need\n", total_params)
+		position := 0
+		for exp in exports {
+			for info in exp.metadata {
+				if info.optional {
+					_, _ = format.write(&b, "\tall_needs[{}] = .Optional\n", position)
+				}
+				position += 1
+			}
+		}
 		_, _ = format.write(&b, "\tall_pt := [{}]writer.Type{{", total_params)
 		first := true
 		for exp in exports {
@@ -1181,6 +1342,7 @@ generate_module_build_fm :: proc(
 				first = false
 				det: u32 = 0
 				if pi < len(exp.param_rights) do det = exp.param_rights[pi]
+				if exp.metadata[pi].getter != "" do det = u32(enum_index(enums, exp.metadata[pi].enum_type))
 				if pi < len(exp.param_record_names) && len(exp.param_record_names[pi]) > 0 {
 					det = rec_index_of(&emitted_recs, records, exp.param_record_names[pi])
 				}
@@ -1200,8 +1362,11 @@ generate_module_build_fm :: proc(
 		_ = sb_append_str(&b, ", code_offset = u64(p)")
 		if pcount > 0 {
 			_, _ = format.write(&b, ", parameters = all_pt[{}:{}], parameter_names = all_pn[{}:{}], parameter_details = all_pdet[{}:{}], parameter_directions = all_pd[{}:{}]", param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount, param_off, param_off + pcount)
+			_, _ = format.write(&b, ", parameter_needs = all_needs[{}:{}]", param_off, param_off + pcount)
 		}
-		if len(exp.result_type) > 0 {
+		if number := enum_index(enums, exp.return_type); number > 0 {
+			_, _ = format.write(&b, ", result = .Enum, result_detail = {}", number)
+		} else if len(exp.result_type) > 0 {
 			_ = sb_append_str(&b, ", result = ")
 			_ = sb_append_str(&b, exp.result_type)
 			if len(exp.result_record_name) > 0 {
@@ -1264,7 +1429,23 @@ generate_module_build_fm :: proc(
 		}
 		_ = sb_append_str(&b, "\tfloor_total_pages += floor_wiring_pages\n")
 	}
+	// A dead procedure has no slot. Only the final export table gives
+	// the index of a getter.
+	if len(enums) > 0 {
+		position := 0
+		for exp in exports {
+			for info in exp.metadata {
+				if info.getter != "" {
+					_, _ = format.write(&b, "\tlink_getter(exports_buf[:exports_count], &all_pdet[{}], ", position)
+					_ = append_quoted_literal(&b, info.getter)
+					_ = sb_append_str(&b, ")\n")
+				}
+				position += 1
+			}
+		}
+	}
 	_ = sb_append_str(&b, "\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
+	if len(enums) > 0 do _ = sb_append_str(&b, "\t\tenums = all_enums[:],\n")
 	if len(emitted_slice) > 0 {
 		_ = sb_append_str(&b, "\t\trecords = all_recs[:],\n")
 	}

@@ -1624,7 +1624,21 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if !settings_capture(arena, &sess, folder, "posy", "", files[0].data, timeout_ms) do return false
 		if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
 		_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
-		if !qmp_type_ascii_line(arena, &sess, "shutdown()") do return false
+		for check in ([3][2]string{
+			{"settings.set(keyboard_layout = .unknown)", "Keyboard_Layout has no member .unknown"},
+			{"settings.keyboard_layout()", "[console] .united_states"},
+			{"settings.set(keyboard_layout = .french)", "[settings] #00000000:4bee61 766563746f72h726762k6f776e6572i6f6el6672656e6368h6461726bj312e3235j6175746f"},
+		}) {
+			cursor = len(strings.to_string(&sess.com1_log))
+			if !qmp_type_ascii_line(arena, &sess, check[0]) do return false
+			_ = qemu_session_wait_for(arena, &sess, check[1], cursor, timeout_ms) or {
+				print_session_failure(arena, "settings", &sess)
+				return false
+			}
+		}
+		out_str("modustool: [PASS] settings.set refused an unknown layout, kept US, then changed only the layout to French\n")
+		// On French AZERTY, shutdown() uses the physical Z, 5 and minus keys.
+		if !qmp_tap_keys(arena, &sess, []string{"s", "h", "u", "t", "d", "o", "z", "n", "5", "minus", "ret"}) do return false
 		return qemu_session_wait_clean_exit(arena, &sess, timeout_ms)
 	}
 	if rebuild_size > 0 {
