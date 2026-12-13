@@ -716,7 +716,7 @@ nvme_runtime_submit_block :: proc "contextless" (
 	case .Flush:
 		transfer_blocks = 0
 		sqe, build_ref = nvme.build_io_flush(cid, NVME_PRIMARY_NSID)
-	case .None, .Attach, .Info, .Statistics:
+	case .None, .Attach, .Detach, .Info, .Statistics:
 		return .Operation_Unsupported, .Done, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))
 	}
 
@@ -934,10 +934,22 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 			}
 			switch kind {
 			case .None:
+			case .Detach:
+				in_flight = nvme_state.in_flight
+				result, values = detach()
 			case .Attach:
 				in_flight = nvme_state.in_flight
 				result, values = attach(system.Handle(command.values[0]))
 			case .Info:
+				if command.values[0] != u64(block.Info_Request.Capacity) {
+					result = .Argument_Refused
+					values = errors.ring_fail(command.kind, .Bad_Value, .None, 1, i64(command.values[0]))
+					if command.values[0] == u64(block.Info_Request.Target) {
+						result = .Operation_Unsupported
+						values = errors.ring_fail(command.kind, .Unsupported, .None, 1, i64(command.values[0]))
+					}
+					break
+				}
 				max_blocks := min(u64(REQUEST_BLOCKS_LIMIT), nvme_state.max_transfer_bytes / block.BLOCK_SIZE)
 				values = {0 = nvme_state.disk_blocks, 1 = max_blocks, 2 = 1}
 			case .Statistics:

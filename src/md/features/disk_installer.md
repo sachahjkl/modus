@@ -32,6 +32,21 @@ belong to the host tests. They cannot establish that a disk was written.
 
 The window borrows an immutable list of granted targets. Its length is the only disk count. The window draws whole rows that fit in the card. A click uses the first row and geometry of the displayed frame, so scrolling never turns a gap into a target. Wheel input changes only the view. A new list clears the previous selection and confirmation.
 
+The installation worker writes byte ranges through a single attached block buffer. GPT sectors and FAT clusters can share a 4096-byte block. Preserve both unmodified edges by reading partial blocks before writing them. Bound each request by the attached buffer, the device limit and the remaining bytes. After the last write, flush the disk and read every range again. Clear the transfer buffer before each verification read. A successful boot cannot prove that the two slot files match the source: the EFI program starts its embedded image.
+
+On request, the block service reads the VirtIO identifier with GET_ID.
+Ordinary Info requests need no identifier and cause no device access.
+The installer must match the signed identifier byte for byte, including
+the zero padding of the 20-byte field. Missing or incomplete evidence
+cannot identify a target. Only a writable whole disk with nonzero capacity
+and negotiated Flush qualifies. A partition window reports its own capacity
+and never qualifies, even when its disk has the expected identifier.
+This check neither grants access nor writes a test block.
+
+A timeout during the partition probe stops the service. Reusing the page before the device returns its descriptor can mix the last probe and the first identifier. A read must return every requested byte and the status byte. A short read cannot supply the edges of a partial write.
+
+The service takes ownership of a new region handle received through its ring, even on refusal. Detach releases the current region after the final completion. A client that loses a completion ends its session. Service exit releases any remaining handles.
+
 ### Freestanding contract (`src/library/modus/contract/gpt_disk/gpt.fm`)
 
 - **Mixed-endian UEFI GUIDs.** `Gpt_Guid` is `[16]u8`. `gpt_guid_make` packs `(data1: u32, data2: u16, data3: u16, data4: [8]u8)` in UEFI mixed-endian order. Standard type constants are `GUID_EFI_SYSTEM` (`C12A7328-F81F-11D2-BA4B-00A0C93EB93B`), `GUID_MODUS_STORE` (`4D4F4455-5353-544F-5245-4449534B0001`), and `GUID_LINUX_FILESYSTEM` (`0FC63DAF-8483-4772-8E79-3D69D8477DE4`).

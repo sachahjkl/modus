@@ -77,17 +77,21 @@ op :: #import "modus:contract/operation"
 #import "modus:system"
 #import "driver:virtio"
 
+FEATURE_READ_ONLY :: 5
 FEATURE_FLUSH :: 9 // The device has a cache for writes, and the request Flush.
 
 // A request of the device: a header that the device reads, the data, and a
 // status byte that the device writes.
-REQUEST_READ :: 0
-REQUEST_WRITE :: 1
-REQUEST_FLUSH :: 4
+Request_Type :: enum u32 {
+	Read = 0,
+	Write = 1,
+	Flush = 4,
+	Get_Id = 8,
+}
 SECTOR_SIZE :: 512
 
 Header :: struct {
-	kind:     u32,
+	kind:     Request_Type,
 	reserved: u32,
 	sector:   u64,
 }
@@ -128,6 +132,10 @@ partition_window: gpt_disk.Partition_Window
 gpt_head_buf: [gpt_disk.GPT_HEAD_BYTES]u8
 gpt_tail_buf: [gpt_disk.GPT_TAIL_BYTES]u8
 has_flush: bool
+read_only: bool
+// After the startup probe, each active slot owns one field in the scratch page.
+identifiers: [^]block.Device_Identifier
+identifiers_physical: u64
 machine: system.Handle
 interrupt: system.Handle
 clients: ring.Ring
@@ -147,7 +155,7 @@ fail :: proc "contextless" (text: string) -> ! {
 
 // start resets the device, agrees on the features, and gives it the queue.
 start :: proc "contextless" (queues: system.Handle) {
-	offered, start_error := virtio.start(&device, 1 << FEATURE_FLUSH)
+	offered, start_error := virtio.start(&device, (1 << FEATURE_FLUSH) | (1 << FEATURE_READ_ONLY))
 	switch start_error {
 	case .None:
 	case .No_Version_1:
@@ -158,6 +166,7 @@ start :: proc "contextless" (queues: system.Handle) {
 		fail("the device did not finish its reset")
 	}
 	has_flush = offered & (1 << FEATURE_FLUSH) != 0
+	read_only = offered & (1 << FEATURE_READ_ONLY) != 0
 
 	// The size of the disk, in sectors of 512 bytes.
 	sectors := u64(virtio.load_32(device.device_config)) | u64(virtio.load_32(device.device_config + 4)) << 32
@@ -198,6 +207,8 @@ start :: proc "contextless" (queues: system.Handle) {
 	}
 
 	probe_virtio_gpt(sectors, ([^]u8)(base + PAGE_GPT_SCRATCH * system.PAGE_SIZE), physical + PAGE_GPT_SCRATCH * system.PAGE_SIZE)
+	identifiers = ([^]block.Device_Identifier)(base + PAGE_GPT_SCRATCH * system.PAGE_SIZE)
+	identifiers_physical = physical + PAGE_GPT_SCRATCH * system.PAGE_SIZE
 }
 
 // virtio_read_sectors_sync reads a contiguous range of 512-byte sectors at
@@ -219,7 +230,7 @@ virtio_read_sectors_sync :: proc "contextless" (
 	for remaining > 0 {
 		chunk := min(remaining, GPT_SCRATCH_SECTORS)
 		chunk_bytes := int(chunk * SECTOR_SIZE)
-		headers[0] = {kind = REQUEST_READ, sector = lba}
+		headers[0] = {kind = .Read, sector = lba}
 		queue.descriptors[0].next = 1
 		queue.descriptors[1] = {
 			address = scratch_phys,
@@ -237,6 +248,7 @@ virtio_read_sectors_sync :: proc "contextless" (
 			wait := system.wait_begin()
 			for used in virtio.used(&queue) {
 				if used.id == 0 {
+					if used.length != u32(chunk_bytes) + 1 do return false
 					completed = true
 					break
 				}
@@ -273,10 +285,10 @@ probe_virtio_gpt :: proc "contextless" (total_sectors: u64, scratch_virt: [^]u8,
 		return
 	}
 	if !virtio_read_sectors_sync(0, gpt_disk.GPT_HEAD_SECTORS, gpt_head_buf[:], scratch_virt, scratch_phys) {
-		return
+		fail("the device did not return the partition table")
 	}
 	if !virtio_read_sectors_sync(total_sectors - gpt_disk.GPT_TAIL_SECTORS, gpt_disk.GPT_TAIL_SECTORS, gpt_tail_buf[:], scratch_virt, scratch_phys) {
-		return
+		fail("the device did not return the partition table")
 	}
 	layout := gpt_disk.gpt_validate_regions(gpt_head_buf[:], gpt_tail_buf[:], total_sectors) or {
 		return
@@ -298,15 +310,31 @@ room :: proc "contextless" () -> bool {
 	return ring.count(&clients.completions) + in_flight < ring.capacity(&clients.completions)
 }
 
+detach :: proc "contextless" () -> (call_outcome.Call_Outcome, [7]u64) {
+	if in_flight != 0 {
+		return .Callee_Busy, errors.ring_fail(u32(block.Command.Detach), .Busy, .Requests, 0, i64(in_flight), 0)
+	}
+	if region_memory != 0 do system.close(region_memory)
+	region_memory = 0
+	region_physical = 0
+	region_size = 0
+	return .Succeeded, {}
+}
+
 // attach takes the data region of the client. The handle must have come
 // through the block ring. A refusal gives the values of its error record.
 attach :: proc "contextless" (handle: system.Handle) -> (call_outcome.Call_Outcome, [7]u64) {
 	ATTACH :: u32(block.Command.Attach)
-	if in_flight != 0 {
-		return .Callee_Busy, errors.ring_fail(ATTACH, .Busy, .Requests, 0, i64(in_flight), 0)
+	if handle == region_memory && handle != 0 {
+		return .Argument_Refused, errors.ring_fail(ATTACH, .Bad_Value, .None, 1, i64(handle))
 	}
+	_, _, through := system.handle_state(handle, ring_memory)
+	defer if through && handle != region_memory do system.close(handle)
 	if values, outcome, refused := system.region_refusal(handle, ring_memory, ATTACH); refused {
 		return outcome, values
+	}
+	if in_flight != 0 {
+		return .Callee_Busy, errors.ring_fail(ATTACH, .Busy, .Requests, 0, i64(in_flight), 0)
 	}
 	physical, status := system.memory_physical(machine, handle)
 	if status != .Succeeded {
@@ -336,7 +364,7 @@ Request_Progress :: enum {
 // through its border.
 submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (ended: call_outcome.Call_Outcome, progress: Request_Progress, values: [7]u64) {
 	first, count, offset := command.values[0], command.values[1], command.values[2]
-	if kind != .Flush {
+	if kind == .Read || kind == .Write {
 		if region_memory == 0 {
 			return .Argument_Refused, .Done, errors.ring_fail(command.kind, .Absent, .Region)
 		}
@@ -355,7 +383,7 @@ submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (end
 		if offset > region_size || count * block.BLOCK_SIZE > region_size - offset {
 			return .Argument_Refused, .Done, errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 3, i64(min(offset, 1 << 62) + count * block.BLOCK_SIZE), i64(region_size))
 		}
-	} else if !has_flush {
+	} else if kind == .Flush && !has_flush {
 		return .Succeeded, .Done, {} // The device keeps no write in a cache.
 	}
 	abs_sector: u64
@@ -380,14 +408,25 @@ submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (end
 	descriptors := queue.descriptors
 	switch kind {
 	case .Read, .Write:
-		headers[slot] = {kind = kind == .Read ? REQUEST_READ : REQUEST_WRITE, sector = abs_sector}
+		headers[slot] = {kind = kind == .Read ? Request_Type.Read : Request_Type.Write, sector = abs_sector}
 		descriptors[head].next = u16(head + 1)
 		descriptors[head + 1] = {address = region_physical + offset, length = u32(count * block.BLOCK_SIZE), flags = virtio.DESCRIPTOR_NEXT | (kind == .Read ? virtio.DESCRIPTOR_DEVICE_WRITES : 0), next = u16(head + 2)}
 	case .Flush:
-		headers[slot] = {kind = REQUEST_FLUSH}
+		headers[slot] = {kind = .Flush}
 		descriptors[head].next = u16(head + 2)
 		count = 0
-	case .None, .Attach, .Info, .Statistics:
+	case .Info:
+		identifiers[slot] = {}
+		headers[slot] = {kind = .Get_Id}
+		descriptors[head].next = u16(head + 1)
+		descriptors[head + 1] = {
+			address = identifiers_physical + u64(slot) * size_of(block.Device_Identifier),
+			length = size_of(block.Device_Identifier),
+			flags = virtio.DESCRIPTOR_NEXT | virtio.DESCRIPTOR_DEVICE_WRITES,
+			next = u16(head + 2),
+		}
+		count = 0
+	case .None, .Attach, .Detach, .Statistics:
 		return .Operation_Unsupported, .Done, errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind))
 	}
 	statuses[slot] = 0xFF
@@ -398,17 +437,34 @@ submit :: proc "contextless" (command: ring.Record, kind: block.Command) -> (end
 	return .Succeeded, .Sent, {}
 }
 
+// The last byte of a used chain holds the status.
+payload_complete :: proc "contextless" (command: block.Command, blocks: u64, length: u32) -> bool {
+	switch command {
+	case .Info: return length == size_of(block.Device_Identifier) + 1
+	case .Read: return u64(length) == blocks * block.BLOCK_SIZE + 1
+	case .Write, .Flush: return length == 1
+	case .None, .Statistics, .Attach, .Detach: return false
+	}
+	return false
+}
+
 // harvest gives a completion to the client for each request that the device used.
 harvest :: proc "contextless" () -> (count: int) {
 	for used in virtio.used(&queue) {
 		slot := used.id / 3
-		if slot >= slot_count || !slots[slot].busy {
+		if used.id % 3 != 0 || slot >= slot_count || !slots[slot].busy {
 			continue
 		}
 		status := call_outcome.Call_Outcome.Succeeded
 		values: [7]u64
 		switch statuses[slot] {
 		case 0:
+			if !payload_complete(slots[slot].command, slots[slot].blocks, used.length) {
+				status = block.device_failure_outcome(slots[slot].command)
+				values = errors.ring_fail(u32(slots[slot].command), .Device, .Bytes, 0, i64(used.length))
+			} else if slots[slot].command == .Info {
+				values = block.target_info(disk_blocks, REQUEST_BLOCKS_LIMIT, has_flush, !partition_window.active, read_only, identifiers[slot])
+			}
 		case 2:
 			status = .Operation_Unsupported
 			values = errors.ring_fail(u32(slots[slot].command), .Unsupported, .None, 0, i64(slots[slot].command))
@@ -475,7 +531,7 @@ stop_with_each_request_failed :: proc "contextless" (cause: Device_Stop) -> ! {
 //    (`harvest`).
 // 2. While the completion side of the ring keeps a place, it takes the next
 //    command: a command that waited for a place in the queue of the device
-//    goes first. `Read`, `Write` and `Flush` go to the device (`submit`);
+//    goes first. Reads, writes, flushes and target queries go to the device;
 //    the other commands complete at once. A full queue keeps the command
 //    for the next turn.
 // 3. It tells the device of the new requests, and wakes the client when a
@@ -561,15 +617,24 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			switch kind {
 			case .None:
 				// The border refused None above.
+			case .Detach:
+				result, values = detach()
 			case .Attach:
 				result, values = attach(system.Handle(command.values[0]))
-			case .Info:
-				values = {0 = disk_blocks, 1 = REQUEST_BLOCKS_LIMIT, 2 = u64(has_flush)}
 			case .Statistics:
 				results, _ := system.call(.Interrupt_Read, u64(interrupt))
 				interrupts += results[0]
 				values = {0 = requests_done, 1 = blocks_moved, 2 = system.kernel_entries(), 3 = interrupts}
-			case .Read, .Write, .Flush:
+			case .Read, .Write, .Flush, .Info:
+				if kind == .Info && command.values[0] != u64(block.Info_Request.Target) {
+					if command.values[0] == u64(block.Info_Request.Capacity) {
+						values = {0 = disk_blocks, 1 = REQUEST_BLOCKS_LIMIT, 2 = u64(has_flush)}
+					} else {
+						result = .Argument_Refused
+						values = errors.ring_fail(command.kind, .Bad_Value, .None, 1, i64(command.values[0]))
+					}
+					break
+				}
 				progress: Request_Progress
 				result, progress, values = submit(command, kind)
 				if progress == .Sent {
@@ -604,3 +669,4 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 #assert(SLOT_CAPACITY <= block.RING_CAPACITY)
 #assert(op.PAGE_SIZE == block.BLOCK_SIZE)
 #assert(PAGE_GPT_SCRATCH < pci.QUEUE_PAGES)
+#assert(SLOT_CAPACITY * size_of(block.Device_Identifier) <= system.PAGE_SIZE)

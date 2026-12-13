@@ -1,0 +1,54 @@
+#module target_check
+
+#import "modus:contract/block"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:system"
+#import "modus:volume_transfer"
+
+stop :: proc "contextless" (step: string) -> ! {
+	system.log(.Error, "Target check stopped at ", step)
+	system.stop(.Failed)
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	handle := ctx.handles[block.GRANT_RING]
+	link, opened := system.ring_open(handle)
+	if opened != .Succeeded do stop("ring")
+	info := volume_transfer.disk_call(&link, .Info, {0 = u64(block.Info_Request.Target)}) or { stop("identity") }
+	if !block.matches_install_target(info.values, "modus-test-target-01") {
+		if !block.matches_install_target(info.values, "modus-test-target-02") do stop("identifier")
+		system.log(.Info, "Refused a different installation disk")
+		system.stop(.Done)
+	}
+	refusal, accepted := volume_transfer.disk_call(&link, .Info, {0 = ~u64(0)})
+	if accepted || refusal.kind != u32(call_outcome.Call_Outcome.Argument_Refused) ||
+	   refusal.values != errors.ring_fail(u32(block.Command.Info), .Bad_Value, .None, 1, -1) do stop("unknown query")
+	transfer := volume_transfer.attach(&link, handle, info.values) or { stop("attachment") }
+	// Force one-block requests. Both neighboring sectors must survive.
+	transfer.buffer = transfer.buffer[:block.BLOCK_SIZE]
+	expected: [2 * block.BLOCK_SIZE]u8
+	for &byte in expected do byte = 0xA5
+	if !volume_transfer.write_extent(&transfer, 0, expected[:]) do stop("sentinels")
+	for &byte in expected[512:len(expected)-512] do byte = 0x39
+	if volume_transfer.write_extent(&transfer, ~u64(0), expected[:]) ||
+	   volume_transfer.write_extent(&transfer, transfer.blocks * block.BLOCK_SIZE - 1, expected[:]) ||
+	   volume_transfer.write_extent(&transfer, 0, nil) do stop("bounds")
+	if !volume_transfer.write_extent(&transfer, 512, expected[512:len(expected)-512]) do stop("partial blocks")
+	if _, ok := volume_transfer.disk_call(&link, .Flush); !ok do stop("flush")
+	expected[block.BLOCK_SIZE] = 0x38
+	if volume_transfer.verify_extent(&transfer, 0, expected[:]) do stop("wrong bytes")
+	expected[block.BLOCK_SIZE] = 0x39
+	if !volume_transfer.verify_extent(&transfer, 0, expected[:]) do stop("readback")
+	if !volume_transfer.detach(&transfer) do stop("detach")
+	refusal, accepted = volume_transfer.disk_call(&link, .Read, {0 = 0, 1 = 1})
+	if accepted || refusal.kind != u32(call_outcome.Call_Outcome.Argument_Refused) ||
+	   refusal.values != errors.ring_fail(u32(block.Command.Read), .Absent, .Region) do stop("release")
+	again := volume_transfer.attach(&link, handle, info.values) or { stop("reattachment") }
+	if !volume_transfer.verify_extent(&again, 0, expected[:]) do stop("second readback")
+	if !volume_transfer.detach(&again) do stop("detach")
+	system.ring_close(&link)
+	system.log(.Info, "Verified installation target")
+	system.stop(.Done)
+}

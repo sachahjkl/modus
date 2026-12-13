@@ -52,10 +52,12 @@ Command :: enum u32 {
 	// values[0]: the handle of the data region, as the block service names
 	// it. A new Attach replaces the region of the one before: send it when
 	// no request is in flight.
+	// The service owns a fresh handle from this ring even on refusal.
 	Attach     = 1,
 	// The completion: values[0] the count of blocks of the disk, values[1]
 	// the most blocks of one request, values[2] 1 if the disk keeps writes in
-	// a cache that Flush empties.
+	// a cache that Flush empties. Set command values[0] to
+	// Info_Request.Target for the additional fields in target_info.
 	Info       = 2,
 	// values[0]: the first block. values[1]: the count of blocks.
 	// values[2]: the place in the data region, in bytes: a multiple of
@@ -69,6 +71,54 @@ Command :: enum u32 {
 	// and written, values[2] the kernel entries of the block service, values[3]
 	// the interrupts that it received, all since it started.
 	Statistics = 6,
+	Detach     = 7, // Release the attached region when no request is in flight.
+}
+
+Info_Request :: enum u64 {
+	Capacity = 0,
+	Target = 1,
+}
+
+// The VirtIO GET_ID field is exactly 20 bytes, padded with zeroes.
+Device_Identifier :: [20]u8
+
+Target_Flag :: enum u64 {
+	Whole_Disk = 0,
+	Read_Only = 1,
+}
+Target_Flags :: bit_set[Target_Flag; u64]
+
+// Word 3 holds the flags. Words 4 through 6 hold the identifier in
+// little-endian order. An absent identifier leaves these words zero.
+target_info :: proc "contextless" (blocks, request_blocks: u64, flush, whole_disk, read_only: bool, identifier: Device_Identifier) -> [7]u64 {
+	flags: Target_Flags
+	if whole_disk {
+		flags += {.Whole_Disk}
+	}
+	if read_only {
+		flags += {.Read_Only}
+	}
+	values := [7]u64{0 = blocks, 1 = request_blocks, 2 = u64(flush), 3 = transmute(u64)flags}
+	for index in 0 ..< len(identifier) {
+		values[4 + index / 8] |= u64(identifier[index]) << uint(8 * (index % 8))
+	}
+	return values
+}
+
+// Call after a successful Info completion. The signed name excludes
+// padding. Compare every byte, including the unused bits of the last word.
+matches_install_target :: proc "contextless" (values: [7]u64, expected: string) -> bool {
+	if len(expected) == 0 || len(expected) > size_of(Device_Identifier) || values[0] == 0 || values[1] == 0 {
+		return false
+	}
+	identifier: Device_Identifier
+	for index in 0 ..< len(expected) {
+		if expected[index] == 0 {
+			return false
+		}
+		identifier[index] = expected[index]
+	}
+	return values == target_info(values[0], values[1], true, true, false, identifier)
 }
 
 // The kind of a completion record is the word of its call outcome
@@ -105,7 +155,7 @@ device_failure_outcome :: proc "contextless" (command: Command) -> call_outcome.
 	switch command {
 	case .Write, .Flush:
 		return .Stopped_After_A_Partial_Change
-	case .None, .Attach, .Info, .Read, .Statistics:
+	case .None, .Attach, .Detach, .Info, .Read, .Statistics:
 		return .Callee_Unavailable
 	}
 	return .Callee_Unavailable
@@ -150,6 +200,7 @@ COMMAND_NAMES := [Command]string {
 	.Write = "Write",
 	.Flush = "Flush",
 	.Statistics = "Statistics",
+	.Detach = "Detach",
 }
 
 // The names of the values of each command, from value 1. A command with
@@ -158,11 +209,12 @@ COMMAND_NAMES := [Command]string {
 ARGUMENT_NAMES := [Command][]string {
 	.None       = {},
 	.Attach     = {"region"},
-	.Info       = {},
+	.Info       = {"request"},
 	.Read       = {"first", "count", "place"},
 	.Write      = {"first", "count", "place"},
 	.Flush      = {},
 	.Statistics = {},
+	.Detach = {},
 }
 
 // command_of_ring_word is the border of the kind of a command record of the

@@ -111,8 +111,38 @@ a_command_that_names_no_member_has_no_name :: proc(t: ^testing.T) {
 	testing.expect_value(t, argument_name(i64(Command.Attach), 1), "region")
 }
 
+@(test)
+installation_requires_exact_target_evidence :: proc(t: ^testing.T) {
+	name := "12345678901234567890"
+	identifier: Device_Identifier
+	for index in 0 ..< len(name) {
+		identifier[index] = name[index]
+	}
+	info := target_info(120, 64, true, true, false, identifier)
+	testing.expect(t, !matches_install_target(info, ""))
+	testing.expect(t, !matches_install_target(info, "123456789012345678901"))
+	testing.expect(t, !matches_install_target(info, "12345678901234567891"))
+	testing.expect(t, !matches_install_target(info, "1234567890123456789"))
+	testing.expect(t, !matches_install_target(target_info(120, 64, true, true, false, {}), name))
+	testing.expect(t, !matches_install_target(target_info(120, 64, true, false, false, identifier), name))
+	testing.expect(t, !matches_install_target(target_info(120, 64, true, true, true, identifier), name))
+	testing.expect(t, !matches_install_target(target_info(120, 64, false, true, false, identifier), name))
+	testing.expect(t, !matches_install_target(target_info(0, 64, true, true, false, identifier), name))
+	testing.expect(t, !matches_install_target(target_info(120, 0, true, true, false, identifier), name))
+	damaged := info
+	damaged[6] |= 1 << 32
+	testing.expect(t, !matches_install_target(damaged, name))
+	short := target_info(120, 64, true, true, false, {0 = 65})
+	testing.expect(t, !matches_install_target(short, "A\x00"))
+	testing.expect(t, matches_install_target(short, "A"))
+	testing.expect_value(t, info[4], u64(0x3837363534333231))
+	testing.expect_value(t, info[6], u64(0x30393837))
+	testing.expect(t, matches_install_target(info, name))
+}
+
 run_block_test :: proc() -> int {
 	state: _ft.T
+	installation_requires_exact_target_evidence(&state)
 	device_did_not_answer_takes_only_its_record(&state)
 	command_of_ring_word_refuses_a_word_that_names_no_command(&state)
 	a_command_that_names_no_member_has_no_name(&state)

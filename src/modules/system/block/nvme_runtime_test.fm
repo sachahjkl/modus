@@ -610,6 +610,8 @@ gpt_partition_window_slices_nvme_capacity_and_translates_lba :: proc() -> int {
 }
 
 run_nvme_runtime_tests :: proc() -> int {
+	if !payload_complete(.Info, 0, 21) || payload_complete(.Info, 0, 20) || payload_complete(.Info, 0, 22) do return 1
+	if !payload_complete(.Read, 2, 8193) || payload_complete(.Read, 2, 8192) || payload_complete(.Read, 2, 8194) do return 1
 	if rc := pci_nvme_class_detection_refuses_other_devices(); rc != 0 do return rc
 	if rc := nvme_runtime_refuses_bad_hardware_and_serves_live_io_roundtrip(); rc != 0 do return rc
 	if rc := nvme_fault_injection_and_deterministic_reset_replay(); rc != 0 do return rc

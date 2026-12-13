@@ -182,6 +182,8 @@ qemu_session_start :: proc(
 	dns_peer: ^Dns_Peer = nil,
 	live_https: bool = false,
 	memory_screen: bool = false,
+	other_target: bool = false,
+	target_test: bool = false,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -309,7 +311,13 @@ qemu_session_start :: proc(
 			_ = sb_append_str(&b, scratch_disk)
 		}
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
-		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11")
+		scratch_device := "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11"
+		if target_test {
+			if len(guest_disk) != 0 do return {}, false
+			scratch_device = "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11,serial=modus-test-target-01"
+			if other_target do scratch_device = "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11,serial=modus-test-target-02"
+		}
+		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, scratch_device)
 		if tablet || len(guest_disk) > 0 {
 			_ = collections.append(&qargs, "-device")
 			_ = collections.append(&qargs, "virtio-tablet-pci,disable-legacy=on,addr=0x15")
@@ -1075,6 +1083,7 @@ build_desktop_scenario_volume :: proc(
 	fetch_test: bool = false,
 	close_test: bool = false,
 	growth_test: bool = false,
+	target_test: bool = false,
 	remote_window_test: bool = false,
 	archive_test: bool = false,
 	archive_build: bool = false,
@@ -1096,6 +1105,7 @@ build_desktop_scenario_volume :: proc(
 	if fetch_test do desktop_filter = desktop_modules + ",archive_source"
 	if close_test do desktop_filter = desktop_modules + ",close_unanswered"
 	if growth_test do desktop_filter = desktop_modules + ",hierarchy"
+	if target_test do desktop_filter = desktop_modules + ",target_check"
 	if remote_window_test do desktop_filter = desktop_modules + ",remote"
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
@@ -1767,7 +1777,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if len(roots) == 0 do return false
 	}
 	catalog_hash: string
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, development = &catalog_hash if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, development = &catalog_hash if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -1778,6 +1788,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		}
 		return true
 	}
+	if opts.subcommand == "target" && !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, other_target = true) do return false
 	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer, catalog_hash = catalog_hash) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && !source_build && opts.subcommand != "fetch_file" && opts.subcommand != "git_pin" do return true
 	if source_build {
@@ -2442,7 +2453,7 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 	return EXIT_OK
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, catalog_hash: string = "", store_bytes: int = 0, cached_archive: ^Dns_Peer_Https = nil) -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, catalog_hash: string = "", store_bytes: int = 0, other_target: bool = false, cached_archive: ^Dns_Peer_Https = nil) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -2476,7 +2487,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
 
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "git" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control")
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "git" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control", other_target, opts.subcommand == "target")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2797,6 +2808,27 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if unlock_check(arena, &sess, timeout_ms) do return true
 		print_session_failure(arena, "unlock", &sess)
 		return false
+	}
+	if opts.subcommand == "target" {
+		_ = qemu_session_wait_for(arena, &sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
+		if !qmp_type_ascii_line(arena, &sess, `start("target_check")`) do return false
+		expected := "[target_check] Refused a different installation disk" if other_target else "[target_check] Verified installation target"
+		_ = qemu_session_wait_for(arena, &sess, expected, 0, timeout_ms) or { print_session_failure(arena, "target", &sess); return false }
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+		path := join_path(arena, work_dir, "scratch_disk.img") or { return false }
+		bytes := read_file_bytes(arena, path) or { return false }
+		if len(bytes) != 16 << 20 do return false
+		for byte, index in bytes {
+			want := u8(0)
+			if !other_target && index < 8192 do want = 0x39 if index >= 512 && index < 8192 - 512 else 0xA5
+			if byte != want do return false
+		}
+		if other_target {
+			out_str("modustool: [PASS] the disk with another identifier stayed unchanged\n")
+			return true
+		}
+		out_str("modustool: [PASS] identified the disposable disk and verified unaligned writes after flush\n")
+		return true
 	}
 	if opts.subcommand == "close" {
 		if notes_close_check(arena, &sess, timeout_ms) do return true
@@ -3282,6 +3314,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
 		out_str("  store_growth     Measure store growth and release on two disk sizes\n")
+		out_str("  target           Check a disposable installation disk and read back partial blocks\n")
 		out_str("  development      Edit, build and run a disk module twice in the desktop console\n")
 		out_str("  browser          Check offline navigation, history and form values with the desktop keyboard\n")
 		out_str("  viewer /absolute/viewer viewer-public-key --out=new-directory   Check two view-only connections to a fresh desktop\n")
@@ -3436,7 +3469,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	case "git_wire":
 		if !run_machine_desktop(arena, tc, opts, .Foreign_Redirect) do return EXIT_FAILURE
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
-	case "desktop", "development", "store_growth", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_build", "mozilla":
+	case "desktop", "development", "store_growth", "target", "browser", "unlock", "windows", "remote_window", "close", "session", "link", "dns", "fetch", "archive", "archive_build", "github", "git", "git_build", "mozilla":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

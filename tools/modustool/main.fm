@@ -102,7 +102,7 @@ print_help :: proc() {
 	commands.out_str("  cache-serve --dir DIR [--listen ADDR] [--status-listen ADDR] [--endpoint ADDR] [--site URL] [--authorized-key PATH]...\n")
 	commands.out_str("                                       Serve Modus TCP/QUIC object cache with Ed25519 verification & HTTP status\n")
 	commands.out_str("  screenshots [--debug|--release] [--jobs=N]\n")
-	commands.out_str("  machine <boot|formula|recipes|stages|console|desktop|development|store_growth|browser|unlock|windows|close|remote_window|mozilla|github_release|git|git_wire|git_pin|git_build|session|link|power|round_trip|refuse_disk|response|usb|settings|trame_resize|doom|kino|linux|linux_graphics|linux_chromium|linux_pack|bootstrap_chain|list|all> [--timeout=N]\n")
+	commands.out_str("  machine <boot|formula|recipes|stages|console|desktop|development|store_growth|target|browser|unlock|windows|close|remote_window|mozilla|github_release|git|git_wire|git_pin|git_build|session|link|power|round_trip|refuse_disk|response|usb|settings|trame_resize|doom|kino|linux|linux_graphics|linux_chromium|linux_pack|bootstrap_chain|list|all> [--timeout=N]\n")
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
 	commands.out_str("  usb-kit <create|check> <directory>   Create or check a USB kit for a physical boot\n")
 	commands.out_str("  hardware                             List firmware, PCI, USB, ACPI, input and display devices on the host\n")
