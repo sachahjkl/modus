@@ -301,10 +301,9 @@ client_handle_tls12_certificate :: proc "contextless" (state: ^Client_State, msg
 		cert_len := read_u24_be(body, cursor)
 		cursor += 3
 		if cert_len == 0 || cursor + cert_len > list_end do return .Decode_Error
-		if chain_count < MAX_CHAIN_CERTIFICATES {
-			chain_ders[chain_count] = body[cursor : cursor + cert_len]
-			chain_count += 1
-		}
+		if chain_count == MAX_CHAIN_CERTIFICATES do return .Bad_Certificate
+		chain_ders[chain_count] = body[cursor : cursor + cert_len]
+		chain_count += 1
 		cursor += cert_len
 	}
 	if chain_count == 0 do return .Bad_Certificate

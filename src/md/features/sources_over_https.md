@@ -238,7 +238,7 @@ The network service requests the DNS servers of the DHCP lease. It keeps
 their order and replaces them on renewal. Queries and the host name grant
 still need integration.
 
-The pinned Formula library checks server certificate paths, subject alternative names, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The HTTPS client and trust store recipe are not yet connected to Lex.
+The pinned Formula library checks server certificate paths, subject alternative names, issuer signing rights, path length, critical extensions, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The HTTPS client and trust store recipe are not yet connected to Lex.
 
 The offline host test reads the certificates sent by GitHub, its
 download hosts, Codeberg and GitLab against the pinned Mozilla object.

@@ -274,6 +274,11 @@ nix develop -c modustool trust-store certdata.txt 6d177e33ab54b338edfee24dc38685
 This input selects 113 server roots. Four have distrust dates.
 Formula recognizes all 113 public keys, including the P-521 key of
 e-Szigno TLS Root CA 2023. The resulting object contains 121,338 bytes.
+
+The TLS client refuses a peer list with more than 16 certificates.
+It checks each issuer's signing rights and path length, including the
+trust root. An unknown critical extension excludes that certificate
+from the path. It does not remove other roots from the store.
 Its SHA-256 is `cde628c58ca9cba66ac5a305d7f8d1574ffe2db86736e2a3b449d5ad42bad6df`.
 
 The command checks the source digest before reading the trust records.

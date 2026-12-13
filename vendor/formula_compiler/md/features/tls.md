@@ -51,6 +51,22 @@ authentication at each certificate that restricts extended key usage.
 An absent extension imposes no restriction. An empty or malformed
 extension does not count as absent.
 
+Record unknown critical extensions during parsing. Keep these certificates
+in the store for reproducible packaging, but exclude them from every server
+path. An unused peer certificate does not restrict another path.
+
+An exact leaf pin grants trust only to that certificate. Every issuer,
+including a trust anchor, must be a CA. Enforce certificate signing usage
+when present. Count only non-self-issued intermediate CAs below each
+issuer for its path length constraint.
+A DER path length can exceed the host integer range. Saturate it at
+the largest representable value. No path in a peer list can reach it.
+
+The verifier and both TLS readers reject lists beyond the same peer
+certificate capacity, including the leaf. Never validate a truncated
+list. Each step consumes one unused intermediate, so the parsed list
+bounds the walk without a separate depth limit.
+
 A trust store can set a server distrust date on a root. This is local
 trust policy, not part of the certificate DER. Compare the leaf's
 notBefore time with the cutoff even when an intermediate issued the

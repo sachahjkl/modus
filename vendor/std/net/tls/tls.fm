@@ -1625,10 +1625,9 @@ client_handle_certificate :: proc "contextless" (state: ^Client_State, msg: []u8
 		cursor += 2
 		if cursor + entry_ext_len > list_end do return .Decode_Error
 		cursor += entry_ext_len
-		if chain_count < MAX_CHAIN_CERTIFICATES {
-			chain_ders[chain_count] = cert_der
-			chain_count += 1
-		}
+		if chain_count == MAX_CHAIN_CERTIFICATES do return .Bad_Certificate
+		chain_ders[chain_count] = cert_der
+		chain_count += 1
 	}
 	if chain_count == 0 do return .Bad_Certificate
 

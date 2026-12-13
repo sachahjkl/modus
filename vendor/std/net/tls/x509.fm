@@ -78,6 +78,7 @@ X509_Certificate :: struct {
 	key_usage:             u16,
 	has_key_usage:         bool,
 	has_extended_key_usage: bool,
+	has_unknown_critical_extension: bool,
 	server_auth:            bool,
 	// Local trust policy. Zero means no cutoff. DER never supplies it.
 	server_distrust_after_unix: i64,
@@ -449,8 +450,10 @@ x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrappe
 		if !oid_ok || oid_elem.tag != 0x06 do return false
 		octets_elem, rest2, next_ok := der_read_tlv(rest)
 		if !next_ok do return false
+		critical := false
 		if octets_elem.tag == 0x01 {
 			if len(octets_elem.value) != 1 do return false
+			critical = octets_elem.value[0] != 0
 			octets_elem, rest2, next_ok = der_read_tlv(rest2)
 		}
 		if !next_ok || octets_elem.tag != 0x04 || len(rest2) != 0 do return false
@@ -489,8 +492,8 @@ x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrappe
 				}
 			}
 		} else if oid_equal(oid_elem.value, oid_bc[:]) {
-			bc_seq, _, bc_ok := der_read_tlv(octets_elem.value)
-			if !bc_ok || bc_seq.tag != 0x30 do continue
+			bc_seq, extra, bc_ok := der_read_tlv(octets_elem.value)
+			if !bc_ok || bc_seq.tag != 0x30 || len(extra) != 0 || cert.has_basic_constraints do return false
 			cert.has_basic_constraints = true
 			cert.is_ca = false
 			cert.path_len_constraint = -1
@@ -503,20 +506,27 @@ x509_parse_extensions :: proc "contextless" (cert: ^X509_Certificate, ext_wrappe
 				}
 			}
 			if len(bc_cur) > 0 {
-				e2, _, e2_ok := der_read_tlv(bc_cur)
-				if e2_ok && e2.tag == 0x02 && len(e2.value) > 0 && len(e2.value) <= 4 && (e2.value[0] & 0x80) == 0 {
-					v := 0
-					for b in e2.value do v = (v << 8) | int(b)
-					cert.path_len_constraint = v
+				e2, trailing, e2_ok := der_read_tlv(bc_cur)
+				if !e2_ok || e2.tag != 0x02 || len(trailing) != 0 || len(e2.value) == 0 || (e2.value[0] & 0x80) != 0 do return false
+				if !cert.is_ca || (len(e2.value) > 1 && e2.value[0] == 0 && e2.value[1] < 128) do return false
+				cert.path_len_constraint = 0
+				for octet in e2.value {
+					if cert.path_len_constraint > max(int) >> 8 {
+						cert.path_len_constraint = max(int)
+						break
+					}
+					cert.path_len_constraint = (cert.path_len_constraint << 8) | int(octet)
 				}
 			}
 		} else if oid_equal(oid_elem.value, oid_ku[:]) {
-			ku_bits, _, ku_ok := der_read_tlv(octets_elem.value)
-			if !ku_ok || ku_bits.tag != 0x03 || len(ku_bits.value) < 2 do continue
+			ku_bits, extra, ku_ok := der_read_tlv(octets_elem.value)
+			if !ku_ok || ku_bits.tag != 0x03 || len(ku_bits.value) < 2 || len(extra) != 0 || cert.has_key_usage do return false
 			cert.has_key_usage = true
 			bits := u16(ku_bits.value[1]) << 8
 			if len(ku_bits.value) >= 3 do bits |= u16(ku_bits.value[2])
 			cert.key_usage = bits
+		} else if critical {
+			cert.has_unknown_critical_extension = true
 		}
 	}
 	return true
@@ -657,7 +667,7 @@ x509_parse :: proc "contextless" (der: []u8) -> (cert: X509_Certificate, err: Tl
 	cursor = after_spki
 	for len(cursor) > 0 {
 		opt, next_opt, opt_ok := der_read_tlv(cursor)
-		if !opt_ok do break
+		if !opt_ok do return {}, .Bad_Certificate
 		cursor = next_opt
 		if opt.tag == 0xA3 {
 			if !x509_parse_extensions(&cert, opt.value) do return {}, .Bad_Certificate
@@ -823,7 +833,14 @@ x509_is_valid_at :: proc "contextless" (cert: ^X509_Certificate, now_unix: i64) 
 
 @(private)
 x509_server_allowed :: proc "contextless" (cert: ^X509_Certificate) -> bool {
-	return !cert.has_extended_key_usage || cert.server_auth
+	return !cert.has_unknown_critical_extension && (!cert.has_extended_key_usage || cert.server_auth)
+}
+
+@(private)
+x509_can_issue :: proc "contextless" (issuer: ^X509_Certificate, subordinate_count: int) -> bool {
+	if !issuer.is_ca do return false
+	if issuer.has_key_usage && (issuer.key_usage & X509_KEY_USAGE_KEY_CERT_SIGN) == 0 do return false
+	return issuer.path_len_constraint < 0 || subordinate_count <= issuer.path_len_constraint
 }
 
 @(private)
@@ -845,7 +862,7 @@ x509_verify_chain :: proc "contextless" (
 	hostname:  string,
 	now_unix:  i64,
 ) -> Tls_Error {
-	if len(chain_der) == 0 do return .Bad_Certificate
+	if len(chain_der) == 0 || len(chain_der) > MAX_CHAIN_CERTIFICATES do return .Bad_Certificate
 	leaf, leaf_err := x509_parse(chain_der[0])
 	if leaf_err != .None || leaf.public_key_kind == .Unknown do return .Bad_Certificate
 	if !x509_server_allowed(&leaf) do return .Bad_Certificate
@@ -857,7 +874,6 @@ x509_verify_chain :: proc "contextless" (
 	intermediates: [MAX_CHAIN_CERTIFICATES]X509_Certificate
 	inter_count := 0
 	for i in 1 ..< len(chain_der) {
-		if inter_count >= MAX_CHAIN_CERTIFICATES do break
 		parsed, p_err := x509_parse(chain_der[i])
 		if p_err == .None && parsed.public_key_kind != .Unknown {
 			intermediates[inter_count] = parsed
@@ -880,11 +896,13 @@ x509_verify_chain :: proc "contextless" (
 	current := leaf
 	saw_expired_issuer := false
 
-	for depth in 0 ..< 10 {
+	subordinate_count := 0
+	for depth in 0 ..= inter_count {
 		// 1. Check whether any trusted root issued `current`.
 		for r_idx in 0 ..< len(roots) {
 			root := roots[r_idx]
 			if !memory.bytes_equal(current.issuer_raw, root.subject_raw) do continue
+			if !x509_can_issue(&root, subordinate_count) do continue
 			if !x509_root_allows_leaf(&root, &leaf) do continue
 			if !x509_path_names_allowed(&root, &leaf, intermediates[:inter_count], used[:]) do continue
 			if !x509_verify_signature_by(&current, &root) do continue
@@ -896,14 +914,13 @@ x509_verify_chain :: proc "contextless" (
 		}
 
 		// 2. Otherwise step to a valid CA intermediate that issued `current`.
+		if depth == inter_count do break
 		advanced := false
 		for i_idx in 0 ..< inter_count {
 			if used[i_idx] do continue
 			inter := &intermediates[i_idx]
 			if !memory.bytes_equal(current.issuer_raw, inter.subject_raw) do continue
-			if !inter.is_ca || !x509_server_allowed(inter) do continue
-			if inter.has_key_usage && (inter.key_usage & X509_KEY_USAGE_KEY_CERT_SIGN) == 0 do continue
-			if inter.path_len_constraint >= 0 && depth > inter.path_len_constraint do continue
+			if !x509_server_allowed(inter) || !x509_can_issue(inter, subordinate_count) do continue
 			if !x509_path_names_allowed(inter, &leaf, intermediates[:inter_count], used[:]) do continue
 			if !x509_verify_signature_by(&current, inter) do continue
 			if !x509_is_valid_at(inter, now_unix) {
@@ -911,6 +928,7 @@ x509_verify_chain :: proc "contextless" (
 				continue
 			}
 			used[i_idx] = true
+			if !memory.bytes_equal(inter.issuer_raw, inter.subject_raw) do subordinate_count += 1
 			current = inter^
 			advanced = true
 			break
