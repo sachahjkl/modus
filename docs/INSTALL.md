@@ -265,12 +265,13 @@ frame to the access point. The driver must receive both a successful
 transmit completion and a reply from the access point. The simulator
 reverses their order for the second frame.
 
-For each firmware variant, check both results:
+For each firmware variant, check all three results:
 
 - Open: look for `2 management TX descriptors` and `open association AID 42`.
 - WPA2: look for `4 EAPOL-Key messages`, `2 keys installed`,
   `2 uplink frames (82 bytes)`, `4 downlink frames (164 bytes)`,
   `4 MIC refusals` and `4 replay refusals`.
+- DHCP: look for `DHCP bound 192.0.2.42/24` and `damaged and unrelated ACKs refused`.
 
 The WPA2 test uses a public test key and fixed test nonces. The simulated
 access point compares both station messages with independent reference
@@ -288,7 +289,16 @@ The station receives two unicast frames and two broadcast frames.
 Each key has its own packet counter. The test repeats old frames and
 alters the encrypted data or its message integrity code (MIC).
 The station rejects all eight frames without changing the output or
-either counter. The test uses no IP address.
+either counter.
+
+The DHCP test starts a new protected association. The network service's
+DHCP client sends DISCOVER and REQUEST through the simulated radio.
+The access point returns OFFER and ACK in encrypted broadcast frames.
+The client accepts a one-hour lease with router `192.0.2.1` and DNS
+server `192.0.2.53`. A damaged ACK or an ACK for another transaction
+leaves the client without an address.
+
+The lease exists only in the simulator.
 On the Acer, the startup diagnostic stops before discovery or transmission.
 
 

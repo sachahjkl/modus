@@ -1,0 +1,35 @@
+#module commands
+
+#import "internal:network/dhcp_client"
+#import "modus:network"
+
+@(private)
+Wireless_Lease :: struct {
+	client: dhcp_client.Client,
+	problem: dhcp_client.Reply_Problem,
+	message: [dhcp_client.MESSAGE_CAPACITY]u8,
+}
+
+@(private)
+wireless_dhcp :: proc "contextless" (user: rawptr, station: [6]u8, input, output: []u8, now: u64) -> int {
+	state := (^Wireless_Lease)(user)
+	client := &state.client
+	action: dhcp_client.Output
+	if len(input) == 0 {
+		dhcp_client.client_start(client, station, now)
+		// A fixed transaction is reproducible on this private simulated link.
+		action = dhcp_client.client_tick(client, state.message[:], now, 0x72650001)
+	} else {
+		packet, problem := network.parse(input)
+		if problem.kind != .None || packet.destination != network.BROADCAST ||
+		   packet.destination_address != max(u32) do return -1
+		data := dhcp_client.reply_data(packet) or { return -1 }
+		reply, issue := dhcp_client.client_receive(client, data, state.message[:], now)
+		state.problem = issue
+		if issue != .None do return -1
+		action = reply
+	}
+	if action.event == .Bound && client.phase == .Bound && !action.send do return 0
+	if !action.send || !action.broadcast do return -1
+	return dhcp_client.write_frame(output, state.message[:], action, station, network.BROADCAST, 0, u16(client.phase))
+}

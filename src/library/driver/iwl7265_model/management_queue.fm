@@ -36,6 +36,7 @@ management_doorbell :: proc "contextless" (m: ^Adapter, value: u32) -> bool {
 	if m.fault == .Tx_Duplicate do m.completions_pending = 2
 	if m.fault == .Send_Refused do return true
 	if pairwise != nil {
+		if m.link != nil do return network_uplink(m, frame)
 		if m.fault == .Data_Silent do m.responding = false
 		return m.fault == .Data_Refused || encrypted_uplink(m, frame)
 	}

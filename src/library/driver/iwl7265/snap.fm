@@ -1,0 +1,40 @@
+#module iwl7265
+
+// Ethernet II and RFC 1042 share two EtherType bytes and up to 1500
+// payload bytes. The network service validates the payload.
+snap_transfer_allowed :: proc "contextless" (input, output: []u8, type_offset, output_offset: int, destination, source: [6]u8) -> bool {
+	count := len(input) - type_offset
+	if count <= 2 || count > 2 + 1500 || len(output) < output_offset + count do return false
+	if destination == ([6]u8{}) || source == ([6]u8{}) || source[0] & 1 != 0 do return false
+	// Only IPv4 and ARP cross this border. EAPOL belongs to the station.
+	if input[type_offset] != 8 || input[type_offset+1] != 0 && input[type_offset+1] != 6 do return false
+	start := uintptr(&input[0])
+	target := uintptr(&output[0])
+	return start + uintptr(len(input)) <= target || target + uintptr(len(output)) <= start
+}
+
+ethernet_to_snap :: proc "contextless" (frame, output: []u8, station: [6]u8) -> int {
+	if len(frame) < 12 do return 0
+	destination: [6]u8
+	copy(destination[:], frame[:6])
+	for value, i in station {
+		if frame[6+i] != value do return 0
+	}
+	if !snap_transfer_allowed(frame, output, 12, 6, destination, station) do return 0
+	prefix := [6]u8{0xaa, 0xaa, 3, 0, 0, 0}
+	copy(output, prefix[:])
+	copy(output[6:], frame[12:])
+	return len(frame) - 6
+}
+
+snap_to_ethernet :: proc "contextless" (msdu, output: []u8, destination, source: [6]u8) -> int {
+	if !snap_transfer_allowed(msdu, output, 6, 12, destination, source) do return 0
+	prefix := [6]u8{0xaa, 0xaa, 3, 0, 0, 0}
+	for value, i in prefix {
+		if msdu[i] != value do return 0
+	}
+	copy(output[:6], destination[:])
+	copy(output[6:12], source[:])
+	copy(output[12:], msdu[6:])
+	return len(msdu) + 6
+}

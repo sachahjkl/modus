@@ -1,0 +1,42 @@
+#module iwl7265
+
+#import "modus:contract/frame"
+
+Ethernet_Addresses :: struct {
+	destination, source: [6]u8,
+}
+
+Ethernet_Receiver :: struct {
+	user: rawptr,
+	deliver: proc "contextless" (user: rawptr, bytes: []u8),
+}
+
+@(private = "file")
+deliver_ethernet :: proc "contextless" (user: rawptr, addresses: Ethernet_Addresses, msdu: []u8) {
+	receiver := (^Ethernet_Receiver)(user)
+	bytes: [frame.FRAME_LIMIT]u8
+	length := snap_to_ethernet(msdu, bytes[:], addresses.destination, addresses.source)
+	if length > 0 do receiver.deliver(receiver.user, bytes[:length])
+}
+
+send_ethernet :: proc "contextless" (s: ^Radio_Session, bytes: []u8, receiver: ^Ethernet_Receiver) -> Init_Refusal {
+	if s == nil || receiver == nil || receiver.deliver == nil do return .Configuration
+	msdu: [frame.FRAME_LIMIT - 14 + 8]u8
+	length := ethernet_to_snap(bytes, msdu[:], s.radio.address)
+	if length == 0 do return .Configuration
+	destination: [6]u8
+	copy(destination[:], bytes[:6])
+	return send_protected(s, destination, msdu[:length], {user = receiver, deliver = deliver_ethernet})
+}
+
+receive_ethernet :: proc "contextless" (s: ^Radio_Session, bytes: []u8) -> (length: int, result: Downlink_Result) {
+	// Require a complete frame place before consuming an RX notification.
+	if len(bytes) < frame.FRAME_LIMIT do return 0, .Short_Buffer
+	msdu: [frame.FRAME_LIMIT - 14 + 8]u8
+	addresses: Ethernet_Addresses
+	n, outcome := receive_protected(s, msdu[:], &addresses)
+	if outcome != .Accepted do return 0, outcome
+	size := snap_to_ethernet(msdu[:n], bytes, addresses.destination, addresses.source)
+	if size == 0 do return 0, .Rejected
+	return size, .Accepted
+}

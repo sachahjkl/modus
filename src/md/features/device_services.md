@@ -448,7 +448,19 @@ counters intact. Shutdown clears the counters with the keys.
 TX completions and data share a ring. While waiting for TX, deliver
 authenticated downlinks to the caller before resuming the wait. Keep a
 partial PHY across a completion. Reception cannot extend the TX deadline.
-This tests simulated CCMP in both directions, not physical reception or IP.
+This tests simulated CCMP in both directions, not physical reception.
+
+The Wi-Fi provider presents Ethernet II frames to the network service.
+Translate the EtherType and payload through RFC 1042 SNAP. Preserve both
+Ethernet addresses across CCMP reception. The station uses its own MAC
+as source. The radio never owns the IP address or parses DHCP.
+
+In simulation, use the network service's DHCP state machine and its
+UDP and IPv4 borders. An independent peer behind the simulated AP
+receives DISCOVER and REQUEST only after CCMP authentication. Deliver
+OFFER and ACK through group CCMP and the legacy RX queue. A lease
+requires an accepted ACK for the current transaction. The synthetic
+lease grants no network access to a physical service.
 The device-independent package `modus:wpa2` validates RSN and EAPOL-Key
 bytes. The driver owns the 802.11 envelope, deadlines and DMA lifetime.
 

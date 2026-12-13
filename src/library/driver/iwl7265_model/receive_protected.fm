@@ -50,19 +50,26 @@ downlink_wire :: proc "contextless" (group: bool, number: u8) -> [81]u8 {
 // The legacy DMA frame keeps the CCMP header and the trailing MIC.
 @(private)
 downlink_mpdu :: proc "contextless" (m: ^Adapter, wire: [81]u8) -> [93]u8 {
-	packet := [93]u8{0xc1,0,0,0x80,81}
+	packet: [93]u8
+	decrypt_mpdu(m, wire[:], packet[:])
+	return packet
+}
+
+@(private)
+decrypt_mpdu :: proc "contextless" (m: ^Adapter, wire, packet: []u8) {
+	packet[0], packet[3] = 0xc1, 0x80
+	byte_order.write_u16_little_endian(packet, 4, u16(len(wire)))
 	key := m.key_slots.pairwise
 	if wire[4] & 1 != 0 do key = m.key_slots.group
 	defer { #secure key = {} }
 	status := u32(0xa03) // CRC and overrun OK, CCMP decryption completed.
 	copy(packet[8:], wire[:])
-	if wpa2.ccmp_open_downlink(key, wire[:], packet[8:81]) do status |= 0x40
-	byte_order.write_u32_little_endian(packet[:], 89, status)
-	return packet
+	if wpa2.ccmp_open_downlink(key, wire[:], packet[8:len(wire)]) do status |= 0x40
+	byte_order.write_u32_little_endian(packet, 8 + len(wire), status)
 }
 
 @(private)
-receive_during_send :: proc "contextless" (user: rawptr, msdu: []u8) {
+receive_during_send :: proc "contextless" (user: rawptr, addresses: iwl7265.Ethernet_Addresses, msdu: []u8) {
 	m := (^Adapter)(user)
 	if m.fault != .Interleaved_Data || len(msdu) != 41 ||
 	   !same(msdu[:8], []u8{0xaa,0xaa,3,0,0,0,0x88,0xb5}) {

@@ -16,6 +16,7 @@ Fault :: enum {
 	Short_Uart,
 	Pairwise_Refused, Group_Refused, Short_Key_Status, Data_Refused, Data_Silent,
 	Interleaved_Data,
+	Damaged_Ack, Unrelated_Ack,
 	Wrong_Pmk, Bad_Mic, Stale_Key, Wrong_Key_Peer, Silent_Key, Final_Tx_Refused,
 	Queue_Group, Channel_Refused, Mac_Refused, Binding_Refused, Station_Refused, Short_Station,
 	Scan_Aborted, Scan_Timeout, Scan_Bad_Tag, Scan_Orphan, Scan_Length,
@@ -40,6 +41,7 @@ Report :: struct {
 	management_frames: int,
 	key_messages: int,
 	keys_verified: bool,
+	dhcp_replies: int,
 	installed_keys: int,
 	encrypted_frames: int,
 	plaintext_bytes: int,
@@ -71,6 +73,7 @@ Adapter :: struct {
 	key_slots: wpa2.Session_Keys,
 	key_candidate: [16]u8,
 	last_packet: u64,
+	link: ^Network_Client,
 	management_reset: bool,
 	setup: Setup,
 	channel: u8,
@@ -269,8 +272,9 @@ STORAGE_BYTES :: 5 + 5 + 4 * 6 + 10
 RECORDS :: 2 + 4 + 1
 COMMANDS :: 2 + 2 * 2 + RECORDS + 1 // NVM, antennas and PHY per stage, replay and queue allocation.
 
-simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault = .None, wpa2: bool = false) -> Report {
+simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8, fault: Fault = .None, wpa2: bool = false, link: ^Network_Client = nil) -> Report {
 	m := Adapter{dma = dma, image = image, fault = fault}
+	m.link = link
 	m.access_point.wpa2 = wpa2
 	io := driver_harness.Register_IO{user = &m, read_32 = radio_read, write_32 = radio_write}
 	clock := iwl7265.Power_Clock{user = &m, now = radio_time, yield_cpu = radio_step}
@@ -280,8 +284,12 @@ simulate :: proc "contextless" (image: ^iwl_firmware.Image, dma: driver_harness.
 	if m.report.refusal == .None {
 		m.report.refusal = exercise_discovery(&m, &session)
 		if m.report.refusal == .None do m.report.refusal = exercise_association(&m, &session)
-		if m.report.refusal == .None do m.report.refusal = exercise_data(&m, &session)
-		if m.report.refusal == .None && wpa2 && fault != .Interleaved_Data do m.report.refusal = exercise_downlink(&m, &session)
+		if m.report.refusal == .None && link != nil {
+			m.report.refusal = exercise_network(&m, &session)
+		} else if m.report.refusal == .None {
+			m.report.refusal = exercise_data(&m, &session)
+		}
+		if m.report.refusal == .None && link == nil && wpa2 && fault != .Interleaved_Data do m.report.refusal = exercise_downlink(&m, &session)
 		if iwl7265.stop_radio(&session) != .None do m.report.refusal = .Stop
 		if session.keys != (wpa2.Session_Keys{}) do m.report.bad_transfer = true
 		if session.receive_channel != 0 || session.received_packets != (iwl7265.Receive_Counters{}) do m.report.bad_transfer = true

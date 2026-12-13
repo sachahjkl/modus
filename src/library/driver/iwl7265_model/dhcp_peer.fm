@@ -1,0 +1,65 @@
+#module iwl7265_model
+
+#import "modus:contract/byte_order"
+#import "modus:network"
+
+// The simulated peer checks the wire image independently of the client.
+// Only the transaction, elapsed seconds and trailing pad length can vary.
+@(private)
+dhcp_selection :: proc "contextless" (message: []u8, station: [6]u8, acknowledge: bool) -> bool {
+	// BOOTP fixed fields, cookie, message type and END (RFC 2131).
+	if len(message) < 244 do return false
+	if byte_order.read_u32_big_endian(message, 0) != 0x01010600 do return false
+	if byte_order.read_u16_big_endian(message, 10) != 0x8000 do return false
+	for value in message[12:28] do if value != 0 do return false
+	for value, i in station do if message[28+i] != value do return false
+	for value in message[34:236] do if value != 0 do return false
+	if byte_order.read_u32_big_endian(message, 236) != 0x63825363 do return false
+
+	options := []u8{53,1,1, 55,7,1,3,6,51,54,58,59, 255}
+	if acknowledge {
+		options = []u8{
+			53,1,3, 50,4,192,0,2,42, 54,4,192,0,2,1,
+			55,7,1,3,6,51,54,58,59, 255,
+		}
+	}
+	if len(message) < 240 + len(options) do return false
+	for value, i in options do if message[240+i] != value do return false
+	for value in message[240+len(options):] do if value != 0 do return false
+	return true
+}
+
+dhcp_reply :: proc "contextless" (request, response: []u8, station: [6]u8, acknowledge: bool, unrelated: bool = false) -> int {
+	packet, problem := network.parse(request)
+	if problem.kind != .None || packet.kind != .Udp do return 0
+	if packet.source != station || packet.destination != network.BROADCAST do return 0
+	if packet.source_address != 0 || packet.destination_address != max(u32) || packet.ttl == 0 do return 0
+	if packet.source_port != 68 || packet.destination_port != 67 do return 0
+	if len(request) != network.IPV4_DATA + len(packet.data) do return 0
+	message, ok := network.udp_data_read(packet.data, 0, max(u32), .Verify)
+	if !ok || !dhcp_selection(message, station, acknowledge) do return 0
+	transaction := byte_order.read_u32_big_endian(message, 4)
+	if unrelated do transaction ~= 1
+
+	// RFC 2131 section 4.1: pad to the BOOTP minimum of 300 bytes.
+	reply_size :: 300
+	server := u32(0xc0000201)
+	length := network.ipv4_frame(response, network.BROADCAST, {2,0,0,0,0,3}, server, max(u32), network.PROTOCOL_UDP, network.UDP_HEADER + reply_size, 0)
+	if length == 0 do return 0
+	datagram := response[network.IPV4_DATA:length]
+	reply := datagram[network.UDP_HEADER:]
+	for &value in reply do value = 0
+	reply[0], reply[1], reply[2], reply[10] = 2, 1, 6, 0x80
+	byte_order.write_u32_big_endian(reply, 4, transaction)
+	byte_order.write_u32_big_endian(reply, 16, 0xc000022a)
+	copy(reply[28:34], station[:])
+	byte_order.write_u32_big_endian(reply, 236, 0x63825363)
+	options := []u8{
+		53,1,2, 54,4,192,0,2,1, 51,4,0,0,14,16,
+		1,4,255,255,255,0, 3,4,192,0,2,1, 6,4,192,0,2,53, 255,
+	}
+	if acknowledge do options[2] = 5
+	copy(reply[240:], options)
+	network.udp_header_write(datagram, server, max(u32), 67, 68, reply_size)
+	return length
+}

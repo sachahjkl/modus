@@ -92,7 +92,7 @@ dhcp_arrived :: proc "contextless" (packet: network.Packet, now: u64) {
 	if !dhcp_in_use {
 		return
 	}
-	data := network.udp_data_read(packet.data, packet.source_address, packet.destination_address, .Verify) or {
+	data := dhcp_client.reply_data(packet) or {
 		return
 	}
 	output := dhcp_client.client_receive(&dhcp, data, dhcp_message[:], now) or problem {
@@ -130,10 +130,7 @@ dhcp_output :: proc "contextless" (output: dhcp_client.Output) {
 		return // The next send of the client comes after its wait.
 	}
 	frame_bytes := place_bytes(place)
-	copy(frame_bytes[network.IPV4_DATA + network.UDP_HEADER:], dhcp_message[:output.length])
-	source := output.from_address ? local_address : 0
-	destination := output.broadcast ? 0xFFFF_FFFF : output.destination
-	length := network.udp_header_write(frame_bytes[network.IPV4_DATA:], source, destination, dhcp_client.CLIENT_PORT, dhcp_client.SERVER_PORT, output.length)
+	destination := output.destination
 	// A server off the link is reached through the router, as each other
 	// unicast frame is.
 	hardware_to := network.BROADCAST
@@ -142,8 +139,8 @@ dhcp_output :: proc "contextless" (output: dhcp_client.Output) {
 			hardware_to = found
 		}
 	}
-	total := network.ipv4_frame(frame_bytes, hardware_to, hardware, source, destination, network.PROTOCOL_UDP, length, next_identification())
-	if length == 0 || total == 0 {
+	total := dhcp_client.write_frame(frame_bytes, dhcp_message[:], output, hardware, hardware_to, local_address, next_identification())
+	if total == 0 {
 		send_place_free(place)
 		return
 	}
