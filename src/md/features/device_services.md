@@ -138,6 +138,16 @@ paths and input bus identifiers. Keep device serial numbers, firmware
 UUIDs and unrelated event fields out of the report. An unreadable bus
 must be distinguishable from an empty bus.
 
+Record the input parent's driver and the devices on serio and I²C.
+The input name alone cannot tell an internal keyboard from a USB device.
+Two interfaces of one receiver can even share a name and a driver.
+Report whether each advertises the letter keys and Enter. This is a
+capability, not proof of a physical keyboard: a dongle can advertise it.
+An enabled Linux connector and the framebuffer size give a reference for
+the screen test. Neither identifies the mode that UEFI will select.
+Optional subsystems can be absent from a Linux build. Mark them as
+unavailable instead of reporting an empty inventory.
+
 The rehearsal uses a development volume in a single GPT EFI system
 partition. It follows the release layout without using publisher keys.
 The virtual machine sees the image through a read-only USB mass storage

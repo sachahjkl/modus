@@ -48,7 +48,7 @@ run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> in
 		{name = "cache-serve", about = "serve the Modus TCP/QUIC object cache and HTTP status page"},
 		{name = "screenshots", about = "capture the four desktop applications in QEMU"},
 		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
-		{name = "hardware", about = "list firmware, PCI, USB, ACPI and input devices on the host"},
+		{name = "hardware", about = "list firmware, PCI, USB, ACPI, input and display devices on the host"},
 		{name = "verify", about = "verify the release signature and compressed image checksum"},
 		{name = "browser-machine", about = "build and boot the WebAssembly browser machine"},
 		{name = "install", about = "write a bootable GPT + FAT32 ESP + Modus Store disk image"},
@@ -100,7 +100,7 @@ print_help :: proc() {
 	commands.out_str("  screenshots [--debug|--release] [--jobs=N]\n")
 	commands.out_str("  machine <boot|formula|recipes|stages|console|desktop|windows|session|link|power|round_trip|refuse_disk|response|usb|settings|trame_resize|doom|kino|linux|linux_graphics|linux_chromium|linux_pack|bootstrap_chain|list|all> [--timeout=N]\n")
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
-	commands.out_str("  hardware                             List firmware, PCI, USB, ACPI and input devices on the host\n")
+	commands.out_str("  hardware                             List firmware, PCI, USB, ACPI, input and display devices on the host\n")
 	commands.out_str("  verify <image> <checksum-list>       Verify the release signature and image checksum\n")
 	commands.out_str("  browser-machine [build|console|boot [IMG]|console-boot [IMG]]\n")
 	commands.out_str("                                       Build and boot the WebAssembly browser machine\n")

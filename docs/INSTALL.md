@@ -156,6 +156,16 @@ If it cannot list a bus, it names the missing directory and returns a nonzero st
 Keep the report with the boot observations. Compare the input bus and the ACPI paths
 with the actual keyboard response after the firmware hands control to modus.
 
+In `[input]`, check the keyboard's `id/bustype` and `parent_driver`.
+Linux reports `0011` for i8042, `0003` for USB and `0018` for I²C.
+Compare them with `[serio]`, `[usb]` and `[i2c]`.
+`letters_enter=true` means the interface advertises all 26 letter keys and Enter.
+A USB receiver can advertise these keys even without a keyboard attached.
+In `[connector]`, record which output Linux enabled.
+Use `[framebuffer]` for the Linux framebuffer size and depth.
+The firmware can select another mode.
+If Linux does not expose an optional subsystem, its section says `unavailable`.
+
 The local image is uncompressed. Follow steps 2 and 3 of section 3.
 Use `build/tool/work/machine/usb/modus-usb.img` as the input file.
 Select the USB key in the one-time boot menu.
