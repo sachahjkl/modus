@@ -1,11 +1,11 @@
 #+build !freestanding
-#module dns_client
+#module network
 
 #import "std:testing"
 
 @(test)
 dns_grant_reply :: proc(t: ^testing.T) {
-	question := Question{host = "site.test", server = 0x0A00_0203, local_port = 51000, transaction = 0x1234}
+	question := Dns_Question{host = "site.test", server = 0x0A00_0203, local_port = 51000, transaction = 0x1234}
 	packet := [?]u8{
 		0x12, 0x34, 0x81, 0x80, 0, 1, 0, 3, 0, 0, 0, 0,
 		4, 'S', 'i', 't', 'e', 4, 't', 'e', 's', 't', 0, 0, 1, 0, 1,
@@ -15,17 +15,17 @@ dns_grant_reply :: proc(t: ^testing.T) {
 		0xC0, 12, 0, 5, 0, 1, 0, 0, 0, 30, 0, 2, 0xC0, 47,
 	}
 	for size in 0 ..< len(packet) {
-		result, problem := answer_read(question, question.server, 53, question.local_port, packet[:size])
+		result, problem := dns_answer_read(question, question.server, 53, question.local_port, packet[:size])
 		testing.expect(t, problem != .None && result == {})
 	}
 	for peer in ([?][3]u32{{1, 53, 51000}, {question.server, 54, 51000}, {question.server, 53, 51001}}) {
-		result, problem := answer_read(question, peer[0], u16(peer[1]), u16(peer[2]), packet[:])
+		result, problem := dns_answer_read(question, peer[0], u16(peer[1]), u16(peer[2]), packet[:])
 		testing.expect(t, problem == .Peer && result == {})
 	}
 	Mutation :: struct {
 		offset: int,
 		value: u8,
-		problem: Problem,
+		problem: Dns_Problem,
 	}
 	for change in ([?]Mutation{
 		{0, 0, .Header}, {2, 1, .Header}, {2, 0x83, .Truncated}, {3, 0x83, .Response_Code},
@@ -36,41 +36,41 @@ dns_grant_reply :: proc(t: ^testing.T) {
 	}) {
 		broken := packet
 		broken[change.offset] = change.value
-		result, problem := answer_read(question, question.server, 53, question.local_port, broken[:])
+		result, problem := dns_answer_read(question, question.server, 53, question.local_port, broken[:])
 		testing.expect_value(t, problem, change.problem)
 		testing.expect(t, result == {})
 	}
 	// The dotted presentation is identical, but the wire name has one label.
 	single := packet
 	single[12], single[17] = 9, '.'
-	_, single_problem := answer_read(question, question.server, 53, question.local_port, single[:])
+	_, single_problem := dns_answer_read(question, question.server, 53, question.local_port, single[:])
 	testing.expect(t, single_problem == .Question)
 
 	additional := packet
 	additional[7], additional[11] = 2, 1
-	_, missing := answer_read(question, question.server, 53, question.local_port, additional[:])
+	_, missing := dns_answer_read(question, question.server, 53, question.local_port, additional[:])
 	testing.expect(t, missing == .No_Address)
 
-	query_bytes: [MESSAGE_BYTES]u8
+	query_bytes: [DNS_MESSAGE_BYTES]u8
 	bad := question
 	bad.host = "site..test"
-	_, host_problem := query(bad, query_bytes[:])
+	_, host_problem := dns_query(bad, query_bytes[:])
 	testing.expect(t, host_problem == .Question)
-	_, short_problem := query(question, query_bytes[:26])
+	_, short_problem := dns_query(question, query_bytes[:26])
 	testing.expect(t, short_problem == .Question)
-	request, sent := query(question, query_bytes[:])
+	request, sent := dns_query(question, query_bytes[:])
 	testing.expect(t, sent == .None && len(request) == 27 && request[0] == 0x12 && request[1] == 0x34 && request[2] == 1 && request[13] == 's')
 
-	result, problem := answer_read(question, question.server, 53, question.local_port, packet[:])
+	result, problem := dns_answer_read(question, question.server, 53, question.local_port, packet[:])
 	testing.expect(t, problem == .None && result.count == 1 && result.addresses[0] == 0xC000_0202 && result.seconds == 30)
 	packet[57] = 128
-	uncached, valid := answer_read(question, question.server, 53, question.local_port, packet[:])
+	uncached, valid := dns_answer_read(question, question.server, 53, question.local_port, packet[:])
 	testing.expect(t, valid == .None && uncached.seconds == 0)
 }
 
 @(test)
 dns_grant_address_set :: proc(t: ^testing.T) {
-	question := Question{host = "site.test", server = 0x0A00_0203, local_port = 51000, transaction = 0x1234}
+	question := Dns_Question{host = "site.test", server = 0x0A00_0203, local_port = 51000, transaction = 0x1234}
 	packet := [?]u8{
 		0x12, 0x34, 0x85, 0x80, 0, 1, 0, 5, 0, 1, 0, 1,
 		4, 's', 'i', 't', 'e', 4, 't', 'e', 's', 't', 0, 0, 1, 0, 1,
@@ -87,7 +87,7 @@ dns_grant_address_set :: proc(t: ^testing.T) {
 	Mutation :: struct {
 		offset: int,
 		value: u8,
-		problem: Problem,
+		problem: Dns_Problem,
 	}
 	for change in ([?]Mutation{
 		{58, 'x', .Alias}, {64, 12, .Alias}, {91, 224, .Address},
@@ -96,7 +96,7 @@ dns_grant_address_set :: proc(t: ^testing.T) {
 	}) {
 		broken := packet
 		broken[change.offset] = change.value
-		result, problem := answer_read(question, question.server, 53, question.local_port, broken[:])
+		result, problem := dns_answer_read(question, question.server, 53, question.local_port, broken[:])
 		testing.expect_value(t, problem, change.problem)
 		testing.expect(t, result == {})
 	}
@@ -105,15 +105,15 @@ dns_grant_address_set :: proc(t: ^testing.T) {
 	conflict[28], conflict[46], conflict[64] = 17, 17, 12
 	conflict[80], conflict[82] = 12, 5
 	conflict[91], conflict[92], conflict[93], conflict[94] = 1, 'x', 0xC0, 17
-	empty, rejected := answer_read(question, question.server, 53, question.local_port, conflict[:])
+	empty, rejected := dns_answer_read(question, question.server, 53, question.local_port, conflict[:])
 	testing.expect(t, rejected == .Alias && empty == {})
 
 	for size in 0 ..< len(packet) {
-		result, problem := answer_read(question, question.server, 53, question.local_port, packet[:size])
+		result, problem := dns_answer_read(question, question.server, 53, question.local_port, packet[:size])
 		testing.expect(t, problem != .None && result == {})
 	}
-	oversized: [MESSAGE_BYTES + 1]u8
-	refused, problem := answer_read(question, question.server, 53, question.local_port, oversized[:])
+	oversized: [DNS_MESSAGE_BYTES + 1]u8
+	refused, problem := dns_answer_read(question, question.server, 53, question.local_port, oversized[:])
 	testing.expect(t, problem == .Header && refused == {})
 
 	// Replace the additional A with a root OPT advertising 1232 bytes.
@@ -121,7 +121,7 @@ dns_grant_address_set :: proc(t: ^testing.T) {
 	unsolicited[128], unsolicited[129], unsolicited[130] = 0, 0, 41
 	unsolicited[131], unsolicited[132] = 4, 208
 	for index in 133 ..< 139 do unsolicited[index] = 0
-	no_answer, opt_problem := answer_read(question, question.server, 53, question.local_port, unsolicited[:139])
+	no_answer, opt_problem := dns_answer_read(question, question.server, 53, question.local_port, unsolicited[:139])
 	testing.expect(t, opt_problem == .Record && no_answer == {})
 
 	// Distinct sets can differ. Each non-authoritative set must agree,
@@ -131,10 +131,10 @@ dns_grant_address_set :: proc(t: ^testing.T) {
 	for offset in ([?]int{54, 88, 104}) {
 		broken := cached
 		broken[offset] = 1
-		result, mismatch := answer_read(question, question.server, 53, question.local_port, broken[:])
+		result, mismatch := dns_answer_read(question, question.server, 53, question.local_port, broken[:])
 		testing.expect(t, mismatch == .Record && result == {})
 	}
-	accepted, consistent := answer_read(question, question.server, 53, question.local_port, cached[:])
+	accepted, consistent := dns_answer_read(question, question.server, 53, question.local_port, cached[:])
 	testing.expect(t, consistent == .None && accepted.count == 2 && accepted.seconds == 30)
 
 	// Only the second address belongs to the end of this two-hop chain.
@@ -142,7 +142,7 @@ dns_grant_address_set :: proc(t: ^testing.T) {
 	chain[2] = 0x81
 	chain[46], chain[58] = 39, 'x'
 	chain[64] = 17
-	terminal, resolved := answer_read(question, question.server, 53, question.local_port, chain[:])
+	terminal, resolved := dns_answer_read(question, question.server, 53, question.local_port, chain[:])
 	testing.expect(t, resolved == .None && terminal.count == 1 && terminal.addresses[0] == 0xC000_0202 && terminal.seconds == 30)
 
 	// Even a matching additional A cannot extend the set or lower its TTL.
@@ -150,7 +150,7 @@ dns_grant_address_set :: proc(t: ^testing.T) {
 		packet[129] = owner
 		for lifetime in ([?]u8{0, 1, 20, 60}) {
 			packet[104] = lifetime
-			result, status := answer_read(question, question.server, 53, question.local_port, packet[:])
+			result, status := dns_answer_read(question, question.server, 53, question.local_port, packet[:])
 			testing.expect(t, status == .None && result.count == 2)
 			testing.expect(t, result.addresses[0] == 0xC000_0201 && result.addresses[1] == 0xC000_0202)
 			testing.expect_value(t, result.seconds, min(u32(lifetime), u32(30)))

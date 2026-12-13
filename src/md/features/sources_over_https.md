@@ -103,6 +103,8 @@ the question. Refuse truncation rather than use a partial answer.
 RFC 1035 limits this UDP format to 512 bytes. A TCP retry needs a
 separate transport, not a larger UDP buffer.
 
+Keep the wire checks beside endpoint grants in `modus:network`. The
+network service owns the pending questions, lease and deadlines.
 Use the Formula DNS codec. The first A record alone does not establish
 authority. Check the whole message before returning an address. Preserve
 label boundaries: a literal dot inside one label is not a separator.
