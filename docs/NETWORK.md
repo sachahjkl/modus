@@ -360,6 +360,12 @@ The guest checks the certificate against the UTC date page. It reads
 the 13-byte HTTP response body and verifies the TLS close notification.
 The peer has no connection to the public Internet.
 
+For a public test, run `modustool machine github` with Internet access.
+The signed plan grants `https_check` only `github.com:443` and selects
+the Mozilla trust store by hash. The guest fetches `/favicon.ico`,
+checks the HTTP status and icon signature, and logs the byte count.
+The file can change. This test runs only on request.
+
 Use `modus:source_transport.exchange` with a fresh endpoint for one
 HTTPS request. The callback receives borrowed fragments. Publish the
 result only after the call succeeds. If the deadline expires during

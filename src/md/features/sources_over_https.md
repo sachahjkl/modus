@@ -183,6 +183,16 @@ and TCP port 443. The peer answers only that name and gives zero time
 to live. Two opens must therefore produce two questions. The first
 answer cannot become a lasting right to use the returned address.
 
+### Live HTTPS check
+
+A separate opt-in check uses the pinned Mozilla object and the public
+GitHub icon. The boot plan grants only github.com on port 443. The
+request must use the guest resolver, clock, TCP and TLS, with no host
+proxy. A live response can change. Check the HTTP status and icon
+directory and image ranges, not a particular revision of the icon.
+The guest reserves response storage from its budget. The body can span
+many TLS records. Keep this check out of offline builds.
+
 ### Which DNS answers can supply an address
 
 The service sends a single IN A question with no EDNS. Reject any OPT
@@ -421,7 +431,7 @@ a real DHCP exchange, two DNS queries and a TCP handshake with an
 isolated peer. The client receives the address and port
 for its checksum. It cannot change the hostname or the remote port.
 
-The pinned Formula library checks server certificate paths, subject alternative names, issuer signing rights, path length, critical extensions, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The isolated guest fetches a source over TCP with the signed trust store. The catalog and the trust store recipe are not yet connected to Lex.
+The pinned Formula library checks server certificate paths, subject alternative names, issuer signing rights, path length, critical extensions, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The guest checks a local source and the public GitHub icon with separate signed trust stores. The catalog and the trust store recipe are not yet connected to Lex.
 
 The offline host test reads the certificates sent by GitHub, its
 download hosts, Codeberg and GitLab against the pinned Mozilla object.

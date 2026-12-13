@@ -8,9 +8,9 @@
 #import "modus:source_tls"
 
 client: source_transport.Client
-roots: [1]source_tls.Certificate // The isolated peer has one test trust root.
+roots: [113]source_tls.Certificate // Root count of the pinned Mozilla fixture.
 handshake: [source_tls.HANDSHAKE_CAPACITY]u8
-response: Response
+response: system.Arena
 
 refuse :: proc "contextless" (problem: source_transport.Problem) -> ! {
 	system.log_fact(.Error, Https_Refused{problem = u64(problem)})
@@ -20,18 +20,30 @@ refuse :: proc "contextless" (problem: source_transport.Problem) -> ! {
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	host, _, _, ok := source_trust.inputs(ctx)
-	if !ok || host != "source.test" do refuse(.Setup)
+	if !ok || (host != "source.test" && host != "github.com") do refuse(.Setup)
+	live := host == "github.com"
+	budget, known := system.budget_read()
+	if known != .Succeeded do refuse(.Setup)
+	arena, created := system.arena_create(system.arena_reservation_pages(budget.pages))
+	if created != .Succeeded do refuse(.Setup)
+	response = arena
 	generator: random.Generator
 	if !random.generator_from_context(&generator, ctx) do refuse(.Entropy)
 	hosts := [1]string{host}
-	target: [len("/source")]u8
-	request, problem := http_client.request_make(target[:], hosts[:], "https://source.test/source", .Get)
+	target: [len("/favicon.ico")]u8
+	url := live ? "https://github.com/favicon.ico" : "https://source.test/source"
+	request, problem := http_client.request_make(target[:], hosts[:], url, .Get)
 	if problem != .None do refuse(.Request)
-	wire: [len("GET /source HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")]u8
+	wire: [len("GET /favicon.ico HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")]u8
 	result := source_transport.exchange(&client, ctx, &generator, roots[:], handshake[:],
 		request, wire[:], collect, &response, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	if result != .None do refuse(result)
-	if !matches(response.bytes[:response.count]) do refuse(.Response)
+	body, valid := response_body(&response)
+	if !valid do refuse(.Response)
+	if live {
+		if !icon_valid(body) do refuse(.Response)
+		system.log(.Info, "GitHub icon bytes ", u64(len(body)))
+	} else if string(body) != "modus source\n" do refuse(.Response)
 	system.log_fact(.Info, Https_Checked{})
 	system.stop(.Done)
 }

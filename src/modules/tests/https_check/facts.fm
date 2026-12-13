@@ -5,5 +5,5 @@ Https_Refused :: struct {
 	problem: u64,
 }
 
-@(log_fact = "https_check: verified source.test/source, 13 bytes and authenticated close_notify")
+@(log_fact = "https_check: verified the HTTPS response and authenticated close_notify")
 Https_Checked :: struct {}

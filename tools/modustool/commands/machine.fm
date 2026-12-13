@@ -177,6 +177,7 @@ qemu_session_start :: proc(
 	keyboard_timeout_ms: i64 = 0,
 	download_port: u16 = 0,
 	dns_peer: ^Dns_Peer = nil,
+	live_https: bool = false,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -223,6 +224,9 @@ qemu_session_start :: proc(
 	if dns_peer != nil {
 		wire := fmt_arena(arena, "socket,id=wire,udp=127.0.0.1:{},localaddr=127.0.0.1:0", dns_peer.peer_port) or { return sess, false }
 		_ = collections.append(&qargs, "-netdev"); _ = collections.append(&qargs, wire)
+		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-net-pci,id=adapter,netdev=wire,disable-legacy=on,addr=0x12")
+	} else if live_https {
+		_ = collections.append(&qargs, "-netdev"); _ = collections.append(&qargs, "user,id=wire")
 		_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-net-pci,id=adapter,netdev=wire,disable-legacy=on,addr=0x12")
 	} else if download_port != 0 {
 		wire := fmt_arena(arena, "user,id=wire,restrict=on,guestfwd=tcp:10.0.2.100:80-tcp:127.0.0.1:{}", download_port) or { return sess, false }
@@ -1047,6 +1051,7 @@ build_desktop_scenario_volume :: proc(
 	download_test: bool = false,
 	name_test: bool = false,
 	https_roots: []u8 = nil,
+	https_host: string = "source.test",
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1131,7 +1136,7 @@ build_desktop_scenario_volume :: proc(
 		plan := `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`
 		if len(https_roots) != 0 {
 			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
-			plan = fmt_arena(arena, "{}{}{}", `owners = [{owner = "https_check", network_host = "source.test", network_port = 443, trust_store = "`, pin, `"}]`) or { return "", 0, false }
+			plan = fmt_arena(arena, "{}{}{}{}{}", `owners = [{owner = "https_check", network_host = "`, https_host, `", network_port = 443, trust_store = "`, pin, `"}]`) or { return "", 0, false }
 			if collections.append(&extra_res, Boot_Image_File{name = "trust_store", data = https_roots}) != .None do return "", 0, false
 		}
 		owners := parse_default_plan_lex(arena, plan) or { return "", 0, false }
@@ -1435,7 +1440,13 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	if opts.subcommand == "https" {
 		roots = dns_peer_https(dns_peer) or { return false }
 	}
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots)
+	host := "source.test"
+	if opts.subcommand == "github" {
+		host = "github.com"
+		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
+		if len(roots) == 0 do return false
+	}
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host)
 	if !vok do return false
 	return boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer)
 }
@@ -2080,7 +2091,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if socket.listener_set_timeout(listener, temporal.Duration(timeout_ms) * temporal.Millisecond) != .None do return false
 	}
 
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, rebuild_size if rebuild_size > 0 else 16 << 20, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github")
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2132,6 +2143,15 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if power_guest(arena, &sess, timeout_ms, power) do return true
 		print_session_failure(arena, "power", &sess)
 		return false
+	}
+	if opts.subcommand == "github" {
+		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
+		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:e3841e ", 0, timeout_ms) or { print_session_failure(arena, "github", &sess); return false }
+		if !qmp_type_ascii_line(arena, &sess, "start(\"https_check\")") do return false
+		_ = qemu_session_wait_for(arena, &sess, "[https_check] #00000000:632fd6\r", cursor, timeout_ms) or { print_session_failure(arena, "github", &sess); return false }
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+		out_str("modustool: [PASS] https://github.com/favicon.ico through guest DNS, TCP and TLS 1.3\n")
+		return true
 	}
 	if dns_peer != nil {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
@@ -2709,6 +2729,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
 		out_str("  https            Fetch a source over TLS from the isolated peer\n")
+		out_str("  github           Fetch the public GitHub icon over HTTPS (requires Internet)\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
@@ -2790,7 +2811,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return round_trip_check(arena, tc, opts)
 	case "power":
 		return EXIT_OK if power_check(arena, tc, opts) else EXIT_FAILURE
-	case "desktop", "windows", "session", "link", "dns", "https":
+	case "desktop", "windows", "session", "link", "dns", "https", "github":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

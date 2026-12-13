@@ -3,6 +3,15 @@
 #module https_check
 
 #import "std:testing"
+#import "modus:system"
+
+matches :: proc(wire: []u8) -> bool {
+	data: [system.PAGE_SIZE]u8
+	arena := system.Arena{base = raw_data(data[:]), reserved_pages = 1, committed_pages = 1}
+	if !collect(&arena, wire) do return false
+	body, valid := response_body(&arena)
+	return valid && string(body) == "modus source\n"
+}
 
 run_response_test :: proc() -> int {
 	state: testing.T
@@ -32,8 +41,27 @@ check_response :: proc(t: ^testing.T) {
 	}
 	bytes := transmute([]u8)wire
 	for cut in 0 ..< len(bytes) do testing.expect(t, !matches(bytes[:cut]))
-	result: Response
-	for index in 0 ..< len(bytes) do testing.expect(t, collect(&result, bytes[index:index + 1]))
-	testing.expect(t, !collect(&result, result.bytes[:]))
-	testing.expect(t, matches(result.bytes[:result.count]))
+	data: [6 * system.PAGE_SIZE]u8
+	arena := system.Arena{base = raw_data(data[:]), reserved_pages = 6, committed_pages = 6}
+	for index in 0 ..< len(bytes) do testing.expect(t, collect(&arena, bytes[index:index + 1]))
+	testing.expect(t, !collect(&arena, data[:]))
+	body_read, valid := response_body(&arena)
+	testing.expect(t, valid && string(body_read) == "modus source\n")
+	arena.used_bytes = 0
+	first := "HTTP/1.1 200 OK\r\nContent-Length: 16385\r\nConnection: close\r\n\r\n"
+	testing.expect(t, collect(&arena, transmute([]u8)first))
+	page: [system.PAGE_SIZE]u8
+	for _ in 0 ..< 4 do testing.expect(t, collect(&arena, page[:]))
+	testing.expect(t, collect(&arena, page[:1]))
+	body_read, valid = response_body(&arena)
+	testing.expect(t, valid && len(body_read) == 16385)
+	icon: [23]u8
+	icon[2] = 1
+	testing.expect(t, !icon_valid(icon[:]))
+	icon[4], icon[14], icon[18] = 1, 1, 22
+	for cut in 0 ..< len(icon) do testing.expect(t, !icon_valid(icon[:cut]))
+	icon[18] = 21
+	testing.expect(t, !icon_valid(icon[:]))
+	icon[18] = 22
+	testing.expect(t, icon_valid(icon[:]))
 }
