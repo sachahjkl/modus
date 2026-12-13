@@ -24,7 +24,10 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **Authorize a download origin for one call.** Let the principal grant access to one host for a single download from the console. [Design](src/md/features/sources_over_https.md)
 - **Two signed releases with the same disk format.** Run `machine round_trip` on the next pair of compatible release images. [Design](src/md/features/data_evolution.md)
 
-- **A physical boot on the Acer Swift 3 SF314-54.** Start the release image from USB without writing to the internal disk. Check the firmware display, desktop and keyboard separately. [Design](src/md/features/device_services.md)
+- **Boot the Acer from a USB key.** Verify that the Swift 3 SF314-54 starts from removable media with internal disks excluded. Check input from a USB mouse separately from the built-in pointer. [Design](src/md/features/device_services.md)
+- **Reconnect a USB keyboard or mouse.** Detect devices plugged in after startup. Retire the previous device and its grants before binding the replacement. [Design](src/md/features/device_services.md)
+- **Connect the Acer to Wi-Fi.** Bring the Intel 8086:095a adapter online and verify a local connection to the desktop computer. [Design](src/md/features/device_services.md)
+- **Reach the modus console over SSH.** Connect through the desktop computer from outside the home network. Give each authenticated client only the rights its principal approved.
 - **A complete frame on a physical GPU.** Draw a textured scene with depth testing and measure submission, execution and presentation separately. [Design](src/md/features/gpu_access.md)
 
 ## Later
