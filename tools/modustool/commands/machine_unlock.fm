@@ -11,6 +11,20 @@ unlock_console :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, cursor: int, t
 	return qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", cursor, timeout_ms)
 }
 
+unlock_store :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start: int, timeout_ms: i64, value: string, create: bool) -> (int, bool) {
+	cursor := start
+	if !qmp_type_ascii_line(arena, sess, `connect("storage")`) do return start, false
+	if create {
+		if !qmp_type_ascii_line(arena, sess, `storage.read(0,"probe")`) do return start, false
+		cursor = qemu_session_wait_for(arena, sess, "[console]   outcome    Nothing_Has_That_Name", cursor, timeout_ms) or { return start, false }
+		write := fmt_arena(arena, `storage.write(0,"probe","{}")`, value) or { return start, false }
+		if !qmp_type_ascii_line(arena, sess, write) do return start, false
+	}
+	if !qmp_type_ascii_line(arena, sess, `storage.read(0,"probe")`) do return start, false
+	expected := fmt_arena(arena, "[console] {}\r", value) or { return start, false }
+	return qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms)
+}
+
 unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
 	// Serial facts omit trailing zeros. 'm' represents the seven zeros
 	// after a small u64. The principal name is the ASCII word orchard.
@@ -65,6 +79,7 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 
 	cursor = unlock_console(arena, sess, cursor, timeout_ms) or { return false }
 
+	cursor = unlock_store(arena, sess, cursor, timeout_ms, "orchard-only", true) or { return false }
 	second :: "02m6d6561646f77"
 	if !qmp_type_ascii_line(arena, sess, `principal_create("meadow")`) do return false
 	cursor = qemu_session_wait_for(arena, sess, window, cursor, timeout_ms) or { return false }
@@ -74,9 +89,13 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	cursor = machine_fact(arena, sess, "[root] #", second, cursor, timeout_ms) or { return false }
 	cursor = machine_fact(arena, sess, "[root] #", stopped, cursor, timeout_ms) or { return false }
 	cursor = unlock_console(arena, sess, cursor, timeout_ms, "02m636f6e736f6c65zk6d6561646f77") or { return false }
+	cursor = unlock_store(arena, sess, cursor, timeout_ms, "meadow-only", true) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "lock()") do return false
 	cursor = machine_fact(arena, sess, "[unlock] #", principal, cursor, timeout_ms) or { return false }
 	cursor = qemu_session_wait_for(arena, sess, window, cursor, timeout_ms) or { return false }
+	// The other account's valid passphrase must not open the selected account.
+	if !qmp_type_ascii_line(arena, sess, "grassland") do return false
+	cursor = machine_fact(arena, sess, "[unlock] #", refusal, cursor, timeout_ms) or { return false }
 	// Leave an unfinished edit before each change. A retained prefix
 	// prevents the final sign-in to the first account.
 	for key, index in ([4]string{"tab", "up", "up", "down"}) {
@@ -87,8 +106,9 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	if !qmp_type_ascii_line(arena, sess, "applepie") do return false
 	cursor = machine_fact(arena, sess, "[root] #", principal, cursor, timeout_ms) or { return false }
 	cursor = machine_fact(arena, sess, "[root] #", stopped, cursor, timeout_ms) or { return false }
-	_ = unlock_console(arena, sess, cursor, timeout_ms) or { return false }
+	cursor = unlock_console(arena, sess, cursor, timeout_ms) or { return false }
+	_ = unlock_store(arena, sess, cursor, timeout_ms, "orchard-only", false) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
-	out_str("modustool: [PASS] two accounts, session selection, passphrase refusal, chooser wraparound and the restored console\n")
+	out_str("modustool: [PASS] two accounts, separate stores, passphrase refusal, chooser wraparound and the restored console\n")
 	return true
 }
