@@ -277,6 +277,20 @@ coalesced records with the caller. A transport end without authenticated
 close_notify is premature, even at a record boundary. Keep the first
 terminal result and the peer alert for the caller.
 
+### Response framing
+
+Pass each decrypted fragment once through a response reader. Retain the
+status line and fields in the caller's arena. After the blank line,
+deliver borrowed body slices to the caller. A chunk line can span
+records. Reuse scratch space for each line. Never size a buffer from a
+declared body or chunk length.
+
+Require one unambiguous length or the chunked transfer coding. Reject
+duplicate framing fields, both forms together, content transformations
+and trailing bytes. A public HTTP/1.1 server need not echo Connection:
+close. The isolated fixture checks that field separately. Both paths
+require complete HTTP framing and authenticated TLS shutdown.
+
 ### One request on a named endpoint
 
 `modus:source_transport` takes exclusive use of a fresh endpoint for one

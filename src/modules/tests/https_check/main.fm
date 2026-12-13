@@ -27,6 +27,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	arena, created := system.arena_create(system.arena_reservation_pages(budget.pages))
 	if created != .Succeeded do refuse(.Setup)
 	response = arena
+	scratch, reserved := system.arena_create(system.arena_reservation_pages(budget.pages))
+	if reserved != .Succeeded do refuse(.Setup)
+	reader := http_client.Response_Reader{scratch = &scratch, sink = collect, user = &response}
 	generator: random.Generator
 	if !random.generator_from_context(&generator, ctx) do refuse(.Entropy)
 	hosts := [1]string{host}
@@ -36,14 +39,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if problem != .None do refuse(.Request)
 	wire: [len("GET /favicon.ico HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n")]u8
 	result := source_transport.exchange(&client, ctx, &generator, roots[:], handshake[:],
-		request, wire[:], collect, &response, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
+		request, wire[:], http_client.response_receive, &reader, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
 	if result != .None do refuse(result)
-	body, valid := response_body(&response)
-	if !valid do refuse(.Response)
+	if !reader.done || reader.refused do refuse(.Response)
+	body := response.base[:response.used_bytes]
 	if live {
 		if !icon_valid(body) do refuse(.Response)
 		system.log(.Info, "GitHub icon bytes ", u64(len(body)))
-	} else if string(body) != "modus source\n" do refuse(.Response)
+	} else if !reader.close || reader.chunked || string(body) != "modus source\n" do refuse(.Response)
 	system.log_fact(.Info, Https_Checked{})
 	system.stop(.Done)
 }

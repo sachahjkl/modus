@@ -1,0 +1,98 @@
+#module http_client
+
+#import "modus:system"
+#import "std:net/http"
+#import "std:strings"
+
+Body_Sink :: proc "contextless" (user: rawptr, bytes: []u8) -> bool
+
+Response_Reader :: struct {
+	scratch: ^system.Arena,
+	sink: Body_Sink,
+	user: rawptr,
+	head: http.Response,
+	fields: int,
+	remaining: int,
+	line_start: u64,
+	chunks: http.Chunk_Reader,
+	chunked, close, done, refused: bool,
+}
+
+response_head :: proc "contextless" (reader: ^Response_Reader) -> bool {
+	arena := reader.scratch
+	wire := arena.base[:arena.used_bytes]
+	headers, status := system.arena_take(arena, http.Header, reader.fields)
+	if status != .Succeeded do return false
+	head, length, count, problem := http.parse_response_head(wire, headers)
+	if problem != .None || head.version_major != 1 || head.version_minor != 1 || head.status != .Ok do return false
+	seen_length, encoded := false, false
+	for field in head.headers {
+		if strings.ascii_equal_fold(field.name, "Content-Length") {
+			if seen_length do return false
+			seen_length = true
+		} else if strings.ascii_equal_fold(field.name, "Transfer-Encoding") {
+			if reader.chunked || !strings.ascii_equal_fold(field.value, "chunked") do return false
+			reader.chunked = true
+		} else if strings.ascii_equal_fold(field.name, "Content-Encoding") {
+			if encoded || !strings.ascii_equal_fold(field.value, "identity") do return false
+			encoded = true
+		} else if strings.ascii_equal_fold(field.name, "Connection") {
+			if reader.close || !strings.ascii_equal_fold(field.value, "close") do return false
+			reader.close = true
+		}
+	}
+	if length == reader.chunked do return false
+	reader.head = head
+	reader.remaining = count
+	reader.done = length && count == 0
+	reader.line_start = arena.used_bytes
+	return true
+}
+
+// The scratch arena starts empty. The sink owns no bytes after it returns.
+response_receive :: proc "contextless" (user: rawptr, fragment: []u8) -> (ok: bool) {
+	reader := (^Response_Reader)(user)
+	if reader == nil || reader.refused || reader.scratch == nil || reader.sink == nil do return false
+	defer if !ok do reader.refused = true
+	arena := reader.scratch
+	input := fragment
+	for len(input) != 0 {
+		if reader.done do return false
+		if reader.head.consumed == 0 {
+			// Stop at the first blank line even when a body shares the record.
+			length := 0
+			for length < len(input) {
+				length += 1
+				if input[length - 1] == '\n' do break
+			}
+			part, status := system.arena_take(arena, u8, length)
+			if status != .Succeeded do return false
+			copy(part, input[:length])
+			input = input[length:]
+			if part[length - 1] != '\n' do continue
+			end := arena.used_bytes
+			if end >= 4 && string(arena.base[end - 4:end]) == "\r\n\r\n" {
+				if !response_head(reader) do return false
+			} else {
+				reader.fields += 1
+			}
+			continue
+		}
+		if !reader.chunked {
+			if len(input) > reader.remaining || !reader.sink(reader.user, input) do return false
+			reader.remaining -= len(input)
+			reader.done = reader.remaining == 0
+			return true
+		}
+		// At most the unfinished line and this fragment can enter scratch.
+		need := reader.line_start + u64(reader.chunks.line_length) + u64(len(input))
+		space, status := system.arena_extend_to(arena, need)
+		if status != .Succeeded do return false
+		used, body, done, problem := http.chunk_read(&reader.chunks, space[reader.line_start:], input)
+		input = input[used:]
+		if problem != .None || used == 0 do return false
+		if len(body) != 0 && !reader.sink(reader.user, body) do return false
+		reader.done = done
+	}
+	return true
+}

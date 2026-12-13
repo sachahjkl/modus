@@ -692,54 +692,43 @@ parse_request :: proc "contextless" (raw: []u8, header_storage: []Header) -> (re
 	}, .None
 }
 
-// Parses a raw HTTP/1.x response from `raw`, placing headers into `header_storage`.
-// Returns `.Incomplete` when more bytes are required to complete headers or the
-// declared `Content-Length` body.
+// Parses only the status line and headers. The response borrows raw and
+// header_storage. Its consumed count includes the blank line, with no body.
 @(require_results)
-parse_response :: proc "contextless" (raw: []u8, header_storage: []Header) -> (response: Response, err: Http_Error) {
-	if len(raw) == 0 do return {}, .Incomplete
+parse_response_head :: proc "contextless" (raw: []u8, header_storage: []Header) -> (response: Response, has_length: bool, length: int, err: Http_Error) {
+	if len(raw) == 0 do return {}, false, 0, .Incomplete
 	line_end := find_crlf(raw, 0)
-	if line_end < 0 do return {}, .Incomplete
+	if line_end < 0 do return {}, false, 0, .Incomplete
 
 	line_bytes := raw[:line_end]
-	if contains_bare_lf(line_bytes) do return {}, .Malformed_Start_Line
+	if contains_bare_lf(line_bytes) do return {}, false, 0, .Malformed_Start_Line
 	line := transmute(string)line_bytes
 
 	// HTTP-version SP 3DIGIT [SP reason-phrase]
 	sp1 := strings.index_byte(line, ' ')
-	if sp1 <= 0 do return {}, .Malformed_Start_Line
+	if sp1 <= 0 do return {}, false, 0, .Malformed_Start_Line
 	major, minor, ver_err := parse_http_version(line[:sp1])
-	if ver_err != .None do return {}, ver_err
+	if ver_err != .None do return {}, false, 0, ver_err
 
 	after_ver := line[sp1 + 1:]
-	if len(after_ver) < 3 do return {}, .Invalid_Status_Code
+	if len(after_ver) < 3 do return {}, false, 0, .Invalid_Status_Code
 	code_bytes := transmute([]u8)(after_ver[:3])
 	code := u16(0)
 	for ch in code_bytes {
-		if ch < '0' || ch > '9' do return {}, .Invalid_Status_Code
+		if ch < '0' || ch > '9' do return {}, false, 0, .Invalid_Status_Code
 		code = code * 10 + u16(ch - '0')
 	}
-	if code < 100 || code > 599 do return {}, .Invalid_Status_Code
+	if code < 100 || code > 599 do return {}, false, 0, .Invalid_Status_Code
 
 	reason := ""
 	if len(after_ver) > 3 {
-		if after_ver[3] != ' ' do return {}, .Invalid_Status_Code
+		if after_ver[3] != ' ' do return {}, false, 0, .Invalid_Status_Code
 		reason = after_ver[4:]
-		if !is_valid_header_value(reason) do return {}, .Malformed_Start_Line
+		if !is_valid_header_value(reason) do return {}, false, 0, .Malformed_Start_Line
 	}
 
 	headers, body_start, has_cl, content_length, hdr_err := parse_headers_block(raw, line_end + 2, header_storage)
-	if hdr_err != .None do return {}, hdr_err
-
-	body: []u8
-	consumed := body_start
-	if has_cl {
-		if len(raw) - body_start < content_length do return {}, .Incomplete
-		body = raw[body_start : body_start + content_length]
-		consumed = body_start + content_length
-	} else {
-		body = raw[body_start:]
-	}
+	if hdr_err != .None do return {}, false, 0, hdr_err
 
 	return Response{
 		version_major = major,
@@ -747,9 +736,24 @@ parse_response :: proc "contextless" (raw: []u8, header_storage: []Header) -> (r
 		status        = Status(code),
 		reason        = reason,
 		headers       = headers,
-		body          = body,
-		consumed      = consumed,
-	}, .None
+		consumed      = body_start,
+	}, has_cl, content_length, .None
+}
+
+// Parses a raw HTTP/1.x response from `raw`, placing headers into `header_storage`.
+// Returns `.Incomplete` when more bytes are required to complete headers or the
+// declared `Content-Length` body.
+@(require_results)
+parse_response :: proc "contextless" (raw: []u8, header_storage: []Header) -> (response: Response, err: Http_Error) {
+	head, has_length, length, head_error := parse_response_head(raw, header_storage)
+	if head_error != .None do return {}, head_error
+	head.body = raw[head.consumed:]
+	if has_length {
+		if len(head.body) < length do return {}, .Incomplete
+		head.body = head.body[:length]
+		head.consumed += length
+	}
+	return head, .None
 }
 
 // ============================================================================
@@ -885,25 +889,71 @@ encode_chunked :: proc "contextless" (
 }
 
 @(private)
+skip_chunk_whitespace :: proc "contextless" (line: []u8, start: int) -> int {
+	cursor := start
+	for cursor < len(line) && (line[cursor] == ' ' || line[cursor] == '\t') {
+		cursor += 1
+	}
+	return cursor
+}
+
+// RFC 9112 section 7.1.1 permits whitespace around separators only.
+@(private)
+valid_chunk_extensions :: proc "contextless" (line: []u8) -> bool {
+	cursor := 0
+	for cursor < len(line) {
+		cursor = skip_chunk_whitespace(line, cursor)
+		if cursor == len(line) || line[cursor] != ';' do return false
+		cursor = skip_chunk_whitespace(line, cursor + 1)
+		if cursor == len(line) || !is_token_char(line[cursor]) do return false
+		for cursor < len(line) && is_token_char(line[cursor]) {
+			cursor += 1
+		}
+		separator := skip_chunk_whitespace(line, cursor)
+		if separator == len(line) || line[separator] != '=' do continue
+		cursor = skip_chunk_whitespace(line, separator + 1)
+		if cursor == len(line) do return false
+		if line[cursor] != '"' {
+			if !is_token_char(line[cursor]) do return false
+			for cursor < len(line) && is_token_char(line[cursor]) {
+				cursor += 1
+			}
+			continue
+		}
+		cursor += 1
+		for cursor < len(line) && line[cursor] != '"' {
+			if line[cursor] == '\\' {
+				cursor += 1
+				if cursor == len(line) do return false
+			}
+			value := line[cursor]
+			if (value < 0x20 && value != '\t') || value == 0x7f do return false
+			cursor += 1
+		}
+		if cursor == len(line) do return false
+		cursor += 1
+	}
+	return true
+}
+
+@(private)
+valid_chunk_trailer :: proc "contextless" (line: []u8) -> bool {
+	text := transmute(string)line
+	colon := strings.index_byte(text, ':')
+	if colon <= 0 do return false
+	name := text[:colon]
+	if !is_valid_header_name(name) || !is_valid_header_value(text[colon + 1:]) do return false
+	return !strings.ascii_equal_fold(name, "Content-Length") &&
+	       !strings.ascii_equal_fold(name, "Transfer-Encoding") &&
+	       !strings.ascii_equal_fold(name, "Host")
+}
+
+@(private)
 parse_chunk_size :: proc "contextless" (line: []u8) -> (size: int, ok: bool) {
 	if len(line) == 0 do return 0, false
-	// Chunk extensions begin at ';' and are ignored after the hex size.
-	end := len(line)
-	for index in 0 ..< len(line) {
-		if line[index] == ';' {
-			end = index
-			break
-		}
-	}
-	// Strip optional whitespace immediately before ';' if present.
-	for end > 0 && (line[end - 1] == ' ' || line[end - 1] == '\t') {
-		end -= 1
-	}
-	if end == 0 do return 0, false
-
 	accumulator := 0
-	max_limit := 0x3FFF_FFFF_FFFF_FFFF
-	for index in 0 ..< end {
+	max_limit := 0x7FFF_FFFF_FFFF_FFFF
+	for index in 0 ..< len(line) {
 		ch := line[index]
 		digit := 0
 		if ch >= '0' && ch <= '9' {
@@ -913,7 +963,7 @@ parse_chunk_size :: proc "contextless" (line: []u8) -> (size: int, ok: bool) {
 		} else if ch >= 'A' && ch <= 'F' {
 			digit = 10 + int(ch - 'A')
 		} else {
-			return 0, false
+			return accumulator, index > 0 && valid_chunk_extensions(line[index:])
 		}
 		if accumulator > (max_limit - digit) / 16 do return 0, false
 		accumulator = accumulator * 16 + digit
@@ -949,12 +999,12 @@ decode_chunked :: proc "contextless" (
 				if trailer_end == in_cursor {
 					return destination[:out_cursor], trailer_end + 2, .None
 				}
-				if contains_bare_lf(encoded[in_cursor:trailer_end]) do return nil, 0, .Invalid_Chunk
+				if !valid_chunk_trailer(encoded[in_cursor:trailer_end]) do return nil, 0, .Invalid_Chunk
 				in_cursor = trailer_end + 2
 			}
 		}
 
-		if len(encoded) - in_cursor < chunk_size + 2 do return nil, 0, .Incomplete
+		if len(encoded) - in_cursor - 2 < chunk_size do return nil, 0, .Incomplete
 		if encoded[in_cursor + chunk_size] != '\r' || encoded[in_cursor + chunk_size + 1] != '\n' {
 			return nil, 0, .Invalid_Chunk
 		}

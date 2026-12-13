@@ -1,0 +1,80 @@
+#module http
+
+@(private)
+Chunk_Read_Phase :: enum u8 {
+	Size,
+	Data,
+	Data_CR,
+	Data_LF,
+	Trailer,
+	Done,
+}
+
+// Start each body with a zeroed reader. Discard the reader after an error.
+Chunk_Reader :: struct {
+	phase:       Chunk_Read_Phase,
+	remaining:   int,
+	line_length: int,
+	saw_cr:      bool,
+}
+
+// Keep scratch across calls. It must fit each size and trailer line without CRLF.
+// Advance input by consumed and process the borrowed body before reusing input.
+// If input runs out before done, supply more bytes. At done, check for extra input.
+@(require_results)
+chunk_read :: proc "contextless" (
+	reader: ^Chunk_Reader,
+	scratch: []u8,
+	input: []u8,
+) -> (consumed: int, body: []u8, done: bool, err: Http_Error) {
+	if reader == nil || reader.line_length > len(scratch) do return 0, nil, false, .Invalid_Argument
+	for consumed < len(input) {
+		value := input[consumed]
+		switch reader.phase {
+		case .Size, .Trailer:
+			if !reader.saw_cr {
+				if value == '\n' do return consumed, nil, false, .Invalid_Chunk
+				if value == '\r' {
+					reader.saw_cr = true
+				} else {
+					if reader.line_length == len(scratch) do return consumed, nil, false, .Buffer_Too_Small
+					scratch[reader.line_length] = value
+					reader.line_length += 1
+				}
+				consumed += 1
+				continue
+			}
+			if value != '\n' do return consumed, nil, false, .Invalid_Chunk
+			line := scratch[:reader.line_length]
+			reader.line_length = 0
+			reader.saw_cr = false
+			if reader.phase == .Size {
+				size, ok := parse_chunk_size(line)
+				if !ok do return consumed, nil, false, .Invalid_Chunk
+				reader.remaining = size
+				reader.phase = .Data
+				if size == 0 do reader.phase = .Trailer
+			} else if len(line) == 0 {
+				reader.phase = .Done
+				return consumed + 1, nil, true, .None
+			} else if !valid_chunk_trailer(line) {
+				return consumed, nil, false, .Invalid_Chunk
+			}
+		case .Data:
+			count := min(reader.remaining, len(input) - consumed)
+			reader.remaining -= count
+			if reader.remaining == 0 do reader.phase = .Data_CR
+			return consumed + count, input[consumed:consumed + count], false, .None
+		case .Data_CR:
+			if value != '\r' do return consumed, nil, false, .Invalid_Chunk
+			reader.phase = .Data_LF
+		case .Data_LF:
+			if value != '\n' do return consumed, nil, false, .Invalid_Chunk
+			reader.phase = .Size
+		case .Done:
+			return consumed, nil, true, .None
+		}
+		consumed += 1
+	}
+	return consumed, nil, reader.phase == .Done, .None
+}

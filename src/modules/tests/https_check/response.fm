@@ -1,7 +1,6 @@
 #module https_check
 
 #import "modus:contract/byte_order"
-#import "modus:http_client"
 #import "modus:system"
 
 collect :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
@@ -10,20 +9,6 @@ collect :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
 	if status != .Succeeded do return false
 	copy(part, bytes)
 	return true
-}
-
-response_body :: proc "contextless" (arena: ^system.Arena) -> ([]u8, bool) {
-	wire := arena.base[:arena.used_bytes]
-	fields := 0
-	for byte, index in wire {
-		if byte != '\n' do continue
-		if index >= 3 && string(wire[index - 3:index + 1]) == "\r\n\r\n" do break
-		fields += 1
-	}
-	if fields < 2 do return nil, false
-	headers, status := system.arena_take(arena, http_client.Header, fields - 1)
-	if status != .Succeeded do return nil, false
-	return http_client.fixed_body(wire, headers)
 }
 
 icon_valid :: proc "contextless" (body: []u8) -> bool {

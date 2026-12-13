@@ -20,6 +20,9 @@
 
 ## HTTP Security & Protocol Invariants (`std:net/http`)
 
+- A response head ends at the blank line. The caller chooses body framing from the headers, request method and status.
+- The chunk reader borrows payload bytes from each input. Only a split size or trailer line needs persistent storage. The reader stops at the final blank line so the caller can detect extra bytes.
+
 - **Smuggling rejection (RFC 9112 §6.3)**: reject any request with both `Transfer-Encoding` and `Content-Length`, duplicate differing `Content-Length` values, missing or multiple `Host` headers in HTTP/1.1, obsolete line folding (`obs-fold`), whitespace before `:`, bare CR/LF, NUL/CTL bytes, or chunk-size integer overflow.
 - **Bounded resources**: enforce `max_header_bytes`, `max_header_count`, `max_uri_bytes`, `max_body_bytes`, `max_connections`, and separate `read_header_timeout`, `read_body_timeout`, `write_timeout`, and `idle_timeout` deadlines to defeat Slowloris attacks.
 - **Per-request arena**: each HTTP request runs with a dedicated arena reset between keep-alive requests so steady-state memory stays flat and faulted fibers leak no request memory.

@@ -367,9 +367,14 @@ checks the HTTP status and icon signature, and logs the byte count.
 The file can change. This test runs only on request.
 
 Use `modus:source_transport.exchange` with a fresh endpoint for one
-HTTPS request. The callback receives borrowed fragments. Publish the
-result only after the call succeeds. If the deadline expires during
-resolution, the client sends `Close_Name` to cancel the pending open.
+HTTPS request. If the deadline expires during resolution, the client
+sends `Close_Name` to cancel the pending open.
+
+For a 200 response, give `http_client.Response_Reader` an empty scratch
+arena and a body callback. Pass `http_client.response_receive` to the
+transport. The callback receives borrowed body fragments without chunk
+headers or trailers. Publish the result only if the transport succeeds
+and the reader reports `done` without `refused`.
 
 Run `modustool machine link` to interrupt a download after DHCP.
 QEMU forwards only the test server at 10.0.2.100:80 to a local listener.

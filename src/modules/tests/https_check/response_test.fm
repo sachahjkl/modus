@@ -4,13 +4,14 @@
 
 #import "std:testing"
 #import "modus:system"
+#import "modus:http_client"
 
 matches :: proc(wire: []u8) -> bool {
-	data: [system.PAGE_SIZE]u8
+	data, head: [system.PAGE_SIZE]u8
 	arena := system.Arena{base = raw_data(data[:]), reserved_pages = 1, committed_pages = 1}
-	if !collect(&arena, wire) do return false
-	body, valid := response_body(&arena)
-	return valid && string(body) == "modus source\n"
+	scratch := system.Arena{base = raw_data(head[:]), reserved_pages = 1, committed_pages = 1}
+	reader := http_client.Response_Reader{scratch = &scratch, sink = collect, user = &arena}
+	return http_client.response_receive(&reader, wire) && reader.done && reader.close && !reader.chunked && string(data[:arena.used_bytes]) == "modus source\n"
 }
 
 run_response_test :: proc() -> int {
@@ -43,18 +44,20 @@ check_response :: proc(t: ^testing.T) {
 	for cut in 0 ..< len(bytes) do testing.expect(t, !matches(bytes[:cut]))
 	data: [6 * system.PAGE_SIZE]u8
 	arena := system.Arena{base = raw_data(data[:]), reserved_pages = 6, committed_pages = 6}
-	for index in 0 ..< len(bytes) do testing.expect(t, collect(&arena, bytes[index:index + 1]))
+	head: [system.PAGE_SIZE]u8
+	scratch := system.Arena{base = raw_data(head[:]), reserved_pages = 1, committed_pages = 1}
+	reader := http_client.Response_Reader{scratch = &scratch, sink = collect, user = &arena}
+	for index in 0 ..< len(bytes) do testing.expect(t, http_client.response_receive(&reader, bytes[index:index + 1]))
 	testing.expect(t, !collect(&arena, data[:]))
-	body_read, valid := response_body(&arena)
-	testing.expect(t, valid && string(body_read) == "modus source\n")
-	arena.used_bytes = 0
-	first := "HTTP/1.1 200 OK\r\nContent-Length: 16385\r\nConnection: close\r\n\r\n"
-	testing.expect(t, collect(&arena, transmute([]u8)first))
+	testing.expect(t, reader.done && string(data[:arena.used_bytes]) == "modus source\n")
+	arena.used_bytes, scratch.used_bytes = 0, 0
+	reader = {scratch = &scratch, sink = collect, user = &arena}
+	first := "HTTP/1.1 200 OK\r\nContent-Length: 16385\r\n\r\n"
+	testing.expect(t, http_client.response_receive(&reader, transmute([]u8)first))
 	page: [system.PAGE_SIZE]u8
-	for _ in 0 ..< 4 do testing.expect(t, collect(&arena, page[:]))
-	testing.expect(t, collect(&arena, page[:1]))
-	body_read, valid = response_body(&arena)
-	testing.expect(t, valid && len(body_read) == 16385)
+	for _ in 0 ..< 4 do testing.expect(t, http_client.response_receive(&reader, page[:]))
+	testing.expect(t, !reader.done && http_client.response_receive(&reader, page[:1]))
+	testing.expect(t, reader.done && arena.used_bytes == 16385)
 	icon: [23]u8
 	icon[2] = 1
 	testing.expect(t, !icon_valid(icon[:]))

@@ -129,6 +129,7 @@ Http_Stream :: struct {
 	chunk_phase:        Chunk_Decode_Phase, // incremental chunked decoder state
 	chunk_remaining:    int,                // remaining bytes in the active chunk
 	chunk_line:         [64]u8,             // current chunk size or trailer line accumulator
+	long_chunk_line:    []u8,               // storage for lines beyond the inline buffer
 	chunk_line_length:  int,                // bytes currently stored in `chunk_line`
 	chunk_saw_cr:       bool,               // true after CR in a chunk header or trailer line
 }
@@ -892,15 +893,27 @@ http_stream_read_chunked :: proc(stream: ^Http_Stream, buffer: []u8) -> (bytes_r
 			stream.done = true
 			return 0, true, .None
 
-		case .Read_Size_Line:
+		case .Read_Size_Line, .Read_Trailers:
 			value, closed, read_err := stream_next_raw_byte(stream)
 			if read_err != .None do return 0, false, read_err
 			if closed do return 0, true, .Incomplete_Response
+			line := stream.chunk_line[:]
+			if len(stream.long_chunk_line) > 0 do line = stream.long_chunk_line
 			if stream.chunk_saw_cr {
 				if value != '\n' do return 0, true, .Malformed_Response
 				stream.chunk_saw_cr = false
-				chunk_size, size_ok := parse_chunk_size(stream.chunk_line[:stream.chunk_line_length])
+				line = line[:stream.chunk_line_length]
 				stream.chunk_line_length = 0
+				if stream.chunk_phase == .Read_Trailers {
+					if len(line) == 0 {
+						stream.chunk_phase = .Finished
+						stream.done = true
+						return 0, true, .None
+					}
+					if !valid_chunk_trailer(line) do return 0, true, .Malformed_Response
+					continue
+				}
+				chunk_size, size_ok := parse_chunk_size(line)
 				if !size_ok do return 0, true, .Malformed_Response
 				if chunk_size == 0 {
 					stream.chunk_phase = .Read_Trailers
@@ -913,8 +926,19 @@ http_stream_read_chunked :: proc(stream: ^Http_Stream, buffer: []u8) -> (bytes_r
 			} else if value == '\n' {
 				return 0, true, .Malformed_Response
 			} else {
-				if stream.chunk_line_length >= len(stream.chunk_line) do return 0, true, .Malformed_Response
-				stream.chunk_line[stream.chunk_line_length] = value
+				if stream.chunk_line_length == len(line) {
+					if len(line) >= MAX_RESPONSE_HEADER_BYTES do return 0, true, .Malformed_Response
+					capacity := min(2 * len(line), MAX_RESPONSE_HEADER_BYTES)
+					storage, alloc_err := memory.make_slice(u8, capacity, stream.allocator)
+					if alloc_err != .None do return 0, true, .Out_Of_Memory
+					_ = memory.bytes_copy(storage, line)
+					if len(stream.long_chunk_line) > 0 {
+						memory.free_slice(stream.long_chunk_line, stream.allocator)
+					}
+					stream.long_chunk_line = storage
+					line = storage
+				}
+				line[stream.chunk_line_length] = value
 				stream.chunk_line_length += 1
 			}
 
@@ -948,28 +972,6 @@ http_stream_read_chunked :: proc(stream: ^Http_Stream, buffer: []u8) -> (bytes_r
 			if closed do return 0, true, .Incomplete_Response
 			if value != '\n' do return 0, true, .Malformed_Response
 			stream.chunk_phase = .Read_Size_Line
-
-		case .Read_Trailers:
-			value, closed, read_err := stream_next_raw_byte(stream)
-			if read_err != .None do return 0, false, read_err
-			if closed do return 0, true, .Incomplete_Response
-			if stream.chunk_saw_cr {
-				if value != '\n' do return 0, true, .Malformed_Response
-				stream.chunk_saw_cr = false
-				if stream.chunk_line_length == 0 {
-					stream.chunk_phase = .Finished
-					stream.done = true
-					return 0, true, .None
-				}
-				stream.chunk_line_length = 0
-			} else if value == '\r' {
-				stream.chunk_saw_cr = true
-			} else if value == '\n' {
-				return 0, true, .Malformed_Response
-			} else {
-				// Count non-empty trailer line bytes so empty line detection stays exact.
-				stream.chunk_line_length += 1
-			}
 		}
 	}
 }
@@ -1043,6 +1045,10 @@ http_stream_close :: proc(stream: ^Http_Stream, location := #caller_location) {
 		socket.tcp_close(&stream.tcp)
 	}
 	if stream.allocator.procedure != nil {
+		if len(stream.long_chunk_line) > 0 {
+			memory.free_slice(stream.long_chunk_line, stream.allocator, location)
+			stream.long_chunk_line = nil
+		}
 		if len(stream.headers_backing) > 0 {
 			memory.free_slice(stream.headers_backing, stream.allocator, location)
 		}
