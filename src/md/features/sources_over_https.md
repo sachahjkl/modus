@@ -240,4 +240,10 @@ still need integration.
 
 The pinned Formula library checks server certificate paths, subject alternative names, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The HTTPS client and trust store recipe are not yet connected to Lex.
 
+The offline host test reads the certificates sent by GitHub, its
+download hosts, Codeberg and GitLab against the pinned Mozilla object.
+It uses the capture time, so certificate rotation or expiry cannot
+change the result. The public DER files and the trust store are test
+inputs. They grant no authority to a running process.
+
 Left: integration of the six layers above, the token of a private repository, and the "Maybe" entries of `ROADMAP.md` (TLS 1.2, a filter of revoked certificates, DNS over HTTPS, HTTP/2 and HTTP/3).
