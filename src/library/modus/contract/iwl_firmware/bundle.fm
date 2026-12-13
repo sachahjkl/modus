@@ -1,0 +1,61 @@
+#module iwl_firmware
+
+#import "modus:contract/blake3"
+rd :: #import "modus:contract/root_delegation"
+
+// The 7265 and 7265D share a PCI identity. Keep both pinned linux-firmware
+// images in this order until the device service can read CSR_HW_REV.
+IMAGE_BYTES :: [?]int{1180412, 1036312}
+BUNDLE_BYTES :: rd.FIRMWARE_BUNDLE_HEADER_BYTES + IMAGE_BYTES[0] + IMAGE_BYTES[1]
+IMAGE_HASHES :: [?]blake3.Hash{
+	{
+		0xf6, 0x7f, 0x64, 0x6b, 0xf1, 0xb5, 0x56, 0xef, 0xe7, 0xd2, 0x1b, 0xe7, 0x83, 0x7b, 0x2d, 0xc0,
+		0x9a, 0x7f, 0x49, 0x68, 0x9d, 0x5f, 0x90, 0x4b, 0xd8, 0xf1, 0x2d, 0x57, 0x64, 0xd2, 0x35, 0x33,
+	},
+	{
+		0x75, 0x01, 0xfd, 0xf5, 0xbd, 0x79, 0x25, 0xfa, 0x7f, 0x88, 0xb8, 0x1a, 0xe4, 0xe7, 0x58, 0xac,
+		0x89, 0x45, 0x56, 0x5d, 0xef, 0x5e, 0xf1, 0xbb, 0xfb, 0x32, 0x53, 0xca, 0x47, 0x1c, 0x39, 0x2b,
+	},
+}
+
+Bundle_Refusal :: enum {
+	None,
+	Wrong_Size,
+	Wrong_Image,
+	Wrong_Layout,
+	Unknown_Api,
+	Bad_Sections,
+}
+
+// The bundle remains mapped read-only while the device uses the sections.
+load :: proc "contextless" (bundle: []u8, api: u32) -> (image: Image, refusal: Bundle_Refusal) {
+	index: int
+	switch api {
+	case 17: index = 0
+	case 29: index = 1
+	case: return {}, .Unknown_Api
+	}
+	if len(bundle) != BUNDLE_BYTES do return {}, .Wrong_Size
+	hashes := IMAGE_HASHES
+	header, problem := rd.firmware_bundle_verify(bundle, hashes[:])
+	if problem != .None do return {}, .Wrong_Image
+	cursor := u64(rd.FIRMWARE_BUNDLE_HEADER_BYTES)
+	for size, i in IMAGE_BYTES {
+		entry := header.entries[i]
+		if entry.byte_offset != cursor || entry.byte_length != u64(size) do return {}, .Wrong_Layout
+		cursor += entry.byte_length
+	}
+	if header.total_bytes != cursor do return {}, .Wrong_Layout
+	bytes := rd.firmware_bundle_entry_bytes(bundle, &header, index) or { return {}, .Wrong_Layout }
+	decoded, issue := decode(bytes, api)
+	if issue != .None do return {}, .Bad_Sections
+	return decoded, .None
+}
+
+pack :: proc "contextless" (output, original, revision_d: []u8) -> Bundle_Refusal {
+	if len(output) != BUNDLE_BYTES || len(original) != IMAGE_BYTES[0] || len(revision_d) != IMAGE_BYTES[1] do return .Wrong_Size
+	hashes := IMAGE_HASHES
+	written, problem := rd.firmware_bundle_build(output, [][]u8{original, revision_d}, hashes[:])
+	if problem != .None || written != BUNDLE_BYTES do return .Wrong_Image
+	return .None
+}

@@ -73,7 +73,7 @@ test_usb_kit :: proc(t: ^testing.T) {
 	// A competing writer can claim the manifest name after mkdir.
 	reader := io.slice_reader_make(transmute([]u8)string("other"))
 	created := ""
-	testing.expect(t, !commands.usb_kit_write(list, io.slice_reader_to_reader(&reader), os.Permissions_Default_File, &created))
+	testing.expect(t, !commands.write_exclusive(list, io.slice_reader_to_reader(&reader), os.Permissions_Default_File, &created))
 	testing.expect(t, created == "")
 	testing.expect(t, commands.usb_kit_check(arena, destination))
 	testing.expect(t, commands.write_text_file(list, original[:len(original) - 1]))

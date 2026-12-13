@@ -1,0 +1,57 @@
+#module iwl7265
+
+#import "driver:driver_harness"
+#import "driver:pci"
+#import "modus:contract/iwl_firmware"
+#import "modus:system"
+
+Firmware :: struct {
+	api: u32,
+	image: iwl_firmware.Image,
+	mapping: rawptr,
+}
+
+Start_Refusal :: enum {
+	None,
+	Missing_Grant,
+	Wrong_Bundle,
+	Map_Refused,
+	Probe_Refused,
+	Firmware_Refused,
+}
+
+// The service owns the mapping. The section payloads borrow it until
+// the last transfer has completed or the device has stopped.
+close_firmware :: proc "contextless" (firmware: ^Firmware) {
+	if firmware.mapping != nil do system.memory_unmap(firmware.mapping)
+	firmware^ = {}
+}
+
+open_firmware :: proc "contextless" (ctx: ^system.Context) -> (firmware: Firmware, refusal: Start_Refusal) {
+	config := ctx.handles[pci.GRANT_CONFIGURATION]
+	bar := ctx.handles[pci.GRANT_BAR]
+	bundle := ctx.handles[pci.GRANT_FIRMWARE]
+	if config == 0 || bar == 0 || bundle == 0 do return {}, .Missing_Grant
+	if ctx.values[pci.VALUE_FIRMWARE_COUNT] != len(iwl_firmware.IMAGE_BYTES) ||
+	   ctx.values[pci.VALUE_FIRMWARE_BYTES] != iwl_firmware.BUNDLE_BYTES do return {}, .Wrong_Bundle
+
+	// Limit the read-only register view to the page containing CSR_HW_REV.
+	configuration, status := system.memory_map(config, {}, page_count = 1)
+	if status != .Succeeded do return {}, .Map_Refused
+	defer system.memory_unmap(configuration)
+	registers, mapped := system.memory_map(bar, {}, page_count = 1)
+	if mapped != .Succeeded do return {}, .Map_Refused
+	defer system.memory_unmap(registers)
+	api, problem := probe(([^]u8)(configuration)[:pci.CONFIGURATION_SIZE], driver_harness.mmio_register_io(registers), system.PAGE_SIZE)
+	if problem != .None do return {}, .Probe_Refused
+
+	pages :: (iwl_firmware.BUNDLE_BYTES + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	address, opened := system.memory_map(bundle, {}, page_count = pages)
+	if opened != .Succeeded do return {}, .Map_Refused
+	image, issue := iwl_firmware.load(([^]u8)(address)[:iwl_firmware.BUNDLE_BYTES], api)
+	if issue != .None {
+		system.memory_unmap(address)
+		return {}, .Firmware_Refused
+	}
+	return {api = api, image = image, mapping = address}, .None
+}

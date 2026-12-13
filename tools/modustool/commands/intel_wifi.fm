@@ -1,0 +1,60 @@
+#module commands
+
+#import "std:io"
+#import "std:memory"
+#import "std:os"
+#import "modus:contract/iwl_firmware"
+
+@(private = "file")
+read_image :: proc(arena: ^memory.Arena, path: string, expected: int) -> (data: []u8, ok: bool) {
+	file := os.open(path, {.Read}) or { return nil, false }
+	defer _ = os.close(file)
+	size := os.file_size(file) or { return nil, false }
+	if size != i64(expected) do return nil, false
+	data = memory.arena_allocate_bytes(arena, expected, 8) or { return nil, false }
+	return data, file_read_exact(file, 0, data)
+}
+
+cmd_intel_wifi :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	paths := opts.positional
+	target := paths[len(paths) - 1]
+	create := opts.subcommand == "intel7265"
+	bundle: []u8
+	if create {
+		images: [len(iwl_firmware.IMAGE_BYTES)][]u8
+		for size, index in iwl_firmware.IMAGE_BYTES {
+			images[index] = read_image(arena, paths[index], size) or {
+				err_fmt(arena, "modustool: cannot read {} as an uncompressed {}-byte firmware image\n", paths[index], size)
+				return EXIT_FAILURE
+			}
+		}
+		bundle = memory.arena_allocate_bytes(arena, iwl_firmware.BUNDLE_BYTES, 8) or { return EXIT_FAILURE }
+		if iwl_firmware.pack(bundle, images[0], images[1]) != .None {
+			err_str("modustool: Intel 7265 firmware does not match the pinned BLAKE3 hashes\n")
+			return EXIT_FAILURE
+		}
+	} else {
+		bundle = read_image(arena, target, iwl_firmware.BUNDLE_BYTES) or {
+			err_fmt(arena, "modustool: cannot read {} as an Intel 7265 firmware bundle\n", target)
+			return EXIT_FAILURE
+		}
+	}
+	for api in ([?]u32{17, 29}) {
+		_, refusal := iwl_firmware.load(bundle, api)
+		if refusal != .None {
+			err_fmt(arena, "modustool: {} does not contain both pinned Intel 7265 images in the expected format\n", target)
+			return EXIT_FAILURE
+		}
+	}
+	if create {
+		created: string
+		reader := io.slice_reader_make(bundle)
+		if !write_exclusive(target, io.slice_reader_to_reader(&reader), os.Permissions_Default_File, &created) {
+			if created != "" && os.remove(created) != .None do err_fmt(arena, "modustool: cannot remove {}\n", created)
+			err_fmt(arena, "modustool: cannot create {}. Choose a new file in a writable directory.\n", target)
+			return EXIT_FAILURE
+		}
+	}
+	out_fmt(arena, "modustool: [PASS] {}: Intel 7265 API 17 and 7265D API 29, BLAKE3 and firmware sections verified ({} bytes)\n", target, len(bundle))
+	return EXIT_OK
+}

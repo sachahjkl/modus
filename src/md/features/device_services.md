@@ -272,6 +272,25 @@ On failure, remove only those outputs and the empty directory.
 The console must open before the test sends a key. This separates failure
 to reach the desktop from failure to accept input.
 
+## Intel 7265 on the Acer
+
+The Acer has a documented firmware format and a known PCI subsystem.
+Use a native device service for this adapter. A Linux driver domain
+would require a guest before the laptop could reach its first network.
+
+Intel 8086:095a with subsystem 8086:5010 covers both 7265 variants.
+The PCI revision does not select the firmware. Read CSR_HW_REV in BAR0
+and reject an unknown type. Pin the uncompressed Intel images independently
+of the resource names. Verify the bundle and the selected image before
+interpreting the sections. Keep the sections as views of read-only bytes.
+
+Separate identification and image validation from device writes. The
+first stage needs no transmit path, interrupt, DMA mapping or bus master.
+An accepted file does not establish that the radio started. Only an
+ALIVE notification from the adapter can confirm execution of a firmware
+stage. Association and a working network connection require separate tests.
+
+
 ## Driver target: `house-desktop`
 
 The known device groups of `house-desktop` make it the reference machine

@@ -1,0 +1,52 @@
+#module iwl7265
+
+#import "driver:driver_harness"
+#import "driver:pci"
+#import "modus:contract/byte_order"
+
+Probe_Refusal :: enum {
+	None,
+	Short_Configuration,
+	Wrong_Device,
+	Registers_Unavailable,
+	Device_Removed,
+	Unknown_Revision,
+}
+
+// Linux v6.6, drivers/net/wireless/intel/iwlwifi/iwl-csr.h:
+// CSR_HW_REV occupies four bytes in BAR0. Bits 3:0 encode step and dash.
+@(private = "file")
+CSR_HW_REV :: 0x28
+
+probe :: proc "contextless" (config: []u8, registers: driver_harness.Register_IO, extent: u64) -> (api: u32, refusal: Probe_Refusal) {
+	if len(config) < pci.CONFIGURATION_SIZE {
+		return 0, .Short_Configuration
+	}
+	// Only a type 0 PCI header has the subsystem identity at 0x2c.
+	if byte_order.read_u16_little_endian(config, 0) != pci.VENDOR_INTEL ||
+	   byte_order.read_u16_little_endian(config, 2) != 0x095a ||
+	   config[9] != 0 || config[10] != 0x80 || config[11] != 2 ||
+	   config[14] & 0x7f != 0 ||
+	   byte_order.read_u16_little_endian(config, 0x2c) != pci.VENDOR_INTEL ||
+	   byte_order.read_u16_little_endian(config, 0x2e) != 0x5010 {
+		return 0, .Wrong_Device
+	}
+	if registers.read_32 == nil || registers.user == nil || extent < CSR_HW_REV + size_of(u32) {
+		return 0, .Registers_Unavailable
+	}
+	revision := registers.read_32(registers.user, CSR_HW_REV)
+	if driver_harness.is_surprise_unplug_32(revision) {
+		return 0, .Device_Removed
+	}
+	// Linux v6.6 iwlwifi/pcie/drv.c distinguishes 7265D by type because
+	// both devices share PCI IDs. cfg/7000.c gives the maximum firmware APIs.
+	// The 7265 reports 0x184 with API 17 (https://askubuntu.com/q/903631).
+	// Keep reserved bits 31:16 in the comparison to reject malformed reads.
+	switch revision & 0xffff_fff0 {
+	case 0x180:
+		return 17, .None
+	case 0x210:
+		return 29, .None
+	}
+	return 0, .Unknown_Revision
+}

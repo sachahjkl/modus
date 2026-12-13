@@ -65,15 +65,6 @@ usb_kit_create :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Kit
 	return usb_kit_publish(arena, directory, sources, manifest)
 }
 
-// copy_file truncates existing files and leaves partial copies on write errors.
-usb_kit_write :: proc(path: string, reader: io.Reader, mode: os.Permissions, created: ^string) -> bool {
-	output := os.open(path, {.Write, .Create, .Excl}, mode) or { return false }
-	created^ = path
-	writer := os.file_to_writer(&output)
-	_, issue := io.copy(writer, reader)
-	closed := os.close(output)
-	return issue == .None && closed == .None
-}
 
 usb_kit_publish :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Kit_Files, manifest: string) -> bool {
 	if !usb_kit_directory_ok(arena, directory) do return false
@@ -102,14 +93,14 @@ usb_kit_publish :: proc(arena: ^memory.Arena, directory: string, sources: Usb_Ki
 		defer _ = os.close(source)
 		mode := os.Permissions_Default_File
 		if name == "modustool" do mode = os.perm_number(0o755)
-		if !usb_kit_write(target, os.file_to_reader(&source), mode, &created[i]) {
+		if !write_exclusive(target, os.file_to_reader(&source), mode, &created[i]) {
 			err_fmt(arena, "modustool: cannot copy {} to {}\n", sources[i], target)
 			return false
 		}
 	}
 	list := join_path(arena, directory, "SHA256SUMS") or { return false }
 	text := io.slice_reader_make(transmute([]u8)manifest)
-	if !usb_kit_write(list, io.slice_reader_to_reader(&text), os.Permissions_Default_File, &created[len(USB_KIT_NAMES)]) {
+	if !write_exclusive(list, io.slice_reader_to_reader(&text), os.Permissions_Default_File, &created[len(USB_KIT_NAMES)]) {
 		err_fmt(arena, "modustool: cannot write {}\n", list)
 		return false
 	}

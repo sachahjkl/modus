@@ -1,0 +1,86 @@
+#+build !freestanding
+#module iwl7265
+
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
+
+#import "std:testing"
+#import "driver:driver_harness"
+#import "driver:pci"
+#import "modus:contract/byte_order"
+
+@(private = "file")
+probe_configuration :: proc() -> [pci.CONFIGURATION_SIZE]u8 {
+	config: [pci.CONFIGURATION_SIZE]u8
+	byte_order.write_u32_little_endian(config[:], 0, 0x095a_8086)
+	byte_order.write_u32_little_endian(config[:], 8, 0x0280_0059)
+	byte_order.write_u32_little_endian(config[:], 0x2c, 0x5010_8086)
+	return config
+}
+
+@(test)
+probe_checks_configuration_and_mapping_before_read :: proc(t: ^testing.T) {
+	config := probe_configuration()
+	injector: driver_harness.Fault_Injector
+	registers := driver_harness.fault_injector_io(&injector)
+	for length in 0 ..< len(config) {
+		api, refusal := probe(config[:length], registers, 44)
+		testing.expect(t, api == 0 && refusal == .Short_Configuration)
+	}
+	offsets := [?]int{0, 1, 2, 3, 9, 10, 11, 14, 44, 45, 46, 47}
+	for offset in offsets {
+		other := config
+		other[offset] += 1
+		api, refusal := probe(other[:], registers, 44)
+		testing.expect(t, api == 0 && refusal == .Wrong_Device)
+	}
+	for extent in 0 ..< 44 {
+		api, refusal := probe(config[:], registers, u64(extent))
+		testing.expect(t, api == 0 && refusal == .Registers_Unavailable)
+	}
+	missing := registers
+	missing.read_32 = nil
+	api, refusal := probe(config[:], missing, 44)
+	testing.expect(t, api == 0 && refusal == .Registers_Unavailable)
+	api, refusal = probe(config[:], driver_harness.mmio_register_io(nil), 44)
+	testing.expect(t, api == 0 && refusal == .Registers_Unavailable)
+	testing.expect(t, injector.trace_count == 0)
+}
+
+@(test)
+probe_reads_only_the_hardware_revision :: proc(t: ^testing.T) {
+	config := probe_configuration()
+	cases := [?]struct {
+		revision: u32,
+		api:      u32,
+		refusal:  Probe_Refusal,
+	}{
+		{0xffff_ffff, 0, .Device_Removed},
+		{0, 0, .Unknown_Revision},
+		{1, 0, .Unknown_Revision},
+		{0x1f0, 0, .Unknown_Revision},
+		{0x200, 0, .Unknown_Revision},
+		{0x220, 0, .Unknown_Revision},
+		{0x0001_0210, 0, .Unknown_Revision},
+		{0x184, 17, .None},
+		{0x18f, 17, .None},
+		{0x210, 29, .None},
+		{0x21f, 29, .None},
+	}
+	for item in cases {
+		injector: driver_harness.Fault_Injector
+		driver_harness.fault_injector_arm_forced_read(&injector, 0x28, u64(item.revision))
+		api, refusal := probe(config[:], driver_harness.fault_injector_io(&injector), 44)
+		testing.expect(t, api == item.api && refusal == item.refusal)
+		testing.expect(t, injector.trace_count == 1 && injector.write_count == 0)
+		entry := injector.trace[0]
+		testing.expect(t, entry.offset == 0x28 && entry.width_bytes == 4 && !entry.is_write)
+	}
+}
+
+run_probe_test :: proc() -> int {
+	state: _ft.T
+	probe_checks_configuration_and_mapping_before_read(&state)
+	probe_reads_only_the_hardware_revision(&state)
+	return state.failed
+}

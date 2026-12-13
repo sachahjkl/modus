@@ -215,6 +215,25 @@ sudo cmp -n "$(stat -c %s modus-usb.img)" modus-usb.img /dev/sdX
 
 If `cmp` returns a nonzero status, stop. A successful comparison produces no output.
 
+### Prepare the Intel 7265 firmware
+
+For PCI `8086:095a` with subsystem `8086:5010`, prepare both firmware
+images. The two variants share the PCI identifiers. Only the register
+`CSR_HW_REV` distinguishes the variants on this laptop.
+
+Use the uncompressed files from `linux-firmware` (tested with 20261124).
+Give a new output path. Check the bundle after copying it.
+
+```sh
+modustool hardware intel7265 iwlwifi-7265-17.ucode iwlwifi-7265D-29.ucode acer-7265.bundle
+modustool hardware check-intel7265 acer-7265.bundle
+```
+
+The commands verify both BLAKE3 hashes and decode the initialization
+and runtime sections. The bundle occupies 2,216,932 bytes. The commands
+do not start the radio. The desktop image does not yet include a Wi-Fi service.
+
+
 ### First boot on the Acer Swift 3 SF314-54
 
 Connect a USB boot mouse directly to the laptop. Check motion and both buttons.

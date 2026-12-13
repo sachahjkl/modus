@@ -106,6 +106,8 @@ print_help :: proc() {
 	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
 	commands.out_str("  usb-kit <create|check> <directory>   Create or check a USB kit for a physical boot\n")
 	commands.out_str("  hardware                             List firmware, PCI, USB, ACPI, input and display devices on the host\n")
+	commands.out_str("  hardware intel7265 <api17> <api29> <bundle>  Verify and pack both Intel 7265 images\n")
+	commands.out_str("  hardware check-intel7265 <bundle>    Verify both images and their firmware sections\n")
 	commands.out_str("  verify <image> <checksum-list>       Verify the release signature and image checksum\n")
 	commands.out_str("  trust-store <certdata.txt> <sha256> <output>  Build a server trust store\n")
 	commands.out_str("  browser-machine [build|console|boot [IMG]|console-boot [IMG]]\n")
@@ -213,6 +215,7 @@ main :: proc() -> int {
 	case .Usb_Kit_Create, .Usb_Kit_Check:
 		return commands.cmd_usb_kit(&arena, opts)
 	case .Hardware:
+		if opts.subcommand != "" do return commands.cmd_intel_wifi(&arena, opts)
 		return commands.cmd_hardware(&arena)
 	case .Machine, .Screenshots:
 		return commands.cmd_machine(&arena, opts)
