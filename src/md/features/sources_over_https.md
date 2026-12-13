@@ -92,6 +92,36 @@ The resolver and the fetcher each get a host name grant: the host names of the s
 - **What a foreign declaration can do with it.** A declaration names the hosts that its sources reach. The resolver holds no data of the principal: it holds the source record, the trust store and an empty output store. So a host that a foreign declaration names learns that this machine resolved it, and nothing more.
 - **Plain DNS.** A query over UDP shows the host names to the network. TLS still checks the answer: a false address gives a certificate path that does not verify.
 
+### Which DNS answers can supply an address
+
+The service sends a single IN A question with no EDNS. Reject any OPT
+record before checking its class. RFC 6891 reserves that field for the
+UDP payload size and forbids an unsolicited OPT response. A pending
+question binds the server, local port, transaction and granted name.
+Only that server on UDP port 53 can answer it. A response must echo
+the question. Refuse truncation rather than use a partial answer.
+RFC 1035 limits this UDP format to 512 bytes. A TCP retry needs a
+separate transport, not a larger UDP buffer.
+
+Use the Formula DNS codec. The first A record alone does not establish
+authority. Check the whole message before returning an address. Preserve
+label boundaries: a literal dot inside one label is not a separator.
+A compression pointer can refer only to a suffix already seen in a name.
+Follow CNAME records from the granted name regardless of record order.
+Repeated aliases must agree, ignoring ASCII case. Refuse cycles and
+an owner with both a CNAME and an A record on the chain. Count each
+address once, but include every duplicate in the lifetime calculation.
+For each owner and type on the chain, reject unequal lifetimes in a
+non-authoritative answer. For an authoritative answer, use the minimum
+in that set (RFC 2181 section 5.2). Separate hops can differ.
+Validate owners in all sections. Register names in NS, PTR, MX and SOA
+data so that later owners can refer to them by compression.
+Only the terminal name can supply
+addresses, and only from the answer section. Use the shortest lifetime
+of that chain and address set. An alias never changes the TLS name.
+An answer with zero lifetime can serve the pending request but cannot
+enter a cache.
+
 ### HTTP and TLS
 
 - **`modus:http_client`**: a GET and a POST of HTTP/1.1 over `tls_tcp` over `tcp`, with `Content-Length` and the chunked transfer coding, no compression of the content (`Accept-Encoding: identity`), one request on each connection. The body goes into the store of the caller in pieces; no bound of the client limits its size. The budget of the process and the quota of its store bound it (computed).

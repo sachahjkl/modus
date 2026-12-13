@@ -144,9 +144,6 @@ DNS_HEADER_SIZE :: 12
 // Maximum byte length of a wire-encoded RFC 1035 domain name including root label.
 DNS_MAX_NAME_LENGTH :: 255
 
-// Maximum compression pointer indirections permitted while decoding a DNS name.
-DNS_MAX_POINTER_JUMPS :: 16
-
 // DNS IPv4 host address record type (RFC 1035).
 DNS_TYPE_A      :: u16(1)
 // DNS authoritative name server record type (RFC 1035).
@@ -1068,99 +1065,61 @@ dns_decode_header :: proc "contextless" (packet: []u8) -> (header: Dns_Header, e
 	return header, .None
 }
 
-// Decodes a wire-encoded RFC 1035 domain name starting at offset into destination,
-// safely following compression pointers with bounded jump count and length guards.
+// Decodes a wire-encoded RFC 1035 domain name into destination.
+// The record reader must check pointer targets against known label boundaries.
 @(require_results)
-dns_decode_name :: proc "contextless" (
-	packet:      []u8,
-	offset:      int,
-	destination: []u8,
-) -> (name: string, next_offset: int, err: Net_Error) {
-	if offset < 0 || offset >= len(packet) do return "", 0, .Invalid_Dns_Packet
-
-	cursor := offset
-	after_first_pointer := -1
-	jumps := 0
-	total_wire_bytes := 0
-	out_cursor := 0
-
-	for {
-		if cursor < 0 || cursor >= len(packet) do return "", 0, .Invalid_Dns_Packet
-		tag := packet[cursor]
-		if tag == 0 {
-			if after_first_pointer < 0 do after_first_pointer = cursor + 1
-			break
-		}
-		top_bits := tag & 0xC0
-		if top_bits == 0xC0 {
-			if cursor + 1 >= len(packet) do return "", 0, .Invalid_Dns_Packet
-			pointer := (int(tag & 0x3F) << 8) | int(packet[cursor + 1])
-			if pointer >= len(packet) do return "", 0, .Invalid_Dns_Packet
-			if pointer == cursor do return "", 0, .Dns_Compression_Loop
-			if after_first_pointer < 0 do after_first_pointer = cursor + 2
-			jumps += 1
-			if jumps > DNS_MAX_POINTER_JUMPS do return "", 0, .Dns_Compression_Loop
-			cursor = pointer
-			continue
-		}
-		if top_bits != 0 do return "", 0, .Invalid_Dns_Packet
-
-		label_len := int(tag)
-		cursor += 1
-		if cursor + label_len > len(packet) do return "", 0, .Invalid_Dns_Packet
-		total_wire_bytes += 1 + label_len
-		if total_wire_bytes >= DNS_MAX_NAME_LENGTH do return "", 0, .Dns_Compression_Loop
-
-		if out_cursor > 0 {
-			if !buf_write_byte(destination, &out_cursor, '.') do return "", 0, .Buffer_Too_Small
-		}
-		if out_cursor + label_len > len(destination) do return "", 0, .Buffer_Too_Small
-		_ = memory.bytes_copy(destination[out_cursor : out_cursor + label_len], packet[cursor : cursor + label_len])
-		out_cursor += label_len
-		cursor += label_len
-	}
-
-	return transmute(string)(destination[:out_cursor]), after_first_pointer, .None
+dns_decode_name :: proc "contextless" (packet: []u8, offset: int, destination: []u8) -> (name: string, next_offset: int, err: Net_Error) {
+	return dns_walk_name(packet, offset, destination, true)
 }
 
-// Validates and skips a wire-encoded RFC 1035 domain name starting at offset,
-// returning the byte offset immediately following the name in packet.
+// Validates a name and returns the offset after it in the original packet.
 @(require_results)
 dns_skip_name :: proc "contextless" (packet: []u8, offset: int) -> (next_offset: int, err: Net_Error) {
-	if offset < 0 || offset >= len(packet) do return 0, .Invalid_Dns_Packet
+	_, after, status := dns_walk_name(packet, offset, nil, false)
+	return after, status
+}
 
-	cursor := offset
-	after_first_pointer := -1
-	jumps := 0
-	total_wire_bytes := 0
-
+@(private = "file")
+dns_walk_name :: proc "contextless" (packet: []u8, offset: int, destination: []u8, decode: bool) -> (name: string, next_offset: int, err: Net_Error) {
+	if offset < 0 || offset >= len(packet) do return "", 0, .Invalid_Dns_Packet
+	start, limit := offset, len(packet)
+	cursor := start
+	after := -1
+	written := 0
+	wire_length := 1 // Include the root label.
 	for {
-		if cursor < 0 || cursor >= len(packet) do return 0, .Invalid_Dns_Packet
+		if cursor >= limit do return "", 0, .Invalid_Dns_Packet
 		tag := packet[cursor]
 		if tag == 0 {
-			if after_first_pointer < 0 do after_first_pointer = cursor + 1
-			return after_first_pointer, .None
+			if after < 0 do after = cursor + 1
+			if !decode do return "", after, .None
+			return transmute(string)(destination[:written]), after, .None
 		}
-		top_bits := tag & 0xC0
-		if top_bits == 0xC0 {
-			if cursor + 1 >= len(packet) do return 0, .Invalid_Dns_Packet
-			pointer := (int(tag & 0x3F) << 8) | int(packet[cursor + 1])
-			if pointer >= len(packet) do return 0, .Invalid_Dns_Packet
-			if pointer == cursor do return 0, .Dns_Compression_Loop
-			if after_first_pointer < 0 do after_first_pointer = cursor + 2
-			jumps += 1
-			if jumps > DNS_MAX_POINTER_JUMPS do return 0, .Dns_Compression_Loop
-			cursor = pointer
+		if tag & 0xC0 == 0xC0 {
+			if cursor + 1 >= limit do return "", 0, .Invalid_Dns_Packet
+			target := (int(tag & 0x3F) << 8) | int(packet[cursor + 1])
+			if target >= len(packet) do return "", 0, .Invalid_Dns_Packet
+			// RFC 1035 requires a prior occurrence. Each jump shrinks
+			// the valid range, even when a label precedes the pointer.
+			if target > cursor do return "", 0, .Invalid_Dns_Packet
+			if target >= start do return "", 0, .Dns_Compression_Loop
+			if after < 0 do after = cursor + 2
+			limit, start, cursor = start, target, target
 			continue
 		}
-		if top_bits != 0 do return 0, .Invalid_Dns_Packet
-
-		label_len := int(tag)
+		if tag & 0xC0 != 0 do return "", 0, .Invalid_Dns_Packet
 		cursor += 1
-		if cursor + label_len > len(packet) do return 0, .Invalid_Dns_Packet
-		total_wire_bytes += 1 + label_len
-		if total_wire_bytes >= DNS_MAX_NAME_LENGTH do return 0, .Dns_Compression_Loop
-		cursor += label_len
+		size := int(tag)
+		if size > limit - cursor do return "", 0, .Invalid_Dns_Packet
+		wire_length += 1 + size
+		if wire_length > DNS_MAX_NAME_LENGTH do return "", 0, .Invalid_Dns_Packet
+		if decode {
+			if written > 0 && !buf_write_byte(destination, &written, '.') do return "", 0, .Buffer_Too_Small
+			if written + size > len(destination) do return "", 0, .Buffer_Too_Small
+			_ = memory.bytes_copy(destination[written:written + size], packet[cursor:cursor + size])
+			written += size
+		}
+		cursor += size
 	}
 }
 
