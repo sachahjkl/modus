@@ -237,6 +237,15 @@ writer supplies blobs and canonical tree nodes in child-first order.
 The root is the last content object. An empty file is a blob of zero bytes.
 An archive grants no network access and creates no realisation.
 
+A single file uses the same transaction. Its tree has one object named
+`source`. The byte hash alone determines the tree hash before download.
+Neither the address nor the contents select a parser. Even an empty file
+or a complete tar stays one blob. File receipts use `file_receipt_`
+instead of `archive_receipt_` so either interpretation can be discarded
+without losing the other. Collection checks the derived tree hash of each
+file receipt before it follows the root. The file receipt has its own
+format header, so renaming it cannot turn raw bytes into a verified archive.
+
 The service serialises the import with collection. It checks each existing
 object against its kind, length and hash, even on a repeated import.
 It checks the retention share before each new object. Running eviction

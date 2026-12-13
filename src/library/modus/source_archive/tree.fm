@@ -34,6 +34,30 @@ Prepared :: struct {
 	journal: []blake3.Hash,
 }
 
+@(private)
+FILE_NAME :: "source"
+
+file_tree :: proc "contextless" (hash: blake3.Hash) -> (blake3.Hash, bool) {
+	entry := tree_hash.tree_entry_make(.Object, FILE_NAME, hash) or { return {}, false }
+	entries := [?]tree_hash.Tree_Entry{entry}
+	buffer: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
+	walk := Walk{encoded = buffer[:]}
+	return node_write(&walk, entries[:])
+}
+
+prepare_file :: proc "contextless" (space, input: []u8, expected: Identity) -> (Prepared, Problem) {
+	if blake3.hash(input) != expected.bytes do return {}, .Bytes
+	tree := file_tree(expected.bytes) or { return {}, .Tree }
+	if tree != expected.tree do return {}, .Tree
+	arena := memory.arena_make(space)
+	members := memory.arena_allocate_slice(&arena, Member, 1) or { return {}, .Space }
+	members[0] = {path = FILE_NAME, data = input}
+	// Only the blob and its root can need rollback.
+	added := memory.arena_allocate_slice(&arena, blake3.Hash, 2) or { return {}, .Space }
+	archive := Archive{bytes = expected.bytes, tree = tree, members = members}
+	return {archive = archive, arena = arena, journal = added}, .None
+}
+
 prepare :: proc "contextless" (space, input: []u8, expected: ^Identity) -> (Prepared, Problem) {
 	arena := memory.arena_make(space)
 	archive, problem := unpack(input, &arena, expected)

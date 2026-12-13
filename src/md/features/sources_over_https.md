@@ -91,7 +91,8 @@ download from the connection that root names recipes. Check the archive
 address against the signed host and port before opening the endpoint.
 Only the signed trust store and the system date enter the transport.
 
-Return the compressed length first. This lets recipes lend just enough
+Return the authenticated length first. An empty file needs no loan.
+Its BLAKE3 hash still has to match. For nonempty bodies, lend just enough
 pages for copy_archive. Keep the authenticated body private until the
 same connection serial supplies those pages. A second connection with
 the same name cannot take the result. Only recipes checks the pin and
@@ -506,6 +507,13 @@ remain in the object, but cannot end a verified path.
 - **The pinned key stays.** Two machines of modus pin the key of the other ([`docs/glossary/quic.md`](../../../docs/glossary/quic.md), "Pinned key"): the trust store is for the hosts of the internet only.
 
 ### A download from the console
+
+`recipes.fetch_file(address, hash)` treats the body as one blob named
+`source`. Require its BLAKE3 hash before opening a connection. The name
+does not depend on the URL or on a redirect. The returned reference uses
+the same two fields as an archive. Even tar bytes stay intact in this mode.
+`recipes.forget_file(hash)` releases only the file receipt. Both commands
+require a caller who acts for the principal.
 
 The console has no `https.get`. `recipes.fetch(address)` runs the fetcher with a host name grant for the host of the address, for that call only, writes the archive or the file into the store of `recipes`, and gives a tree reference with its tree hash and the hash of its bytes. The principal writes that hash into a declaration or a recipe.
 

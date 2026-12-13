@@ -352,7 +352,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 			}
 		}
 	}
-	// Archive receipts are roots even before a recipe names the tree.
+	// Source receipts are roots even before a recipe names the tree.
 	after_length := 0
 	for {
 		page, status := pr.private_store_list(port, string(workspace.after[:after_length]), workspace.rows[:], workspace.name_bytes[:])
@@ -369,8 +369,8 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 		}
 		for row in page {
 			text := string(workspace.name_bytes[row.name_offset:][:row.name_count])
-			if len(text) >= len(ARCHIVE_RECEIPT_PREFIX) && text[:len(ARCHIVE_RECEIPT_PREFIX)] == ARCHIVE_RECEIPT_PREFIX {
-				pin, found, refusal := archive_receipt_read(port, text)
+			if kind, receipt := receipt_kind(text); receipt {
+				pin, found, refusal := archive_receipt_read(port, text, kind)
 				if !found || refusal != .None {
 					result.refusal = .Store_Failed
 					return result

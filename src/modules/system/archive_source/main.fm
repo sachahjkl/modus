@@ -68,7 +68,7 @@ download :: proc "c" (address: ^string, error: ^errors.Error_Record) -> (outcome
 	if reserved != .Succeeded do return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Refused)
 	result, problem := source_transport.download(session.ctx, url, &session.response, &work, system.time() + system.ANSWER_BOUND_MILLISECONDS)
 	ended := system.arena_end(&work)
-	if problem != .None || ended != .Succeeded || len(result.body) == 0 {
+	if problem != .None || ended != .Succeeded {
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, found = i64(problem))
 	}
 	session.body = result.body

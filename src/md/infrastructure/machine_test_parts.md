@@ -161,3 +161,11 @@ request the same build from the cache. Neither boot updates the pin.
 A second machine starts with an empty disk and the same declaration
 and pin. It must build the same output. Two other empty disks isolate
 the refusals for a changed archive hash and a changed tree hash.
+
+## A file without unpacking
+
+Give the file command a gzip archive. The expected tree contains the
+compressed bytes under the fixed name source. This distinguishes file
+storage from automatic extraction. An empty body is a second valid file.
+Use an unrelated hash on a fresh disk to test refusal before publication.
+For each valid file, collect unused objects and reopen it without a network.

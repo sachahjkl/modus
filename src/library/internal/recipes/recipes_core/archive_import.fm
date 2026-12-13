@@ -24,7 +24,7 @@ resolve_archive :: proc "contextless" (
 	prepared, problem := source_archive.prepare(space, input, nil)
 	if problem != .None do return {}, problem, .None
 	identity := source_archive.Identity{bytes = prepared.archive.bytes, tree = prepared.archive.tree}
-	written, refusal := store_archive(state, &prepared)
+	written, refusal := store_archive(state, &prepared, .Archive)
 	if written != .None || refusal != .None do return {}, written, refusal
 	return identity, .None, .None
 }
@@ -38,11 +38,28 @@ import_archive :: proc "contextless" (
 ) -> (source_archive.Problem, pr.Recipe_Refusal) {
 	prepared, problem := source_archive.prepare(space, input, &expected)
 	if problem != .None do return problem, .None
-	return store_archive(state, &prepared)
+	return store_archive(state, &prepared, .Archive)
+}
+
+file_identity :: proc "contextless" (hash: blake3.Hash) -> (source_archive.Identity, pr.Recipe_Refusal) {
+	zero: blake3.Hash
+	if hash == zero do return {}, .Hash_Mismatch
+	tree := source_archive.file_tree(hash) or { return {}, .Hash_Mismatch }
+	return {bytes = hash, tree = tree}, .None
+}
+
+import_file :: proc "contextless" (
+	state: ^Recipes_State,
+	space, input: []u8,
+	expected: source_archive.Identity,
+) -> (source_archive.Problem, pr.Recipe_Refusal) {
+	prepared, problem := source_archive.prepare_file(space, input, expected)
+	if problem != .None do return problem, .None
+	return store_archive(state, &prepared, .File)
 }
 
 @(private)
-store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_archive.Prepared) -> (source_archive.Problem, pr.Recipe_Refusal) {
+store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_archive.Prepared, kind: Receipt_Kind) -> (source_archive.Problem, pr.Recipe_Refusal) {
 
 	// A stopped import can leave committed pieces against the share.
 	if state.store.remove != nil {
@@ -54,7 +71,7 @@ store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_ar
 	transaction := Archive_Import{state = state, added = added}
 	problem := source_archive.write(prepared, {data = &transaction, put = archive_put})
 	if problem == .None {
-		transaction.refusal = archive_publish(state, {bytes = prepared.archive.bytes, tree = prepared.archive.tree})
+		transaction.refusal = archive_publish(state, {bytes = prepared.archive.bytes, tree = prepared.archive.tree}, kind)
 		if transaction.refusal != .None do problem = .Write
 	}
 	if problem != .None {

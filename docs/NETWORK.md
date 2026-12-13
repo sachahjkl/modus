@@ -376,6 +376,14 @@ downloads the archive. The recipe service stores the files and directories
 by hash. It returns `archive_hash` for the downloaded bytes and
 `tree_hash` for the root directory.
 
+To keep the bytes without unpacking them, use `recipes.fetch_file(address, hash)`.
+Give the BLAKE3 hash of the file as 64 lowercase hexadecimal digits.
+The signed plan must grant the download host to `archive_source`.
+The command returns the file hash in `archive_hash` and the hash of a
+tree with one file named `source` in `tree_hash`. It checks the stored
+copy before using the network. Use `recipes.forget_file(hash)` to
+release this reference. A separate archive reference stays in effect.
+
 The recipe store keeps the tree until you release its archive reference.
 Use `recipes.fetch_pinned(address, archive_hash, tree_hash)` to check the
 stored tree before downloading it. The second boot of `machine fetch`

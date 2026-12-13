@@ -24,7 +24,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **Lex input under the fuzzer, with places in each refusal.** Fuzz targets read Lex lines, declaration bundles and outputs, and each refusal names its file, its line and its column.
 - **Git sources from any git host.** `git("https://…", branch = "main")` resolves a branch to a commit and its exact tree over the smart HTTP of git, on GitHub, GitLab, Codeberg or a self-hosted server. [Design](src/md/features/sources_over_https.md)
 - **GitHub sources and release files.** `github("sachahjkl/formula", tag = "v1.2")` and `github_release(…)` take a repository or a release file from GitHub with no token and no API. [Design](src/md/features/sources_over_https.md)
-- **Download a single file by its hash.** Extend the console download to store a file without unpacking it. Let the principal authorize the origin for one call. [Design](src/md/features/sources_over_https.md)
+- **Authorize a download origin for one call.** Let the principal grant access to one host for a single download from the console. [Design](src/md/features/sources_over_https.md)
 - **Two signed releases with the same disk format.** Run `machine round_trip` on the next pair of compatible release images. [Design](src/md/features/data_evolution.md)
 - **The browser under daily use.** Check navigation, forms, history and recovery from an unreachable page. [Design](src/md/features/desktop_to_browser.md)
 - **A physical boot on the Acer Swift 3 SF314-54.** Start the release image from USB without writing to the internal disk. Check the firmware display, desktop and keyboard separately. [Design](src/md/features/device_services.md)

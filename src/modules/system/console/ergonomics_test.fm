@@ -54,7 +54,7 @@ ergonomics_reset_state :: proc() {
 	command("allow", {.Text, .Text}, .None, "give a disk process a grant, by nickname", allow)
 	command("revoke", {.Text, .Text}, .Integer, "end a grant of a process that runs", revoke)
 	command("lexicons.install", {.Text, .Text}, .Record, "ingest, build, verify, and deliver a lexicon module into module_files", lexicons_install_command, optional_last = true)
-	command("recipes.fetch", {.Text}, .Record, "fetch a source archive and return its archive and tree hashes", recipes_fetch_command)
+	recipes_source_commands()
 	command("recipes.publisher_key", {}, .Text, "return the principal's Ed25519 cache publisher public key", recipes_publisher_key_command)
 	command("recipes.configure_publisher", {.Text}, .Text, "configure the principal's Ed25519 cache publisher key from a 64-hex seed", recipes_configure_publisher_command)
 	command("recipes.publish", {.Text}, .Record, "publish a locally realised recipe and its closure to the QUIC cache", recipes_publish_command)
@@ -777,6 +777,18 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 
 	request := "recipes.fetch(\"https://source.test/source\")"
 	testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)request) == .Requires_Principal_Approval)
+	for line in ([?]string{"recipes.fetch_file(\"https://source.test/source\", \"abc\")", "recipes.forget_file(\"abc\")"}) {
+		testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)line) == .Requires_Principal_Approval)
+	}
+	file_args := [3]Value{{kind = .Text}, {kind = .Integer}, {kind = .Text}}
+	for name in ([?]string{"recipes.fetch_file", "recipes.forget_file"}) {
+		for bad in ([?][]Value{nil, file_args[:], file_args[:2], file_args[1:], file_args[1:2]}) {
+			ergonomics_clear_line()
+			result := call_run(name, bad)
+			testing.expect(t, failed && result.kind == .None && strings.contains(ergonomics_failure_text(), name))
+			testing.expect(t, !service_connected("recipes"))
+		}
+	}
 	args := [2]Value{{kind = .Text}, {kind = .Integer}}
 	for bad in ([?][]Value{nil, args[:], args[1:], args[:1]}) {
 		ergonomics_clear_line()

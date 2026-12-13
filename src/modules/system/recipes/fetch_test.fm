@@ -1,0 +1,31 @@
+#+build !freestanding
+#+build !modus
+#module recipes_service
+
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "std:testing"
+
+run_fetch_test :: proc() -> int {
+	state: testing.T
+	file_without_caller(&state)
+	return state.failed
+}
+
+@(test)
+file_without_caller :: proc(t: ^testing.T) {
+	address := "https://source.test/source"
+	hash := "69dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a"
+	rows: [1]pr.Archive_Reference
+	rows[0].archive_hash[0] = 1
+	before := rows[0]
+	result := rows[:]
+	error: errors.Error_Record
+	outcome, count := fetch_file(&address, &hash, &result, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && count == 0 && rows[0] == before)
+	testing.expect(t, error.kind == i64(errors.Kind.No_Grant) && error.unit == i64(errors.Unit.Connection))
+	error = {}
+	outcome, count = forget_file(&hash, &error)
+	testing.expect(t, outcome == .Grant_Or_Right_Missing && count == 0)
+	testing.expect(t, error.kind == i64(errors.Kind.No_Grant) && error.unit == i64(errors.Unit.Connection))
+}

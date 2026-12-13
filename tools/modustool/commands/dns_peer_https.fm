@@ -14,7 +14,7 @@
 #import "std:hash/tree"
 #import "std:os"
 
-Https_Case :: enum { Valid, Wrong_San, Expired, Wrong_Store, Missing_Close, Redirect, Foreign_Redirect, Redirect_Without_Close }
+Https_Case :: enum { Valid, Wrong_San, Expired, Wrong_Store, Missing_Close, Redirect, Foreign_Redirect, Redirect_Without_Close, File, Empty_File, Wrong_File }
 
 Dns_Peer_Https :: struct {
 	scenario: Https_Case,
@@ -53,7 +53,7 @@ dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (objec
 	san := "source.test"
 	before, after := "260101000000Z", "360101000000Z"
 	switch scenario {
-	case .Valid, .Missing_Close, .Redirect, .Foreign_Redirect:
+	case .Valid, .Missing_Close, .Redirect, .Foreign_Redirect, .File, .Empty_File, .Wrong_File:
 	case .Redirect_Without_Close:
 		state.refusal_marker = "[https_check] TLS refused: premature end without archive digest\r"
 	case .Wrong_San:
@@ -108,12 +108,18 @@ dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, build_inp
 	if built != .None do return false
 	compressed, made := gzip.compress(data, {}, allocator)
 	if made != .None do return false
+	if state.scenario == .Empty_File do compressed = nil
+	if state.scenario == .File || state.scenario == .Wrong_File || state.scenario == .Empty_File do payload = compressed
 	entries := [1]tree.Entry{{kind = .Object, name = entry_name, digest = blake3.hash(payload)}}
 	digest, hashed := tree.hash_entries(entries[:], allocator)
 	if hashed != .None do return false
 	file := blake3_hex(arena, blake3.hash(compressed)) or { return false }
 	folder := blake3_hex(arena, digest) or { return false }
 	state.archive_hash, state.tree_hash = file, folder
+	if state.scenario == .Empty_File {
+		state.archive_response = transmute([]u8)string("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		return true
+	}
 	if build_input {
 		output := [1]tree.Entry{{kind = .Tree, name = "lib", digest = digest}}
 		built_hash := tree.hash_entries(output[:], allocator) or { return false }

@@ -38,7 +38,8 @@ download_archive :: proc "contextless" (address: []u8, transfer: ^system.Handle,
 	source := [?]isolated.Argument{{text = address}}
 	size, received := system.call_isolated(&connection, file, download, source[:], error, deadline = system.answer_deadline(system.time()))
 	if received != .Succeeded do return received, 0
-	if size <= 0 do return call_outcome.fail(error, .Data_Damaged, .Bad_Value, .Bytes, 0, size)
+	if size < 0 do return call_outcome.fail(error, .Data_Damaged, .Bad_Value, .Bytes, 0, size)
+	if size == 0 do return .Succeeded, 0
 
 	// Both the loan and the private copy must fit at the same time.
 	pages := (u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
@@ -95,6 +96,24 @@ fetch_pinned :: proc "c" (address, archive_hash, tree_hash: ^string, result: ^[]
 	return archive_request(address, result, error, &expected)
 }
 
+@(export, link_name = "fetch_file")
+fetch_file :: proc "c" (address, hash: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(true, error); !ok do return failure, 0
+	bytes := pin_hash(hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2) }
+	expected := recipes_core.file_identity(bytes) or refusal { return recipe_refusal_fail(error, refusal, 2) }
+	return archive_request(address, result, error, &expected, .File)
+}
+
+@(export, link_name = "forget_file")
+forget_file :: proc "c" (hash: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(true, error); !ok do return failure, 0
+	bytes := pin_hash(hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1) }
+	expected := recipes_core.file_identity(bytes) or refusal { return recipe_refusal_fail(error, refusal, 1) }
+	refusal := recipes_core.file_forget(&service_state, expected)
+	if refusal != .None do return recipe_refusal_fail(error, refusal)
+	return .Succeeded, 1
+}
+
 @(export, link_name = "forget_archive")
 forget_archive :: proc "c" (archive_hash, tree_hash: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if failure, ok := caller_check(true, error); !ok do return failure, 0
@@ -105,8 +124,10 @@ forget_archive :: proc "c" (archive_hash, tree_hash: ^string, error: ^errors.Err
 	return .Succeeded, 1
 }
 
+Download_Kind :: enum { Archive, File }
+
 @(private = "file")
-archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record, expected: ^source_archive.Identity = nil) -> (call_outcome.Call_Outcome, i64) {
+archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record, expected: ^source_archive.Identity = nil, kind: Download_Kind = .Archive) -> (call_outcome.Call_Outcome, i64) {
 	if address == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
 	view := intrinsics.volatile_load(address)
@@ -119,7 +140,12 @@ archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_R
 	if !lexicon_pins.archive_address_valid(string(bytes)) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
 
 	if expected != nil {
-		found, refusal := recipes_core.archive_cached(&service_state, expected^)
+		found: bool
+		refusal: pr.Recipe_Refusal
+		switch kind {
+		case .File: found, refusal = recipes_core.file_cached(&service_state, expected^)
+		case .Archive: found, refusal = recipes_core.archive_cached(&service_state, expected^)
+		}
 		if refusal != .None do return recipe_refusal_fail(error, refusal)
 		if found {
 			result[0] = {archive_hash = value_kinds.Hash_Field(expected.bytes), tree_hash = value_kinds.Hash_Field(expected.tree)}
@@ -131,6 +157,7 @@ archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_R
 	defer if transfer != 0 do system.close(transfer)
 	downloaded, size := download_archive(bytes, &transfer, error)
 	if downloaded != .Succeeded do return downloaded, 0
+	if size == 0 do return import_download(nil, result, error, expected, kind)
 	pages := (u64(size) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	private_memory, created := system.memory_create(pages, error = error)
 	if created != .Succeeded do return system.own_operation_outcome(created), 0
@@ -144,8 +171,16 @@ archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_R
 	if copied != u64(size) do return call_outcome.fail(error, .Data_Damaged, .Bad_Value, .Bytes, 0, i64(copied), size)
 	system.close(transfer)
 	transfer = 0
+	return import_download(input, result, error, expected, kind)
+}
 
-	// Grow from the compressed size to the remaining service budget.
+@(private = "file")
+import_download :: proc "contextless" (input: []u8, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record, expected: ^source_archive.Identity, kind: Download_Kind) -> (call_outcome.Call_Outcome, i64) {
+	// A file needs space for one tree, independent of the blob size.
+	pages := u64(1)
+	if kind == .Archive do pages = max(pages, (u64(len(input)) + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
+
+	// Grow only when the import needs more space.
 	// Keep the service reserve available for storage operations.
 	budget, checked := system.budget_read(error = error)
 	if checked != .Succeeded do return system.own_operation_outcome(checked), 0
@@ -165,7 +200,10 @@ archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_R
 			identity, problem, refusal = recipes_core.resolve_archive(&service_state, space, input)
 		} else {
 			identity = expected^
-			problem, refusal = recipes_core.import_archive(&service_state, space, input, identity)
+			switch kind {
+			case .File: problem, refusal = recipes_core.import_file(&service_state, space, input, identity)
+			case .Archive: problem, refusal = recipes_core.import_archive(&service_state, space, input, identity)
+			}
 		}
 		if refusal != .None do return recipe_refusal_fail(error, refusal)
 		if problem == .Space {

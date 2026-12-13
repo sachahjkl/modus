@@ -1274,6 +1274,14 @@ recipes_export_command :: proc "contextless" (sandbox_number: int, recipes_file:
 	return cmd, true
 }
 
+recipes_source_commands :: proc "contextless" () {
+	command("recipes.fetch", {.Text}, .Record, "fetch a source archive and return its archive and tree hashes", recipes_fetch_command)
+	command("recipes.fetch_pinned", {.Text, .Text, .Text}, .Record, "verify a stored archive or fetch it with both expected hashes", recipes_fetch_pinned_command)
+	command("recipes.fetch_file", {.Text, .Text}, .Record, "fetch one file by its BLAKE3 hash and return its file and tree hashes", recipes_fetch_file_command)
+	command("recipes.forget_archive", {.Text, .Text}, .Integer, "release an archive from the recipe cache", recipes_forget_archive_command)
+	command("recipes.forget_file", {.Text}, .Integer, "release a file from the recipe cache", recipes_forget_file_command)
+}
+
 recipes_fetch_command :: proc "contextless" (arguments: []Value) -> Value {
 	if len(arguments[0].text) == 0 {
 		return fail("recipes.fetch: the source address is empty")
@@ -1285,8 +1293,16 @@ recipes_fetch_pinned_command :: proc "contextless" (arguments: []Value) -> Value
 	return archive_call(arguments, "fetch_pinned", "recipes.fetch_pinned")
 }
 
+recipes_fetch_file_command :: proc "contextless" (arguments: []Value) -> Value {
+	return archive_call(arguments, "fetch_file", "recipes.fetch_file")
+}
+
 recipes_forget_archive_command :: proc "contextless" (arguments: []Value) -> Value {
 	return archive_call(arguments, "forget_archive", "recipes.forget_archive")
+}
+
+recipes_forget_file_command :: proc "contextless" (arguments: []Value) -> Value {
+	return archive_call(arguments, "forget_file", "recipes.forget_file")
 }
 
 @(private = "file")
@@ -1296,7 +1312,7 @@ archive_call :: proc "contextless" (arguments: []Value, export_name, command_nam
 	cmd := recipes_export_command(sandbox_number, file, export_name, command_name) or { return {} }
 	result := call_isolated(&cmd, arguments)
 	if failed do return {}
-	if export_name == "forget_archive" do return result
+	if export_name == "forget_archive" || export_name == "forget_file" do return result
 	return recipes_fetch_record(result, command_name)
 }
 

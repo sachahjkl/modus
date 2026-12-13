@@ -60,7 +60,16 @@ archive_window :: proc "contextless" (state: ^Recipes_State, cursor: ^Archive_Cu
 }
 
 archive_cached :: proc "contextless" (state: ^Recipes_State, expected: source_archive.Identity) -> (found: bool, refusal: pr.Recipe_Refusal) {
-	found, refusal = archive_receipt_match(state, expected)
+	return source_cached(state, expected, .Archive)
+}
+
+file_cached :: proc "contextless" (state: ^Recipes_State, expected: source_archive.Identity) -> (bool, pr.Recipe_Refusal) {
+	return source_cached(state, expected, .File)
+}
+
+@(private)
+source_cached :: proc "contextless" (state: ^Recipes_State, expected: source_archive.Identity, kind: Receipt_Kind) -> (found: bool, refusal: pr.Recipe_Refusal) {
+	found, refusal = archive_receipt_match(state, expected, kind)
 	if !found do return false, refusal
 
 	// Use the idle build buffer for the path, not the service stack.
