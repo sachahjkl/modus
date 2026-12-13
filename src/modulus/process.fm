@@ -1183,16 +1183,6 @@ device_cache_type_conflict :: proc "contextless" (region_index: u32, type: page_
 	return false
 }
 
-// device_cache_type_of gives the cache type of a new mapping of a memory
-// object of device memory: the registers of a device with no cache, or
-// write-combining when the map asks; other device memory (a screen, boot
-// data) with the entry 0.
-device_cache_type_of :: proc "contextless" (region: ^Region, flags: op.Map_Flags) -> page_attributes.Mapping_Cache_Type {
-	if !region.uncached {
-		return .Default
-	}
-	return .Write_Combining in flags ? .Write_Combining : .Uncacheable
-}
 
 // device_cache_type_release counts one mapping of a cache type less, at an
 // unmap or at a map that failed after its claim.
@@ -1679,9 +1669,9 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	if .Execute not_in flags {
 		limit_bits |= PAGE_NO_EXECUTE
 	}
-	if region.uncached {
-		limit_bits |= .Write_Combining in flags ? PAGE_WRITE_COMBINING : PAGE_NO_CACHE
-	}
+	cache_type := page_attributes.mapping_cache_type(region.cache_types_counted, region.uncached, flags)
+	cache_bits := page_attributes.MAPPING_CACHE_TYPE_BITS
+	limit_bits |= cache_bits[cache_type]
 	// No_Access: the mapping has its addresses and no access until
 	// Memory_Protect gives it some.
 	bits := .No_Access in flags ? 0 : limit_bits
@@ -1689,7 +1679,6 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	// (device_cache_type_claim), after each check of the arguments: a
 	// conflict is the last refusal of a map that is otherwise right. A map
 	// that fails after the claim gives it back, until the mapping owns it.
-	cache_type := device_cache_type_of(region, flags)
 	cache_claimed := false
 	if region.cache_types_counted {
 		if !device_cache_type_claim(region_index, cache_type) {

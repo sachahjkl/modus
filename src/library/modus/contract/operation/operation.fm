@@ -367,8 +367,8 @@ Operation :: enum u32 {
 	//   the other mappings. An address that the kernel chooses meets no such record.
 	// - `Wrong_State`: the process is stopped; a part of the object has a protection of its own
 	//   (`Memory_Protect`): such an object has one mapping only; guest memory for this process, or for
-	//   a process that a thread ran; or device memory with a live mapping of another cache type (no cache,
-	//   `Write_Combining`, or the entry of a screen) through this object or another object whose physical
+	//   a process that a thread ran; or device memory with a live mapping of another cache type (no cache
+	//   or write-combining) through this object or another object whose physical
 	//   pages meet its pages. The error kind is `Object_Shared`.
 	// - `Argument_Refused`: the pages are not inside the object; the address is not a multiple of 4096, is below
 	//   4096 with no `At_Address_Zero`, is not 0 with it, ends above `USER_END`, or meets another mapping.
@@ -2876,7 +2876,7 @@ PROTECT_FLAGS_KNOWN :: u64(1) << u64(Map_Flag.Write) | u64(1) << u64(Map_Flag.Ex
 // writes its frames through its direct map, write-back, and two cache types
 // over one frame break the coherence of the caches; on the device memory of
 // a screen (`Device_Kind.Display_Memory`), the type is the one of the
-// firmware; with `Execute`, the processor would fetch instructions from
+// firmware framebuffer (always write-combining); with `Execute`, the processor fetches instructions from
 // memory that it does not cache. Over the registers of a device, the kernel
 // then keeps one cache type across the live mappings of an object and of
 // each object whose pages meet its pages (`Wrong_State` with `Object_Shared`
@@ -2932,9 +2932,7 @@ Device_Kind :: enum u64 {
 	// The video memory of a display, which holds its screen pages: `a` the physical address, `b` the count of
 	// pages; the range must hold the address of the framebuffer of the firmware. The same device memory as
 	// `Memory`, with no requester for the IOMMU, and its mapping has the page attribute of the framebuffer of the
-	// firmware: the default entry of the page attribute table, so the memory type ranges (MTRR) that the
-	// firmware set decide the type. A mapping with no cache makes each write of a pixel a write to the device
-	// (src/md/infrastructure/whole_frame.md).
+	// firmware: write-combining, so adjacent pixel stores can reach the display together.
 	Display_Memory = 5,
 }
 

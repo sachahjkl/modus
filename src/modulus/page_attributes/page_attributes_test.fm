@@ -143,6 +143,22 @@ ranges_overlap_at_their_edges :: proc(t: ^testing.T) {
 	testing.expect(t, ranges_overlap(u64(1) << 51, 1 << 20, (u64(1) << 51) + 0xFFFF_F000, 1))
 }
 
+display_mapping_cache :: proc(t: ^testing.T) {
+	testing.expect_value(t, mapping_cache_type(false, false, {}), Mapping_Cache_Type.Default)
+	testing.expect_value(t, mapping_cache_type(true, true, {}), Mapping_Cache_Type.Uncacheable)
+	testing.expect_value(t, mapping_cache_type(true, true, {.Write_Combining}), Mapping_Cache_Type.Write_Combining)
+	counts: Mapping_Cache_Counts
+	counts[.Uncacheable] = 1
+	for flags in ([?]op.Map_Flags{{}, {.Write}, {.No_Access}}) {
+		display := mapping_cache_type(true, false, flags)
+		testing.expect(t, !cache_type_joins(counts, display))
+		bits := MAPPING_CACHE_TYPE_BITS
+		testing.expect_value(t, type_of_entry(KERNEL_TABLE, bits[display]), Memory_Type.Write_Combining)
+		released, ok := mapping_cache_type_of_bits(bits[display])
+		testing.expect(t, ok && released == display)
+	}
+}
+
 run_page_attributes_tests :: proc() -> int {
 	t: testing.T
 	kernel_table_word_matches_its_entries(&t)
@@ -150,6 +166,7 @@ run_page_attributes_tests :: proc() -> int {
 	entry_bits_select_their_type(&t)
 	mapping_cache_type_of_each_entry(&t)
 	report_flag_of_each_entry(&t)
+	display_mapping_cache(&t)
 	cache_type_joins_only_its_own_type(&t)
 	ranges_overlap_at_their_edges(&t)
 	return t.failed

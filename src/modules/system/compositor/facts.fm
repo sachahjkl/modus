@@ -1220,6 +1220,11 @@ Full_Frame_Measured :: struct {
 	elapsed: value_kinds.Time_In_Microseconds,
 }
 
+@(log_fact = "compositor: full frame copied to the visible page in {elapsed}")
+Visible_Copy_Measured :: struct {
+	elapsed: value_kinds.Time_In_Microseconds,
+}
+
 // Three forms of the title bar of the widest window, each in microseconds
 // with one decimal.
 @(log_fact = "compositor: a title bar of {width} pixels: one color {one_color_time}, a mix for each pixel {mix_time}, one row of colors then copies {row_copy_time}")

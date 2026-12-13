@@ -464,6 +464,7 @@ desktop_change_waits: bool
 // input puts a window down. The frames of a move are the frames while the
 // input drags a window.
 full_measure: bool // The next frame draws the whole screen, and the log has its time.
+visible_copy_time: u64
 move_frames, move_time, move_longest: u64 // Nanoseconds.
 // The colors of one line of a title bar, and of its lighter top line.
 // The longest line of the screen that the measure of the title bar draws:
@@ -2520,6 +2521,9 @@ draw :: proc "contextless" (now: u64) {
 	if full_measure {
 		full_measure = false
 		system.log_fact(.Info, Full_Frame_Measured{width = u64(screen.width), height = u64(screen.height), windows = u64(order_count), elapsed = value_kinds.Time_In_Microseconds(spent / 1000)})
+		if !gpu_attached && !screen_of_memory && screen_page_count == 1 {
+			system.log_fact(.Info, Visible_Copy_Measured{elapsed = value_kinds.Time_In_Microseconds(visible_copy_time / 1000)})
+		}
 	}
 }
 
@@ -2594,10 +2598,14 @@ screen_put :: proc "contextless" (areas: []Rectangle) {
 	if screen_of_memory {
 		return
 	}
+	start: u64
+	if full_measure && screen_page_count == 1 do start = system.nanoseconds()
 	if screen_page_count < bochs_display.PAGE_COUNT {
 		for area in areas {
 			screen_copy(screen_pages[0], area, red_first)
 		}
+		intrinsics.atomic_thread_fence(.Seq_Cst)
+		if full_measure do visible_copy_time = system.nanoseconds() - start
 		frames_on_the_shown_page += 1
 		return
 	}
@@ -2617,7 +2625,10 @@ screen_put :: proc "contextless" (areas: []Rectangle) {
 		system.log_fact(.Info, Page_Flip_Refused{screen_page = u64(hidden)})
 		bochs_display.page_show(display_registers, 0, screen.height)
 		screen_page_count, screen_page_shown = 1, 0
+		if full_measure do start = system.nanoseconds()
 		screen_copy(screen_pages[0], {0, 0, screen.width, screen.height}, red_first)
+		intrinsics.atomic_thread_fence(.Seq_Cst)
+		if full_measure do visible_copy_time = system.nanoseconds() - start
 		frames_on_the_shown_page += 1
 		return
 	}

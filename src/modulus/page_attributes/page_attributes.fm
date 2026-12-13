@@ -37,9 +37,7 @@ PAGE_CACHE_DISABLE :: u64(1) << 4 // PCD
 PAGE_CACHE_TYPE_BITS :: PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE
 
 // The bits of an entry for each cache type that the kernel maps. No bit:
-// the entry 0, write-back, which a memory type range of the firmware can
-// still make uncacheable or write-combining (the framebuffer of the
-// firmware).
+// the entry 0 for ordinary memory.
 PAGE_WRITE_BACK :: u64(0) // Entry 0.
 PAGE_WRITE_COMBINING :: PAGE_WRITE_THROUGH // Entry 1.
 PAGE_UNCACHEABLE :: PAGE_WRITE_THROUGH | PAGE_CACHE_DISABLE // Entry 3: the registers of a device.
@@ -80,9 +78,17 @@ table_of_word :: proc "contextless" (word: u64) -> (table: [8]Memory_Type, ok: b
 // The cache type of a mapping of device memory, as the bits of its entry
 // select it.
 Mapping_Cache_Type :: enum u8 {
-	Default         = 0, // No bit: the entry 0, which the memory type ranges of the firmware decide (Display_Memory, the framebuffer of the firmware).
+	Default         = 0, // Ordinary memory.
 	Write_Combining = 1, // PWT: the entry 1.
 	Uncacheable     = 2, // PWT and PCD: the entry 3, the registers of a device.
+}
+
+// Only device registers and display pixels participate in alias checks.
+// The firmware handle and the display handle can cover the same pixels.
+mapping_cache_type :: proc "contextless" (counted, registers: bool, flags: op.Map_Flags) -> Mapping_Cache_Type {
+	if !counted do return .Default
+	if registers && .Write_Combining not_in flags do return .Uncacheable
+	return .Write_Combining
 }
 
 // The count of the live mappings of each cache type of one memory object.
