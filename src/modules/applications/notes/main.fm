@@ -466,39 +466,43 @@ title_refresh :: proc "contextless" () {
 // change waits. A note that is not loaded or that could not be read is
 // never written. The first commit of a new note gives it its object. A
 // full queue keeps the change waiting for one more pause.
-commit :: proc "contextless" () {
-	if !change_wait.waiting {
-		return
-	}
+commit :: proc "contextless" () -> bool {
+	if !change_wait.waiting do return true
 	note := note_list.note_at(&notes, shown)
 	if !note_session.commit_allowed(&session) || note == nil {
 		change_wait.waiting = false
-		return
+		return true
+	}
+	if !store_work.write_gate_take(&write_gate) {
+		problem_shown = .Busy
+		return false
 	}
 	if note_list.note_name_take(&notes, shown) != .None {
+		store_work.write_gate_done(&write_gate)
 		note.write_refused = true
 		problem_shown, change_wait.waiting = .Not_Kept, false
-		return
-	}
-	// One Write in flight owns the write memory: a change while it runs
-	// waits for one more pause (store_work.Write_Gate).
-	if !store_work.write_gate_take(&write_gate) {
-		note_list.change_wait_again(&change_wait, system.time())
-		return
+		return false
 	}
 	bytes := text_model.text_bytes(&text)
 	snapshot := write_memory(len(bytes)) or {
 		store_work.write_gate_done(&write_gate)
 		problem_shown, change_wait.waiting = .Not_Kept, false
-		return
+		return false
 	}
 	copy(snapshot, bytes)
 	if _, put := request_of_note(.Write, note, 0, len(bytes)); !put {
 		store_work.write_gate_done(&write_gate)
-		note_list.change_wait_again(&change_wait, system.time())
-		return
+		problem_shown = .Busy
+		return false
 	}
 	change_wait.waiting = false
+	if problem_shown == .Busy do problem_shown = .None
+	return true
+}
+
+// A pending edit belongs to the current text until the queue owns its copy.
+commit_before_navigation :: proc "contextless" (needed: int) -> bool {
+	return room_for(needed) && commit()
 }
 
 // change_end records a change of the text: it waits for the pause.
@@ -570,10 +574,9 @@ note_show :: proc "contextless" (index: int) {
 	if target == nil || index == shown {
 		return
 	}
-	if !room_for(note_session.show_room(&session, change_wait.waiting, target.name_count > 0)) {
+	if !commit_before_navigation(note_session.show_room(&session, change_wait.waiting, target.name_count > 0)) {
 		return
 	}
-	commit()
 	wanted := index
 	current := note_list.note_at(&notes, shown)
 	if current != nil && current.name_count == 0 && text_model.text_length(&text) == 0 {
@@ -592,10 +595,9 @@ note_show :: proc "contextless" (index: int) {
 
 // note_new makes an empty note at the end of the list and shows it.
 note_new :: proc "contextless" () {
-	if !room_for(note_session.show_room(&session, change_wait.waiting, false)) {
+	if !commit_before_navigation(note_session.show_room(&session, change_wait.waiting, false)) {
 		return
 	}
-	commit()
 	current := note_list.note_at(&notes, shown)
 	if current != nil && current.name_count == 0 && text_model.text_length(&text) == 0 && !session.loading && !session.locked {
 		// The note shown is new and empty already.
@@ -658,10 +660,9 @@ versions_open :: proc "contextless" () {
 		return
 	}
 	commit_room := change_wait.waiting && note_session.commit_allowed(&session) ? 1 : 0
-	if !room_for(commit_room + 1) {
+	if !commit_before_navigation(commit_room + 1) {
 		return
 	}
-	commit()
 	note := note_list.note_at(&notes, shown)
 	if note == nil || note.name_count == 0 {
 		return
@@ -1385,7 +1386,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// At a close, the change is due as soon as no Write runs: a Write in
 		// flight wakes this loop with its result.
 		if note_list.change_wait_due(&change_wait, system.time()) || closing && !write_gate.in_flight {
-			commit()
+			if !commit() && change_wait.waiting {
+				note_list.change_wait_again(&change_wait, system.time())
+			}
 		}
 		draw(&window)
 		response_report()

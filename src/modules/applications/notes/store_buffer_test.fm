@@ -4,6 +4,7 @@
 
 #import "std:testing"
 #import "modus:text_model"
+#import "internal:notes/note_list"
 
 // Verify that notes save + reload buffers succeed via the static inline tier
 // even when runtime arenas are unallocated (zero Arena under budget pressure).
@@ -60,8 +61,47 @@ notes_inline_store_buffers_save_and_reload_without_arenas :: proc(t: ^testing.T)
 	testing.expect(t, len(big_xfer) == TRANSFER_INLINE_BYTES)
 }
 
+@(test)
+notes_pending_edit_stays_with_its_note :: proc(t: ^testing.T) {
+	notes = {}
+	session = {listed = true, keeping = true}
+	shown = 0
+	payload := "last edit"
+	_, loaded := text_take(&text, transmute([]u8)payload)
+	testing.expect(t, loaded)
+	_, _ = note_list.list_add_new(&notes)
+	_, _ = note_list.list_add_new(&notes)
+	change_wait = {waiting = true}
+	write_gate = {in_flight = true}
+	defer {
+		notes = {}
+		session = {}
+		shown = -1
+		text = {}
+		change_wait = {}
+		write_gate = {}
+		problem_shown = .None
+	}
+	for action in 0 ..< 3 {
+		problem_shown = .None
+		switch action {
+		case 0: note_show(1)
+		case 1: note_new()
+		case 2: versions_open()
+		}
+		testing.expect(t, problem_shown == .Busy)
+		testing.expect(t, shown == 0 && notes.count == 2)
+		testing.expect_value(t, string(text_model.text_bytes(&text)), payload)
+		testing.expect(t, change_wait.waiting && write_gate.in_flight && !session.versions_asked)
+		testing.expect(t, requests.count == 0 && note_list.note_at(&notes, shown).name_count == 0)
+	}
+	change_wait.waiting = false
+	testing.expect(t, commit_before_navigation(0) && write_gate.in_flight)
+}
+
 run_store_buffer_test :: proc() -> int {
 	state: testing.T
 	notes_inline_store_buffers_save_and_reload_without_arenas(&state)
+	notes_pending_edit_stays_with_its_note(&state)
 	return state.failed
 }

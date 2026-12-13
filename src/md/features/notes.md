@@ -92,6 +92,12 @@ The window thread makes no call of the storage service: no read, no write, no li
 
 ## Subtle points and hazards
 
+- **A queue slot does not imply a free snapshot.** While one write owns
+  the snapshot, the next edit exists only in the current text. A switch,
+  a new note or the versions pane must leave that text and its pending
+  change together until the next write can take a snapshot. Report a busy
+  store and let the user retry. A clean note needs no snapshot.
+
 - **A stop loses at most 5 seconds.** A change waits for its commit up to one second after the last key, and never more than 5 seconds after the first change that waits; a stop of the process in that wait loses it, except a close of its window, which commits it first ([window_close.md](window_close.md)). A full queue starts the wait again from the time of the refusal. The status band says "a change waits" while it waits.
 - **A note that cannot be read is never written.** A note larger than the budget of `notes` holds, or that the store cannot give, is not shown and keeps its bytes; a damaged note shows empty, and its next change writes a new text with the damaged one kept as a version.
 - **The serials end.** After `note_999999`, no new name exists: the window says that the store refused the note. A deletion does not give a serial back.
