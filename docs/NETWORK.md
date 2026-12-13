@@ -505,6 +505,13 @@ the Mozilla trust store by hash. The guest fetches `/favicon.ico`,
 checks the HTTP status and icon signature, and logs the byte count.
 The file can change. This test runs only on request.
 
+Run `modustool machine github_asset` to verify a public release file.
+The guest requests [the jq 1.7.1 checksums](https://github.com/jqlang/jq/releases/download/jq-1.7.1/sha256sum.txt).
+The signed plan allows one redirect destination, `release-assets.githubusercontent.com`.
+The guest requires one redirect, verifies both TLS connections and checks
+the 2,129 response bytes against a fixed BLAKE3 digest. The test needs
+Internet access. Use `machine github_release` for the isolated build test.
+
 Use `modus:source_transport.exchange` with a fresh endpoint for one
 HTTPS request. If the deadline expires during resolution, the client
 sends `Close_Name` to cancel the pending open.

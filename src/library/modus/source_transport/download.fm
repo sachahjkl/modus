@@ -19,6 +19,8 @@ collect_body :: proc "contextless" (user: rawptr, bytes: []u8) -> bool {
 }
 
 Download :: struct {
+	final_host_index: int,
+	redirects: uint,
 	body: []u8,
 	close, chunked: bool,
 	terminal: tls.Tls_Error,
@@ -117,7 +119,7 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 		next: http_client.Request
 		if reader.head.status == .Ok {
 			body := response.base[:response.used_bytes]
-			if git == nil do return {body = body, close = reader.close, chunked = reader.chunked}, .None
+			if git == nil do return {body = body, final_host_index = index, redirects = request.redirects, close = reader.close, chunked = reader.chunked}, .None
 			if !http_client.git_response_valid(request, reader.head) do return {}, .Response
 			command, accepted := git.command(git.user, step, body)
 			if !accepted do return {}, .Response

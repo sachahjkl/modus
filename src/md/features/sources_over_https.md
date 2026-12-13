@@ -346,6 +346,12 @@ directory and image ranges, not a particular revision of the icon.
 The guest reserves response storage from its budget. The body can span
 many TLS records. Keep this check out of offline builds.
 
+The public release check grants github.com one redirect destination:
+release-assets.githubusercontent.com. Require one redirect and check
+the final grant index as well as the pinned digest of the jq release
+checksum file. A direct response with the same bytes does not exercise
+the second TLS connection. Keep the temporary redirect URL out of logs.
+
 ### Which DNS answers can supply an address
 
 The service sends a single IN A question with no EDNS. Reject any OPT

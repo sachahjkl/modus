@@ -1461,6 +1461,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine archive_build` | Build on two empty disks. Refuse each wrong hash separately. Repeat from the cache without a network adapter. |
 | `machine https_refusals` | Check three certificate refusals, a redirect outside the grant and missing TLS close notifications after an archive and a redirect. Each case boots separately. |
 | `machine github` | Fetch the GitHub icon with the guest network service and Mozilla trust store. Requires Internet access. |
+| `machine github_asset` | Verify the jq 1.7.1 checksum file after one authenticated redirect to the GitHub release host. Requires Internet access. |
 | `machine github_release` | Create the first release pin on an isolated network. Reopen it offline. Build twice on fresh disks and refuse changes to either hash. |
 | `machine git` | Resolve `main` and verify the pinned lexpkgs commit and tree over Git Smart HTTP v2 in the guest. Requires Internet access. |
 | `machine git_wire` | Refuse a Git redirect to an archive host before DNS. Follow a same-host redirect and verify the branch query and pinned fetch. |
