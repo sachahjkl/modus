@@ -56,7 +56,7 @@ Each claim names the module that shows it, and its picture below.
 
 - **In your browser:** open **[modus.systems](https://modus.systems/)** to boot the full desktop in WebAssembly with no install.
 - **In a local VM:** the Nix flake supplies every tool. Run `nix develop -c modustool run` (or `modustool run --console` for a headless serial console). In the machine, type `help()` in the console, or open the start menu from the bar.
-- **On real hardware:** write a signed release disk image to a USB key ([`docs/INSTALL.md`](docs/INSTALL.md)).
+- **On real hardware:** write a signed release disk image to a USB key ([`docs/INSTALL.md`](docs/INSTALL.md)). For a first boot, run `modustool hardware` on the target under Linux. See the [USB rehearsal](docs/INSTALL.md#usb-rehearsal).
 
 [`CHANGELOG.md`](CHANGELOG.md) lists each release (`modustool release_number` prints the newest). [`ROADMAP.md`](ROADMAP.md) lists planned work, and [`docs/COURSE.md`](docs/COURSE.md) walks through the system step by step.
 

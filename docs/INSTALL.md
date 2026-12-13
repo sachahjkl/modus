@@ -137,7 +137,25 @@ The signed `no_block_devices` resource prevents root from granting block devices
 The boot program can add `modus (rescue)` to the firmware boot menu.
 This changes UEFI variables. The development image is for a local test only.
 
-Before the first physical test, record the PCI, USB and ACPI inventory from the installed system.
+Before the first physical test, record the devices of the target machine.
+On the build host, build the standalone tool:
+
+```sh
+nix develop -c formula build tools/modustool/build.fm --threads 2 --out build/tool
+```
+
+Copy `build/tool/modustool` to the target. On the installed x86-64 Linux system, run:
+
+```sh
+chmod +x ./modustool
+./modustool hardware > hardware.txt
+```
+
+The command needs neither root nor Nix on the target. Check its exit status.
+If it cannot list a bus, it names the missing directory and returns a nonzero status.
+Keep the report with the boot observations. Compare the input bus and the ACPI paths
+with the actual keyboard response after the firmware hands control to modus.
+
 The local image is uncompressed. Follow steps 2 and 3 of section 3.
 Use `build/tool/work/machine/usb/modus-usb.img` as the input file.
 Select the USB key in the one-time boot menu.

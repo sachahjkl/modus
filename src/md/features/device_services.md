@@ -131,6 +131,13 @@ USB and ACPI inventory of this unit before selecting drivers. In particular,
 a firmware keyboard does not prove that the system can read the keyboard
 after it leaves firmware services.
 
+The installed Linux system can report this inventory before the first
+boot. A standalone host command reads sysfs directly. Its inputs are
+the firmware model and version, PCI identifiers, USB interfaces, ACPI
+paths and input bus identifiers. Keep device serial numbers, firmware
+UUIDs and unrelated event fields out of the report. An unreadable bus
+must be distinguishable from an empty bus.
+
 The rehearsal uses a development volume in a single GPT EFI system
 partition. It follows the release layout without using publisher keys.
 The virtual machine sees the image through a read-only USB mass storage

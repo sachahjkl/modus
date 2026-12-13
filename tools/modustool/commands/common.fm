@@ -55,6 +55,7 @@ Cli_Command :: enum u8 {
 	Cache_Modules,
 	Screenshots,
 	Machine,
+	Hardware,
 	Browser_Machine,
 	Install,
 	Store_List,
@@ -554,6 +555,10 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Cache_Serve
 	case "screenshots":
 		opts.command = .Screenshots
+	case "hardware":
+		opts.command = .Hardware
+		if len(args) != 1 do opts.error_message = "hardware takes no arguments"
+		return opts
 	case "machine":
 		opts.command = .Machine
 	case "browser-machine":
