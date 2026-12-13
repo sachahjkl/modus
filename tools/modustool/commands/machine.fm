@@ -1140,7 +1140,7 @@ build_desktop_scenario_volume :: proc(
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
 	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
-	if development != nil do desktop_filter = desktop_modules + ",module_files,declaration_eval,lexicons,image_builder"
+	if development != nil && !mozilla do desktop_filter = desktop_modules + ",module_files,declaration_eval,lexicons,image_builder"
 	if git_test do desktop_filter = desktop_modules + ",git_check"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
@@ -1218,12 +1218,15 @@ build_desktop_scenario_volume :: proc(
 	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
 	if development != nil {
 		installed := collections.to_slice(&bmods)
-		development.boot_tree = development_boot_tree(arena, kbytes, installed, release) or { return "", 0, false }
-		inputs := memory.arena_allocate_slice(arena, Boot_Image_File, len(installed)+1) or { return "", 0, false }
-		copy(inputs, installed)
-		inputs[len(installed)] = {name = "kernel", data = kbytes}
+		inputs := installed
+		if !mozilla {
+			development.boot_tree = development_boot_tree(arena, kbytes, installed, release) or { return "", 0, false }
+			inputs = memory.arena_allocate_slice(arena, Boot_Image_File, len(installed)+1) or { return "", 0, false }
+			copy(inputs, installed)
+			inputs[len(installed)] = {name = "kernel", data = kbytes}
+			if collections.append(&extra_res, Boot_Image_File{name = "kernel.module", data = kbytes}) != .None do return "", 0, false
+		}
 		catalog := catalog_source(arena, tc, inputs, release) or { return "", 0, false }
-		if collections.append(&extra_res, Boot_Image_File{name = "kernel.module", data = kbytes}) != .None do return "", 0, false
 		header := modus_source.header_read(catalog.data) or { return "", 0, false }
 		development.catalog = blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
 		out_fmt(arena, "modustool: development catalog hash: {}\n", development.catalog)
@@ -1264,7 +1267,7 @@ build_desktop_scenario_volume :: proc(
 			prefix :: `owners = [{owner = "`
 			redirects := `, network_redirect_hosts = ["assets.test"]` if asset_redirect else ""
 			plan = fmt_arena(arena, "{}{}{}{}{}{}{}{}{}", prefix, owner, `", network_host = "`, https_host, `", network_port = 443, trust_store = "`, pin, `"`, redirects, `}]`) or { return "", 0, false }
-			if collections.append(&extra_res, Boot_Image_File{name = "trust_store", data = https_roots}) != .None do return "", 0, false
+
 		}
 		owners := parse_default_plan_lex(arena, plan) or { return "", 0, false }
 		grants := encode_plan_values_v2(arena, owners) or { return "", 0, false }
@@ -1287,7 +1290,7 @@ build_desktop_scenario_volume :: proc(
 		if no_block_devices || len(wifi_bundle) == 0 do return "", 0, false
 		if collections.append(&extra_res, Boot_Image_File{name = "intel_wifi_profile", data = wifi_record}) != .None do return "", 0, false
 	}
-	if !append_desktop_resources(arena, &extra_res) do return "", 0, false
+	if !append_desktop_resources(arena, &extra_res, https_roots) do return "", 0, false
 	t_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return "", 0, false }
 	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = t_bytes})
 
@@ -1775,8 +1778,9 @@ archive_pin_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, restored: b
 	return true
 }
 
-mozilla_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
-	address, hash := mozilla_pin(arena) or { err_str("modustool: cannot read the NSS source pin\n"); return false }
+mozilla_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, catalog, work_dir: string, release: bool) -> bool {
+	pin := mozilla_pin(arena) or { err_str("modustool: cannot read the NSS source pin\n"); return false }
+	address, hash := pin.address, pin.hash
 	if !qmp_type_ascii_line(arena, sess, `start("network")`) do return false
 	cursor := qemu_session_wait_for(arena, sess, "[network] #00000000:e3841e ", 0, timeout_ms) or { return false }
 	command := fmt_arena(arena, `recipes.fetch_file("{}","{}")`, address, hash) or { return false }
@@ -1784,18 +1788,25 @@ mozilla_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64
 	marker := fmt_arena(arena, "[console]   archive_hash  {}\r", hash) or { return false }
 	_ = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 	out_fmt(arena, "modustool: verified Mozilla NSS source {}\n", hash)
-	builder := read_file_bytes(arena, WORK_MODULES_DIR + "/nss_builder/nss_builder.module") or { return false }
-	builder_hash := blake3_hex(arena, blake3.hash(builder)) or { return false }
-	source := fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { outputs = { default = recipe(module(blake3:`, builder_hash, `), { source = file_tree(blake3:`, hash, `) }) } }")`) or { return false }
+	field := "release_trust_store" if release else "trust_store"
+	source := fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","lexicon { outputs = { default = declaration(blake3:`, catalog, `).catalog.`, field, ` } }")`) or { return false }
 	for line in ([3]string{`connect("storage")`, source, `recipes.build_lexicon("console","build_only")`}) {
 		if !qmp_type_ascii_line(arena, sess, line) do return false
 	}
-	expected := mozilla_output(arena) or { return false }
+	expected := mozilla_output(arena, pin) or { return false }
 	built := qemu_session_wait_for(arena, sess, "[console]   outcome  built", cursor, timeout_ms) or { return false }
 	output := fmt_arena(arena, "[console]   output   {}", expected) or { return false }
 	_ = qemu_session_wait_for(arena, sess, output, built, timeout_ms) or { return false }
-	out_fmt(arena, "modustool: [PASS] built Mozilla trust store tree {}\n", expected)
-	return qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) && qemu_session_wait_clean_exit(arena, sess, timeout_ms)
+	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
+	disk := join_path(arena, work_dir, "data_disk.img") or { return false }
+	path := join_path(arena, work_dir, "mozilla.roots") or { return false }
+	name := blake3_hex(arena, pin.roots) or { return false }
+	if command_store_export(disk, "recipes", name, path) != EXIT_OK do return false
+	exported := read_file_bytes(arena, path) or { return false }
+	embedded := mozilla_roots(arena) or { return false }
+	if string(exported) != string(embedded) do return false
+	out_fmt(arena, "modustool: [PASS] catalog.{} tree {} reproduced all {} signed bytes\n", field, expected, len(exported))
+	return true
 }
 
 file_fetch_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns_Peer_Https, cursor: int, timeout_ms: i64) -> bool {
@@ -1901,11 +1912,11 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	host := "github.com" if release_asset else "source.test"
 	if opts.subcommand == "github" || opts.subcommand == "git" || opts.subcommand == "mozilla" {
 		host = "raw.githubusercontent.com" if opts.subcommand == "mozilla" else "github.com"
-		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
+		roots = mozilla_roots(arena) or { return false }
 		if len(roots) == 0 do return false
 	}
 	development: Development_Image
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, ssh_authorized = ssh.authorized, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, ssh_authorized = ssh.authorized, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" || opts.subcommand == "mozilla" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -2803,7 +2814,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return false
 	}
 	if opts.subcommand == "mozilla" {
-		if mozilla_guest(arena, &sess, timeout_ms) do return true
+		if mozilla_guest(arena, &sess, timeout_ms, development.catalog, work_dir, opts.release) do return true
 		print_session_failure(arena, "mozilla", &sess)
 		return false
 	}

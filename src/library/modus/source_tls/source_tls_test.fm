@@ -50,7 +50,7 @@ public_certificate_paths :: proc(t: ^testing.T) {
 check_public_path :: proc(t: ^testing.T, host: string, chain: [][]u8) {
 	// modustool trust-store, NSS revision 8c60e757c30b1b239bae46532b4f6d4ebb1e1cad.
 	// certdata.txt SHA-256: 6d177e33ab54b338edfee24dc3868585833636716a320a725137ab4a15927292
-	object := #load("fixtures/mozilla.roots")
+	object := #load("../trust_store/mozilla.roots")
 	roots: [113]tls.X509_Certificate // Root count in the pinned object.
 	client: tls.Client_State
 	entropy: [64]u8

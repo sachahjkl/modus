@@ -696,6 +696,19 @@ for its checksum. It cannot change the hostname or the remote port.
 
 The pinned Formula library checks server certificate paths, subject alternative names, issuer signing rights, path length, critical extensions, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The guest checks a local source and the public GitHub icon with separate signed trust stores. `catalog.mozilla` exposes the explicit source pin. `catalog.trust_store` and `catalog.release_trust_store` select the builder for the image mode. Both use the same file tree and empty arguments.
 
+The signed desktop carries one offline realization of the Mozilla recipe.
+The explicit Lex pin names both the NSS source and the resulting object.
+The signing tool checks the object against that pin. The plan grants a
+host separately and binds its endpoint to the same object digest.
+Keep the resource out of the public image tree. Local TLS tests supply
+their own roots instead of adding a second trust store.
+
+The guest downloads the pinned source using the previously verified
+roots and builds the catalog recipe for its image mode. After shutdown
+the tool exports the object from the recipe store and compares the
+bytes and the output tree with the pins. This breaks the bootstrap
+cycle without fetching a certificate during an offline image build.
+
 The offline host test reads the certificates sent by GitHub, its
 download hosts, Codeberg and GitLab against the pinned Mozilla object.
 It uses the capture time, so certificate rotation or expiry cannot

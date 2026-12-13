@@ -310,11 +310,26 @@ from `file_tree(catalog.mozilla.bytes)`. Download the pinned file with
 `recipes.fetch_file` before building the recipe. The builder reads the
 file without network access and writes one file named `mozilla.roots`.
 
-With Internet access, run `modustool machine mozilla`. The guest uses
-the existing roots to download the pinned source. It builds the store
-with the signed image's builder and compares the output tree with the
-reference tree. The offline test `machine recipes` checks the catalog
-recipe's builder and input separately.
+Signed desktop images carry the recipe output as `trust_store`.
+The build checks `src/library/modus/trust_store/mozilla.roots` against
+`catalog.mozilla.roots` before signing. It needs no network access.
+Only a plan that names a host, port and matching object hash grants
+access to the roots. A local HTTPS test uses its own test roots.
+
+With Internet access, run these checks:
+
+```sh
+nix develop -c modustool machine mozilla --debug
+nix develop -c modustool machine mozilla --release
+nix develop -c modustool machine github --release
+```
+
+The first two runs download the pinned NSS file in the guest and build
+the corresponding catalog recipe. The tool checks the output tree.
+After shutdown it exports the object from the guest store to
+`build/tool/work/machine/desktop/mozilla.roots` and compares every byte
+with the object used for signing. The last run downloads the GitHub
+icon through the guest TLS client.
 
 To build the reference object on the host, follow these steps.
 

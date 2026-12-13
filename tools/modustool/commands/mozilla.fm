@@ -8,26 +8,41 @@
 #import "std:memory"
 #import "std:strings"
 
-mozilla_pin :: proc(arena: ^memory.Arena) -> (address, hash: string, ok: bool) {
+#import "modus:trust_store"
+
+Mozilla_Pin :: struct {
+	address, hash: string,
+	roots: [32]u8,
+}
+
+mozilla_pin :: proc(arena: ^memory.Arena) -> (pin: Mozilla_Pin, ok: bool) {
 	source := read_text_file(arena, "src/library/modus/trust_store/mozilla.lex") or_return
+	// The larger field is the address, with one tag and a length word.
+	output := memory.arena_allocate_bytes(arena, declaration_eval.OUTPUT_HEADER_BYTES + 5 + lexicon_pins.ADDRESS_BYTES_MOST) or_return
+	// Keep the address in the output buffer, not in the temporary evaluator.
+	source_hash: [32]u8
+	mark := memory.arena_mark(arena)
 	ws := memory.arena_allocate(arena, lex_evaluator.Declaration_Workspace) or_return
 	pools := lex_evaluator.declaration_pools_of_scale(0)
 	space := memory.arena_allocate_bytes(arena, lex_evaluator.declaration_workspace_bytes(pools), 64) or_return
 	if !lex_evaluator.declaration_workspace_carve(ws, space, pools) do return
-	// The larger field is the address, with one tag and a length word.
-	output := memory.arena_allocate_bytes(arena, declaration_eval.OUTPUT_HEADER_BYTES + 5 + lexicon_pins.ADDRESS_BYTES_MOST) or_return
-	for field in ([2]string{"bytes", "address"}) {
+	for field in ([3]string{"bytes", "roots", "address"}) {
 		written := lex_evaluator.declaration_evaluate_to_buffer(ws, source, field, {}, output) or_return
 		header, reader, problem := declaration_eval.output_read_header(output[:written])
 		if problem != .None || header.status != .Ok do return
 		tag := declaration_eval.output_read_tag(&reader) or { return }
-		if field == "bytes" {
+		if field != "address" {
 			if tag != .Hash do return
 			bytes := declaration_eval.output_read_hash(&reader) or { return }
-			hash = blake3_hex(arena, bytes) or_return
+			if field == "roots" {
+				pin.roots = bytes
+			} else {
+				source_hash = bytes
+			}
 		} else {
 			if tag != .Text do return
-			address = declaration_eval.output_read_string(&reader) or { return }
+			address := declaration_eval.output_read_string(&reader) or { return }
+			pin.address = address
 			prefix :: "https://raw.githubusercontent.com/mozilla/nss/"
 			suffix :: "/lib/ckfw/builtins/certdata.txt"
 			if len(address) != len(prefix) + 40 + len(suffix) || !strings.has_prefix(address, prefix) ||
@@ -39,12 +54,28 @@ mozilla_pin :: proc(arena: ^memory.Arena) -> (address, hash: string, ok: bool) {
 		}
 		if reader.offset != written do return
 	}
-	return address, hash, true
+	memory.arena_reset(arena, mark)
+	pin.hash = blake3_hex(arena, source_hash) or_return
+	return pin, true
 }
 
-mozilla_output :: proc(arena: ^memory.Arena) -> (string, bool) {
-	roots := read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or_return
-	output := [1]tree.Entry{{kind = .Object, name = "mozilla.roots", digest = blake3.hash(roots)}}
+mozilla_matches :: proc(roots: []u8, pin: Mozilla_Pin) -> bool {
+	count := trust_store.root_count(roots) or { return false }
+	return count > 0 && blake3.hash(roots) == pin.roots
+}
+
+mozilla_roots :: proc(arena: ^memory.Arena) -> ([]u8, bool) {
+	pin := mozilla_pin(arena) or_return
+	roots := read_file_bytes(arena, "src/library/modus/trust_store/mozilla.roots") or_return
+	if !mozilla_matches(roots, pin) {
+		err_str("modustool: the Mozilla trust store does not match mozilla.lex\n")
+		return nil, false
+	}
+	return roots, true
+}
+
+mozilla_output :: proc(arena: ^memory.Arena, pin: Mozilla_Pin) -> (string, bool) {
+	output := [1]tree.Entry{{kind = .Object, name = "mozilla.roots", digest = pin.roots}}
 	hash := tree.hash_entries(output[:], memory.arena_allocator(arena)) or { return "", false }
 	return blake3_hex(arena, hash)
 }

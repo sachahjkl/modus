@@ -1465,7 +1465,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine git_wire` | Refuse a Git redirect to an archive host before DNS. Follow a same-host redirect and verify the branch query and pinned fetch. |
 | `machine git_pin` | Pin a branch on one disk. On another, refuse a mismatched child before any network request, then refresh an annotated tag with a nested pin. Collect unused objects and verify each saved commit and tree after an offline restart. |
 | `machine git_build` | Build twice from clean disks. Reject a wrong commit and a wrong tree separately. Repeat offline. |
-| `machine mozilla` | Download the pinned NSS file in modus. Build the trust store and compare its tree with the reference. Requires Internet access. |
+| `machine mozilla` | Download NSS in the guest, build the debug or release catalog recipe and compare the exported roots with the [signed desktop trust store](NETWORK.md#build-a-trust-store). Requires Internet access. |
 | `machine power` | Record a storage commit. Restart after each data block, root sector and flush. Check both objects and compare the final disk with the recording. |
 | `machine round_trip <previous.img> <next.img>` | Boot two distinct desktop images with the same storage format. Save the light appearance, disable grid fit in the next image and check both settings after returning to the first image. |
 | `machine refuse_disk <previous.img> <next.img>` | Check that the next image refuses an unrecognized disk root. Compare the disk byte for byte. Boot the first image again and check its saved appearance. |

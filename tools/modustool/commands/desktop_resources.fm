@@ -9,6 +9,7 @@
 #import "modus:contract/root_plan_values"
 #import "modus:contract/powerbox"
 #import "modus:contract/plans_recipes"
+#import "modus:contract/source_trust"
 
 #import "std:collections"
 #import "std:hash/blake3"
@@ -447,19 +448,21 @@ append_default_plan :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(
 	return collections.append(extra_res, Boot_Image_File{name = DEFAULT_PLAN_RESOURCE_NAME, data = plan_bytes}) == .None
 }
 
-// Appends `font_outlines`, `sessions`, and `default_plan_values` to `extra_res`
-// for desktop boot images.
-append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
+// The signed trust store is separate from the public desktop image tree.
+append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File), roots: []u8 = nil) -> bool {
 	if arena == nil || extra_res == nil do return false
 	font_bytes := encode_font_outlines_v1(arena) or { return false }
 	sess_bytes := read_sessions_resource(arena) or { return false }
 	if collections.append(extra_res, Boot_Image_File{name = FONT_OUTLINES_RESOURCE_NAME, data = font_bytes}) != .None do return false
 	if collections.append(extra_res, Boot_Image_File{name = SESSIONS_RESOURCE_NAME, data = sess_bytes}) != .None do return false
-	return append_default_plan(arena, extra_res)
+	if !append_default_plan(arena, extra_res) do return false
+	selected := roots
+	if len(selected) == 0 do selected = mozilla_roots(arena) or { return false }
+	return collections.append(extra_res, Boot_Image_File{name = source_trust.RESOURCE, data = selected}) == .None
 }
 
-append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File)) -> bool {
-	if !append_required_desktop_resources(arena, extra_res) do return false
+append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File), roots: []u8 = nil) -> bool {
+	if !append_required_desktop_resources(arena, extra_res, roots) do return false
 	if !append_pointer_themes(arena, extra_res) do return false
 
 	// The WAD is optional: without it `doom` finds no `freedoom` tree and reports it.
@@ -501,7 +504,7 @@ image_tree_is_reserved_boot_record :: proc(name: string) -> bool {
 	case "system_description", "system_description_signature",
 		"start_list", "rescue_list", "replacement_list",
 		"default_plan_values", "test_plan_values",
-		"measure_run", "modus_source", "image_tree":
+		"measure_run", "modus_source", "image_tree", source_trust.RESOURCE:
 		return true
 	}
 	return false
