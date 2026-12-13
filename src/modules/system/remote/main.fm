@@ -98,7 +98,7 @@
 // The tool counts the module, its stack, its window at the largest scale and
 // the QUIC connection/stream/buffer table in MODULE_START_OBJECTS. Mesh
 // tables (mesh.odin) grow after ready from the growth factor of the budget.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = WIDTH, window_least_height = HEIGHT}
 // The QUIC connection, stream and call buffer table created before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
 
@@ -1104,8 +1104,7 @@ connections_progress :: proc "contextless" (now: u64) -> (changed: bool) {
 				continue
 			}
 			if reading == .Ready {
-				connection.state = .Ready
-				connection.last_used = now
+				connection_ready(&connection, now)
 				system.log_fact(.Info, Service_Connected{principal = connection.principal, service = value_kinds.module_name_field(remote.name_text(&connection.name))})
 			} else {
 				connection_refuse(&connection, true, .Callee_Unavailable, errors.error_make(.No_Answer, .Milliseconds, remote.FIELD_SERVICE, 0, system.ANSWER_BOUND_MILLISECONDS))
@@ -1238,9 +1237,17 @@ disconnect_send :: proc "contextless" (connection: ^Service_Connection) -> bool 
 	return system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Disconnect), tag = request_tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(connection.row + 1)}})
 }
 
+connection_ready :: proc "contextless" (connection: ^Service_Connection, now: u64) {
+	connection.state = .Ready
+	connection.last_used = now
+	ready_rows[ready_count] = connection
+	ready_count += 1
+}
+
 // connection_forget frees a place, or keeps it as Ending with its name and
 // its row while its Disconnect is owed.
 connection_forget :: proc "contextless" (connection: ^Service_Connection, owed: bool) {
+	if connection.state == .Ready do ready_remove(connection)
 	name, row := connection.name, connection.row
 	connection^ = {}
 	if owed {
@@ -1530,6 +1537,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("no random seed in the context")
 	}
 	window, has_window := display.open(ctx, WIDTH, HEIGHT, "remote")
+	if has_window {
+		if problem, sent := display.resizable_set(&window, {least_width = WIDTH, least_height = HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT}); problem != .None {
+			system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field(display.SIZE_LIMITS_PROBLEM_SENTENCES[problem], 64)})
+		} else if !sent {
+			system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field("the command ring of the window is full", 64)})
+		}
+	}
 	configuration := quic.Connection_Configuration{idle_timeout_milliseconds = IDLE_TIMEOUT_MILLISECONDS}
 	configuration.tls = {role = .Server, least_seed_strength = .Processor}
 	configuration.tls.application_protocol_length = copy(configuration.tls.application_protocol[:], remote.APPLICATION_PROTOCOL)
@@ -1542,9 +1556,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if has_window {
 				draw(&window)
 				display.wait(&window, system.WAIT_FOREVER)
-				for event in interface.window_next_event(&window_memory.drawing, &window) {
-					_ = event
-				}
+				_ = interface.window_events(&window_memory.drawing, &window)
 			} else {
 				wait: system.Wait
 				system.wait_end(&wait, system.WAIT_FOREVER)
@@ -1615,6 +1627,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	arrived: [RECEIVE_PLACES]ring.Record
 	drawn: u64
 	dirty := true
+	input_due := false
 	picture_waits := false // A picture waits until the compositor took the picture before it.
 	// After a slow isolated call: no call before this time, only datagrams.
 	exchange_until: u64
@@ -1655,21 +1668,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		now := system.time()
 		if has_window {
-			interface.window_events(&window_memory.drawing, &window)
-			// A new surface, of a change of the scale or of a resize, waits
-			// for its first picture: the compositor shows the frame of the
-			// window with the background until then. The calls are not the
-			// only change of this window.
-			if display.picture_owed(&window) {
-				dirty = true
-			}
-			// The window changes at most ten times in one second: a burst of
-			// calls does not wait for the drawing. This service never
-			// waits for the compositor: while the compositor did not take
-			// the last picture, the picture waits, and the wait below ends
-			// when the compositor has read.
-			picture_waits = dirty && now - drawn >= 100 && !display.canvas_free(&window)
-			if dirty && now - drawn >= 100 && !picture_waits {
+			if interface.window_events(&window_memory.drawing, &window) do input_due = true
+			if repeat, active := interface.window_scroll_bar_wake(&window_memory.drawing); active && now >= repeat do input_due = true
+			// Limit network updates to ten pictures per second. A new
+			// surface and local input take the next free canvas.
+			due := input_due || display.picture_owed(&window) || (dirty && now - drawn >= 100)
+			picture_waits = due && !display.canvas_free(&window)
+			if due && !picture_waits {
+				input_due = false
 				start := system.nanoseconds()
 				draw(&window)
 				drawn, dirty = now, false
@@ -1699,6 +1705,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			continue
 		}
 		limit := dirty && has_window && !picture_waits ? drawn + 100 : system.WAIT_FOREVER
+		if repeat, active := interface.window_scroll_bar_wake(&window_memory.drawing); has_window && !picture_waits && active {
+			limit = min(limit, repeat)
+		}
 		if deadline != max(u64) {
 			limit = min(limit, deadline / 1000 + 1)
 		}

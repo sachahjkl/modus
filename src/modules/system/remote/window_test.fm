@@ -1,0 +1,56 @@
+#+build !freestanding
+#module remote_service
+
+#import "std:testing"
+#import "modus:interface"
+
+@(test)
+connection_rows_scroll_and_shrink :: proc(t: ^testing.T) {
+	records: [1024]interface.Draw_Record
+	text: [16384]u8
+	table := interface.Draw_Table{records = records[:], text = text[:]}
+	state: interface.Interface_State
+	input: interface.Input
+	for &connection, i in service_connections {
+		connection.state = .Readying
+		connection.count = u64(i)
+		connection_ready(&connection, 1)
+	}
+	for &item in recent {
+		for &byte in item.text do byte = 'a'
+		item.text_count = len(item.text)
+	}
+	recent_count = RECENT_CAPACITY
+	testing.expect(t, ready_count == len(service_connections))
+	first_connection = 0
+	_ = interface.input_add(&input, {kind = .Pointer, x = 60, y = 260, wheel = 1})
+	frame := interface.frame_begin(&table, &state, &input)
+	window_content(&frame, WIDTH, HEIGHT)
+	interface.frame_end(&frame)
+	testing.expect(t, !table.full && first_connection > 0)
+
+	first_connection = ready_count - 1
+	interface.input_clear(&input)
+	frame = interface.frame_begin(&table, &state, &input)
+	window_content(&frame, LARGEST_WIDTH, LARGEST_HEIGHT)
+	interface.frame_end(&frame)
+	testing.expect(t, !table.full && first_connection > 0 && first_connection < ready_count - 6)
+	first := ready_rows[first_connection]
+	connection_forget(&service_connections[0], true)
+	testing.expect(t, ready_rows[first_connection] == first && ready_count == len(service_connections) - 1)
+	connection_forget(&service_connections[0], false)
+	service_connections[0].state = .Readying
+	connection_ready(&service_connections[0], 2)
+	testing.expect(t, ready_count == len(service_connections) && ready_rows[ready_count - 1] == &service_connections[0])
+	testing.expect(t, ready_rows[0] == &service_connections[1])
+	for &connection in service_connections {
+		connection_forget(&connection, false)
+	}
+	testing.expect(t, ready_count == 0 && first_connection == 0 && ready_rows[0] == nil)
+}
+
+run_remote_window_test :: proc() -> int {
+	state: testing.T
+	connection_rows_scroll_and_shrink(&state)
+	return state.failed
+}

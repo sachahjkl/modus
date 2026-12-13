@@ -159,6 +159,14 @@ The compositor gives each window a surface of at most the work area ([window_scr
 
 It ignores the event. Its next `present` sends `Resize_Declined` before the picture, because `next_event` kept the request: the window keeps its old size and its old picture, and a later drag asks again. A process that never declares itself resizable never gets the event, and its edges give no resize shape.
 
+**The remote service.** Keep space for the request counters and the
+eight most recent calls. Give the remaining height to the connections.
+The initial card shows six connections, but the service can have many
+more. Keep a row for each ready connection from the time it becomes
+ready until its slot is freed. A frame reads only the visible rows.
+The same service loop owns the slots and their rows. A resize or a
+scroll must request a picture even when the network is idle.
+
 ## The refused forms
 
 - **The window makes its surface and gives the compositor a handle of it.** The window was the origin of the mapping of the compositor: it could revoke it, or make the object `Uncommitted`, during a frame, and the page fault stopped the compositor and the desktop of each user. The first answer, a handle of the whole budget of each process in the compositor, gave it a right that no other task needs: the budget of one surface gives it no more than that surface. The compositor never pays with its own budget: a process could then make it pay for any size.

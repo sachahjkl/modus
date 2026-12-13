@@ -368,3 +368,8 @@ milliseconds_field :: proc "contextless" (milliseconds: u64) -> value_kinds.Time
 bytes_field :: proc "contextless" (count: u64) -> value_kinds.Size_In_Bytes {
 	return value_kinds.Size_In_Bytes(count)
 }
+
+@(log_fact = "remote: the window stays fixed: {cause}")
+Window_Stays_Fixed :: struct {
+	cause: [64]u8,
+}

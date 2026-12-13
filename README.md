@@ -271,7 +271,7 @@ The guides below give the details. `docs/DEMONSTRATIONS.md` says what the test s
 | `docs/FONTS.md` | The text of the system: the vector font, the grid fit, the subpixel bands and the cache of the glyphs |
 | `docs/INTERFACE.md` | The interface package of the processes: the draw records, the damage, the layout, the input and the focus |
 | `docs/NETWORK.md` | Network services, link tests, the Mozilla trust store and TLS 1.3 for HTTPS sources |
-| `docs/QUIC.md` | QUIC version 1: packet protection, TLS 1.3, the transport of a connection, a server of several connections |
+| `docs/QUIC.md` | QUIC version 1: packet protection, TLS 1.3, the transport of a connection, the server and the connection list in `remote` |
 | `docs/RANDOMNESS.md` | Where a process gets random bytes, and how the system measures the strength of its seed |
 | `docs/REPRODUCIBLE_BUILD.md` | One source gives one module: the build, and the threads of the compiler |
 | `docs/SCHEDULING.md` | The scheduling strategies: what the system takes from CFS, EEVDF and `sched_ext`, and how it changes strategy while it runs |
