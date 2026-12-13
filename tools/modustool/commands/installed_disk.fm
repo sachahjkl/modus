@@ -6,23 +6,13 @@
 #import "std:memory"
 #import "std:os"
 
-@(private = "file")
-installed_read :: proc(file: os.File, offset: int, data: []u8) -> bool {
-	start := 0
-	for start < len(data) {
-		count, issue := os.read_at(file, data[start:], i64(offset + start))
-		if count == 0 || (issue != .None && issue != .EOF) do return false
-		start += count
-	}
-	return true
-}
 
 installed_blank :: proc(path: string, disk_bytes: int) -> bool {
 	file := os.open(path, {.Read}) or { return false }
 	defer _ = os.close(file)
 	buffer, zero: [VOLUME_TABLE_ENTRIES_OF_SECTOR * VOLUME_SECTOR]u8
 	for offset := 0; offset < disk_bytes; offset += len(buffer) {
-		if !installed_read(file, offset, buffer[:min(len(buffer), disk_bytes - offset)]) || !bytes.equal(buffer[:], zero[:]) do return false
+		if !file_read_exact(file, offset, buffer[:min(len(buffer), disk_bytes - offset)]) || !bytes.equal(buffer[:], zero[:]) do return false
 	}
 	return true
 }
@@ -95,8 +85,8 @@ installed_tables :: proc(file: os.File, offset, size: int, starts: [6]int, first
 	end := 1
 	for pos := 0; pos < size; pos += len(first) {
 		n := min(len(first), size - pos)
-		if !installed_read(file, offset + pos, first[:n]) ||
-		   !installed_read(file, offset + size + pos, second[:n]) || !bytes.equal(first[:n], second[:n]) do return false
+		if !file_read_exact(file, offset + pos, first[:n]) ||
+		   !file_read_exact(file, offset + size + pos, second[:n]) || !bytes.equal(first[:n], second[:n]) do return false
 		for i := 0; i < n; i += 4 {
 			cluster := (pos + i) / 4
 			link := installed_long(first, i)
@@ -131,7 +121,7 @@ installed_disk_check :: proc(arena: ^memory.Arena, path: string, disk_bytes: int
 	second := memory.arena_allocate_bytes(arena, chunk, 8) or { return false }
 	head := first[:gpt_disk.GPT_HEAD_BYTES]
 	tail := second[:gpt_disk.GPT_TAIL_BYTES]
-	if !installed_read(file, 0, head) || !installed_read(file, disk_bytes - len(tail), tail) do return false
+	if !file_read_exact(file, 0, head) || !file_read_exact(file, disk_bytes - len(tail), tail) do return false
 	layout := gpt_disk.gpt_validate_regions(head, tail, u64(disk_bytes / VOLUME_SECTOR)) or { return false }
 	esp := layout.partitions[0]
 	store := layout.partitions[1]
@@ -146,7 +136,7 @@ installed_disk_check :: proc(arena: ^memory.Arena, path: string, disk_bytes: int
 	base := int(esp.first_lba) * VOLUME_SECTOR
 	sectors := int(esp.last_lba - esp.first_lba + 1)
 	boot := first[:2 * VOLUME_SECTOR]
-	if !installed_read(file, base, boot) || !installed_read(file, base + 6 * VOLUME_SECTOR, second[:len(boot)]) ||
+	if !file_read_exact(file, base, boot) || !file_read_exact(file, base + 6 * VOLUME_SECTOR, second[:len(boot)]) ||
 	   !bytes.equal(boot, second[:len(boot)]) do return false
 	table := installed_long(boot, 36)
 	clusters := sectors - VOLUME_RESERVED - VOLUME_TABLES * table
@@ -175,13 +165,13 @@ installed_disk_check :: proc(arena: ^memory.Arena, path: string, disk_bytes: int
 	fat := base + VOLUME_RESERVED * VOLUME_SECTOR
 	data := fat + VOLUME_TABLES * table * VOLUME_SECTOR
 	if !installed_tables(file, fat, table * VOLUME_SECTOR, starts, first, second) ||
-	   !installed_read(file, data, first[:3 * VOLUME_SECTOR]) ||
+	   !file_read_exact(file, data, first[:3 * VOLUME_SECTOR]) ||
 	   !installed_directories(first[:3 * VOLUME_SECTOR], starts, len(efi), len(image)) do return false
 	for payload, i in payloads {
 		offset := data + (starts[i] - 2) * VOLUME_SECTOR
 		for pos := 0; pos < len(payload); pos += chunk {
 			n := min(chunk, len(payload) - pos)
-			if !installed_read(file, offset + pos, first[:n]) || !bytes.equal(first[:n], payload[pos:pos + n]) do return false
+			if !file_read_exact(file, offset + pos, first[:n]) || !bytes.equal(first[:n], payload[pos:pos + n]) do return false
 		}
 	}
 	return true

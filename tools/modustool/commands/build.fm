@@ -965,6 +965,34 @@ Boot_Build_Stats :: struct {
 	blake3_prefix: string,
 }
 
+// Keep only one page of the original image, even for the native bootstrap.
+// A matching prefix can also occur in another resource of the EFI program.
+efi_contains_image :: proc(efi: []u8, path: string) -> (matches, read_ok: bool) {
+	file := os.open(path, {.Read}) or { return false, false }
+	defer _ = os.close(file)
+	size := os.file_size(file) or { return false, false }
+	if size <= 0 || size > i64(len(efi)) do return false, true
+	length := int(size)
+	page: [MODULE_PAGE_SIZE]u8
+	first := min(len(page), length)
+	for start := 0; start <= len(efi) - length; {
+		if !file_read_exact(file, 0, page[:first]) do return false, false
+		index := bytes.index(efi[start:len(efi) - length + first], page[:first])
+		if index < 0 do break
+		start += index
+		offset := first
+		for offset < length {
+			count := min(len(page), length - offset)
+			if !file_read_exact(file, offset, page[:count]) do return false, false
+			if !bytes.equal(page[:count], efi[start + offset:][:count]) do break
+			offset += count
+		}
+		if offset == length do return true, true
+		start += 1
+	}
+	return false, true
+}
+
 build_boot_formula :: proc(
 	arena: ^memory.Arena,
 	tc: Toolchain,
@@ -1085,8 +1113,13 @@ build_boot_formula :: proc(
 		err_str("modustool: generated BOOTX64.EFI failed PE32+ AMD64 signature check\n")
 		return stats
 	}
-	embedded, loaded := read_file_bytes(arena, bimg_path)
-	if !loaded || len(embedded) == 0 || !bytes.contains(efi_bytes, embedded) {
+	matches, loaded := efi_contains_image(efi_bytes, bimg_path)
+	if !loaded {
+		memory.arena_reset(arena, efi_mark)
+		err_str("modustool: cannot read the boot image for EFI verification\n")
+		return stats
+	}
+	if !matches {
 		memory.arena_reset(arena, efi_mark)
 		err_str("modustool: the EFI program does not contain the requested boot image\n")
 		return stats

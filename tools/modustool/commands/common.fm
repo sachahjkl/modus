@@ -226,6 +226,16 @@ read_text_file :: proc(arena: ^memory.Arena, file_path: string) -> (text: string
 	return transmute(string)bytes, true
 }
 
+file_read_exact :: proc(file: os.File, offset: int, data: []u8) -> bool {
+	start := 0
+	for start < len(data) {
+		count, issue := os.read_at(file, data[start:], i64(offset + start))
+		if count == 0 || (issue != .None && issue != .EOF) do return false
+		start += count
+	}
+	return true
+}
+
 // Reads a file into arena as raw bytes.
 read_file_bytes :: proc(arena: ^memory.Arena, file_path: string) -> (bytes: []u8, ok: bool) {
 	data, err := os.read_entire_file(file_path, memory.arena_allocator(arena))

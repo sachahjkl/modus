@@ -26,6 +26,8 @@ This feature adds a freestanding GPT layout and validation contract in `src/libr
 
 The installer test signs three resources: `install_target` is the exact 20-byte VirtIO identifier of a fresh disposable disk. `install_efi` is the EFI program of a separate desktop build. `install_image` gives the byte offset and length of its embedded signed image as two little-endian 64-bit words. The builder checks the complete byte sequence. A successful compiler exit without a new EFI program cannot reuse an old output. Embedding the installer image itself would be circular. Only the machine principal can use this test image. The ordinary desktop and the USB live image grant no target.
 
+The EFI check reads the source image one page at a time. The native producer already holds its inputs and EFI program. A second full copy can exhaust the build arena even when the embedded bytes match.
+
 Root reserves the test scratch slot for the installer, excludes bridges and the data disk, and starts only the built-in block driver there. The identifier follows the grant into the driver. Before matching the identifier, capacity, whole-disk access, write access and flush support, the driver refuses data transfers. A physical installer needs independent evidence of boot device identity. A signed virtual test target cannot establish that fact on an arbitrary computer.
 
 The worker publishes the target list once. Selection plans an EFI partition and a store. Each review starts unchecked. Only a separate erase action submits the layout. The worker checks the same disk again, including its capacity, and requires every block of the disposable disk to be zero. The window defers close until the result arrives.
