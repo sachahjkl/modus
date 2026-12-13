@@ -64,6 +64,17 @@ let
   in recipes,
   modules = modules_for("debug"),
   release_modules = modules_for("release"),
+  images = import("images.lex"),
+  boot_run_for = (catalog_modules) =>
+  let image = images.boot_run in
+  recipe(catalog_modules.image_builder.module, from_entries(flat_map([
+    [
+      { name = "kernel", value = field(catalog_modules, image.kernel).module },
+      { name = "modules", value = image.modules },
+      { name = "resources", value = image.resources },
+    ],
+    map(image.modules, (name) => { name = name, value = field(catalog_modules, name).module }),
+  ], (list) => list))),
   trust_store_for = (catalog_modules) => recipe(catalog_modules.nss_builder.module, { source = file_tree(mozilla.bytes) }),
   mozilla = import("src/library/modus/trust_store/mozilla.lex"),
   // A lexicon of this repository takes modus from this tree: it cannot pin
@@ -88,7 +99,9 @@ lexicon {
   },
   outputs       = {
     catalog = described({
-      images = import("images.lex"),
+      images = images,
+      boot_run = boot_run_for(modules),
+      release_boot_run = boot_run_for(release_modules),
       modules = modules,
       release_modules = release_modules,
       mozilla = mozilla,

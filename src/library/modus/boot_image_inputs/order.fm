@@ -1,0 +1,105 @@
+#module boot_image_inputs
+
+de :: #import "modus:contract/declaration_eval"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+description :: #import "modus:contract/system_description"
+
+@(private = "file")
+list_count :: proc "contextless" (reader: ^de.Output_Reader, field: string) -> (count: int, ok: bool) {
+	name, name_refusal := de.output_read_string(reader)
+	if name_refusal != .None || name != field {
+		return 0, false
+	}
+	tag, tag_refusal := de.output_read_tag(reader)
+	if tag_refusal != .None || tag != .List {
+		return 0, false
+	}
+	length, refusal := de.output_read_u32(reader)
+	return int(length), refusal == .None
+}
+
+// Compare the whole field so a hidden tail after a zero cannot alias a name.
+@(private = "file")
+find_input :: proc "contextless" (inputs: []pr.Recipe_Input_Row, name: string) -> (index: int, ok: bool) {
+	raw := transmute([]u8)name
+	if len(raw) >= description.NAME_SIZE || !pr.lex_field_name_valid(raw) {
+		return 0, false
+	}
+	field: [len(pr.Recipe_Input_Row{}.name)]u8
+	copy(field[:], raw)
+	for &row, i in inputs {
+		if row.name == field {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// The caller supplies one scratch index per file. Only a complete permutation
+// is usable: recipe input order carries no boot order.
+order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, indices: []int) -> (kernel_index: int, module_count: int, ok: bool) {
+	if len(inputs) < 2 || len(indices) != len(inputs) - 1 {
+		return 0, 0, false
+	}
+	for &row in inputs {
+		kind, known := object_cache.cache_object_kind_of_word(u64(row.kind))
+		if !known || kind != .Blob || row.hash == {} {
+			return 0, 0, false
+		}
+	}
+	kernel, found := find_input(inputs, description.KERNEL_ENTRY_NAME)
+	if !found {
+		return 0, 0, false
+	}
+	reader := de.Output_Reader{bytes = arguments}
+	tag, tag_refusal := de.output_read_tag(&reader)
+	if tag_refusal != .None || tag != .Record {
+		return 0, 0, false
+	}
+	fields, refusal := de.output_read_u32(&reader)
+	if refusal != .None || fields != 2 {
+		return 0, 0, false
+	}
+	written := 0
+	for field in ([?]string{"modules", "resources"}) {
+		count, list_ok := list_count(&reader, field)
+		if !list_ok || count > len(indices) - written {
+			return 0, 0, false
+		}
+		if field == "modules" {
+			if count == 0 {
+				return 0, 0, false
+			}
+			module_count = count
+		}
+		for _ in 0 ..< count {
+			item, item_refusal := de.output_read_tag(&reader)
+			if item_refusal != .None || item != .Text {
+				return 0, 0, false
+			}
+			name, text_refusal := de.output_read_string(&reader)
+			if text_refusal != .None || (written == 0 && name != "root") ||
+			   name == description.RESOURCE_DESCRIPTION || name == description.RESOURCE_SIGNATURE ||
+			   name == "modules" || name == "resources" {
+				return 0, 0, false
+			}
+			index, present := find_input(inputs, name)
+			if !present || index == kernel {
+				return 0, 0, false
+			}
+			for previous in indices[:written] {
+				if previous == index {
+					return 0, 0, false
+				}
+			}
+			indices[written] = index
+			written += 1
+		}
+	}
+	// Distinct matches for every slot also exclude duplicate or unused rows.
+	if written != len(indices) || reader.offset != len(arguments) {
+		return 0, 0, false
+	}
+	return kernel, module_count, true
+}

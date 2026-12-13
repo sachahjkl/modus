@@ -1,126 +1,77 @@
 #module boot_image
 
-#import "std:bytes"
-#import "std:collections"
+encoding :: #import "modus:boot_image_encoding"
+info :: #import "modus:contract/boot_info"
+description :: #import "modus:contract/system_description"
 #import "std:crypto/ed25519"
-#import "std:hash/blake3"
 #import "std:memory"
 
-BOOT_IMAGE_PAGE_SIZE      :: 4096
-BOOT_IMAGE_HEADER_SIZE    :: 24
-BOOT_IMAGE_ENTRY_SIZE     :: 80
-BOOT_IMAGE_NAME_SIZE      :: 32
-SYS_DESC_HEADER_SIZE      :: 24
-SYS_DESC_ENTRY_SIZE       :: 80
-SYS_DESC_SECURITY_VERSION :: u32(1)
-SYS_DESC_KIND_KERNEL      :: u32(1)
-SYS_DESC_KIND_MODULE      :: u32(2)
-SYS_DESC_KIND_RESOURCE    :: u32(3)
-SYS_DESC_SIGNATURE_LABEL  :: "system description signature 1"
+BOOT_IMAGE_HEADER_SIZE :: encoding.HEADER_SIZE
+BOOT_IMAGE_ENTRY_SIZE :: encoding.ENTRY_SIZE
+BOOT_IMAGE_NAME_SIZE :: encoding.NAME_SIZE
+SYS_DESC_SIGNATURE_LABEL :: description.SIGNATURE_LABEL
 
-Boot_Image_File :: struct {
-	name: string,
-	data: []u8,
-}
+Boot_Image_File :: encoding.File
 
-@(private = "file")
-align_up_page :: proc "contextless" (v: int) -> int {
-	return (v + BOOT_IMAGE_PAGE_SIZE - 1) & ~int(BOOT_IMAGE_PAGE_SIZE - 1)
-}
-
-@(private = "file")
-write_name_32 :: proc "contextless" (dst: []u8, offset: int, name: string) {
-	b := transmute([]u8)name
-	n := len(b)
-	if n > BOOT_IMAGE_NAME_SIZE - 1 do n = BOOT_IMAGE_NAME_SIZE - 1
-	for i in 0 ..< n {
-		dst[offset + i] = b[i]
-	}
-}
-
-// Encodes `files` (first `module_count` as modules, rest as resources) into a
-// canonical Modus `BOTIMAGE` v2 boot image with page-aligned file payloads and
-// BLAKE3 hashes.
 boot_image_encode :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module_count: int) -> (image: []u8, ok: bool) {
-	if arena == nil || module_count < 0 || module_count > len(files) do return nil, false
-	cursor := BOOT_IMAGE_HEADER_SIZE + len(files) * BOOT_IMAGE_ENTRY_SIZE
-	offsets := memory.arena_allocate_slice(arena, int, len(files)) or { return nil, false }
-	for i in 0 ..< len(files) {
-		cursor = align_up_page(cursor)
-		offsets[i] = cursor
-		cursor += len(files[i].data)
-	}
-	buf := memory.arena_allocate_bytes(arena, cursor, 16) or { return nil, false }
-
-	// Image_Header (24 bytes): "BOTIMAGE", version 2, module_count, resource_count, reserved=0.
-	copy(buf, transmute([]u8)string("BOTIMAGE"))
-	bytes.unchecked_put_u32_le(buf[8:], 2)
-	bytes.unchecked_put_u32_le(buf[12:], u32(module_count))
-	bytes.unchecked_put_u32_le(buf[16:], u32(len(files) - module_count))
-	bytes.unchecked_put_u32_le(buf[20:], 0)
-
-	// Image_Entry table (80 bytes each) + page-aligned payloads.
-	for i in 0 ..< len(files) {
-		entry_off := BOOT_IMAGE_HEADER_SIZE + i * BOOT_IMAGE_ENTRY_SIZE
-		write_name_32(buf, entry_off, files[i].name)
-		digest := blake3.hash(files[i].data)
-		for b_idx in 0 ..< 32 {
-			buf[entry_off + 32 + b_idx] = digest[b_idx]
-		}
-		bytes.unchecked_put_u64_le(buf[entry_off + 64:], u64(offsets[i]))
-		bytes.unchecked_put_u64_le(buf[entry_off + 72:], u64(len(files[i].data)))
-		if len(files[i].data) > 0 {
-			_ = memory.bytes_copy(buf[offsets[i] : offsets[i] + len(files[i].data)], files[i].data)
-		}
-	}
+	if arena == nil do return nil, false
+	size := encoding.image_size(files, module_count) or { return nil, false }
+	buf := memory.arena_allocate_bytes(arena, size, 16) or { return nil, false }
+	if !encoding.encode_image(buf, files, module_count) do return nil, false
 	return buf, true
 }
 
-// Encodes a Modus `SYSDESCR` v2 system description covering `kernel_bytes`
-// followed by `files` (modules then resources).
 system_description_encode :: proc(
 	arena:        ^memory.Arena,
 	kernel_bytes: []u8,
 	files:        []Boot_Image_File,
 	module_count: int,
 ) -> (desc: []u8, ok: bool) {
-	if arena == nil || module_count < 0 || module_count > len(files) do return nil, false
-	entry_count := 1 + len(files)
-	total := SYS_DESC_HEADER_SIZE + entry_count * SYS_DESC_ENTRY_SIZE
-	buf := memory.arena_allocate_bytes(arena, total, 8) or { return nil, false }
-
-	// Header (24 bytes): "SYSDESCR", version 2, entry_count, security_version=1, reserved=0.
-	copy(buf, transmute([]u8)string("SYSDESCR"))
-	bytes.unchecked_put_u32_le(buf[8:], 2)
-	bytes.unchecked_put_u32_le(buf[12:], u32(entry_count))
-	bytes.unchecked_put_u32_le(buf[16:], SYS_DESC_SECURITY_VERSION)
-	bytes.unchecked_put_u32_le(buf[20:], 0)
-
-	// Entry 0: kernel.
-	k_off := SYS_DESC_HEADER_SIZE
-	write_name_32(buf, k_off, "kernel")
-	bytes.unchecked_put_u32_le(buf[k_off + 32:], SYS_DESC_KIND_KERNEL)
-	bytes.unchecked_put_u32_le(buf[k_off + 36:], 0)
-	bytes.unchecked_put_u64_le(buf[k_off + 40:], u64(len(kernel_bytes)))
-	k_hash := blake3.hash(kernel_bytes)
-	for i in 0 ..< 32 {
-		buf[k_off + 48 + i] = k_hash[i]
-	}
-
-	// Entries 1..N: modules then resources.
-	for i in 0 ..< len(files) {
-		e_off := SYS_DESC_HEADER_SIZE + (1 + i) * SYS_DESC_ENTRY_SIZE
-		write_name_32(buf, e_off, files[i].name)
-		kind := SYS_DESC_KIND_MODULE if i < module_count else SYS_DESC_KIND_RESOURCE
-		bytes.unchecked_put_u32_le(buf[e_off + 32:], kind)
-		bytes.unchecked_put_u32_le(buf[e_off + 36:], 0)
-		bytes.unchecked_put_u64_le(buf[e_off + 40:], u64(len(files[i].data)))
-		h := blake3.hash(files[i].data)
-		for j in 0 ..< 32 {
-			buf[e_off + 48 + j] = h[j]
-		}
-	}
+	if arena == nil do return nil, false
+	size := encoding.description_size(files, module_count) or { return nil, false }
+	buf := memory.arena_allocate_bytes(arena, size, 8) or { return nil, false }
+	if !encoding.encode_description(buf, kernel_bytes, files, module_count) do return nil, false
 	return buf, true
+}
+
+
+Assembly :: struct {
+	image:       []u8,
+	description: []u8,
+}
+
+assemble :: proc(arena: ^memory.Arena, kernel: []u8, modules: []Boot_Image_File) -> (Assembly, bool) {
+	image := boot_image_encode(arena, modules, len(modules)) or { return {}, false }
+	desc := system_description_encode(arena, kernel, modules, len(modules)) or { return {}, false }
+	return {image, desc}, true
+}
+
+sign_assembly :: proc(arena: ^memory.Arena, kernel: []u8, selected: []Boot_Image_File, assembly: Assembly, seed: ed25519.Seed) -> ([]u8, bool) {
+	if arena == nil || len(selected) == 0 || selected[0].name != "root" do return nil, false
+	// A self-consistent description and image can still name a different build.
+	expected := system_description_encode(arena, kernel, selected, len(selected)) or { return nil, false }
+	if transmute(string)expected != transmute(string)assembly.description do return nil, false
+	entries, resources, valid := info.image_tables(assembly.image)
+	if !valid || len(resources) != 0 || len(entries) != len(selected) do return nil, false
+	list := description.entries(expected) or { return nil, false }
+	files := memory.arena_allocate_slice(arena, Boot_Image_File, len(entries)+2) or { return nil, false }
+	cursor := BOOT_IMAGE_HEADER_SIZE + len(entries)*BOOT_IMAGE_ENTRY_SIZE
+	for &entry, index in entries {
+		item := &list[index+1]
+		if entry.name != item.name || entry.hash != item.hash || entry.size != item.size do return nil, false
+		data := info.image_entry_bytes(assembly.image, &entry) or { return nil, false }
+		offset := (cursor + encoding.PAGE_SIZE - 1) & ~(encoding.PAGE_SIZE - 1)
+		if int(entry.offset) != offset || transmute(string)data != transmute(string)selected[index].data do return nil, false
+		for byte in assembly.image[cursor:offset] {
+			if byte != 0 do return nil, false
+		}
+		files[index] = {selected[index].name, data}
+		cursor = offset + len(data)
+	}
+	if cursor != len(assembly.image) do return nil, false
+	proof: Proof
+	key := seed
+	return seal(arena, files, len(entries), assembly.description, &proof, &key)
 }
 
 // Builds a complete Ed25519-signed Modus boot image (`BOTIMAGE` v2) ending with
@@ -139,25 +90,18 @@ encode :: proc(
 	seed:            ^ed25519.Seed = nil,
 ) -> (image: []u8, ok: bool) {
 	if arena == nil || proof == nil do return nil, false
-	base_files := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-	for m in modules {
-		if collections.append(&base_files, m) != .None do return nil, false
-	}
-	for r in extra_resources {
-		if collections.append(&base_files, r) != .None do return nil, false
-	}
-	desc := system_description_encode(arena, kernel_bytes, collections.to_slice(&base_files), len(modules)) or { return nil, false }
+	count := len(modules) + len(extra_resources)
+	files := memory.arena_allocate_slice(arena, Boot_Image_File, count+2) or { return nil, false }
+	copy(files, modules)
+	copy(files[len(modules):], extra_resources)
+	desc := system_description_encode(arena, kernel_bytes, files[:count], len(modules)) or { return nil, false }
+	return seal(arena, files, len(modules), desc, proof, seed)
+}
 
-	// 64-byte signed message: 32-byte zero-padded label + 32-byte BLAKE3(description).
-	signed_msg: [64]u8
-	label := transmute([]u8)string(SYS_DESC_SIGNATURE_LABEL)
-	for i in 0 ..< len(label) {
-		signed_msg[i] = label[i]
-	}
-	desc_hash := blake3.hash(desc)
-	for i in 0 ..< 32 {
-		signed_msg[32 + i] = desc_hash[i]
-	}
+@(private = "file")
+seal :: proc(arena: ^memory.Arena, files: []Boot_Image_File, module_count: int, desc: []u8, proof: ^Proof, seed: ^ed25519.Seed) -> ([]u8, bool) {
+	signed_msg := description.signed_message(desc)
+
 
 	if seed != nil {
 		proof^ = Proof{key = ed25519.public_key(seed^), signature = ed25519.sign(seed^, signed_msg[:])}
@@ -172,7 +116,7 @@ encode :: proc(
 		sig_slice[i] = sig[i]
 	}
 
-	if collections.append(&base_files, Boot_Image_File{name = "system_description", data = desc}) != .None do return nil, false
-	if collections.append(&base_files, Boot_Image_File{name = "system_description_signature", data = sig_slice}) != .None do return nil, false
-	return boot_image_encode(arena, collections.to_slice(&base_files), len(modules))
+	files[len(files)-2] = {description.RESOURCE_DESCRIPTION, desc}
+	files[len(files)-1] = {description.RESOURCE_SIGNATURE, sig_slice}
+	return boot_image_encode(arena, files, module_count)
 }

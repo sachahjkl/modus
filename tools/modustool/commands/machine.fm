@@ -1095,7 +1095,7 @@ build_desktop_scenario_volume :: proc(
 	archive_test: bool = false,
 	archive_build: bool = false,
 	mozilla: bool = false,
-	development: ^string = nil,
+	development: ^Development_Image = nil,
 	git_test: bool = false,
 	git_fixture_tree: string = "",
 	tag_fixture: bool = false,
@@ -1117,7 +1117,7 @@ build_desktop_scenario_volume :: proc(
 	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	if archive_build do desktop_filter = desktop_modules + ",archive_source,declaration_eval"
 	if mozilla do desktop_filter = desktop_modules + ",archive_source,declaration_eval,nss_builder"
-	if development != nil do desktop_filter = desktop_modules + ",module_files,declaration_eval,lexicons"
+	if development != nil do desktop_filter = desktop_modules + ",module_files,declaration_eval,lexicons,image_builder"
 	if git_test do desktop_filter = desktop_modules + ",git_check"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
@@ -1192,11 +1192,18 @@ build_desktop_scenario_volume :: proc(
 	r_bytes, ok2 := encode_start_list_v6(arena, rescue_rows[:])
 	if !ok1 || !ok2 do return "", 0, false
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
+	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
 	if development != nil {
-		catalog := catalog_source(arena, tc, collections.to_slice(&bmods), release) or { return "", 0, false }
+		installed := collections.to_slice(&bmods)
+		development.boot_tree = development_boot_tree(arena, kbytes, installed, release) or { return "", 0, false }
+		inputs := memory.arena_allocate_slice(arena, Boot_Image_File, len(installed)+1) or { return "", 0, false }
+		copy(inputs, installed)
+		inputs[len(installed)] = {name = "kernel", data = kbytes}
+		catalog := catalog_source(arena, tc, inputs, release) or { return "", 0, false }
+		if collections.append(&extra_res, Boot_Image_File{name = "kernel.module", data = kbytes}) != .None do return "", 0, false
 		header := modus_source.header_read(catalog.data) or { return "", 0, false }
-		development^ = blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
-		out_fmt(arena, "modustool: development catalog hash: {}\n", development^)
+		development.catalog = blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
+		out_fmt(arena, "modustool: development catalog hash: {}\n", development.catalog)
 		if collections.append(&extra_res, catalog) != .None do return "", 0, false
 	}
 	_ = collections.append(&extra_res, Boot_Image_File{name = "start_list", data = s_bytes})
@@ -1247,9 +1254,9 @@ build_desktop_scenario_volume :: proc(
 	t_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return "", 0, false }
 	_ = collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = t_bytes})
 
-	kbytes, kok := read_file_bytes(arena, kres.module_path)
+
 	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
-	if !kok || !seed_ok do return "", 0, false
+	if !seed_ok do return "", 0, false
 
 	mod_slice := collections.to_slice(&bmods)
 	compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
@@ -1844,8 +1851,8 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
 		if len(roots) == 0 do return false
 	}
-	catalog_hash: string
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, development = &catalog_hash if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	development: Development_Image
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, development = &development if opts.subcommand == "development" else nil, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -1857,7 +1864,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return true
 	}
 	if opts.subcommand == "target" && !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, other_target = true) do return false
-	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer, catalog_hash = catalog_hash) do return false
+	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer, development = development) do return false
 	if opts.subcommand != "fetch" && opts.subcommand != "archive" && !source_build && opts.subcommand != "fetch_file" && opts.subcommand != "git_pin" do return true
 	if source_build {
 		for item in ([3]Archive_Build_Case{.Wrong_Bytes, .Wrong_Tree, .Valid}) {
@@ -2521,7 +2528,7 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 	return EXIT_OK
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, catalog_hash: string = "", store_bytes: int = 0, other_target: bool = false, cached_archive: ^Dns_Peer_Https = nil) -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, development: Development_Image = {}, store_bytes: int = 0, other_target: bool = false, cached_archive: ^Dns_Peer_Https = nil) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -2538,7 +2545,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Use the compiler budget of the native desktop for a development build.
-	if catalog_hash != "" do memory_mib = "26624"
+	if development.catalog != "" do memory_mib = "26624"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
 	// QMP acknowledges injection before the guest drains the controller.
@@ -2692,7 +2699,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return true
 	}
 	if opts.subcommand == "development" {
-		if development_check(arena, &sess, catalog_hash, opts.release, timeout_ms) do return true
+		if development_check(arena, &sess, development, opts.release, timeout_ms) do return true
 		print_session_failure(arena, "development", &sess)
 		return false
 	}

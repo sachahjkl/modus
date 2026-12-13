@@ -79,6 +79,24 @@ test_image_proof :: proc(t: ^testing.T) {
 	modules := [1]boot_image.Boot_Image_File{{name = "root", data = data[:]}}
 	reference, signed := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof, &seed)
 	if !testing.expect(t, signed, "sign the reference") do return
+	assembly, assembled := boot_image.assemble(&arena, kernel[:], modules[:])
+	if !testing.expect(t, assembled, "assemble the unsigned files") do return
+	for bytes in ([2][]u8{assembly.description, assembly.image}) {
+		bytes[len(bytes)-1] = 255 - bytes[len(bytes)-1]
+		result, allowed := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
+		testing.expect(t, !allowed && len(result) == 0, "refuse an altered recipe output")
+		bytes[len(bytes)-1] = 255 - bytes[len(bytes)-1]
+	}
+	assembly.image[256] = 1
+	_, padded := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
+	testing.expect(t, !padded, "refuse nonzero page padding")
+	assembly.image[256] = 0
+	kernel[0] += 1
+	_, replaced := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
+	testing.expect(t, !replaced, "refuse an assembly for another kernel")
+	kernel[0] -= 1
+	sealed, valid := boot_image.sign_assembly(&arena, kernel[:], modules[:], assembly, seed)
+	testing.expect(t, valid && transmute(string)sealed == transmute(string)reference, "seal the verified assembly")
 	data[0] += 1
 	refused, accepted := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof)
 	testing.expect(t, !accepted && len(refused) == 0, "refuse a changed module")

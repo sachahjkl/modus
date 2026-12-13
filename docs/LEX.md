@@ -352,6 +352,22 @@ Change `one` to `two` in the line that writes `main.fm`.
 Repeat that line and the last three lines.
 Check that the output hash changes and the log shows `[counter] count two`.
 
+### Build the minimal boot image offline
+
+In the debug development desktop, replace `HASH` with the catalog hash from `modustool machine development`.
+For a release desktop, select `release_boot_run` instead of `boot_run`.
+
+```lex
+connect("storage")
+storage.write(0,"lexicon.lex","let modus = declaration(blake3:HASH) in lexicon { outputs = { default = modus.catalog.boot_run } }")
+recipes.build_lexicon("console","build_only")
+```
+
+The output tree contains `boot.image` and `system_description`.
+The image contains `root` and `math` in the order from `images.lex`.
+The description covers those files and the kernel. The assembly recipe has no signing key.
+Use `modustool boot-run` to test the signed image.
+
 ### Open a development console
 
 In a debug development image, replace `HASH` with the catalog hash printed by `modustool machine development`.

@@ -59,6 +59,7 @@ SYSTEM_MODULES := [?]string {
 	"grid_terminal",
 	"guest_builder",
 	"host",
+	"image_builder",
 	"input",
 	"inspect",
 	"iommu_device",

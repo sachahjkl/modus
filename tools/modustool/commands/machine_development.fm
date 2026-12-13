@@ -1,7 +1,38 @@
 #module commands
 
+#import "boot_image"
+#import "modus:contract/tree_hash"
+#import "std:hash/blake3"
+
 #import "std:memory"
 #import "std:strings"
+
+Development_Image :: struct {
+	catalog: string,
+	boot_tree: string,
+}
+
+development_boot_tree :: proc(arena: ^memory.Arena, kernel: []u8, installed: []Boot_Image_File, release: bool) -> (string, bool) {
+	modules, _, selected := boot_run_files(arena, release)
+	if !selected do return "", false
+	for &file in modules {
+		for item in installed {
+			if file.name == item.name {
+				file.data = item.data
+				break
+			}
+		}
+		if len(file.data) == 0 do return "", false
+	}
+	assembly := boot_image.assemble(arena, kernel, modules) or { return "", false }
+	entries: [2]tree_hash.Tree_Entry
+	entries[0] = tree_hash.tree_entry_make(.Object, "boot.image", blake3.hash(assembly.image)) or { return "", false }
+	entries[1] = tree_hash.tree_entry_make(.Object, "system_description", blake3.hash(assembly.description)) or { return "", false }
+	node := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entries[:])) or { return "", false }
+	_ = tree_hash.tree_encode(entries[:], node) or { return "", false }
+	hash := tree_hash.tree_hash(node) or { return "", false }
+	return blake3_hex(arena, hash)
+}
 
 development_child_ready :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start: int, timeout_ms: i64) -> (int, bool) {
 	cursor := start
@@ -14,7 +45,8 @@ development_child_ready :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start
 	return cursor, true
 }
 
-development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, catalog_hash: string, release: bool, timeout_ms: i64) -> bool {
+development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, development: Development_Image, release: bool, timeout_ms: i64) -> bool {
+	catalog_hash := development.catalog
 	cursor := qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture", 0, timeout_ms) or { return false }
 	declaration := fmt_arena(arena, "{}{}{}", `storage.write(0,"lexicon.lex","let modus = declaration(blake3:`, catalog_hash, `) in lexicon { outputs = { default = modus.catalog.formula.module(here(), { name = \"counter\", form = .Process, about = \"Reports a count.\" }) } }")`) or { return false }
 	for line in ([3]string{`connect("lexicons")`, `connect("storage")`, `connect("module_files")`}) {
@@ -114,7 +146,14 @@ development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, catalog_has
 		cursor = stop
 		out_fmt(arena, "modustool: [PASS] built and ran counter: {}, output {}\n", value, output)
 	}
-	// The counter builds replaced the loaded declaration.
+	recipe := "release_boot_run" if release else "boot_run"
+	image := fmt_arena(arena, "{}{}{}{}{}", `storage.write(0,"lexicon.lex","let modus = declaration(blake3:`, catalog_hash, `) in lexicon { outputs = { default = modus.catalog.`, recipe, ` } }")`) or { return false }
+	if !qmp_type_ascii_line(arena, sess, image) || !qmp_type_ascii_line(arena, sess, `recipes.build_lexicon("console","build_only")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console]   outcome  built", cursor, timeout_ms) or { return false }
+	expected := fmt_arena(arena, "[console]   output   {}\r", development.boot_tree) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or { return false }
+	out_fmt(arena, "modustool: [PASS] guest boot image and description match the host tree {}\n", development.boot_tree)
+	// The image build replaced the loaded declaration.
 	if !qmp_type_ascii_line(arena, sess, store_declaration) || !qmp_type_ascii_line(arena, sess, `lexicons.load_store("console")`) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[console] 1\r", cursor, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, `lexicons.enter("console")`) do return false

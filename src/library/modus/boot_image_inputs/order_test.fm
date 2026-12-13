@@ -1,0 +1,110 @@
+#+build !freestanding
+#+build !modus
+#module boot_image_inputs
+
+#import "std:testing"
+de :: #import "modus:contract/declaration_eval"
+pr :: #import "modus:contract/plans_recipes"
+description :: #import "modus:contract/system_description"
+
+blob :: proc(name: string) -> (row: pr.Recipe_Input_Row) {
+	row.kind = pr.Recipe_Object_Kind_Word(pr.Recipe_Object_Kind.Blob)
+	row.hash[0] = 1
+	copy(row.name[:], transmute([]u8)name)
+	return
+}
+
+write_list :: proc(writer: ^de.Output_Writer, field: string, names: []string) {
+	de.output_write_string(writer, field)
+	de.output_write_u8(writer, u8(de.Value_Tag.List))
+	de.output_write_u32(writer, u32(len(names)))
+	for name in names {
+		de.output_write_text(writer, name)
+	}
+}
+
+record :: proc(buffer: []u8, modules, resources: []string, first := "modules", second := "resources") -> []u8 {
+	writer := de.Output_Writer{buffer = buffer}
+	de.output_write_u8(&writer, u8(de.Value_Tag.Record))
+	de.output_write_u32(&writer, 2)
+	write_list(&writer, first, modules)
+	write_list(&writer, second, resources)
+	return buffer[:writer.written]
+}
+
+refuse :: proc(t: ^testing.T, arguments: []u8, inputs: []pr.Recipe_Input_Row, indices: []int, location := #caller_location) {
+	kernel, modules, ok := order(arguments, inputs, indices)
+	testing.expect(t, !ok && kernel == 0 && modules == 0, loc = location)
+}
+
+@(test)
+only_the_complete_canonical_record_sets_the_order :: proc(t: ^testing.T) {
+	buffer: [256]u8
+	rows := [?]pr.Recipe_Input_Row{blob("math"), blob("kernel"), blob("root")}
+	indices: [3]int
+	out := indices[:2]
+	modules := [?]string{"root", "math"}
+	arguments := record(buffer[:], modules[:], nil)
+	for end in 0 ..< len(arguments) {
+		refuse(t, arguments[:end], rows[:], out)
+	}
+	refuse(t, buffer[:len(arguments) + 1], rows[:], out)
+	// Damage the record tag, field count, list tag, list length and text tag.
+	for offset in ([?]int{0, 1, 16, 20, 21}) {
+		saved := arguments[offset]
+		arguments[offset] = 255
+		refuse(t, arguments, rows[:], out)
+		arguments[offset] = saved
+	}
+	refuse(t, record(buffer[:], modules[:], nil, "resources", "modules"), rows[:], out)
+	refuse(t, record(buffer[:], modules[:], nil, "modules", "modules"), rows[:], out)
+	refuse(t, record(buffer[:], nil, modules[:]), rows[:], out)
+	refuse(t, record(buffer[:], []string{"math", "root"}, nil), rows[:], out)
+	refuse(t, record(buffer[:], []string{"root"}, []string{"root"}), rows[:], out)
+	refuse(t, record(buffer[:], []string{"root"}, nil), rows[:], out)
+	arguments = record(buffer[:], modules[:], nil)
+	refuse(t, arguments, nil, nil)
+	refuse(t, arguments, rows[1:], out[:1])
+	refuse(t, arguments, rows[:], indices[:1])
+	refuse(t, arguments, rows[:], indices[:])
+	for i in 0 ..< len(rows) {
+		damaged := rows
+		damaged[i].hash = {}
+		refuse(t, arguments, damaged[:], out)
+		damaged = rows
+		damaged[i].kind = max(pr.Recipe_Object_Kind_Word)
+		refuse(t, arguments, damaged[:], out)
+		damaged[i].kind = pr.Recipe_Object_Kind_Word(pr.Recipe_Object_Kind.Tree)
+		refuse(t, arguments, damaged[:], out)
+		damaged = rows
+		damaged[i].name[len(damaged[i].name) - 1] = 'x'
+		refuse(t, arguments, damaged[:], out)
+		damaged[i] = rows[(i + 1) % len(rows)]
+		refuse(t, arguments, damaged[:], out)
+	}
+	kernel, count, ok := order(arguments, rows[:], out)
+	testing.expect(t, ok && kernel == 1 && count == 2 && out[0] == 2 && out[1] == 0)
+}
+
+@(test)
+names_identify_one_file_across_both_lists :: proc(t: ^testing.T) {
+	buffer: [256]u8
+	rows := [?]pr.Recipe_Input_Row{blob("font"), blob("root"), blob("kernel"), blob("math"), blob("icons")}
+	indices: [4]int
+	for name in ([?]string{"", "a/b", "a\x00b", "kernel", "modules", "resources", "math", description.RESOURCE_DESCRIPTION, description.RESOURCE_SIGNATURE, "abcdefghijklmnopqrstuvwxyz012345"}) {
+		rows[4] = blob(name)
+		arguments := record(buffer[:], []string{"root", "math"}, []string{name, "font"})
+		refuse(t, arguments, rows[:], indices[:])
+	}
+	rows[4] = blob("abcdefghijklmnopqrstuvwxyz01234")
+	arguments := record(buffer[:], []string{"root", "math"}, []string{"abcdefghijklmnopqrstuvwxyz01234", "font"})
+	kernel, count, ok := order(arguments, rows[:], indices[:])
+	testing.expect(t, ok && kernel == 2 && count == 2 && indices == [4]int{1, 3, 4, 0})
+}
+
+run_boot_image_inputs_test :: proc() -> int {
+	state: testing.T
+	only_the_complete_canonical_record_sets_the_order(&state)
+	names_identify_one_file_across_both_lists(&state)
+	return state.failed
+}

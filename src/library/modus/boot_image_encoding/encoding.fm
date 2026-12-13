@@ -1,0 +1,104 @@
+#module boot_image_encoding
+
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/format_header"
+description :: #import "modus:contract/system_description"
+#import "std:hash/blake3"
+#import "std:memory"
+
+File :: struct {
+	name: string,
+	data: []u8,
+}
+
+HEADER_SIZE :: size_of(info.Image_Header)
+ENTRY_SIZE :: size_of(info.Image_Entry)
+NAME_SIZE :: info.IMAGE_NAME_SIZE
+PAGE_SIZE :: 4096 // BOTIMAGE payloads start on page boundaries.
+
+@(private = "file")
+files_valid :: proc "contextless" (files: []File, module_count: int) -> bool {
+	if module_count < 0 || module_count > len(files) do return false
+	for file, index in files {
+		if len(file.name) == 0 || len(file.name) >= NAME_SIZE || file.name == description.KERNEL_ENTRY_NAME do return false
+		for byte in transmute([]u8)file.name {
+			if byte == 0 do return false
+		}
+		for earlier in files[:index] {
+			if earlier.name == file.name do return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+page_padding :: proc "contextless" (cursor: int) -> int {
+	return (-cursor) & (PAGE_SIZE - 1)
+}
+
+image_size :: proc "contextless" (files: []File, module_count: int) -> (int, bool) {
+	// The description counts the kernel instead of the two proof resources.
+	if len(files) > description.ENTRY_CAPACITY + 1 || !files_valid(files, module_count) do return 0, false
+	cursor := HEADER_SIZE + len(files) * ENTRY_SIZE
+	for file in files {
+		padding := page_padding(cursor)
+		if padding > max(int) - cursor do return 0, false
+		cursor += padding
+		if len(file.data) > max(int) - cursor do return 0, false
+		cursor += len(file.data)
+	}
+	return cursor, true
+}
+
+description_size :: proc "contextless" (files: []File, module_count: int) -> (int, bool) {
+	if len(files) >= description.ENTRY_CAPACITY || !files_valid(files, module_count) do return 0, false
+	for file in files {
+		if file.name == description.RESOURCE_DESCRIPTION || file.name == description.RESOURCE_SIGNATURE do return 0, false
+	}
+	return size_of(description.Header) + (1 + len(files)) * size_of(description.Entry), true
+}
+
+// The destination must be separate from the inputs. Copy complete records so
+// the caller can reuse unaligned storage without leaving stale padding.
+encode_image :: proc "contextless" (destination: []u8, files: []File, module_count: int) -> bool {
+	size := image_size(files, module_count) or { return false }
+	if len(destination) != size do return false
+	header := info.image_header_of(u32(module_count), u32(len(files) - module_count))
+	copy(destination, (cast([^]u8)&header)[:HEADER_SIZE])
+	cursor := HEADER_SIZE + len(files) * ENTRY_SIZE
+	for file, index in files {
+		offset := cursor + page_padding(cursor)
+		memory.bytes_zero(destination[cursor:offset])
+		entry := info.Image_Entry{hash = blake3.hash(file.data), offset = u64(offset), size = u64(len(file.data))}
+		copy(entry.name[:], file.name)
+		copy(destination[HEADER_SIZE + index * ENTRY_SIZE:], (cast([^]u8)&entry)[:ENTRY_SIZE])
+		copy(destination[offset:], file.data)
+		cursor = offset + len(file.data)
+	}
+	return true
+}
+
+@(private = "file")
+write_entry :: proc "contextless" (destination: []u8, file: File, kind: description.Entry_Kind) {
+	entry := description.Entry{kind = kind, size = u64(len(file.data)), hash = blake3.hash(file.data)}
+	copy(entry.name[:], file.name)
+	copy(destination, (cast([^]u8)&entry)[:size_of(description.Entry)])
+}
+
+encode_description :: proc "contextless" (destination: []u8, kernel: []u8, files: []File, module_count: int) -> bool {
+	size := description_size(files, module_count) or { return false }
+	if len(destination) != size do return false
+	header := description.Header{
+		format = format_header.header_of(.System_Description),
+		entry_count = u32(1 + len(files)),
+		security_version = description.SECURITY_VERSION,
+	}
+	copy(destination, (cast([^]u8)&header)[:size_of(description.Header)])
+	entries := destination[size_of(description.Header):]
+	write_entry(entries, File{name = description.KERNEL_ENTRY_NAME, data = kernel}, .Kernel)
+	for file, index in files {
+		kind := description.Entry_Kind.Module if index < module_count else description.Entry_Kind.Resource
+		write_entry(entries[(1 + index) * size_of(description.Entry):], file, kind)
+	}
+	return true
+}

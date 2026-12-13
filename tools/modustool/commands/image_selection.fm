@@ -1,5 +1,7 @@
 #module commands
 
+#import "boot_image"
+
 #import "modus:contract/declaration_eval"
 #import "modus:contract/modus_source"
 #import "std:collections"
@@ -71,7 +73,8 @@ boot_run_sign :: proc(arena: ^memory.Arena, kernel_path, directory: string, boot
 		err_str("modustool: boot-run: cannot read Ed25519 seed from resources/keys/test_signing_key\n")
 		return nil, false
 	}
-	signed_img := signed_boot_image_encode(arena, kernel_bytes, boot_mods[:], nil, seed) or {
+	assembly := boot_image.assemble(arena, kernel_bytes, boot_mods) or { return nil, false }
+	signed_img := boot_image.sign_assembly(arena, kernel_bytes, boot_mods, assembly, seed) or {
 		err_str("modustool: boot-run: cannot assemble/sign pure-Formula boot image\n")
 		return nil, false
 	}
