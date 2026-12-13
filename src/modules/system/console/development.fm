@@ -11,7 +11,7 @@ pr :: #import "modus:contract/plans_recipes"
 
 // The input thread queues keys until the line thread publishes the commands.
 development_console: bool
-development_loading: u32
+commands_loading: u32
 development_host: []u8
 
 development_context_valid :: proc "contextless" (child: ^pr.Development_Console) -> bool {

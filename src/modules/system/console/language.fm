@@ -1304,6 +1304,10 @@ image_export_command :: proc "contextless" (name: string) -> ^Command {
 	if !found {
 		return nil
 	}
+	return described_export_command(&image_export_pending, file, name, export)
+}
+
+described_export_command :: proc "contextless" (item: ^Command, file: []u8, name, export: string) -> ^Command {
 	head, _ := module.header(file)
 	for index in 1 ..< module.count(file, .Exports) {
 		if index == head.entry_export {
@@ -1313,11 +1317,11 @@ image_export_command :: proc "contextless" (name: string) -> ^Command {
 		if !ok || module.string_at(file, function.name_offset, function.name_count) != export {
 			continue
 		}
-		if !export_command_make(&image_export_pending, file, index) {
+		if !export_command_make(item, file, index) {
 			return nil
 		}
-		image_export_pending.name = name
-		return &image_export_pending
+		item.name = name
+		return item
 	}
 	return nil
 }

@@ -2,6 +2,16 @@
 
 The console completion and the palette find a name from a few typed characters: `mcnt` finds `monitor.count`. One matcher serves both: `src/library/modus/line_editor` (`fuzzy_match`, `rank_candidates`). This file records why the matcher has its rule, its vector form and its bounds, and why a name that the principal uses often comes first. The rule as a reader sees it is in [`docs/CONSOLE.md`](../../../docs/CONSOLE.md), "3. The fuzzy match"; the vector form is in [`docs/SIMD.md`](../../../docs/SIMD.md), "10. The fuzzy match".
 
+## Completion before a connection
+
+The evaluator knows an export before it connects to its service. The
+completion list must have the same knowledge. The line worker checks the
+immutable image files once, then publishes their indices to the editor.
+A keystroke must not hash or validate a module. The editor reads only
+descriptions. Only a call can ask for a connection. A connected service
+takes precedence over its image description. A development console sees
+only its explicitly installed commands.
+
 ## The constraints
 
 - **The names are hostile input.** The palette ranks the entry table of the palette provider; the console ranks the exports from the descriptions of other modules. The work of one name has a bound, whatever its bytes.

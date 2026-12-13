@@ -282,11 +282,10 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 		system.stop(.Refused)
 	}
 	development_console = ctx.handles[system.GRANT_DEVELOPMENT_CONSOLE] != 0
-	if development_console {
-		running = true
-		work.since = system.time()
-		development_loading = 1
-	} else {
+	running = true
+	work.since = system.time()
+	commands_loading = 1
+	if !development_console {
 		commands_start()
 		palette_provider_start()
 	}
@@ -296,6 +295,8 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 			// started with a one-thread budget): evaluate each entered line
 			// inline on the main thread.
 			single_threaded = true
+			completion_index_build()
+			commands_loading = 0
 		} else {
 			system.log_fact(.Info, Thread_Not_Started{})
 			system.stop(.Failed)
@@ -304,18 +305,22 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 	if !development_console {
 		print("kernel console. A command is a typed function: try help()\n")
 		edit_show()
-		system.log_fact(.Info, Ready{})
+
 		// The line history of the run before. The second thread runs no line
 		// yet: the history has one user. The keys that come meanwhile wait in
 		// the terminal ring.
 		history_load()
-		// The prompt is drawn and the history read: the console waits for its
-		// first key, its first state of work.
-		system.ready()
 	}
 
+	// The first key needs both history and the published command index.
+	announced := false
 	for {
 		seen := intrinsics.atomic_load_explicit(&changes, .Acquire)
+		if !development_console && !announced && intrinsics.atomic_load_explicit(&commands_loading, .Acquire) == 0 {
+			announced = true
+			system.log_fact(.Info, Ready{})
+			system.ready()
+		}
 		for {
 			// Retire a finished line before reading the next key so keys that
 			// arrived after the line ended act immediately and never fill or
@@ -405,7 +410,7 @@ entry :: proc "c" (start_context: ^system.Context) -> ! {
 // thread observes all state updates before running the next key.
 @(private = "file")
 completed_line_finish :: proc "contextless" () -> (ended: bool) {
-	if !running || intrinsics.atomic_load_explicit(&development_loading, .Acquire) != 0 || intrinsics.atomic_load_explicit(&work.finished, .Acquire) != work.started {
+	if !running || intrinsics.atomic_load_explicit(&commands_loading, .Acquire) != 0 || intrinsics.atomic_load_explicit(&work.finished, .Acquire) != work.started {
 		return false
 	}
 	running = false
@@ -452,9 +457,11 @@ run_lines :: proc "c" (parameter: rawptr) -> ! {
 		print("Lexicon console. Type help() for commands or exit() to leave.\n")
 		system.log_fact(.Info, Development_Ready{modules = modules})
 		system.ready()
-		intrinsics.atomic_store(&development_loading, 0)
-		change()
+	} else {
+		completion_index_build()
 	}
+	intrinsics.atomic_store(&commands_loading, 0)
+	change()
 	done: u32
 	for {
 		seen := intrinsics.atomic_load_explicit(&work.wake, .Acquire)

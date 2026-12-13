@@ -1,0 +1,56 @@
+#module console
+
+#import "base:intrinsics"
+module :: #import "modus:contract/module"
+#import "modus:system"
+
+// The signed description has at most one row per image entry. Only the
+// line worker writes the indices. The image remains mapped for the session.
+completion_files: [system.IMAGE_CHECK_CAPACITY]u32
+completion_file_count: u32
+
+completion_index_build :: proc "contextless" () {
+	count := 0
+	entries := system.image_entries(image)
+	if len(entries) > len(completion_files) do return
+	for &entry, index in entries {
+		file, ok := fact_image_file(&entry)
+		if !ok || module.count(file, .Exports) <= 2 do continue
+		head := module.header(file) or_continue
+		if head.entry_export == 0 || !system.image_entry_check(image, nil, &entry) || module.validate(file) != .None do continue
+		if callable_count(file) != 0 {
+			completion_files[count] = u32(index)
+			count += 1
+		}
+	}
+	intrinsics.atomic_store_explicit(&completion_file_count, u32(count), .Release)
+}
+
+completion_image_indices :: proc "contextless" () -> []u32 {
+	if development_console do return nil
+	return completion_files[:intrinsics.atomic_load_explicit(&completion_file_count, .Acquire)]
+}
+
+completion_image_file :: proc "contextless" (owner: string) -> []u8 {
+	if service_connected(owner) do return nil
+	entries := system.image_entries(image)
+	for index in completion_image_indices() {
+		entry := &entries[index]
+		if system.name_of(entry.name[:]) == owner {
+			return image[entry.offset:][:entry.size]
+		}
+	}
+	return nil
+}
+
+// This temporary description belongs to the editor, not to the evaluator.
+completion_signature: Command
+
+completion_command :: proc "contextless" (name: string) -> ^Command {
+	if found := command_find(name); found != nil do return found
+	owner, export, split := service_export_split(name)
+	if !split do return nil
+	file := completion_image_file(owner)
+	if len(file) == 0 do return nil
+	return described_export_command(&completion_signature, file, name, export)
+}

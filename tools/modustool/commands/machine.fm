@@ -3081,6 +3081,19 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			if disks == .Usb_Hotplug && !usb_hotplug_check(arena, &sess) do return false
 			if !usb_mouse_check(arena, &sess) do return false
 		}
+		if disks == .Usb_Only {
+			// Complete both names before a call can register the service.
+			if !qmp_tap_keys(arena, &sess, []string{"s", "e", "t", "t", "tab", "dot", "s", "e", "tab"}) do return false
+			cursor := machine_fact(arena, &sess, "[console] #", "08i73657474696e6773", 0, timeout_ms) or { return false }
+			if _, completed := qemu_session_wait_for(arena, &sess, "73657474696e67732e73657428\r", cursor, timeout_ms); !completed {
+				print_session_failure(arena, "USB completion", &sess)
+				return false
+			}
+			for _ in 0 ..< len("settings.set(") {
+				if !qmp_tap_keys(arena, &sess, []string{"backspace"}) do return false
+			}
+			out_str("modustool: [PASS] USB console completed settings.set( before connection\n")
+		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false
 		if _, typed := machine_fact(arena, &sess, "[console] #", "0ai73687574646f776e2829", 0, timeout_ms); !typed ||
 		   !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) {

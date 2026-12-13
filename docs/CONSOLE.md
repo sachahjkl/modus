@@ -852,9 +852,9 @@ The console completes the name at the caret from what it knows at that moment: i
 
 | Where the caret is | The names | From |
 |---|---|---|
-| A name with no dot | Each command (with its full name: `monitor.count`), each connected service, each variable | The command table: the commands of the console, and the exports of the modules and services, from their descriptions |
+| A name with no dot | Each command (with its full name: `monitor.count`), each connected service, each process with callable exports in the image, each variable | The command table: the commands of the console, and the exports of the modules and services, from their descriptions |
 | A name, with or without a dot, just after `\|>` | The commands that take an argument and whose first parameter takes the value on the left; all the commands that take an argument when the console does not know that value before the run | The command table, and what the console knows of the value on the left ("The pipe operator") |
-| After the name of a service and a dot (`storage.`) | The exports of that service | The commands whose name starts with that name and a dot. If none does, the whole name is matched against all the names |
+| After the name of a service and a dot (`storage.`) | The exports of that service | The registered commands or, before connection, the exports described in the boot image. If none does, the whole name is matched against all the names |
 | Inside the quotes of the first argument of `load`, `isolate`, `start`, `replace` | The modules of the boot image | The image that the root service granted |
 | Inside the quotes of `connect`, `stop`, `grants`, `revoke` | The processes that run | `Inspect` on the machine, with the grant that the console holds. The root service has no command that lists its services: the console asks for none, and gets no new grant. With no grant to inspect, the list names the services whose exports are commands of the console |
 | Inside the quotes of `unload` | The modules that `load` and `isolate` added | The table of the console |
