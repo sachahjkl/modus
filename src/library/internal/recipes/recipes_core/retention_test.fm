@@ -10,6 +10,7 @@ gb :: #import "modus:contract/guest_builder"
 #import "modus:contract/object_cache"
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/tree_hash"
+#import "modus:contract/store"
 
 @(private = "file")
 Retention_Test :: struct {
@@ -181,20 +182,19 @@ retention_reads_a_realisation_only_through_its_header :: proc(t: ^testing.T) {
 	}
 }
 
-// A pass that cannot see everything removes nothing: a tree deeper than
-// the walk, and a store whose list fails.
+// Only a complete walk permits collection.
 @(test)
 retention_removes_nothing_when_it_cannot_see_all :: proc(t: ^testing.T) {
 	test := retention_test_make()
 	defer retention_test_end(test)
 	orphan := []u8{'o'}
 	ret_put_object(test, orphan)
-	// A chain of trees one deeper than the walk, named by a put.
+	// Include the root above every directory allowed by the store.
 	leaf := []u8{'l'}
 	ret_put_object(test, leaf)
 	entry, _ := tree_hash.tree_entry_make(.Object, "l", blake3.hash(leaf))
 	hash: blake3.Hash
-	for _ in 0 ..= RETENTION_DEPTH_MOST {
+	for _ in 0 ..= store.NESTING_LIMIT {
 		entries := [1]tree_hash.Tree_Entry{entry}
 		written, _ := tree_hash.tree_encode(entries[:], test.trees[3][:])
 		hash, _ = tree_hash.tree_hash(test.trees[3][:written])
@@ -211,9 +211,10 @@ retention_removes_nothing_when_it_cannot_see_all :: proc(t: ^testing.T) {
 	_, refusal := register_recipe(test.registry, spec)
 	assert(refusal == .None)
 	result := retention_collect(test.state, test.registry, nil, test.workspace)
-	testing.expect_value(t, result.refusal, Retention_Refusal.Too_Deep)
-	testing.expect_value(t, result.removed, 0)
-	testing.expect(t, ret_has_blob(test, blake3.hash(orphan)), "nothing is removed")
+	testing.expect_value(t, result.refusal, Retention_Refusal.None)
+	testing.expect_value(t, result.removed, 1)
+	testing.expect(t, ret_has_blob(test, blake3.hash(leaf)))
+	ret_put_object(test, orphan)
 
 	test.registry^ = {}
 	test.state.store.list = nil

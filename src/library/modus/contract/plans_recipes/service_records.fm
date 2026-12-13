@@ -241,7 +241,7 @@ Pin_Row :: struct {
 #assert(len(Pin_Row{}.name) == lexicon_pins.NAME_BYTES_MOST)
 #assert(len(Pin_Row{}.commit) == lexicon_pins.COMMIT_LENGTH)
 
-// The pin that lexicons.update moved, and the one line of pins.lex that
+// The pin that lexicons.set_tree moved, and the one line of pins.lex that
 // changed: changed_lines is 0 when the pin already had the new hash.
 Pin_Update_Row :: struct {
 	changed_lines: i64,
@@ -252,7 +252,7 @@ Pin_Update_Row :: struct {
 
 #assert(size_of(Pin_Update_Row) == 80)
 
-// The new tree hash of an input that lexicons.update takes.
+// The new tree hash of an input that lexicons.set_tree takes.
 Pin_Target :: struct {
 	tree_hash: value_kinds.Hash_Field,
 }

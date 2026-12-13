@@ -3,10 +3,8 @@
 //
 // lexicons.load reads the evaluation of lexicon.lex and the evaluation of
 // pins.lex once, each the canonical output of the evaluation process: the
-// service parses no text. lexicons.update then moves one input and gives
-// the new pins.lex in its canonical form, which differs from the old one in
-// the one line of that input, so a principal reviews each moved input as
-// one line.
+// service parses no text. Each update changes at most one line of the
+// canonical pins.lex, so a principal can review each input separately.
 //
 // Each loaded lexicon is one object of the private store of the service
 // (plans_recipes/private_store.odin): its name, the evaluation of
@@ -219,6 +217,28 @@ lexicon_take :: proc "contextless" (
 	return pin_count, .None
 }
 
+@(private = "file")
+pin_index :: proc "contextless" (lexicon: ^Loaded_Lexicon, input_name: []u8) -> (index: int, refusal: pr.Lexicon_Refusal) {
+	if !pr.lex_field_name_valid(input_name) do return 0, .Invalid_Pin_Name
+	for index in 0 ..< lexicon.pin_count {
+		if lexicon_pins.pin_name(&lexicon.pins[index]) == string(input_name) do return index, .None
+	}
+	return 0, .Pin_Not_Found
+}
+
+// The service owns the address until the next change of the loaded lexicon.
+archive_pin_address :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_State, principal: u64, name, input_name: []u8) -> (address: string, refusal: pr.Lexicon_Refusal) {
+	lexicon := lexicon_of(table, state, principal, name) or lexicon_refusal {
+		return "", lexicon_refusal
+	}
+	index := pin_index(lexicon, input_name) or pin_refusal {
+		return "", pin_refusal
+	}
+	pin := &lexicon.pins[index]
+	if _, archive := pin.bytes.?; !archive do return "", .Pins_Refused
+	return lexicon_pins.pin_address(pin), .None
+}
+
 // update_pin moves the input input_name of the loaded lexicon name of
 // principal to new_tree_hash. It writes the old pins.lex into old_text and
 // the new one into new_text, each in the canonical form, and gives the one
@@ -265,25 +285,14 @@ apply_pin_update :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, lexicon_refusal
 	}
-	if !pr.lex_field_name_valid(input_name) {
+	found := pin_index(lexicon, input_name) or pin_refusal {
 		state.counters.total_refusals += 1
-		return {}, .Invalid_Pin_Name
+		return {}, pin_refusal
 	}
 	bytes_hash, resolved_archive := new_bytes_hash.?
 	if new_tree_hash == {} || (resolved_archive && bytes_hash == {}) {
 		state.counters.total_refusals += 1
 		return {}, .Zero_Hash
-	}
-	found := -1
-	for index in 0 ..< lexicon.pin_count {
-		if lexicon_pins.pin_name(&lexicon.pins[index]) == string(input_name) {
-			found = index
-			break
-		}
-	}
-	if found < 0 {
-		state.counters.total_refusals += 1
-		return {}, .Pin_Not_Found
 	}
 	pin := &lexicon.pins[found]
 	_, archive := pin.bytes.?

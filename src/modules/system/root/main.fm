@@ -108,6 +108,7 @@
 info :: #import "modus:contract/boot_info"
 #import "modus:contract/call_outcome"
 #import "modus:contract/isolated"
+#import "modus:contract/plans_recipes"
 #import "modus:contract/remote"
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
@@ -317,6 +318,9 @@ grant_for :: proc "contextless" (caller: ^Started, service: ^Started) -> u64 {
 			grant |= isolated.CALLER_UNVERSIONED
 		}
 		return grant
+	}
+	if is_role_holder(service_name, .Recipes) && is_role_holder(system.name_of(caller.name[:]), .Lexicons) {
+		return isolated.caller_grant_make(u64(plans_recipes.Recipe_Caller.Archive_Resolver), caller.principal, acts)
 	}
 	amount := role_policy.display_caller_amount(&role_holder_names, service_name, system.name_of(caller.name[:]), start_grant_set.asks_acts)
 	return isolated.caller_grant_make(amount, caller.principal, acts)

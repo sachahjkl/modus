@@ -1066,6 +1066,7 @@ build_desktop_scenario_volume :: proc(
 	https_roots: []u8 = nil,
 	https_host: string = "source.test",
 	fetch_test: bool = false,
+	archive_test: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
 	if !prepare_source_view(arena, clean) do return "", 0, false
@@ -1077,6 +1078,7 @@ build_desktop_scenario_volume :: proc(
 	desktop_filter := desktop_modules + ",https_check" if len(https_roots) != 0 else desktop_modules + ",name_check" if name_test else desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
 	if viewer_test do desktop_filter = desktop_modules + ",remote_display"
 	if fetch_test do desktop_filter = desktop_modules + ",archive_source"
+	if archive_test do desktop_filter = desktop_modules + ",archive_source,lexicons,archive_check"
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -1156,7 +1158,7 @@ build_desktop_scenario_volume :: proc(
 		plan := `owners = [{owner = "name_check", network_host = "source.test", network_port = 443}]`
 		if len(https_roots) != 0 {
 			pin := blake3_hex(arena, blake3.hash(https_roots)) or { return "", 0, false }
-			owner := "archive_source" if fetch_test else "https_check"
+			owner := "archive_source" if fetch_test || archive_test else "https_check"
 			plan = fmt_arena(arena, "{}{}{}{}{}{}{}", `owners = [{owner = "`, owner, `", network_host = "`, https_host, `", network_port = 443, trust_store = "`, pin, `"}]`) or { return "", 0, false }
 			if collections.append(&extra_res, Boot_Image_File{name = "trust_store", data = https_roots}) != .None do return "", 0, false
 		}
@@ -1573,13 +1575,27 @@ machine_viewer :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 	return captured
 }
 
+archive_pin_guest :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, restored: bool, timeout_ms: i64) -> bool {
+	if !qmp_type_ascii_line(arena, sess, `start("archive_check")`) do return false
+	marker := "[archive_check] #00000000:f95d76\r" if restored else "[archive_check] #00000000:632fd6\r"
+	_ = qemu_session_wait_for(arena, sess, marker, 0, timeout_ms) or { print_session_failure(arena, "archive", sess); return false }
+	_ = qemu_session_wait_for(arena, sess, "[root] #00000000:21c2dd 01i01i617263686976655f636865636b", 0, timeout_ms) or { print_session_failure(arena, "archive", sess); return false }
+	return true
+}
+
+archive_result :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, expected: ^Dns_Peer_Https, cursor: int, timeout_ms: i64) -> bool {
+	record := fmt_arena(arena, "[console] Archive_Reference\r\n[console]   archive_hash  {}\r\n[console]   tree_hash     {}\r", expected.archive_hash, expected.tree_hash) or { return false }
+	_ = qemu_session_wait_for(arena, sess, record, cursor, timeout_ms) or { print_session_failure(arena, "fetch", sess); return false }
+	return true
+}
+
 run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, scenario: Https_Case = .Valid) -> bool {
 	t0 := os.monotonic_nanoseconds()
 	work_dir := WORK_MACHINE_DIR + "/desktop"
 	peer: Dns_Peer
 	dns_peer: ^Dns_Peer
 	roots: []u8
-	isolated_https := opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch"
+	isolated_https := opts.subcommand == "https" || opts.subcommand == "https_refusals" || opts.subcommand == "fetch" || opts.subcommand == "archive"
 	if opts.subcommand == "dns" || isolated_https {
 		if !dns_peer_open(&peer) do return false
 		dns_peer = &peer
@@ -1595,9 +1611,11 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		roots = read_file_bytes(arena, "src/library/modus/source_tls/fixtures/mozilla.roots") or { return false }
 		if len(roots) == 0 do return false
 	}
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, fetch_test = opts.subcommand == "fetch")
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, download_test = opts.subcommand == "link", name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, fetch_test = opts.subcommand == "fetch", archive_test = opts.subcommand == "archive")
 	if !vok do return false
-	return boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer)
+	if !boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, dns_peer = dns_peer) do return false
+	if opts.subcommand != "fetch" && opts.subcommand != "archive" do return true
+	return boot_desktop_volume(arena, tc, opts, work_dir, vol, mcnt, t0, disks = .Existing_Data, cached_archive = dns_peer.https)
 }
 
 run_native_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, from_driver: bool = false) -> bool {
@@ -2208,7 +2226,7 @@ round_trip_check :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options)
 	return EXIT_OK
 }
 
-boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil) -> bool {
+boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol: string, mcnt: int, t0: i64, rebuild_size: int = 0, guest_disk: string = "", disks: Machine_Disks = .Desktop, power: ^Power_Run = nil, image_pass: Image_Pass = .Normal, dns_peer: ^Dns_Peer = nil, cached_archive: ^Dns_Peer_Https = nil) -> bool {
 
 	// Pick an ephemeral free localhost TCP port for QMP.
 	probe_l := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or {
@@ -2307,20 +2325,34 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		out_str("modustool: [PASS] https://github.com/favicon.ico through guest DNS, TCP and TLS 1.3\n")
 		return true
 	}
+	if cached_archive != nil {
+		if opts.subcommand == "archive" && !archive_pin_guest(arena, &sess, true, timeout_ms) do return false
+		command := fmt_arena(arena, `recipes.fetch_pinned("https://source.test/source","{}","{}")`, cached_archive.archive_hash, cached_archive.tree_hash) or { return false }
+		if !qmp_type_ascii_line(arena, &sess, command) do return false
+		if !archive_result(arena, &sess, cached_archive, 0, timeout_ms) do return false
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
+		out_str("modustool: [PASS] verified pinned archive after collection and reboot without a network adapter\n")
+		return true
+	}
 	if dns_peer != nil {
 		if !qmp_type_ascii_line(arena, &sess, "start(\"network\")") do return false
 		cursor := qemu_session_wait_for(arena, &sess, "[network] #00000000:e3841e 31302e302e322e33n01", 0, timeout_ms) or { print_session_failure(arena, "dns", &sess); return false }
 		if dns_peer.https != nil {
-			if opts.subcommand == "fetch" {
-				if !qmp_type_ascii_line(arena, &sess, `recipes.fetch("https://wrong.test/source")`) do return false
-				refused := qemu_session_wait_for(arena, &sess, "[console]   outcome    Grant_Or_Right_Missing\r", cursor, timeout_ms) or { print_session_failure(arena, "fetch", &sess); return false }
-				if dns_peer.questions != 0 || dns_peer.https_served do return false
-				if !qmp_type_ascii_line(arena, &sess, `recipes.fetch("https://source.test/source")`) do return false
-				record := fmt_arena(arena, "[console] Archive_Reference\r\n[console]   archive_hash  {}\r\n[console]   tree_hash     {}\r", dns_peer.https.archive_hash, dns_peer.https.tree_hash) or { return false }
-				_ = qemu_session_wait_for(arena, &sess, record, refused, timeout_ms) or { print_session_failure(arena, "fetch", &sess); return false }
+			if opts.subcommand == "archive" || opts.subcommand == "fetch" {
+				if opts.subcommand == "archive" {
+					if !archive_pin_guest(arena, &sess, false, timeout_ms) do return false
+				} else {
+					if !qmp_type_ascii_line(arena, &sess, `recipes.fetch("https://wrong.test/source")`) do return false
+					refused := qemu_session_wait_for(arena, &sess, "[console]   outcome    Grant_Or_Right_Missing\r", cursor, timeout_ms) or { print_session_failure(arena, "fetch", &sess); return false }
+					if dns_peer.questions != 0 || dns_peer.https_served do return false
+					if !qmp_type_ascii_line(arena, &sess, `recipes.fetch("https://source.test/source")`) do return false
+					if !archive_result(arena, &sess, dns_peer.https, refused, timeout_ms) do return false
+				}
 				if !dns_peer.https_served || !dns_peer.https_closed || dns_peer.questions != 1 do return false
+				if !qmp_type_ascii_line(arena, &sess, "recipes.collect_garbage()") do return false
+				_ = qemu_session_wait_for(arena, &sess, "marked ", cursor, timeout_ms) or { print_session_failure(arena, opts.subcommand, &sess); return false }
 				if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) do return false
-				out_str("modustool: [PASS] recipes.fetch returned the expected archive and tree hashes\n")
+				out_str("modustool: [PASS] verified both archive hashes and collected unreferenced objects\n")
 				return true
 			}
 			if !qmp_type_ascii_line(arena, &sess, "start(\"https_check\")") do return false
@@ -2916,6 +2948,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  https            Fetch a source over TLS from the isolated peer\n")
 		out_str("  https_refusals   Check three certificate refusals and a missing TLS close notification\n")
 		out_str("  fetch            Download an archive from the console into the recipe store\n")
+		out_str("  archive          Update an archive pin and verify it after an offline reboot\n")
 		out_str("  github           Fetch the public GitHub icon over HTTPS (requires Internet)\n")
 		out_str("  session          Repeat 150 window launches and check resource use\n")
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
@@ -3027,7 +3060,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			memory.arena_reset(arena, mark)
 		}
 		return EXIT_OK
-	case "desktop", "windows", "session", "link", "dns", "https", "fetch", "github":
+	case "desktop", "windows", "session", "link", "dns", "https", "fetch", "archive", "github":
 		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
 	case "bootstrap_chain":
 		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE

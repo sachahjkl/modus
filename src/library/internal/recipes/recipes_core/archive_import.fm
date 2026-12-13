@@ -1,7 +1,6 @@
 #module recipes_core
 
 #import "modus:contract/blake3"
-#import "modus:contract/object_cache"
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:source_archive"
 
@@ -30,8 +29,7 @@ resolve_archive :: proc "contextless" (
 	return identity, .None, .None
 }
 
-// Only the trusted service supplies pins. A successful import needs a
-// recipe or a pin before the next collection.
+// Only the trusted service supplies pins.
 import_archive :: proc "contextless" (
 	state: ^Recipes_State,
 	space: []u8,
@@ -55,6 +53,10 @@ store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_ar
 	added := prepared.journal
 	transaction := Archive_Import{state = state, added = added}
 	problem := source_archive.write(prepared, {data = &transaction, put = archive_put})
+	if problem == .None {
+		transaction.refusal = archive_publish(state, {bytes = prepared.archive.bytes, tree = prepared.archive.tree})
+		if transaction.refusal != .None do problem = .Write
+	}
 	if problem != .None {
 		for transaction.count > 0 {
 			transaction.count -= 1
@@ -70,39 +72,41 @@ store_archive :: proc "contextless" (state: ^Recipes_State, prepared: ^source_ar
 archive_put :: proc "contextless" (data: rawptr, directory: bool, hash: blake3.Hash, bytes: []u8) -> bool {
 	transaction := (^Archive_Import)(data)
 	state := transaction.state
-	kind: object_cache.Cache_Object_Kind = directory ? .Tree : .Blob
-	size := u64(len(bytes))
-	switch stored_output_check(state, hash, kind, size) {
-	case .Whole:
-		return true
-	case .Damaged:
-		transaction.refusal = .Store_Damaged
-		return false
-	case .Absent:
+	// The writer already checked the canonical encoding. Match the entire
+	// stream even for a directory larger than the staging buffer.
+	length, check := archive_verify(state, hash, directory)
+	if check != .Input_Absent {
+		if check == .None && length != u64(len(bytes)) do check = .Store_Damaged
+		transaction.refusal = check
+		return check == .None
 	}
 
-	// Reserve the data and its block node. There is no realisation head.
-	// Eviction here can collect children that the root does not yet name.
-	if state.store.usage != nil {
-		fits, refusal := retention_fits(state, blocks_of_bytes(size) + 1, 0)
-		if !fits {
-			transaction.refusal = refusal == .None ? .Store_Full : refusal
-			return false
-		}
-	}
 	name := pr.blob_object_name(hash)
-	if state.store.remove == nil {
-		transaction.refusal = .Store_Failed
-		return false
-	}
-	// Large writes commit prefixes. Only the rename can expose the hash.
-	if pr.private_store_write(&state.store, ARCHIVE_STAGING_NAME, bytes) != .Ok ||
-	   pr.private_store_rename(&state.store, ARCHIVE_STAGING_NAME, pr.private_object_name_text(&name)) != .Ok {
-		_ = pr.private_store_remove(&state.store, ARCHIVE_STAGING_NAME)
-		transaction.refusal = .Store_Failed
-		return false
-	}
+	transaction.refusal = archive_commit(state, pr.private_object_name_text(&name), bytes)
+	if transaction.refusal != .None do return false
 	transaction.added[transaction.count] = hash
 	transaction.count += 1
 	return true
+}
+
+@(private)
+archive_commit :: proc "contextless" (state: ^Recipes_State, name: string, bytes: []u8) -> pr.Recipe_Refusal {
+	// Reserve the data and its block node. There is no realisation head.
+	// Eviction here can collect children that the root does not yet name.
+	if state.store.usage != nil {
+		fits, refusal := retention_fits(state, blocks_of_bytes(u64(len(bytes))) + 1, 0)
+		if !fits {
+			return refusal == .None ? .Store_Full : refusal
+		}
+	}
+	if state.store.remove == nil {
+		return .Store_Failed
+	}
+	// Large writes commit prefixes. Only the rename can expose the hash.
+	if pr.private_store_write(&state.store, ARCHIVE_STAGING_NAME, bytes) != .Ok ||
+	   pr.private_store_rename(&state.store, ARCHIVE_STAGING_NAME, name) != .Ok {
+		_ = pr.private_store_remove(&state.store, ARCHIVE_STAGING_NAME)
+		return .Store_Failed
+	}
+	return .None
 }

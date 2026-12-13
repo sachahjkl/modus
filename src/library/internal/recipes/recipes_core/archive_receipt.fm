@@ -1,0 +1,83 @@
+#module recipes_core
+
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:source_archive"
+
+@(private)
+ARCHIVE_RECEIPT_PREFIX :: "archive_receipt_"
+
+// Format: the header, archive hash, tree hash and checksum of the preceding bytes.
+@(private)
+ARCHIVE_RECEIPT_BODY :: format_header.HEADER_SIZE + 2 * blake3.HASH_SIZE
+@(private)
+ARCHIVE_RECEIPT_SIZE :: ARCHIVE_RECEIPT_BODY + blake3.HASH_SIZE
+
+@(private)
+archive_receipt_name :: proc "contextless" (hash: blake3.Hash) -> (name: pr.Private_Object_Name) {
+	name.length = copy(name.bytes[:], transmute([]u8)string(ARCHIVE_RECEIPT_PREFIX))
+	key := source_archive.receipt_key(hash)
+	name.length += copy(name.bytes[name.length:], key[:])
+	return name
+}
+
+@(private)
+archive_receipt_read :: proc "contextless" (port: ^pr.Private_Store_Port, text: string) -> (pin: source_archive.Identity, found: bool, refusal: pr.Recipe_Refusal) {
+	buffer: [ARCHIVE_RECEIPT_SIZE]u8
+	bytes, status := pr.private_store_read(port, text, buffer[:])
+	switch status {
+	case .Absent: return {}, false, .None
+	case .Failed: return {}, false, .Store_Failed
+	case .Too_Large: return {}, false, .Store_Damaged
+	case .Ok:
+	}
+	if len(bytes) != ARCHIVE_RECEIPT_SIZE || !format_header.accepted(format_header.header_read(bytes, .Archive_Receipt)) {
+		return {}, false, .Store_Damaged
+	}
+	copy(pin.bytes[:], bytes[format_header.HEADER_SIZE:][:blake3.HASH_SIZE])
+	copy(pin.tree[:], bytes[ARCHIVE_RECEIPT_BODY - blake3.HASH_SIZE:ARCHIVE_RECEIPT_BODY])
+	checksum: blake3.Hash
+	copy(checksum[:], bytes[ARCHIVE_RECEIPT_BODY:])
+	name := archive_receipt_name(pin.bytes)
+	zero: blake3.Hash
+	if pin.bytes == zero || pin.tree == zero ||
+	   text != pr.private_object_name_text(&name) || checksum != blake3.hash(bytes[:ARCHIVE_RECEIPT_BODY]) {
+		return {}, false, .Store_Damaged
+	}
+	return pin, true, .None
+}
+
+@(private)
+archive_receipt_match :: proc "contextless" (state: ^Recipes_State, expected: source_archive.Identity) -> (bool, pr.Recipe_Refusal) {
+	zero: blake3.Hash
+	if expected.bytes == zero || expected.tree == zero do return false, .Hash_Mismatch
+	name := archive_receipt_name(expected.bytes)
+	pin, found, refusal := archive_receipt_read(&state.store, pr.private_object_name_text(&name))
+	if !found do return false, refusal
+	if pin != expected do return false, .Hash_Mismatch
+	return true, .None
+}
+
+@(private)
+archive_publish :: proc "contextless" (state: ^Recipes_State, pin: source_archive.Identity) -> pr.Recipe_Refusal {
+	found, refusal := archive_receipt_match(state, pin)
+	if refusal != .None || found do return refusal
+	buffer: [ARCHIVE_RECEIPT_SIZE]u8
+	if !format_header.header_write(buffer[:], .Archive_Receipt) do return .Store_Failed
+	pin := pin
+	copy(buffer[format_header.HEADER_SIZE:], pin.bytes[:])
+	copy(buffer[ARCHIVE_RECEIPT_BODY - blake3.HASH_SIZE:], pin.tree[:])
+	checksum := blake3.hash(buffer[:ARCHIVE_RECEIPT_BODY])
+	copy(buffer[ARCHIVE_RECEIPT_BODY:], checksum[:])
+	name := archive_receipt_name(pin.bytes)
+	return archive_commit(state, pr.private_object_name_text(&name), buffer[:])
+}
+
+archive_forget :: proc "contextless" (state: ^Recipes_State, expected: source_archive.Identity) -> pr.Recipe_Refusal {
+	found, refusal := archive_receipt_match(state, expected)
+	if !found do return refusal
+	name := archive_receipt_name(expected.bytes)
+	if pr.private_store_remove(&state.store, pr.private_object_name_text(&name)) != .Ok do return .Store_Failed
+	return .None
+}

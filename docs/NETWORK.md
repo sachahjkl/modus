@@ -370,6 +370,12 @@ downloads the archive. The recipe service stores the files and directories
 by hash. It returns `archive_hash` for the downloaded bytes and
 `tree_hash` for the root directory.
 
+The recipe store keeps the tree until you release its archive reference.
+Use `recipes.fetch_pinned(address, archive_hash, tree_hash)` to check the
+stored tree before downloading it. The second boot of `machine fetch`
+runs this command without a network adapter. Use `modustool machine archive`
+to check that the Lex pin survives the same restart.
+
 Use a tar file or a tar file compressed as a single gzip member.
 The signed plan must name the origin. The test address is local to this
 machine check.

@@ -172,10 +172,15 @@ Each other end refuses the build, and no realisation is kept: an exit status tha
 
 ### The retention and garbage collection of the store
 
+Link pending directories and tree parts through their existing marks.
+One node buffer serves the whole pass. The number of distinct objects
+bounds the work list. A folder at the storage nesting limit must remain
+collectable even when its ancestors span several tree parts.
+
 All content-addressed objects in the private store of `recipes` — outputs of builders (`storage.freeze_tree`), outputs of guest builds, inputs from `put`/`put_memory`, and objects fetched from an object cache — share one layout: the exact 64 lowercase hexadecimal digits of their BLAKE3 hash (`<64-hex>`) at the root of the store. Realisation heads (`realisation_<hash>`) and stored recipes (`recipe_<hash>`) carry their prefixes and never collide with 64-digit hexadecimal names. One mark-and-sweep pass (`retention.odin`, `retention_collect`) marks each object that something names, to the leaves of its trees, using the full 32-byte hash: each realisation object of the store (its output), each recipe object of the store and each registered recipe (its inputs, and the kernel and the initial archive of a guest spec), each queued or running build (`queue` and active `state.building`), each explicit pin (`pins`), and each put of the window of now and of the window before. Then it removes each 64-hex content-addressed object that is not marked. The realisations and the recipes stay. A mark and a walk are apart: a tree that one namer marked is still walked when another names it as a tree, so its children stay whatever named it first; a put or a pin names an object of any kind, which the pass reads to know if it is a tree.
 
 - **When.** At the start of the service, after each guest build, after each local builder or native C build that writes or disagrees on an output, inside `retention_make_room` before evicting live realisations (so unreferenced orphan blobs and orphaned tree children are reclaimed before cached realisations are evicted), and on demand through the `recipes.collect_garbage` export (requiring `Acts_For_Principal`, returning `{marked, kept, removed}`) and the `recipes.collect_garbage` console command.
-- **Its bounds.** At most `RETENTION_MARKS_MOST` (16 384) marked hashes and trees of `RETENTION_DEPTH_MOST` (16) levels. A pass that passes a bound, or that cannot list or read the store, removes nothing: a pass never removes an object that it could not prove unnamed.
+- **Its bound.** The mark table has `RETENTION_MARKS_MOST` slots. One stays empty to terminate a lookup. If the table fills or a store read fails, the pass removes nothing. Directory depth does not limit collection.
 - **A put lasts two windows.** An object of `put` or `put_memory` that no recipe names stays for the window of its put and the window after, then the next pass removes it.
 - **Refused: two layouts (`blob_<52-hex>` at root and `objects/<64-hex>` in a subtree).** Two layouts split inputs from outputs, truncated hashes to 52 hex digits, and left frozen outputs unreachable from retention and guest builds. One `<64-hex>` layout at the root matches `storage.freeze_tree` and `storage.tree_read` with zero copies.
 - **Refused: a count of the references of each object.** Each write of a realisation, of a recipe and of an output would change counts of other objects, and a stop between two writes leaves a count that names nothing. The marks are computed again from what the store holds.
@@ -217,7 +222,7 @@ hash cannot serve as a pin.
 The trusted recipes core takes archive bytes and the two hashes of a pin.
 It checks both hashes before it touches the private store. The archive
 writer supplies blobs and canonical tree nodes in child-first order.
-The root is the last commit. An empty file is a blob of zero bytes.
+The root is the last content object. An empty file is a blob of zero bytes.
 An archive grants no network access and creates no realisation.
 
 The service serialises the import with collection. It checks each existing
@@ -233,8 +238,20 @@ If a write or rename stops early, cleanup targets staging alone for that
 object. A cache hit needs no write or rename.
 
 On refusal it removes only objects it added, in reverse order. A stop
-can leave unreferenced children for the next collection. The caller must
-pin the root or register its recipe before collection to keep the tree.
+can leave unreferenced objects for the next collection.
+
+The last commit publishes a private archive receipt by atomic rename.
+It uses the same space guard as a content object. The name indexes the
+archive byte hash. The versioned record carries both full hashes and a
+checksum, so collection can detect damage without a caller's pin.
+A repeated import leaves a matching receipt in place. A conflicting
+receipt stops the import. Two byte streams can name the same tree.
+
+Each receipt keeps the tree and its descendants until explicit discard.
+Collection checks the receipts and tree metadata before sweeping.
+Discard removes only the receipt that matches both hashes. A lookup
+checks the receipt, then hashes every tree node and every blob. A missing
+object is a cache miss. Damaged bytes are a refusal.
 
 An explicit `recipes.fetch` resolves a new pin outside a build. Only a
 caller that acts for its principal can ask. The service checks a private
@@ -245,7 +262,7 @@ disconnects and copies the exact byte count into private memory.
 
 The remaining page budget bounds unpacking. The service returns the
 archive hash and the canonical tree hash only after the same import
-transaction commits the root. A refusal publishes no reference. The
+transaction commits the receipt. A refusal publishes no reference. The
 address never takes the place of either hash in a build.
 
 ### The fetcher

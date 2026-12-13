@@ -1,0 +1,130 @@
+#module archive_check
+
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/lexicon_pins"
+module :: #import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/plans_recipes_status"
+#import "modus:contract/ring"
+#import "modus:system"
+
+// The same boot image and service connection mappings as build_check.
+MODULE_START_OBJECTS :: [?]system.Start_Object{32}
+
+requests: ring.Ring
+connection: system.Call_Connection
+file: []u8
+
+expected :: pr.Archive_Reference{
+	archive_hash = {
+		0x69, 0xdc, 0x40, 0x15, 0xc5, 0xa6, 0xff, 0x37, 0x38, 0x10, 0xc7, 0xc5, 0x67, 0x81, 0xeb, 0x1d,
+		0x33, 0x96, 0x5f, 0xbf, 0x54, 0x22, 0xfc, 0x80, 0x24, 0xe0, 0x12, 0x65, 0x2c, 0x7f, 0x70, 0x5a,
+	},
+	tree_hash = {
+		0xa2, 0x26, 0xe0, 0x55, 0xca, 0x59, 0xa0, 0x6c, 0xe7, 0xcd, 0xfe, 0x8f, 0xe7, 0xfc, 0xfb, 0x37,
+		0x7b, 0xb1, 0x8d, 0x57, 0x61, 0xa3, 0xfb, 0xec, 0x64, 0x7e, 0xd0, 0xf7, 0xb1, 0xf8, 0xbe, 0xb7,
+	},
+}
+
+wrong :: proc "contextless" (what: string, value: i64 = 0) -> ! {
+	system.log_fact(.Error, Wrong{value = value}, what)
+	system.stop(.Failed)
+}
+
+text_argument :: proc "contextless" (text: string) -> isolated.Argument {
+	return {text = transmute([]u8)text}
+}
+
+call :: proc "contextless" (name: string, arguments: []isolated.Argument, rows: []u8 = nil) -> bool {
+	export := module.export_find(file, name)
+	if export == 0 do wrong("missing export")
+	error: errors.Error_Record
+	count, outcome := system.call_isolated(&connection, file, export, arguments, &error,
+		rows = rows, deadline = system.answer_deadline(system.time()))
+	if name == "pins" && outcome == .Nothing_Has_That_Name && count == 0 &&
+	   error.kind == i64(errors.Kind.Absent) && error.argument == 1 && error.found == i64(pr.Lexicon_Refusal.Unknown_Lexicon) {
+		return false
+	}
+	if outcome != .Succeeded do wrong(name, i64(outcome))
+	if count != 1 do wrong("expected one pin", count)
+	return true
+}
+
+check_pins :: proc "contextless" () -> bool {
+	// A second row exposes excess results even when the caller truncates the table.
+	rows: [2]pr.Pin_Row
+	arguments := [?]isolated.Argument{text_argument("archive_fixture")}
+	if !call("pins", arguments[:], ([^]u8)(&rows)[:size_of(rows)]) do return false
+	pin := pr.Pin_Row{
+		source_kind = plans_recipes_status.Pin_Source_Kind_Word(plans_recipes_status.Pin_Source_Kind.Archive),
+		archive_hash = expected.archive_hash,
+		tree_hash = expected.tree_hash,
+	}
+	copy(pin.name[:], "source")
+	if rows[0] != pin do wrong("unexpected archive pin")
+	return true
+}
+
+load_fixture :: proc "contextless" () {
+	archive := blake3.hash(transmute([]u8)string("old archive"))
+	tree := blake3.hash(transmute([]u8)string("old tree"))
+	pin, refusal, _ := lexicon_pins.archive_pin_make("source", "https://source.test/source", archive, tree)
+	if refusal != .None do wrong("cannot make source pin", i64(refusal))
+	pins := [?]lexicon_pins.Pin{pin}
+	// The output header, record tag, field count and one field.
+	output: [declaration_eval.OUTPUT_HEADER_BYTES + 1 + 4 + lexicon_pins.PIN_OUTPUT_BYTES_MOST]u8
+	length, problem := lexicon_pins.pins_write_output(pins[:], output[:])
+	if problem.refusal != .None do wrong("cannot encode pins", i64(problem.refusal))
+
+	evaluation: [pr.LEXICON_NEW_EVALUATION_BYTES]u8
+	writer := declaration_eval.output_writer_start(evaluation[:], {status = .Ok})
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 3)
+	declaration_eval.output_write_string(&writer, "about")
+	declaration_eval.output_write_text(&writer, "Provides a test lexicon.")
+	declaration_eval.output_write_string(&writer, "license")
+	declaration_eval.output_write_text(&writer, "MIT")
+	declaration_eval.output_write_string(&writer, "source")
+	declaration_eval.output_write_tree(&writer, tree)
+	if writer.overflow do wrong("cannot encode lexicon")
+	arguments := [?]isolated.Argument{
+		text_argument("archive_fixture"),
+		{table = {records = evaluation[:writer.written], count = u64(writer.written)}},
+		{table = {records = output[:length], count = u64(length)}},
+	}
+	call("load", arguments[:])
+}
+
+@(export, link_name = "entry")
+entry :: proc "c" (ctx: ^system.Context) -> ! {
+	opened, status := system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
+	if status != .Succeeded do wrong("cannot open root ring", i64(status))
+	requests = opened
+	address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
+	if mapped != .Succeeded do wrong("cannot map image", i64(mapped))
+	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+	connected: call_outcome.Call_Outcome
+	connection, connected = system.service_connection(&requests, 1, "lexicons")
+	if connected != .Succeeded do wrong("cannot connect to lexicons", i64(connected))
+	entry := system.image_entry_of(image, connection.module_hash)
+	if entry == nil || !system.image_entry_check(image, nil, entry) do wrong("cannot verify lexicons")
+	file = image[entry.offset:][:entry.size]
+
+	if check_pins() {
+		system.log_fact(.Info, Restored{})
+		system.stop(.Done)
+	}
+	load_fixture()
+	arguments := [?]isolated.Argument{text_argument("archive_fixture"), text_argument("source")}
+	rows: [2]pr.Archive_Reference
+	call("update", arguments[:], ([^]u8)(&rows)[:size_of(rows)])
+	if rows[0] != expected do wrong("unexpected archive reference")
+	if !check_pins() do wrong("missing lexicon after update")
+	system.log_fact(.Info, Updated{})
+	system.stop(.Done)
+}

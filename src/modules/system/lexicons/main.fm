@@ -1,8 +1,7 @@
 // Delegated lexicons service implementing Role.Lexicons
 // (src/md/features/declarations.md, "The services of the declarations").
 //
-// Keeps the loaded lexicons and their pins for lexicons.load, update and
-// pins (exports.odin), and manages ephemeral child console contexts for
+// Keeps the loaded lexicons and their pins (exports.fm), and manages child console contexts for
 // lexicons.enter and exit with zero installed state.
 #module lexicons_service
 
@@ -27,6 +26,8 @@ Lexicons_Status :: struct {
 
 // Package-level BSS state so buffers never live on the stack.
 service_state: lexicons_core.Lexicons_State
+resolver_root: system.Handle
+resolver_image: []u8
 service_ring: ring.Ring
 service_region_base: [^]u8
 service_region_bytes: u64
@@ -226,7 +227,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		service_region_bytes = pages * system.PAGE_SIZE
 	}
 
-	lexicons_core.state_init(&service_state, u32(ctx.values[pr.LEXICONS_CONTEXT_VALUE_DISPLAY_SLOT]))
+	display_slot := u32(ctx.values[pr.LEXICONS_CONTEXT_VALUE_DISPLAY_SLOT])
+	if image := ctx.handles[system.GRANT_IMAGE]; image != 0 {
+		address, mapped := system.memory_map(image, {})
+		if mapped != .Succeeded do fail("cannot map the lexicons boot image")
+		resolver_image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+		resolver_root = ctx.handles[system.GRANT_ROOT]
+	}
+	lexicons_core.state_init(&service_state, display_slot)
 	store_port, store_open := storage_port.bind(ctx)
 	lexicons_core.loaded_lexicons_init(&loaded_lexicons, store_port)
 	system.log_fact(.Info, Service_Ready{store = store_open ? 1 : 0})

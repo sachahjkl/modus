@@ -84,7 +84,7 @@ Root_Command :: enum u32 {
 	// with `Absent` (unit `Grants`); a row whose principal has its session
 	// locked with `Absent` (unit `Principals`).
 	Connect    = 3,
-	Disconnect = 4, // End the connection to the service with this name; with values[4] not 0, the connection for that row of the client table, as Connect names it.
+	Disconnect = 4, // Name and optional client row in values[4], or only the Connect process handle in values[6].
 	// Grants takes a name in values[0..3] or a process slot and serial in
 	// values[4..5]. The other fields are zero. The completion
 	// has two sets of Root_Grant (bit n: grant n): values[0] the grants that

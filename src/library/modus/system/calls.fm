@@ -592,7 +592,7 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 	// The root service can start the service first: only the hang bound
 	// ends this wait.
 	record := root_answer_wait(requests, tag) or {
-		connect_give_up(requests, tag, tag, packed)
+		connect_give_up(requests, tag)
 		return {}, .Deadline_Passed_During_The_Call
 	}
 	if answer, _ := call_outcome.completion_outcome(record.kind, record.values); answer != .Succeeded {
@@ -614,7 +614,7 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 	if status != .Succeeded {
 		// The root service holds its side of the connection: it ends it,
 		// else it refuses the next Connect of this caller to the service.
-		service_disconnection(requests, tag, packed)
+		service_disconnection(requests, tag, connection.process)
 		call_connection_end(&connection)
 		return {}, own_operation_outcome(status)
 	}
@@ -622,7 +622,7 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 	// The service maps the ring when it reads the Connect of the root
 	// service, which can be after its start on demand: no call before.
 	if connection_ready_wait(&connection.calls, connection.process) != .Ready {
-		service_disconnection(requests, tag, packed)
+		service_disconnection(requests, tag, connection.process)
 		call_connection_end(&connection)
 		return {}, .Callee_Unavailable
 	}
@@ -634,9 +634,8 @@ service_connection :: proc "contextless" (requests: ^ring.Ring, tag: u32, name: 
 // and refuses the next Connect of this caller to the service. It waits for
 // the answer, so that no answer with the tag stays in the ring for a later
 // request that uses the same tag.
-@(private = "file")
-service_disconnection :: proc "contextless" (requests: ^ring.Ring, tag: u32, packed: [4]u64) {
-	if !send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Disconnect), tag = tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}}) {
+service_disconnection :: proc "contextless" (requests: ^ring.Ring, tag: u32, process: Handle) {
+	if process == 0 || !send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Disconnect), tag = tag, values = {6 = u64(process)}}) {
 		return
 	}
 	root_answer_wait(requests, tag)

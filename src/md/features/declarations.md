@@ -608,6 +608,8 @@ development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read | 
 
 ### Lexicons
 
+For an archive, `lexicons.update(name, input)` takes the address only from the loaded pin of the acting principal. The caller cannot supply a replacement address or either hash. `recipes.resolve_archive` derives both hashes from one download. The service keeps the result private until it checks the pin again and writes both hashes in one store operation. Only then does the caller receive one archive reference. A manual tree change belongs to `lexicons.set_tree` for git pins: a tree alone cannot identify the bytes of an archive.
+
 A lexicon is a record with a source, its declaration inputs, its outputs and its development field: `lexicon { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. `lexicon` is a name of the evaluation: the record that it takes names the input that gives a catalog, so no catalog can give it. The value of a lexicon is its outputs ([lexicon_inputs.md](lexicon_inputs.md), "The value of a lexicon is its outputs").
 
 - The output `default` is the one that `recipes.build(p)` realises.

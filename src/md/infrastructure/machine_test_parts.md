@@ -84,6 +84,9 @@ test client. The console sends the URL to `recipes`. Only `recipes`
 connects to the source process, which gets neither the recipe store
 nor the principal's other connections. Require the two independently
 calculated hashes in the console output from the same call.
+Collect unreferenced objects, then boot again on the same disk without
+a network adapter. A pinned request must verify both hashes and every
+file before it returns the same record. A second download cannot pass.
 The peer authenticates the guest's reciprocal close with the remaining TLS read keys. It records shutdown only after both FINs and the acknowledgment of its own FIN.
 The next TCP deadline bounds the machine poll so a lost segment can trigger retransmission even on a silent link.
 
@@ -123,3 +126,16 @@ The next TCP deadline bounds the machine poll so a lost segment can trigger retr
 Built: the table, the derived refusal, volumes and guide check, the run of a part, the files beside the log, the shared boot volume, the names of the pictures, the ports, the pool with its bound by processors and by memory, the share of the host in the line of a failed wait, the run state of QEMU in the processors report, the times of each part, a part on a given build, a step range of one machine of a part, and a derivation of the flake for each part, and a binary of the tool for each part, with the run of each row registered by the files of its part.
 
 Left: a way for `nix flake check` to take the bound by memory, which today only `modustool test` and `screenshots` apply; the main scenario in named sections, so that its sections run as parts at once; the host test folders of `modustool check` through the process pool of the build.
+
+## Archive pins across boots
+
+`archive_check` uses the caller's lexicon as the only record of progress.
+Only an explicit unknown-lexicon reply permits it to load `archive_fixture`.
+The initial archive and tree hashes differ from the fixture hashes. This
+makes a reply that echoes the old pin visible.
+
+The first boot checks both the isolated update reply and a separate read
+of the pin. The next boot checks the same row without loading or updating.
+Distinct facts let the host reject a second successful download if the
+store lost the pin. The guest calls only `lexicons`, so it cannot bypass
+the service to fetch the archive or inspect its private store.

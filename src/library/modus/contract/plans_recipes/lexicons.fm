@@ -29,7 +29,7 @@ LEXICON_DEVELOPMENT_HASH_DOMAIN :: "modus lexicon development v1"
 // Context slots for the delegated lexicons service.
 LEXICONS_SERVICE_RING_SLOT :: 10
 LEXICONS_SERVICE_REGION_SLOT :: 11
-LEXICONS_CONTEXT_VALUE_DISPLAY_SLOT :: 0
+LEXICONS_CONTEXT_VALUE_DISPLAY_SLOT :: 3 // Words 0 through 2 carry the image and service file.
 
 // Closed set of actions handled by a source module under the unified resolver
 // and fetcher contract.

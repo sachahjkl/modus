@@ -15,6 +15,11 @@
 #import "modus:contract/plans_recipes_status"
 #import "modus:contract/tree_hash"
 
+Recipe_Caller :: enum u64 {
+	Ordinary = 0,
+	Archive_Resolver = 1,
+}
+
 // Domain separation context string passed to blake3.derive_key so recipe
 // hashes are cryptographically separated from objects, trees, and plans.
 RECIPE_HASH_DOMAIN :: "modus recipe v2"

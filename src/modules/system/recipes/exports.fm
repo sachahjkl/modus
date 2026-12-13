@@ -837,8 +837,6 @@ collect_garbage :: proc "c" (result: ^[]Collect_Result, error: ^errors.Error_Rec
 	case .None:
 	case .Marks_Full:
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Objects, 0, i64(res.marked), recipes_core.RETENTION_MARKS_MOST)
-	case .Too_Deep:
-		return call_outcome.fail(error, .Data_Damaged, .Too_Long, .Trees, 0, 0, recipes_core.RETENTION_DEPTH_MOST)
 	case .Store_Failed:
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .Store)
 	}

@@ -351,7 +351,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "archive_source", scope = .Session, grants = {.Serve, .Network}, terms = {on_demand = true}},
 	// The holder of the role Lexicons: the pins of each lexicon in its
 	// private store (src/md/features/declarations.md).
-	{name = "lexicons", scope = .Session, grants = {.Serve, .Store}, terms = {on_demand = true}},
+	{name = "lexicons", scope = .Session, grants = {.Serve, .Store, .Connect, .Image}, terms = {callable = {0 = "recipes"}, on_demand = true}},
 	// The collector of principal 0: the audit spaces of the record outputs
 	// that a wiring gives it, as segments chained by their hash in its
 	// private store, and the act records of the wide grants
@@ -653,6 +653,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// acts for its principal; the boot image gives the hash of the test
 	// builder and the descriptions of the exports of recipes.
 	{name = "build_check", scope = .Session, grants = {.Connect, .Image, .Acts_For_Principal}, terms = {callable = {0 = "recipes"}}},
+	{name = "archive_check", scope = .Session, grants = {.Connect, .Image, .Acts_For_Principal}, terms = {callable = {0 = "lexicons"}}},
 	// The planners of the tests of the script font set: the grants of
 	// plan_applier, for a plan of one entry Script_Fonts. They get the
 	// font outlines, as each process that draws text, and hash them.

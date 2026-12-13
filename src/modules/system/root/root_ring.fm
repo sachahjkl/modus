@@ -142,7 +142,7 @@ root_command_answer :: proc "contextless" (item: ^Started, record: ^ring.Record)
 	raw_name := system.name_of(name_bytes[:])
 	name := raw_name
 	resolved_ok := true
-	if record.kind == u32(root_ring.Root_Command.Connect) || record.kind == u32(root_ring.Root_Command.Disconnect) {
+	if record.kind == u32(root_ring.Root_Command.Connect) || (record.kind == u32(root_ring.Root_Command.Disconnect) && record.values[6] == 0) {
 		name, resolved_ok = role_target_resolve_strict(raw_name)
 	}
 	// The sender first: a name that names no service is said only to a
@@ -195,10 +195,14 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		for &connection in connections {
 			// values[4]: the row of the client table that the connection is
 			// for, as Connect named it; 0 for none.
-			if connection.caller == item && !connection.history && connection.client.place == int(min(record.values[4], u64(max(int)))) && system.name_of(connection.service.name[:]) == name {
-				disconnect(&connection)
-				answer.outcome, answer.values = .Succeeded, {}
+			if connection.caller != item || connection.history || u64(connection.client.place) != record.values[4] do continue
+			if record.values[6] != 0 {
+				if name != "" || record.values[4] != 0 || record.values[5] != 0 || u64(connection.caller_service_handle) != record.values[6] do continue
+			} else if system.name_of(connection.service.name[:]) != name {
+				continue
 			}
+			disconnect(&connection)
+			answer.outcome, answer.values = .Succeeded, {}
 		}
 	case .Grants:
 		answer.outcome = root_ring.refuse(&answer.values, .Nothing_Has_That_Name, kind, .Absent, .Processes, 1)

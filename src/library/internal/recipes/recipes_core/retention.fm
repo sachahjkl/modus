@@ -49,9 +49,6 @@ builder_output_block_limit :: proc "contextless" (recipe_block_limit: u64, store
 // The hashes that one pass can mark: the objects that the realisations and
 // the recipes of the store name, to the leaves of their trees.
 RETENTION_MARKS_MOST :: 16384
-// The depth of the trees that a pass walks. A deeper tree ends the pass
-// with nothing removed.
-RETENTION_DEPTH_MOST :: 16
 // The names of one page of a list of the store.
 RETENTION_PAGE_NAMES :: 64
 
@@ -64,8 +61,7 @@ RETENTION_NAME_HASH_BYTES :: blake3.HASH_SIZE
 Retention_Refusal :: enum u8 {
 	None         = 0,
 	Marks_Full   = 1, // More objects are named than the marks hold.
-	Too_Deep     = 2, // A tree is deeper than RETENTION_DEPTH_MOST.
-	Store_Failed = 3, // A list or a read of the store failed.
+	Store_Failed = 2, // A list or a read of the store failed.
 }
 
 // The memory of one pass, kept by the caller: the marks, a page of names,
@@ -77,7 +73,7 @@ Retention_Workspace :: struct {
 	name_bytes:        [RETENTION_PAGE_NAMES * tree_hash.ENTRY_NAME_CAPACITY]u8,
 	after:             [tree_hash.ENTRY_NAME_CAPACITY]u8, // The last name of the page before.
 	object:            [max(pr.REALISATION_OBJECT_HEAD_SIZE, pr.MAX_RECIPE_OBJECT_BYTES)]u8,
-	nodes:             [RETENTION_DEPTH_MOST][tree_hash.MAX_ENCODED_TREE_BYTES]u8,
+	node:              [tree_hash.MAX_ENCODED_TREE_BYTES]u8,
 	entry_names:       pr.Entry_Name_Table,
 	entry_names_arena: [pr.RING_ENTRY_NAMES_MOST - pr.ENTRY_NAMES_INLINE]pr.Entry_Name,
 	recipe:            pr.Recipe_Spec,
@@ -90,6 +86,9 @@ Retention_Workspace :: struct {
 Retention_Mark :: struct {
 	key:    [RETENTION_NAME_HASH_BYTES]u8,
 	walked: bool,
+	kind: Retention_Kind,
+	next: ^Retention_Mark,
+	complete: bool, // A receipt also requires every directory to be present.
 }
 
 // What a namer says of the kind of an object: a put names an object of any
@@ -164,24 +163,44 @@ retention_marked :: proc "contextless" (workspace: ^Retention_Workspace, key: [R
 	return false
 }
 
-// retention_mark_object marks an object and, for a tree, each object under
-// it that the store holds. A tree that the store lacks names nothing more:
-// the store has nothing under it to keep.
+// Each mark can enter the work list once per walk. Reuse one node buffer
+// for all directories and parts, regardless of the depth of a stored tree.
 @(private = "file")
-retention_mark_object :: proc "contextless" (workspace: ^Retention_Workspace, port: ^pr.Private_Store_Port, kind: Retention_Kind, hash: blake3.Hash, depth: int) -> Retention_Refusal {
+retention_mark_object :: proc "contextless" (workspace: ^Retention_Workspace, port: ^pr.Private_Store_Port, kind: Retention_Kind, hash: blake3.Hash, required: bool = false) -> Retention_Refusal {
+	pending: ^Retention_Mark
+	retention_schedule(workspace, &pending, kind, hash, required) or refusal { return refusal }
+	for pending != nil {
+		mark := pending
+		pending = mark.next
+		mark.next = nil
+		retention_walk(workspace, port, mark, &pending, required) or refusal { return refusal }
+	}
+	return .None
+}
+
+@(private = "file")
+retention_schedule :: proc "contextless" (workspace: ^Retention_Workspace, pending: ^^Retention_Mark, kind: Retention_Kind, hash: blake3.Hash, required: bool) -> Retention_Refusal {
 	mark, refusal := retention_mark(workspace, retention_key(hash))
-	if refusal != .None || mark == nil || mark.walked || kind == .Blob {
-		return refusal
-	}
-	if depth >= RETENTION_DEPTH_MOST {
-		return .Too_Deep
-	}
+	if required && mark == nil && refusal == .None do return .Store_Failed
+	if refusal != .None || mark == nil || (mark.walked && (!required || mark.complete)) || kind == .Blob do return refusal
+	mark.walked = true
+	mark.complete = required
+	mark.kind = kind
+	mark.next = pending^
+	pending^ = mark
+	return .None
+}
+
+@(private = "file")
+retention_walk :: proc "contextless" (workspace: ^Retention_Workspace, port: ^pr.Private_Store_Port, mark: ^Retention_Mark, pending: ^^Retention_Mark, required: bool) -> Retention_Refusal {
+	hash := blake3.Hash(mark.key)
+	kind := mark.kind
 	name := pr.blob_object_name(hash)
-	bytes, status := pr.private_store_read(port, pr.private_object_name_text(&name), workspace.nodes[depth][:])
+	bytes, status := pr.private_store_read(port, pr.private_object_name_text(&name), workspace.node[:])
 	switch status {
 	case .Ok:
 	case .Absent:
-		return .None
+		return required ? .Store_Failed : .None
 	case .Too_Large:
 		// An object larger than a node of a tree is a blob: a put of it
 		// names nothing more. A namer that says Tree names a damaged one.
@@ -189,13 +208,15 @@ retention_mark_object :: proc "contextless" (workspace: ^Retention_Workspace, po
 	case .Failed:
 		return .Store_Failed
 	}
-	if kind == .Unknown {
+	if required {
+		actual, tree_refusal := tree_hash.tree_hash(bytes)
+		if tree_refusal != .None || actual != hash do return .Store_Failed
+	} else if kind == .Unknown {
 		if _, tree_refusal := tree_hash.tree_validate(bytes); tree_refusal != .None {
 			return .None
 		}
 	}
-	mark.walked = true
-	return retention_mark_tree(workspace, port, bytes, depth)
+	return retention_mark_tree(workspace, pending, bytes, required)
 }
 
 // retention_page_after keeps the last name of a page, from which the next
@@ -210,14 +231,15 @@ retention_page_after :: proc "contextless" (workspace: ^Retention_Workspace, pag
 }
 
 @(private = "file")
-retention_mark_tree :: proc "contextless" (workspace: ^Retention_Workspace, port: ^pr.Private_Store_Port, tree_bytes: []u8, depth: int) -> Retention_Refusal {
+retention_mark_tree :: proc "contextless" (workspace: ^Retention_Workspace, pending: ^^Retention_Mark, tree_bytes: []u8, required: bool) -> Retention_Refusal {
 	count := tree_hash.tree_validate(tree_bytes) or {
 		return .None // Not a tree: it names nothing.
 	}
-	for index in 0 ..< count {
-		entry := tree_hash.tree_entry_at(tree_bytes, index) or {
-			return .None
-		}
+	offset := tree_hash.HEADER_SIZE
+	for _ in 0 ..< count {
+		entry, next, ok := tree_hash.tree_entry_next(tree_bytes, offset)
+		if !ok do return .Store_Failed
+		offset = next
 		kind := Retention_Kind.Blob
 		switch entry.kind {
 		case .Object:
@@ -225,7 +247,7 @@ retention_mark_tree :: proc "contextless" (workspace: ^Retention_Workspace, port
 		case .Tree, .Part: // A part is a node of a tree: it and its entries are kept.
 			kind = .Tree
 		}
-		retention_mark_object(workspace, port, kind, entry.hash, depth + 1) or refusal {
+		retention_schedule(workspace, pending, kind, entry.hash, required) or refusal {
 			return refusal
 		}
 	}
@@ -240,7 +262,7 @@ retention_mark_recipe :: proc "contextless" (workspace: ^Retention_Workspace, po
 	for index in 0 ..< min(spec.input_count, pr.MAX_RECIPE_INPUTS) {
 		input := &spec.inputs[index]
 		kind: Retention_Kind = input.kind == .Tree ? .Tree : .Blob
-		retention_mark_object(workspace, port, kind, input.hash, 0) or refusal {
+		retention_mark_object(workspace, port, kind, input.hash) or refusal {
 			return refusal
 		}
 	}
@@ -307,7 +329,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 	// Explicit pins (e.g. active outputs or principal-pinned roots) keep their
 	// object and recursive tree closure alive.
 	for hash in pins {
-		retention_mark_object(workspace, port, .Unknown, hash, 0) or refusal {
+		retention_mark_object(workspace, port, .Unknown, hash) or refusal {
 			result.refusal = refusal
 			return result
 		}
@@ -315,7 +337,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 	// A put names an object of any kind: a tree is walked, so its children
 	// stay while the put stays.
 	for hash in extra {
-		retention_mark_object(workspace, port, .Unknown, hash, 0) or refusal {
+		retention_mark_object(workspace, port, .Unknown, hash) or refusal {
 			result.refusal = refusal
 			return result
 		}
@@ -330,7 +352,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 			}
 		}
 	}
-	// The realisations and the recipes of the store.
+	// Archive receipts are roots even before a recipe names the tree.
 	after_length := 0
 	for {
 		page, status := pr.private_store_list(port, string(workspace.after[:after_length]), workspace.rows[:], workspace.name_bytes[:])
@@ -347,6 +369,16 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 		}
 		for row in page {
 			text := string(workspace.name_bytes[row.name_offset:][:row.name_count])
+			if len(text) >= len(ARCHIVE_RECEIPT_PREFIX) && text[:len(ARCHIVE_RECEIPT_PREFIX)] == ARCHIVE_RECEIPT_PREFIX {
+				pin, found, refusal := archive_receipt_read(port, text)
+				if !found || refusal != .None {
+					result.refusal = .Store_Failed
+					return result
+				}
+				result.refusal = retention_mark_object(workspace, port, .Tree, pin.tree, true)
+				if result.refusal != .None do return result
+				continue
+			}
 			is_realisation := len(text) > 12 && text[:12] == "realisation_"
 			is_recipe := len(text) > 7 && text[:7] == "recipe_"
 			if !is_realisation && !is_recipe {
@@ -378,7 +410,7 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 				continue
 			}
 			output_kind: Retention_Kind = record.output_kind == .Tree ? .Tree : .Blob
-			retention_mark_object(workspace, port, output_kind, record.output_hash, 0) or refusal {
+			retention_mark_object(workspace, port, output_kind, record.output_hash) or refusal {
 				result.refusal = refusal
 				return result
 			}

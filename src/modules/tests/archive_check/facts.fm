@@ -1,0 +1,15 @@
+#module archive_check
+
+#import "modus:contract/value_kinds"
+
+@(log_fact = "archive_check: WRONG: {what} {value}")
+Wrong :: struct {
+	value: i64,
+	what:  value_kinds.Text_View,
+}
+
+@(log_fact = "archive_check: updated and verified the archive pin")
+Updated :: struct {}
+
+@(log_fact = "archive_check: verified the stored archive pin after reboot")
+Restored :: struct {}

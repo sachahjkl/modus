@@ -1,6 +1,7 @@
 #module recipes_service
 
 #import "base:intrinsics"
+#import "modus:contract/blake3"
 #import "internal:recipes/recipes_core"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
@@ -8,9 +9,8 @@
 #import "modus:contract/lexicon_pins"
 #import "modus:contract/module"
 pr :: #import "modus:contract/plans_recipes"
-#import "modus:contract/ring"
-#import "modus:contract/root_ring"
 #import "modus:contract/value_kinds"
+#import "modus:source_archive"
 #import "modus:system"
 
 archive_root: system.Handle
@@ -27,11 +27,7 @@ download_archive :: proc "contextless" (address: []u8, transfer: ^system.Handle,
 	connection, connected := system.service_connection(&requests, 1, "archive_source")
 	if connected != .Succeeded do return call_outcome.fail(error, connected, .Refused, .Connection)
 	defer system.call_connection_end(&connection)
-	defer {
-		packed := system.name_pack("archive_source")
-		command := ring.Record{kind = u32(root_ring.Root_Command.Disconnect), tag = 2, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3]}}
-		if system.send(&requests.commands, command) do system.root_answer_wait(&requests, command.tag)
-	}
+	defer system.service_disconnection(&requests, 2, connection.process)
 
 	file, found := boot_image_module_of_hash(connection.module_hash)
 	if !found do return call_outcome.fail(error, .Data_Damaged, .Damaged, .Modules)
@@ -66,6 +62,51 @@ download_archive :: proc "contextless" (address: []u8, transfer: ^system.Handle,
 @(export, link_name = "fetch")
 fetch :: proc "c" (address: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if failure, ok := caller_check(true, error); !ok do return failure, 0
+	return archive_request(address, result, error)
+}
+
+@(export, link_name = "resolve_archive")
+resolve_archive :: proc "c" (address: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(false, error); !ok do return failure, 0
+	caller := system.service_caller()
+	if caller.grant & isolated.CALLER_AMOUNT_MASK != u64(pr.Recipe_Caller.Archive_Resolver) || caller.grant & isolated.CALLER_READS_ONLY != 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Connection)
+	}
+	return archive_request(address, result, error)
+}
+
+@(private = "file")
+pin_hash :: proc "contextless" (value: ^string) -> (blake3.Hash, bool) {
+	if value == nil do return {}, false
+	view := intrinsics.volatile_load(value)
+	digits: [2 * blake3.HASH_SIZE]u8
+	if len(view) != len(digits) do return {}, false
+	copy(digits[:], view)
+	hash := pr.hash_of_hexadecimal(digits[:]) or { return {}, false }
+	return hash, hash != {}
+}
+
+@(export, link_name = "fetch_pinned")
+fetch_pinned :: proc "c" (address, archive_hash, tree_hash: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(true, error); !ok do return failure, 0
+	bytes := pin_hash(archive_hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2) }
+	tree := pin_hash(tree_hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 3) }
+	expected := source_archive.Identity{bytes = bytes, tree = tree}
+	return archive_request(address, result, error, &expected)
+}
+
+@(export, link_name = "forget_archive")
+forget_archive :: proc "c" (archive_hash, tree_hash: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(true, error); !ok do return failure, 0
+	bytes := pin_hash(archive_hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1) }
+	tree := pin_hash(tree_hash) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 2) }
+	refusal := recipes_core.archive_forget(&service_state, {bytes = bytes, tree = tree})
+	if refusal != .None do return recipe_refusal_fail(error, refusal)
+	return .Succeeded, 1
+}
+
+@(private = "file")
+archive_request :: proc "contextless" (address: ^string, result: ^[]pr.Archive_Reference, error: ^errors.Error_Record, expected: ^source_archive.Identity = nil) -> (call_outcome.Call_Outcome, i64) {
 	if address == nil do return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 	if result == nil || len(result^) == 0 do return call_outcome.fail(error, .Argument_Refused, .Full, .Region)
 	view := intrinsics.volatile_load(address)
@@ -76,6 +117,15 @@ fetch :: proc "c" (address: ^string, result: ^[]pr.Archive_Reference, error: ^er
 	bytes := buffer[:len(view)]
 	copy(bytes, view)
 	if !lexicon_pins.archive_address_valid(string(bytes)) do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1)
+
+	if expected != nil {
+		found, refusal := recipes_core.archive_cached(&service_state, expected^)
+		if refusal != .None do return recipe_refusal_fail(error, refusal)
+		if found {
+			result[0] = {archive_hash = value_kinds.Hash_Field(expected.bytes), tree_hash = value_kinds.Hash_Field(expected.tree)}
+			return .Succeeded, 1
+		}
+	}
 
 	transfer: system.Handle
 	defer if transfer != 0 do system.close(transfer)
@@ -108,7 +158,15 @@ fetch :: proc "c" (address: ^string, result: ^[]pr.Archive_Reference, error: ^er
 		if ready != .Succeeded do return system.own_operation_outcome(ready), 0
 		defer system.memory_unmap(start)
 		space := ([^]u8)(start)[:count * system.PAGE_SIZE]
-		identity, problem, refusal := recipes_core.resolve_archive(&service_state, space, input)
+		identity: source_archive.Identity
+		problem: source_archive.Problem
+		refusal: pr.Recipe_Refusal
+		if expected == nil {
+			identity, problem, refusal = recipes_core.resolve_archive(&service_state, space, input)
+		} else {
+			identity = expected^
+			problem, refusal = recipes_core.import_archive(&service_state, space, input, identity)
+		}
 		if refusal != .None do return recipe_refusal_fail(error, refusal)
 		if problem == .Space {
 			if count == limit do break

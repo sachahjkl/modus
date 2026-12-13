@@ -385,7 +385,8 @@ Three separated services hold least authority (`src/library/modus/contract/plans
     - `lexicons.search(name, words)` returns matching outputs of a loaded lexicon. Each word must match. Deprecated outputs come last.
       Rows with the same `rank` describe one output. In `part` order, join the path and description pieces without separators. Collect the nonempty subjects and keywords.
       To resume, set `offset` to the number of rows already read. For example, `lexicons.search("hello", "bitmap", offset = 1)` skips the first row.
-    - `lexicons.update(name, input, target)` updates the tree hash of a git pin. It returns the changed line, update summary and new canonical `pins.lex` bytes. For an archive pin, it returns `Pins_Refused` and leaves the stored pin intact.
+    - `lexicons.update(name, input)` resolves the address of a loaded archive pin. It returns the archive and tree hashes after it saves both. On refusal, the previous pin stays in use.
+    - `lexicons.set_tree(name, input, target)` updates the tree hash of a git pin. It returns the changed line, update summary and new canonical `pins.lex` bytes. For an archive pin, it returns `Pins_Refused` and leaves the stored pin intact.
     - `lexicons.build_recipe(name)` returns the `Recipe_Head` and `Recipe_Input_Row` table for a loaded lexicon's pinned inputs.
     - `lexicons.status()` and `lexicons.active_console_count()` inspect service counters.
 

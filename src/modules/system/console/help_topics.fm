@@ -64,6 +64,8 @@ HELP_TOPICS := [?]Help_Topic {
 	{"load", HELP_LOAD},
 	{"lexicons.install", HELP_LEXICONS_INSTALL},
 	{"recipes.fetch", HELP_RECIPES_FETCH},
+	{"recipes.fetch_pinned", "recipes.fetch_pinned(address, archive_hash, tree_hash) checks the stored tree before it requests the archive. Give each hash as 64 hexadecimal digits in quotes."},
+	{"recipes.forget_archive", "recipes.forget_archive(archive_hash, tree_hash) releases the archive. Collection removes only objects with no other reference."},
 	{"recipes.publisher_key", HELP_RECIPES_PUBLISHER_KEY},
 	{"recipes.configure_publisher", HELP_RECIPES_CONFIGURE_PUBLISHER},
 	{"recipes.publish", HELP_RECIPES_PUBLISH},

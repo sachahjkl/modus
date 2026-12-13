@@ -3,6 +3,14 @@
 #import "modus:contract/blake3"
 #import "modus:contract/tree_hash"
 #import "std:memory"
+#import "std:encoding/base"
+
+// Unpadded Base64URL leaves room for a prefix in a private store name.
+receipt_key :: proc "contextless" (hash: blake3.Hash) -> (key: [(8 * blake3.HASH_SIZE + 5) / 6]u8) {
+	hash := hash
+	_, _ = base.base64url_encode_into(key[:], hash[:], false)
+	return key
+}
 
 Identity :: struct {
 	bytes, tree: blake3.Hash,

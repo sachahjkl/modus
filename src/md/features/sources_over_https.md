@@ -61,6 +61,26 @@ A source value is a record with no effect: forcing it in mode `declaration` read
 
 The resolver and the fetcher of one source share their code in the source module. The resolve also writes the tree that it read into the store of `recipes`, so the first build after an update reads no network again.
 
+### Connection identity
+
+A role can move during a request. Disconnect by the process handle that
+Connect gave this caller. A second lookup of the role can select another
+process. Check the resolver result schema before calling a replacement:
+the byte count alone cannot distinguish the two hashes in reversed order.
+
+### Resolution and pinned reuse
+
+Only the active Lexicons holder gets the resolver grant on its connection
+to Recipes. Root recomputes the grant when a plan changes either holder.
+The grant permits resolution without giving Lexicons general authority
+to act for the principal. The console uses its own authority for fetch.
+
+A fresh resolution always asks the source. A pinned request first checks
+the receipt and complete tree against both hashes. On a miss the source
+must supply exactly those bytes and that tree. A damaged receipt stops
+the request. Forgetting a receipt removes this cache root only. Collection
+still protects objects shared with another receipt or recipe.
+
 ### One archive per process
 
 Root starts a fresh archive_source for each connection, even if the
@@ -490,7 +510,7 @@ Each layer adds one capability to a system that works, and each is a tested comm
 
 1. **The certificate path and the trust store.** Use Formula `std:net/tls` and build the trust store from pinned Mozilla NSS data. Host tests read chains of `github.com`, `release-assets.githubusercontent.com`, `codeberg.org` and `gitlab.com`, captured as test vectors with the date of their capture, and try to break the check: an expired chain, a chain before its date, a wrong name, a wildcard in a second label, a missing intermediate, a trust root that the store does not hold, a root after its date of distrust, SHA-1, a broken name constraint, a cut DER at each length, a path longer than the bound.
 2. **HTTPS with a host name grant.** `modus:source_transport`, `modus:source_tls`, `modus:http_client`, the DNS client of the network service and the host name grant. The peer of the machine tests serves HTTPS with a certificate of a test trust root, and answers DNS for its names; the machine test refuses a name outside the grant, a redirect to another host, and a certificate of another name.
-3. **The archive source end to end.** The resolver and the fetcher of `catalog.archive.source`, gzip and tar into a modus tree, `pins.lex` written by `lexicons.update`, and the fetch by the pin. It needs the resolver path of `lexicons` and the fetcher of `recipes`, which [declarations.md](declarations.md) and [recipes.md](recipes.md) list as left.
+3. **The archive source end to end.** The loaded pin supplies the address to `lexicons.update`. The Recipes service keeps the verified tree. The catalog must still supply the first pin and the build must use the pinned fetch on a miss.
 4. **The git source.** Smart HTTP version 2, `ls-refs` and `fetch` of one commit, the pack with its deltas, the SHA-1 of each object, the tree of the commit as a modus tree. `catalog.jj.source` takes its fetch from here.
 5. **The GitHub sources.** `catalog.github.source` and `catalog.github.release` over layers 3 and 4, with the hosts of GitHub.
 6. **The download from the console.** `recipes.fetch(address)`.

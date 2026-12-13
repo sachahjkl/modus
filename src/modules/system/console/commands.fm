@@ -1141,6 +1141,8 @@ commands_start :: proc "contextless" () {
 	// validates its module format, and stores it in module_files under nickname.
 	command("recipes.deliver_module", {.Text, .Text, .Text}, .Text, "deliver a verified built or cached module into module_files", recipes_deliver_module_command)
 	command("recipes.fetch", {.Text}, .Record, "fetch a source archive and return its archive and tree hashes", recipes_fetch_command)
+	command("recipes.fetch_pinned", {.Text, .Text, .Text}, .Record, "verify a stored archive or fetch it with both expected hashes", recipes_fetch_pinned_command)
+	command("recipes.forget_archive", {.Text, .Text}, .Integer, "release an archive from the recipe cache", recipes_forget_archive_command)
 	// Runs mark-and-sweep garbage collection over recipes's private store,
 	// removing content-addressed objects not referenced by any live realisation,
 	// recipe, active build, or recent put window.
