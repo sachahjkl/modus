@@ -37,6 +37,7 @@ name_grant_read :: proc "contextless" (word: u64) -> (grant: datagram.Name_Grant
 	grant = (^datagram.Name_Grant)(page)^
 	system.memory_unmap(page)
 	if grant.port == 0 || int(grant.length) > len(grant.host) || !powerbox.host_name_valid(grant.host[:grant.length]) do return {}, false
+	if !datagram.redirects_valid(&grant.redirects, string(grant.host[:grant.length])) do return {}, false
 	return grant, true
 }
 
@@ -58,7 +59,7 @@ name_command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: rin
 		return
 	}
 	for value, field in record.values {
-		if field != 0 && value != 0 {
+		if field != 0 && !(open && field == 1) && value != 0 {
 			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Bad_Value, .None, i64(field + 1), i64(value)))
 			return
 		}
@@ -87,12 +88,21 @@ name_command :: proc "contextless" (endpoint: ^Endpoint, index: int, record: rin
 		complete(endpoint, tag, .Callee_Busy, busy(kind, 1))
 		return
 	}
+	host := string(named.grant.host[:named.grant.length])
+	if record.values[1] != 0 {
+		selected, valid := datagram.redirect_host(&named.grant.redirects, record.values[1])
+		if !valid {
+			complete(endpoint, tag, .Argument_Refused, errors.ring_fail(kind, .Bad_Value, .None, 2, i64(record.values[1])))
+			return
+		}
+		host = selected
+	}
 	request := &dns_requests[index]
-	if request.answer.count > 0 && dns_admits(index, request.answer.addresses[0], now) {
+	if string(request.name[:request.length]) == host && request.answer.count > 0 && dns_admits(index, request.answer.addresses[0], now) {
 		name_admit(endpoint, local, request.answer.addresses[0], tag)
 		return
 	}
-	if dns_start(index, tag, string(named.grant.host[:named.grant.length]), now) != .Pending {
+	if dns_start(index, tag, host, now) != .Pending {
 		complete(endpoint, tag, .Callee_Unavailable, errors.ring_fail(kind, .Refused, .None))
 		return
 	}

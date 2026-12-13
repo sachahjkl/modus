@@ -838,8 +838,58 @@ git_tag_requires_the_exact_name :: proc(t: ^testing.T) {
 	expect_refusal(t, evaluate(folder, `lexicon { inputs = { lib = github("a/b", tag = "v1") }, outputs = { x = lib.zstd } }`, "outputs.x"), .Git_Absent, "lib")
 }
 
+@(test)
+release_input_checks_the_initial_address :: proc(t: ^testing.T) {
+	for item in ([?]struct { call, field: string }{
+		{`github_release("a/b/c", "v1", "x.tar", .Source)`, "repository"},
+		{`github_release("a/..", "v1", "x.tar", .Source)`, "repository"},
+		{`github_release("a/b", "", "x.tar", .Source)`, "tag"},
+		{`github_release("a/b", "v/../x", "x.tar", .Source)`, "tag"},
+		{`github_release("a/b", "v1", "", .Source)`, "file"},
+		{`github_release("a/b", "v1", "..", .Source)`, "file"},
+		{`github_release("a/b", "v1", "dir/x.tar", .Source)`, "file"},
+		{`github_release("a/b", "v1", "x.tar", .Unknown)`, "provenance"},
+	}) {
+		_ = lr_arena_reset()
+		expect_refusal(t, evaluate(evaluation_make(nil), item.call, ""), .Type_Error, item.field)
+	}
+	_ = lr_arena_reset()
+	unused := `lexicon { inputs = { lib = github_release("a/b", "", "", .Source) }, outputs = { x = "safe" } }`
+	lazy := evaluation_make(nil)
+	result := evaluate(lazy, unused, "outputs.x")
+	testing.expect(t, result.ok && text_of(lazy, result) == "safe")
+	ROOT :: `lexicon {
+  inputs = { lib = github_release("a/b", tag = "v/1+", file = "é #?%.tar", provenance = .Source) },
+  outputs = { x = lib.zstd },
+}`
+	spoof := `lexicon {
+  inputs = { lib = { kind = "github_release", repository = "a/b", tag = "v/1+", file = "é #?%.tar", provenance = .Source, address = "https://github.com/a/b/releases/download/v%2F1%2B/%C3%A9%20%23%3F%25.tar" } },
+  outputs = { x = lib.zstd },
+}`
+	for address in ([?]string{"https://release-assets.githubusercontent.com/download", "https://github.com/a/b/releases/download/v%2F1%2B/%C3%A9%20%23%3F%25.tar"}) {
+		_ = lr_arena_reset()
+		content := lr_concat({`{ lib = { address = "`, address, `", bytes = `, literal_of("download"), ", tree = ", literal_of("lib"), " } }"})
+		folder := evaluation_make({{path = "pins.lex", content = content}})
+		expect_refusal(t, evaluate(folder, spoof, "outputs.x"), .Type_Error, "lib", 2)
+		serialized: [1024]u8
+		length, fits := declaration_evaluate_to_buffer(folder.workspace, spoof, "", folder.config, serialized[:])
+		header, issue := declaration_eval.output_validate(serialized[:length])
+		testing.expect(t, fits && issue == .None && header.failure_kind == .Type_Error)
+		if address == "https://release-assets.githubusercontent.com/download" {
+			expect_refusal(t, evaluate(folder, ROOT, "outputs.x"), .Type_Error, "pins.lex", 2)
+			continue
+		}
+		expect_refusal(t, evaluate(folder, ROOT, "outputs.x"), .Archive_Absent, "lib", 2)
+		source := (^Test_Tree_Source)(folder.config.loader.data)
+		_ = test_tree_put(source, tree_of("lib"), {{path = "lexicon.lex", content = LEXPKGS_LEXICON}})
+		warm := evaluate(folder, ROOT, "outputs.x")
+		testing.expect(t, warm.ok && text_of(folder, warm) == "the zstd of lexpkgs")
+	}
+}
+
 run_lexicon_references_test :: proc() -> int {
 	state: testing.T
+	release_input_checks_the_initial_address(&state)
 	git_input_requires_an_exact_branch_pin(&state)
 	git_tag_requires_the_exact_name(&state)
 	archive_input_uses_only_its_matching_pin(&state)

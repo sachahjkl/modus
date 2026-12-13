@@ -21,7 +21,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **Exact causes in each refusal.** The guest builder, the SQLite adapter, `c_builder`, the TPM flush, the entropy ring border, the block device faults and the partial switches of the contract packages report the cause that happened, and a failed write leaves no part of an object.
 - **Lex input under the fuzzer, with places in each refusal.** Fuzz targets read Lex lines, declaration bundles and outputs, and each refusal names its file, its line and its column.
 - **Git submodules and LFS pointers.** Keep the referenced commit of each submodule and identify LFS pointer files in the result of an update. [Design](src/md/features/sources_over_https.md)
-- **GitHub release files.** Fetch a named asset with `github_release(…)` and check its pinned bytes after a redirect to an authorized host. [Design](src/md/features/sources_over_https.md)
 - **Authorize a download origin for one call.** Let the principal grant access to one host for a single download from the console. [Design](src/md/features/sources_over_https.md)
 - **Two signed releases with the same disk format.** Run `machine round_trip` on the next pair of compatible release images. [Design](src/md/features/data_evolution.md)
 

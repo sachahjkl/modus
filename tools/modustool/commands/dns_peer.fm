@@ -29,6 +29,7 @@ DNS_PEER_ROUTER :: u32(0x0A00_0202)
 DNS_PEER_SERVER :: u32(0x0A00_0203)
 DNS_PEER_GUEST :: u32(0x0A00_020F)
 DNS_PEER_SOURCE :: u32(0x0A00_0264)
+DNS_PEER_ASSET :: u32(0x0A00_0265)
 DNS_PEER_HARDWARE :: network.Hardware{2, 0, 0, 0, 2, 2}
 DNS_PEER_FRAME :: network.ETHERNET_HEADER + network.MTU
 DNS_PEER_DATA :: network.IPV4_DATA + network.UDP_HEADER
@@ -142,10 +143,10 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 	if packet.destination != DNS_PEER_HARDWARE && packet.destination != network.BROADCAST do return 0
 	if packet.kind == .Arp {
 		if packet.operation != network.ARP_REQUEST || packet.sender_hardware != packet.source do return 0
-		if packet.target_address != DNS_PEER_SERVER && packet.target_address != DNS_PEER_ROUTER && packet.target_address != DNS_PEER_SOURCE do return 0
+		if packet.target_address != DNS_PEER_SERVER && packet.target_address != DNS_PEER_ROUTER && packet.target_address != DNS_PEER_SOURCE && packet.target_address != DNS_PEER_ASSET do return 0
 		return network.arp_frame(reply, network.ARP_REPLY, DNS_PEER_HARDWARE, packet.target_address, packet.source, packet.sender_address)
 	}
-	if packet.kind == .Tcp && packet.destination_address == DNS_PEER_SOURCE && packet.source_address == DNS_PEER_GUEST && packet.destination_port == 443 {
+	if packet.kind == .Tcp && packet.destination_address == (peer.server.local_address if peer.https != nil else DNS_PEER_SOURCE) && packet.source_address == DNS_PEER_GUEST && packet.destination_port == 443 {
 		if peer.https == nil && peer.server.listen_port == 0 {
 			if tcp.table_init(&peer.server, peer.connection[:], peer.buffers[:], 1, 1, DNS_PEER_SOURCE, {}).kind != 0 do return 0
 			peer.server.listen_port = 443
@@ -167,7 +168,17 @@ dns_peer_reply :: proc(peer: ^Dns_Peer, frame, reply: []u8) -> int {
 	} else if packet.destination_port == network.DNS_SERVER_PORT && packet.source_port != 0 && target == DNS_PEER_GUEST && packet.destination_address == DNS_PEER_SERVER {
 		// An unanswered question still reveals the name to the resolver.
 		peer.all_questions += 1
-		length = dns_peer_answer(request, data)
+		if peer.https != nil && peer.https.scenario == .Redirect {
+			if peer.questions == 0 {
+				// The answer remains valid when the second host is requested.
+				length = dns_peer_answer(request, data, "github.com" if peer.https.release_asset else "source.test", DNS_PEER_SOURCE, 300)
+			} else if peer.https_closed_count == 1 {
+				length = dns_peer_answer(request, data, "assets.test", DNS_PEER_ASSET)
+				if length > 0 do peer.server.local_address = DNS_PEER_ASSET
+			}
+		} else {
+			length = dns_peer_answer(request, data)
+		}
 		if length > 0 do peer.questions += 1
 	}
 	if length == 0 do return 0
@@ -212,7 +223,7 @@ dns_peer_tcp :: proc(peer: ^Dns_Peer, input: []tcp.Incoming, hardware: network.H
 		}
 	}
 	if output.count == 0 do return 0
-	return network.ipv4_frame(reply, hardware, DNS_PEER_HARDWARE, DNS_PEER_SOURCE, DNS_PEER_GUEST, network.PROTOCOL_TCP, int(segments[0].length), 0)
+	return network.ipv4_frame(reply, hardware, DNS_PEER_HARDWARE, peer.server.local_address, DNS_PEER_GUEST, network.PROTOCOL_TCP, int(segments[0].length), 0)
 }
 
 @(private)
@@ -255,17 +266,18 @@ dns_peer_lease :: proc(request: []u8, hardware: network.Hardware, data: []u8) ->
 }
 
 @(private)
-dns_peer_answer :: proc(request, data: []u8) -> int {
+dns_peer_answer :: proc(request, data: []u8, host: string = "source.test", address: u32 = DNS_PEER_SOURCE, ttl: u32 = 0) -> int {
 	if len(request) < net.DNS_HEADER_SIZE do return 0
 	transaction := byte_order.read_u16_big_endian(request, 0)
-	query := net.dns_encode_query(data, transaction, "source.test") or { return 0 }
+	query := net.dns_encode_query(data, transaction, host) or { return 0 }
 	if !bytes.equal(query, request) do return 0
 	// RFC 1035: authoritative answer, owner points to the question,
-	// IN A with a zero TTL and four bytes of address.
+	// IN A with the selected TTL and four bytes of address.
 	data[2], data[7] = 0x85, 1
 	record := [?]u8{0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 0, 0, 4}
 	copy(data[len(query):], record[:])
 	at := len(query) + len(record)
-	byte_order.write_u32_big_endian(data, at, DNS_PEER_SOURCE)
+	byte_order.write_u32_big_endian(data, at - 6, ttl)
+	byte_order.write_u32_big_endian(data, at, address)
 	return at + 4
 }

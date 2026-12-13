@@ -1037,17 +1037,32 @@ input_source_reader :: proc "contextless" (declaration: ^Lexicon_Declaration, ev
 lexicon_archive_source :: proc "contextless" (declaration: ^Lexicon_Declaration, evaluation: []u8, input_name: string) -> (address: string, provenance: lexicon_metadata.Source_Provenance, refusal: Lexicon_Refusal) {
 	reader := input_source_reader(declaration, evaluation, input_name) or_return
 	fields := declaration_eval.output_read_u32(&reader) or { return "", {}, .Bad_Evaluation }
-	if fields != 3 do return "", {}, .Pins_Refused
+	release := fields == 6
+	if !release && fields != 3 do return "", {}, .Pins_Refused
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "address" do return "", {}, .Pins_Refused
 	source, ok := read_text_field(&reader)
 	if !ok || !lexicon_pins.archive_address_valid(source) do return "", {}, .Pins_Refused
+	file: string
+	if release {
+		if !source_key(&reader, "file") do return "", {}, .Pins_Refused
+		file = read_text_field(&reader) or { return "", {}, .Pins_Refused }
+	}
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "kind" do return "", {}, .Pins_Refused
-	if kind, valid := read_text_field(&reader); !valid || kind != "archive" do return "", {}, .Pins_Refused
+	if kind, valid := read_text_field(&reader); !valid || kind != ("github_release" if release else "archive") do return "", {}, .Pins_Refused
 	if key, problem := declaration_eval.output_read_string(&reader); problem != .None || key != "provenance" do return "", {}, .Pins_Refused
 	if tag, problem := declaration_eval.output_read_tag(&reader); problem != .None || tag != .Member do return "", {}, .Pins_Refused
 	member := declaration_eval.output_read_string(&reader) or { return "", {}, .Bad_Evaluation }
 	value, known := lexicon_metadata.source_provenance_of_member(member)
 	if !known do return "", {}, .Pins_Refused
+	if release {
+		if !source_key(&reader, "repository") do return "", {}, .Pins_Refused
+		repository := read_text_field(&reader) or { return "", {}, .Pins_Refused }
+		if !source_key(&reader, "tag") do return "", {}, .Pins_Refused
+		tag := read_text_field(&reader) or { return "", {}, .Pins_Refused }
+		buffer: [lexicon_pins.ADDRESS_BYTES_MOST]u8
+		length, problem := lexicon_pins.github_release_address(buffer[:], repository, tag, file)
+		if problem != "" || string(buffer[:length]) != source do return "", {}, .Pins_Refused
+	}
 	return source, value, .None
 }
 

@@ -383,6 +383,7 @@ The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lex
 
 - **A git pin** has `address`, `commit` and `tree`. It can also have `branch` for a branch, `tag` for an exact tag, `version` for `newest_tag`, `signature` for a signed input and `nix_archive_hash` on the host tier.
 - **An archive pin** has exactly three fields. The `address` must match the HTTPS address in the declaration. The BLAKE3 hashes `bytes` and `tree` identify the downloaded archive and the unpacked tree, respectively.
+- **A GitHub release file** uses the same archive pin. For example, use `github_release("owner/repo", tag = "v1+2", file = "tools.tar.gz", provenance = .Native_Code)`. Give a Git tag, one file name and explicit provenance. Use the original names without URL escaping. Lex encodes the tag and file separately. The example pins `https://github.com/owner/repo/releases/download/v1%2B2/tools.tar.gz`. A redirect never replaces this address. Use a tar archive, optionally compressed with gzip. Lex checks the input when you use it. Only an update or a build with a missing tree needs the download.
 
 For a repository root, declare `git("https://source.test/project", branch = "main")`
 or `github("owner/project", tag = "v1.2")`. Both accept a branch or a tag.

@@ -22,7 +22,7 @@ source_trust_give :: proc "contextless" (work: ^Start_Work, named: datagram.Name
 	address, mapped := system.memory_map(work.source_origin, {.Write})
 	if mapped != .Succeeded do return start_kernel_refused(work, mapped)
 	origin := (^source_trust.Origin)(address)
-	origin^ = {size = entry.size, host = named.host, length = named.length, port = named.port}
+	origin^ = {size = entry.size, host = named.host, length = named.length, port = named.port, redirects = named.redirects}
 	if released := system.memory_unmap(address); released != .Succeeded do return start_kernel_refused(work, released)
 	start_mapping_add(work, "the HTTPS origin", {memory = work.source_origin, address = fixed_addresses.SOURCE_TRUST_ADDRESS, page_count = 1})
 	start_mapping_add(work, "the trust store", object)

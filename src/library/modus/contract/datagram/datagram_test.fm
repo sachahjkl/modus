@@ -146,8 +146,46 @@ the_grants_of_the_processes_pass_through_the_word :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+redirect_names_are_distinct_and_indexed_from_one :: proc(t: ^testing.T) {
+	list: Redirect_Hosts
+	for text in ([?]string{",a", "a,", "a,,b", "*.test", "a:443", "a..b", "A.Test", "a,B,b", "a,b,A"}) {
+		list.length = u16(len(text))
+		copy(list.bytes[:], text)
+		testing.expect(t, !redirects_valid(&list, "a.test"))
+	}
+	for length in ([?]u16{u16(len(list.bytes) + 1), max(u16)}) {
+		list.length = length
+		testing.expect(t, !redirects_valid(&list, "a.test"))
+		_, found := redirect_host(&list, 1)
+		testing.expect(t, !found)
+	}
+	list.length = 0
+	_, empty := redirect_host(&list, 1)
+	testing.expect(t, !empty && redirects_valid(&list, "a.test"))
+
+	// Fill the whole text with distinct three-digit names and a final suffix.
+	for n in 0 ..< len(list.bytes) / 4 {
+		list.bytes[n * 4] = '0' + u8(n / 100)
+		list.bytes[n * 4 + 1] = '0' + u8(n / 10 % 10)
+		list.bytes[n * 4 + 2] = '0' + u8(n % 10)
+		list.bytes[n * 4 + 3] = ','
+	}
+	list.length = u16(len(list.bytes))
+	list.bytes[len(list.bytes) - 1] = 'x'
+	for index in ([?]u64{0, u64(len(list.bytes) / 4 + 1), max(u64)}) {
+		_, found := redirect_host(&list, index)
+		testing.expect(t, !found)
+	}
+	testing.expect(t, redirects_valid(&list, "a.test"))
+	first, first_ok := redirect_host(&list, 1)
+	last, last_ok := redirect_host(&list, u64(len(list.bytes) / 4))
+	testing.expect(t, first_ok && first == "000" && last_ok && last == "255x")
+}
+
 run_datagram_test :: proc() -> int {
 	state: _ft.T
+	redirect_names_are_distinct_and_indexed_from_one(&state)
 	ring_words_refuse_a_word_that_names_no_member(&state)
 	a_word_with_the_first_unknown_bit_is_refused(&state)
 	a_word_with_each_unknown_bit_is_refused(&state)

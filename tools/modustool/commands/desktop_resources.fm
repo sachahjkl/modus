@@ -4,6 +4,7 @@
 #module commands
 
 #import "modus:contract/chosen_values"
+#import "modus:contract/datagram"
 #import "modus:contract/plan_values"
 #import "modus:contract/root_plan_values"
 #import "modus:contract/powerbox"
@@ -281,7 +282,7 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 		has_owner := false
 		has_pages := false
 		has_share := false
-		has_host, has_port, has_trust := false, false, false
+
 		fields := collections.array_make(chosen_values.Change, 0, memory.arena_allocator(arena))
 
 		for {
@@ -300,26 +301,20 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 				if !vok || !chosen_values.name_valid(v) do return nil, false
 				owner_name = v
 				has_owner = true
-			} else if field == "trust_store" {
-				text, read := plan_plain_string(&r)
-				_, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8)text)
-				if has_trust || !read || !valid do return nil, false
-				has_trust = true
+			} else if field == "network_redirect_hosts" {
+				text, read := plan_redirect_hosts(&r)
+				if !read do return nil, false
 				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose_Text, text = text}) != .None do return nil, false
-			} else if field == "network_host" {
-				host, read := plan_plain_string(&r)
-				if has_host || !read || !powerbox.host_name_valid(transmute([]u8)host) do return nil, false
-				has_host = true
-				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose_Text, text = host}) != .None do return nil, false
+			} else if field == "network_host" || field == "trust_store" {
+				text, read := plan_plain_string(&r)
+				if !read do return nil, false
+				if collections.append(&fields, chosen_values.Change{name = field, kind = .Choose_Text, text = text}) != .None do return nil, false
 			} else {
 				if digit := lex_peek(&r); digit < '0' || digit > '9' do return nil, false
 				atom := lex_read_atom(&r) or { return nil, false }
 				val, uok := plan_parse_u64(atom)
 				if !uok do return nil, false
-				if field == "network_port" {
-					if val == 0 || val > u64(max(u16)) do return nil, false
-					has_port = true
-				} else if !plan_budget_field_valid(field, val) {
+				if field != "network_port" && !plan_budget_field_valid(field, val) {
 					return nil, false
 				}
 				if field == "budget_pages" do has_pages = true
@@ -337,7 +332,8 @@ parse_default_plan_lex :: proc(arena: ^memory.Arena, src: string) -> (owners: []
 			}
 		}
 
-		if !has_owner || has_host != has_port || (has_trust && !has_host) || (has_pages && has_share) || fields.count == 0 do return nil, false
+		if !has_owner || (has_pages && has_share) || fields.count == 0 do return nil, false
+		if !plan_endpoint_valid(collections.to_slice(&fields)) do return nil, false
 		for existing in collections.to_slice(&arr) {
 			if existing.owner == owner_name do return nil, false
 		}
@@ -367,6 +363,58 @@ plan_plain_string :: proc(reader: ^Lex_Reader) -> (string, bool) {
 	return value, ok && reader.pos == start + len(value) + 1
 }
 
+@(private = "file")
+plan_redirect_hosts :: proc(reader: ^Lex_Reader) -> (string, bool) {
+	if lex_peek(reader) != '[' do return "", false
+	reader.pos += 1
+	packed := memory.arena_allocate_bytes(reader.arena, chosen_values.TEXT_BYTES_MOST, 1) or { return "", false }
+	count := 0
+	for {
+		host, read := plan_plain_string(reader)
+		// Check before joining so a comma inside a string cannot add a host.
+		if !read || !powerbox.host_name_valid(transmute([]u8)host) || len(host) > len(packed) - count do return "", false
+		copy(packed[count:], host)
+		count += len(host)
+		next := lex_peek(reader)
+		if next == ']' {
+			reader.pos += 1
+			return string(packed[:count]), true
+		}
+		if next != ',' || count == len(packed) do return "", false
+		reader.pos += 1
+		packed[count] = ','
+		count += 1
+	}
+}
+
+// The encoder also accepts rows constructed without a Lex reader.
+@(private = "file")
+plan_endpoint_valid :: proc(fields: []chosen_values.Change) -> bool {
+	host := ""
+	has_port, has_trust := false, false
+	redirects: datagram.Redirect_Hosts
+	for field in fields {
+		switch field.name {
+		case "network_host":
+			if host != "" || field.kind != .Choose_Text || !powerbox.host_name_valid(transmute([]u8)field.text) do return false
+			host = field.text
+		case "network_port":
+			if has_port || field.kind != .Choose || field.value == 0 || field.value > u64(max(u16)) do return false
+			has_port = true
+		case "trust_store":
+			_, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8)field.text)
+			if has_trust || field.kind != .Choose_Text || !valid do return false
+			has_trust = true
+		case "network_redirect_hosts":
+			if redirects.length != 0 || field.kind != .Choose_Text || len(field.text) == 0 || len(field.text) > len(redirects.bytes) do return false
+			redirects.length = u16(len(field.text))
+			copy(redirects.bytes[:], field.text)
+		}
+	}
+	if (host != "") != has_port || (has_trust && !has_port) do return false
+	return redirects.length == 0 || (has_trust && datagram.redirects_valid(&redirects, host))
+}
+
 // Use the same record and set writers as the reader of the signed plan.
 encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -> (bytes: []u8, ok: bool) {
 	if arena == nil || len(owners) == 0 || len(owners) > plan_values.OWNER_CAPACITY do return nil, false
@@ -375,6 +423,7 @@ encode_plan_values_v2 :: proc(arena: ^memory.Arena, owners: []Plan_Owner_Spec) -
 	_, empty_problem := chosen_values.write_record({}, nil, empty[:])
 	if empty_problem != .None do return nil, false
 	for owner, index in owners {
+		if !plan_endpoint_valid(owner.fields) do return nil, false
 		record := memory.arena_allocate_bytes(arena, plan_values.OWNER_PAGE_SIZE, 8) or { return nil, false }
 		count, problem := chosen_values.write_record({}, owner.fields, record)
 		if problem != .None do return nil, false

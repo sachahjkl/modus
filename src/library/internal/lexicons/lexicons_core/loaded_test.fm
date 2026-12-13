@@ -321,7 +321,7 @@ first_archive_pin_requires_the_declared_source :: proc(t: ^testing.T) {
 	defer _rt.heap_free(store)
 	name := transmute([]u8)string("project")
 	input := transmute([]u8)string("middle")
-	address :: "https://example.org/middle.tar"
+	address :: "https://github.com/a/b/releases/download/v1%2B2/middle%20file.tar"
 	buffer: [MAX_LEXICON_EVALUATION_BYTES]u8
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	pins_buffer: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
@@ -339,7 +339,7 @@ first_archive_pin_requires_the_declared_source :: proc(t: ^testing.T) {
 		about = "Tests first pins.", license = "MIT", source = here(),
 		inputs = {
 			other = archive("https://example.org/other.tar", provenance = .Source),
-			middle = archive("https://example.org/middle.tar", provenance = .Native_Code),
+			middle = github_release("a/b", tag = "v1+2", file = "middle file.tar", provenance = .Native_Code),
 			kernel = archive("https://example.org/changed.tar", provenance = .Source),
 			odin = archive("https://github.com/sachahjkl/odin", provenance = .Source),
 			upstream = git("https://example.org/middle.tar"),
@@ -360,6 +360,15 @@ refused := [?]string{"kernel", "odin", "upstream"}
 	}
 	source, provenance, problem := pr.lexicon_archive_source(&lexicon.declaration, evaluation, "middle")
 	testing.expect(t, problem == .None && source == address && provenance == lexicon_metadata.Source_Provenance.Native_Code)
+	// A well-formed HTTPS address must still agree with the release arguments.
+	for index in 0 ..< len(evaluation) - len(address) {
+		if string(evaluation[index:index+len(address)]) != address do continue
+		evaluation[index+len("https://")] = 'x'
+		changed, _, issue := pr.lexicon_archive_source(&lexicon.declaration, evaluation, "middle")
+		testing.expect(t, changed == "" && issue == .Pins_Refused)
+		evaluation[index+len("https://")] = 'g'
+		break
+	}
 	_, problem = update_archive_pin(table, state, 1, name, input, "https://example.org/other.tar", loaded_hash(5), loaded_hash(6), old_text[:], new_text[:])
 	testing.expect_value(t, problem, pr.Lexicon_Refusal.Pins_Refused)
 	_, problem = update_archive_pin(table, state, 1, name, input, address, loaded_hash(5), loaded_hash(6), old_text[:], new_text[:1])

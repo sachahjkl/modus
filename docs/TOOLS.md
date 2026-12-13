@@ -1424,15 +1424,16 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine session` | Repeat the 15 window workflows ten times in one VM. After a warmup pass, compare each sample with the second pass. Stop on any change in process, handle, memory object or budget page counts. |
 | `machine link` | Wait for DHCP on an isolated network. Open Sound and Network from the bar. Cut the link during a 128 KiB download. Restore the link and verify the stored file by hash. Check both changes in the network service and in `settings`. |
 | `machine dns` | Boot a desktop with a signed TCP name grant. Verify DHCP option 6 and two DNS lookups with a TCP handshake between them for `source.test` on an isolated network. |
-| `machine https` | Follow a redirect on the granted host. Verify the hashes of a chunked gzip archive and its tree over HTTP/1.1 and TLS 1.3. Check the signed trust store, the date, DNS and TCP against an isolated peer. |
+| `machine https` | Follow a redirect between two signed host names. Verify the hashes of a chunked gzip archive and its tree over HTTP/1.1 and TLS 1.3. Check the signed trust store, the date, DNS and TCP against an isolated peer. |
 | `machine fetch` | Run `recipes.fetch` from the console against the isolated HTTPS peer. Compare the returned archive and tree hashes with the host values. Collect objects and verify the same archive after an offline reboot. |
 | `machine fetch_file` | Refuse a wrong hash. Verify an empty file and a compressed file without unpacking it. Read both after collection and offline restart. |
 | `machine archive` | Create the first archive pin through `lexicons.update`. Check the saved pin and the recipe cache after an offline reboot. |
 | `machine archive_build` | Build on two empty disks. Refuse each wrong hash separately. Repeat from the cache without a network adapter. |
 | `machine https_refusals` | Check three certificate refusals, a redirect outside the grant and missing TLS close notifications after an archive and a redirect. Each case boots separately. |
 | `machine github` | Fetch the GitHub icon with the guest network service and Mozilla trust store. Requires Internet access. |
+| `machine github_release` | Create the first release pin on an isolated network. Reopen it offline. Build twice on fresh disks and refuse changes to either hash. |
 | `machine git` | Resolve `main` and verify the pinned lexpkgs commit and tree over Git Smart HTTP v2 in the guest. Requires Internet access. |
-| `machine git_wire` | Check Git discovery after a redirect, the branch query and the pinned fetch against an isolated HTTPS server. |
+| `machine git_wire` | Refuse a Git redirect to an archive host before DNS. Follow a same-host redirect and verify the branch query and pinned fetch. |
 | `machine git_pin` | Pin a branch and an annotated tag on separate disks, collect unused objects, restart without a network adapter and verify the saved commit and tree. |
 | `machine git_build` | Build twice from clean disks. Reject a wrong commit and a wrong tree separately. Repeat offline. |
 | `machine mozilla` | Download the pinned NSS file in modus. Build the trust store and compare its tree with the reference. Requires Internet access. |

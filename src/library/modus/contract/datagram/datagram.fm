@@ -82,7 +82,9 @@
 // This package allocates no memory and calls no kernel operation.
 #module datagram
 
+#import "modus:contract/chosen_values"
 #import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 #import "modus:contract/powerbox"
 
 RING_CAPACITY :: 256 // The capacity of the datagram ring.
@@ -192,6 +194,8 @@ Command :: enum u32 {
 	// admitted, else 0.
 	Validate   = 9,
 	// A TCP endpoint with a name grant: values[0] is one local port.
+	// Open_Name uses values[1] for the name index: zero for the initial
+	// name, then one per redirect destination. Close_Name takes only the port.
 	// Open_Name returns the admitted IPv4 address and remote port.
 	// Close_Name releases the admission. If Open_Name is pending, it
 	// completes with Callee_Unavailable before Close_Name succeeds.
@@ -277,6 +281,70 @@ Name_Grant :: struct {
 	inspect: bool,
 	length:  u8,
 	host:    [powerbox.MAX_HOST_BYTES]u8,
+	redirects: Redirect_Hosts,
+}
+
+#assert(size_of(Name_Grant) <= op.PAGE_SIZE)
+
+// The format of one chosen text value bounds the packed list.
+Redirect_Hosts :: struct {
+	length: u16,
+	bytes: [chosen_values.TEXT_BYTES_MOST]u8,
+}
+
+@(private = "file")
+redirect_end :: proc "contextless" (packed: []u8, start: int) -> int {
+	end := start
+	for end < len(packed) && packed[end] != ',' do end += 1
+	return end
+}
+
+@(private = "file")
+same_host :: proc "contextless" (a, b: []u8) -> bool {
+	if len(a) != len(b) do return false
+	// Both names contain only ASCII letters, digits, dots and hyphens.
+	for byte, index in a {
+		if (byte | 0x20) != (b[index] | 0x20) do return false
+	}
+	return true
+}
+
+redirects_valid :: proc "contextless" (redirects: ^Redirect_Hosts, initial: string) -> bool {
+	if redirects == nil || int(redirects.length) > len(redirects.bytes) do return false
+	first := transmute([]u8)initial
+	if !powerbox.host_name_valid(first) do return false
+	packed := redirects.bytes[:redirects.length]
+	if len(packed) == 0 do return true
+	start := 0
+	for {
+		end := redirect_end(packed, start)
+		host := packed[start:end]
+		if !powerbox.host_name_valid(host) || same_host(host, first) do return false
+		previous := 0
+		for previous < start {
+			stop := redirect_end(packed, previous)
+			if same_host(host, packed[previous:stop]) do return false
+			previous = stop + 1
+		}
+		if end == len(packed) do return true
+		start = end + 1
+	}
+}
+
+// Use only after validation. Index zero belongs to the initial host.
+redirect_host :: proc "contextless" (redirects: ^Redirect_Hosts, index: u64) -> (string, bool) {
+	if redirects == nil || index == 0 || int(redirects.length) > len(redirects.bytes) do return "", false
+	packed := redirects.bytes[:redirects.length]
+	start := 0
+	current := u64(1)
+	for start < len(packed) {
+		end := redirect_end(packed, start)
+		if end == start do return "", false
+		if index == current do return string(packed[start:end]), true
+		current += 1
+		start = end + 1
+	}
+	return "", false
 }
 
 // The layer of a frame where a rule broke.
@@ -463,7 +531,10 @@ argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
 	case .Problems:
 		names := [?]string{"place", "room"}
 		return argument <= len(names) ? names[argument - 1] : ""
-	case .Open_Name, .Close_Name:
+	case .Open_Name:
+		names := [?]string{"local port", "name index"}
+		return argument <= len(names) ? names[argument - 1] : ""
+	case .Close_Name:
 		return argument == 1 ? "local port" : ""
 	case .Release, .Validate:
 		names := [?]string{"address", "port"}

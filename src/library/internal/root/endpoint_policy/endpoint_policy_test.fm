@@ -28,6 +28,27 @@ name_grants_are_scoped_and_replace_address_grants :: proc(t: ^testing.T) {
 	defaults := test_plan(base[:], {host, port})
 	pin := chosen_values.Change{name = "trust_store", kind = .Choose_Text, text = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}
 	trust: Trust
+	destinations := chosen_values.Change{name = "network_redirect_hosts", kind = .Choose_Text, text = "assets.test,Etc.test"}
+	for fields in ([?][]chosen_values.Change{
+		{destinations}, {host, port, destinations}, {host, pin, destinations}, {port, pin, destinations},
+		{host, port, pin, {name = destinations.name, kind = .Choose, value = 1}},
+		{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = ""}},
+		{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = "SOURCE.example"}},
+		{host, port, pin, {name = destinations.name, kind = .Choose_Text, text = "a.test,A.test"}},
+	}) {
+		refused, accepted := lookup(defaults, test_plan(overlay[:], fields), 0, "source", &trust)
+		testing.expect(t, !accepted && !trust.selected && refused == datagram.Name_Grant{})
+	}
+	_, locked := lookup(defaults, test_plan(overlay[:], {destinations}, true), 0, "source", &trust)
+	testing.expect(t, !locked && !trust.selected)
+	full := test_plan(overlay[:], {host, port, pin, destinations})
+	snapshot, selected := lookup(defaults, full, 0, "source", &trust)
+	testing.expect(t, selected && trust.selected)
+	reduced, reduced_ok := lookup(full, defaults, 0, "source", &trust)
+	testing.expect(t, reduced_ok && !trust.selected && reduced.redirects.length == 0)
+	overlay = {}
+	second, present := datagram.redirect_host(&snapshot.redirects, 2)
+	testing.expect(t, present && second == "Etc.test")
 	for fields in ([?][]chosen_values.Change{
 		{pin}, {host, pin}, {port, pin},
 		{host, port, {name = "trust_store", kind = .Choose, value = 1}},

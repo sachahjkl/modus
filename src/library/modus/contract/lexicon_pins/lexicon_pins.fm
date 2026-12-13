@@ -327,6 +327,48 @@ github_address :: proc "contextless" (output: []u8, repository: string) -> (int,
 	return len(prefix) + len(repository), true
 }
 
+@(private = "file")
+release_segment_append :: proc "contextless" (output: []u8, start: int, segment: string) -> (int, bool) {
+	digits :: "0123456789ABCDEF"
+	at := start
+	if at >= len(output) do return 0, false
+	output[at] = '/'
+	at += 1
+	for c in transmute([]u8)segment {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~' {
+			if at == len(output) do return 0, false
+			output[at] = c
+			at += 1
+		} else {
+			if len(output) - at < 3 do return 0, false
+			output[at] = '%'
+			output[at+1] = digits[c >> 4]
+			output[at+2] = digits[c & 15]
+			at += 3
+		}
+	}
+	return at, true
+}
+
+github_release_address :: proc "contextless" (output: []u8, repository, tag, file: string) -> (length: int, problem: string) {
+	// The repository alphabet already contains only unreserved bytes and one slash.
+	buffer: [ADDRESS_BYTES_MOST]u8
+	at := github_address(buffer[:], repository) or { return 0, "repository" }
+	if !git_tag_valid(tag) do return 0, "tag"
+	if file == "" || file == "." || file == ".." || !text_encoding.text_valid(transmute([]u8)file) do return 0, "file"
+	for c in transmute([]u8)file {
+		if c == '/' || c == '\\' do return 0, "file"
+	}
+	path :: "/releases/download"
+	if len(buffer) - at < len(path) do return 0, "address"
+	copy(buffer[at:], path)
+	at = release_segment_append(buffer[:], at + len(path), tag) or { return 0, "address" }
+	at = release_segment_append(buffer[:], at, file) or { return 0, "address" }
+	if at > len(output) || !archive_address_valid(string(buffer[:at])) do return 0, "address"
+	copy(output, buffer[:at])
+	return at, ""
+}
+
 git_address_valid :: proc "contextless" (address: string) -> bool {
 	if !archive_address_valid(address) do return false
 	for character in transmute([]u8)address {

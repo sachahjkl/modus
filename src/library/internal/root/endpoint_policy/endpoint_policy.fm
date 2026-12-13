@@ -13,7 +13,7 @@ Trust :: struct {
 }
 
 // A zero length with ok means no override. A refusal must never select
-// the address grant. Both fields must come from the same signed set.
+// the address grant. All fields must come from the same signed row.
 lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string, trust: ^Trust = nil) -> (grant: datagram.Name_Grant, ok: bool) {
 	if trust != nil do trust^ = {}
 	if principal != 0 do return {}, true
@@ -22,10 +22,10 @@ lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string
 		if len(layer) == 0 do continue
 		values, found := plan_values.owner_values_of(layer, name)
 		if !found do continue
-		if chosen_values.contains(values.locks, "network_host") || chosen_values.contains(values.locks, "network_port") || chosen_values.contains(values.locks, "trust_store") {
+		if chosen_values.contains(values.locks, "network_host") || chosen_values.contains(values.locks, "network_port") || chosen_values.contains(values.locks, "trust_store") || chosen_values.contains(values.locks, "network_redirect_hosts") {
 			return {}, false
 		}
-		if !chosen_values.contains(values.defaults, "network_host") && !chosen_values.contains(values.defaults, "network_port") && !chosen_values.contains(values.defaults, "trust_store") {
+		if !chosen_values.contains(values.defaults, "network_host") && !chosen_values.contains(values.defaults, "network_port") && !chosen_values.contains(values.defaults, "trust_store") && !chosen_values.contains(values.defaults, "network_redirect_hosts") {
 			continue
 		}
 		host, has_host := chosen_values.find_text(values.defaults, "network_host")
@@ -33,13 +33,22 @@ lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string
 		if !has_host || !has_port || port == 0 || port > u64(max(u16)) || !powerbox.host_name_valid(transmute([]u8)host) {
 			return {}, false
 		}
-		if chosen_values.contains(values.defaults, "trust_store") {
+		has_trust := chosen_values.contains(values.defaults, "trust_store")
+		if chosen_values.contains(values.defaults, "network_redirect_hosts") {
+			text, present := chosen_values.find_text(values.defaults, "network_redirect_hosts")
+			if !has_trust || !present || len(text) == 0 || len(text) > len(grant.redirects.bytes) do return {}, false
+			grant.redirects.length = u16(len(text))
+			copy(grant.redirects.bytes[:], text)
+			if !datagram.redirects_valid(&grant.redirects, host) do return {}, false
+		}
+		if has_trust {
 			text, present := chosen_values.find_text(values.defaults, "trust_store")
 			hash, valid := plans_recipes.hash_of_hexadecimal(transmute([]u8)text)
 			if !present || !valid || trust == nil do return {}, false
 			trust^ = {selected = true, hash = hash}
 		}
-		grant = {length = u8(len(host)), port = u16(port)}
+		grant.length = u8(len(host))
+		grant.port = u16(port)
 		copy(grant.host[:], host)
 		return grant, true
 	}

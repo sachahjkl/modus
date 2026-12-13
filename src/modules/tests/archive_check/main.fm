@@ -20,6 +20,7 @@ connection: system.Call_Connection
 file: []u8
 git_fixture: bool
 tag_fixture: bool
+release_fixture: bool
 
 expected :: pr.Archive_Reference{
 	archive_hash = {
@@ -98,7 +99,7 @@ load_fixture :: proc "contextless" () {
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "source")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	declaration_eval.output_write_u32(&writer, 4 if git_fixture else 3)
+	declaration_eval.output_write_u32(&writer, 6 if release_fixture else (4 if git_fixture else 3))
 	declaration_eval.output_write_string(&writer, "address")
 	if git_fixture {
 		declaration_eval.output_write_text(&writer, "https://source.test/old")
@@ -106,13 +107,23 @@ load_fixture :: proc "contextless" () {
 			declaration_eval.output_write_string(&writer, "branch")
 			declaration_eval.output_write_text(&writer, "main")
 		}
+	} else if release_fixture {
+		declaration_eval.output_write_text(&writer, "https://github.com/owner/repo/releases/download/v1/tools.tar.gz")
+		declaration_eval.output_write_string(&writer, "file")
+		declaration_eval.output_write_text(&writer, "tools.tar.gz")
 	} else {
 		declaration_eval.output_write_text(&writer, "https://source.test/source")
 	}
 	declaration_eval.output_write_string(&writer, "kind")
-	declaration_eval.output_write_text(&writer, "git" if git_fixture else "archive")
+	declaration_eval.output_write_text(&writer, "github_release" if release_fixture else ("git" if git_fixture else "archive"))
 	declaration_eval.output_write_string(&writer, "provenance")
 	declaration_eval.output_write_member(&writer, "Source")
+	if release_fixture {
+		declaration_eval.output_write_string(&writer, "repository")
+		declaration_eval.output_write_text(&writer, "owner/repo")
+		declaration_eval.output_write_string(&writer, "tag")
+		declaration_eval.output_write_text(&writer, "v1")
+	}
 	if tag_fixture {
 		declaration_eval.output_write_string(&writer, "tag")
 		declaration_eval.output_write_text(&writer, "main")
@@ -139,6 +150,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if mapped != .Succeeded do wrong("cannot map image", i64(mapped))
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	tag_fixture = system.image_resource_find(image, "tag_fixture") != nil
+	release_fixture = system.image_resource_find(image, "release_fixture") != nil
 	git_fixture = tag_fixture || system.image_resource_find(image, "git_fixture") != nil
 	connected: call_outcome.Call_Outcome
 	connection, connected = system.service_connection(&requests, 1, "lexicons")

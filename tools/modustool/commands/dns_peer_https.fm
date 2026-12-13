@@ -7,6 +7,7 @@
 #import "modus:trust_store"
 #import "std:net/tls"
 #import "std:memory"
+#import "std:bytes"
 #import "std:archive/tar"
 #import "std:compress/gzip"
 #import "std:net/http"
@@ -18,6 +19,7 @@ Https_Case :: enum { Valid, Wrong_San, Expired, Wrong_Store, Missing_Close, Redi
 
 Dns_Peer_Https :: struct {
 	scenario: Https_Case,
+	release_asset: bool,
 	refusal_marker: string,
 	memory: []u8,
 	hardware: network.Hardware,
@@ -26,8 +28,10 @@ Dns_Peer_Https :: struct {
 	server: tls.Server_State,
 	certificate: [tls.MAX_CERTIFICATE_SIZE]u8,
 	certificate_der: []u8,
-	// MODROOTS header, count, DER length, cutoff and one certificate.
-	object: [format_header.HEADER_SIZE + 4 + 4 + 8 + tls.MAX_CERTIFICATE_SIZE]u8,
+	asset_certificate: [tls.MAX_CERTIFICATE_SIZE]u8,
+	asset_der: []u8,
+	// MODROOTS header and one certificate per test server.
+	object: [format_header.HEADER_SIZE + 4 + 2 * (4 + 8 + tls.MAX_CERTIFICATE_SIZE)]u8,
 	// One full TLS record per TCP direction covers either fixture flight.
 	buffers: [2 * source_tls.WIRE_SIZE]u8,
 	incoming, outgoing, plaintext: [source_tls.WIRE_SIZE]u8,
@@ -43,7 +47,7 @@ Dns_Peer_Https :: struct {
 }
 
 // The signed test image borrows the object until dns_peer_close.
-dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (object: []u8, ok: bool) {
+dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid, release_asset := false) -> (object: []u8, ok: bool) {
 	if peer == nil || !peer.wire.handle.open || peer.https != nil || peer.server.listen_port != 0 do return nil, false
 	memory := os.memory_allocate(size_of(Dns_Peer_Https)) or { return nil, false }
 	defer if peer.https == nil do _ = os.memory_free(memory)
@@ -53,7 +57,8 @@ dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (objec
 	// Fixed test keys reproduce the source_tls fixture on the isolated link.
 	seed: [32]u8
 	state.scenario = scenario
-	san := "source.test"
+	state.release_asset = release_asset
+	san := "github.com" if release_asset else "source.test"
 	before, after := "260101000000Z", "360101000000Z"
 	switch scenario {
 	case .Valid, .Missing_Close, .Redirect, .Foreign_Redirect, .File, .Empty_File, .Wrong_File:
@@ -80,8 +85,19 @@ dns_peer_https :: proc(peer: ^Dns_Peer, scenario: Https_Case = .Valid) -> (objec
 	}
 	parsed, status := tls.x509_parse(root)
 	if status != .None do return nil, false
-	roots := [1]trust_store.Root{{subject = parsed.subject_raw, der = root}}
-	object, ok = trust_store.encode(roots[:], state.object[:])
+	roots := [2]trust_store.Root{{subject = parsed.subject_raw, der = root}}
+	count := 1
+	if scenario == .Redirect {
+		seed[0] = 1
+		state.asset_der, made = tls.x509_make_self_signed_ed25519(state.asset_certificate[:], seed, "assets.test", "assets.test", before, after)
+		if made != .None do return nil, false
+		asset, parsed_asset := tls.x509_parse(state.asset_der)
+		if parsed_asset != .None do return nil, false
+		roots[1] = {subject = asset.subject_raw, der = state.asset_der}
+		if bytes.compare(roots[1].subject, roots[0].subject) < 0 do roots[0], roots[1] = roots[1], roots[0]
+		count = 2
+	}
+	object, ok = trust_store.encode(roots[:count], state.object[:])
 	if !ok do return nil, false
 	state.certificate_der = cert
 	if tcp.table_init(&peer.server, peer.connection[:], state.buffers[:], source_tls.WIRE_SIZE, source_tls.WIRE_SIZE, DNS_PEER_SOURCE, {}).kind != 0 do return nil, false
@@ -97,6 +113,11 @@ dns_peer_tls_start :: proc(state: ^Dns_Peer_Https, connection: int) -> bool {
 	// Give each handshake a different random and ephemeral key.
 	entropy: [64]u8
 	for i in 0 ..< len(entropy) do entropy[i] = u8(i + 80 + (connection - 1) * len(entropy))
+	if state.scenario == .Redirect && connection == 2 {
+		seed: [32]u8
+		seed[0] = 1
+		return tls.server_init(&state.server, entropy, seed, state.asset_der, "http/1.1") == .None
+	}
 	return tls.server_init(&state.server, entropy, {}, state.certificate_der, "http/1.1") == .None
 }
 
@@ -146,9 +167,14 @@ dns_peer_archive :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, build_inp
 dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 	headers :: " HTTP/1.1\r\nHost: source.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
 	expected := "GET /source" + headers
+	expected_host := "source.test"
 	if len(peer.https.archive_response) == 0 do return false
 	state := peer.https
 	response := state.archive_response
+	if state.release_asset {
+		expected_host = "github.com"
+		expected = "GET /owner/repo/releases/download/v1/tools.tar.gz HTTP/1.1\r\nHost: github.com\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+	}
 	if state.git_exchanges != 0 {
 		index := peer.https_accept_count - 1
 		if index < 0 || index >= state.git_exchanges do return false
@@ -156,10 +182,15 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 		response = transmute([]u8)state.git_responses[index]
 	} else if peer.https_accept_count == 2 {
 		expected = "GET /archive" + headers
+		if state.scenario == .Redirect {
+			expected_host = "assets.test"
+			expected = "GET /archive?ticket=temporary HTTP/1.1\r\nHost: assets.test\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
+		}
 	} else if state.scenario == .Redirect || state.scenario == .Foreign_Redirect || state.scenario == .Redirect_Without_Close {
 		head :: "HTTP/1.1 302 Found\r\nLocation: "
 		tail :: "\r\nContent-Length: 5\r\nConnection: close\r\n\r\nmoved"
 		location := head + "/archive" + tail
+		if state.scenario == .Redirect do location = head + "https://assets.test/archive?ticket=temporary" + tail
 		if state.scenario == .Foreign_Redirect do location = head + "https://other.test/archive" + tail
 		response = transmute([]u8)location
 	}
@@ -189,7 +220,7 @@ dns_peer_records :: proc(peer: ^Dns_Peer) -> bool {
 		state.buffered = 0
 		if opened != .None do return false
 		if len(result.response) != 0 {
-			if transmute(string)state.server.client_sni[:state.server.client_sni_length] != "source.test" do return false
+			if transmute(string)state.server.client_sni[:state.server.client_sni_length] != expected_host do return false
 			count, problem := tcp.write(&peer.server, 0, result.response)
 			if problem.kind != 0 || count != len(result.response) do return false
 		}

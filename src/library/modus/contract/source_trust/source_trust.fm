@@ -1,5 +1,6 @@
 #module source_trust
 
+#import "modus:contract/datagram"
 #import "modus:contract/fixed_addresses"
 op :: #import "modus:contract/operation"
 #import "modus:contract/powerbox"
@@ -19,6 +20,7 @@ Origin :: struct {
 	port: u16,
 	length: u8,
 	host: [powerbox.MAX_HOST_BYTES]u8,
+	redirects: datagram.Redirect_Hosts,
 }
 
 #assert(size_of(Origin) <= op.PAGE_SIZE)
@@ -29,6 +31,13 @@ inputs :: proc "contextless" (ctx: ^op.Context) -> (host: string, port: u16, obj
 	if ctx == nil || .Source_Trust not_in fixed_addresses.ranges_mapped(&ctx.values) do return "", 0, nil, false
 	origin := (^Origin)(uintptr(fixed_addresses.SOURCE_TRUST_ADDRESS))
 	if origin.size == 0 || origin.size > OBJECT_LIMIT || origin.port == 0 || int(origin.length) > len(origin.host) do return "", 0, nil, false
-	if !powerbox.host_name_valid(origin.host[:origin.length]) do return "", 0, nil, false
+	if !datagram.redirects_valid(&origin.redirects, string(origin.host[:origin.length])) do return "", 0, nil, false
 	return string(origin.host[:origin.length]), origin.port, ([^]u8)(uintptr(OBJECT_ADDRESS))[:origin.size], true
+}
+
+// Read the same immutable page only after inputs accepts it.
+redirects :: proc "contextless" (ctx: ^op.Context) -> ^datagram.Redirect_Hosts {
+	if ctx == nil || .Source_Trust not_in fixed_addresses.ranges_mapped(&ctx.values) do return nil
+	origin := (^Origin)(uintptr(fixed_addresses.SOURCE_TRUST_ADDRESS))
+	return &origin.redirects
 }

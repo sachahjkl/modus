@@ -1,6 +1,7 @@
 #module git_check
 
 #import "modus:contract/lexicon_pins"
+#import "modus:contract/source_trust"
 #import "modus:source_git"
 #import "modus:system"
 
@@ -28,6 +29,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if reserved != .Succeeded do refuse("pack")
 	commit := lexicon_pins.pin_commit(&pin)
 	transfer, status := source_git.download(ctx, lexicon_pins.pin_address(&pin), .Branch, "main", commit, &space, &response, &work, system.time() + system.TEST_HANG_BOUND_MILLISECONDS)
+	if names := source_trust.redirects(ctx); names != nil && names.length > 0 {
+		if status != .Request do refuse("Git redirect", u64(status))
+		system.log(.Info, "Refused Git redirect to an archive host")
+		system.stop(.Done)
+	}
 	if status != .None do refuse("download", u64(status))
 	if response.committed_pages != 0 do refuse("response memory")
 	if transfer.head[0] != 0 do system.log(.Info, "Git main ", string(transfer.head[:]))

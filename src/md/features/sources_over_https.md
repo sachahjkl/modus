@@ -46,7 +46,9 @@ What changes: the source functions are names of the evaluation, not functions of
 
 - **`catalog.github.source(repository, …)`** is the git source at `https://github.com/<repository>`. It takes exactly one of four named references: `branch`, `tag`, `commit` (40 hexadecimal digits, which the resolver checks that the host has) and `newest_tag` (a version pattern such as `"v{version}"`). One argument for each kind replaces one `reference` text: the reader sees whether the input moves, and no name is both a branch and a tag ([../infrastructure/host_pins.md](../infrastructure/host_pins.md), "What the repository declares").
 - **`catalog.git.source(address, branch)`** is any git host that serves the smart HTTP protocol of git, version 2: GitLab, Codeberg, Gitea, Forgejo, a self-hosted cgit with `git http-backend`. No module for each host: they all speak one protocol.
-- **`catalog.github.release(repository, tag, file)`** is the archive at `https://github.com/<repository>/releases/download/<tag>/<file>`.
+- **`github_release(repository, tag, file, provenance)`** names a release archive at `https://github.com/<repository>/releases/download/<tag>/<file>`. Keep the constructor and its arguments so the reader can distinguish a release from an arbitrary archive. Derive the address only when Lex forces the call. The loaded declaration owns that address, and the reader checks it against the arguments before an update.
+
+  Use the GitHub repository rules and a Git tag. Encode the entire tag as one path segment, including any slash. The file names one asset, never a path. Encode UTF-8 bytes outside the unreserved set, including literal percent signs. The archive pin keeps the initial address and both hashes. A redirect target can expire and cannot identify the release.
 - **`catalog.archive.source(address)`** is an archive at an HTTPS address. The format comes from the first bytes of the file, never from its name: a tar file, and a tar file compressed with gzip, first; zip and zstd when a source needs them. A file in any other format is refused with a sentence that names its first bytes.
 
 A source value is a record with no effect: forcing it in mode `declaration` reads nothing. Lex has no word for HTTP, TLS, QUIC or DNS: the source module chooses the protocol, and the principal names only the place and the reference.
@@ -230,7 +232,7 @@ The resolver and the fetcher each get a host name grant: the host names of the s
 - **What a foreign declaration can do with it.** A declaration names the hosts that its sources reach. The resolver holds no data of the principal: it holds the source record, the trust store and an empty output store. So a host that a foreign declaration names learns that this machine resolved it, and nothing more.
 - **Plain DNS.** A query over UDP shows the host names to the network. TLS still checks the answer: a false address gives a certificate path that does not verify.
 
-### How the root service gives one host
+### How the root service gives a host name grant
 
 The active plan must bind the host and port to the principal and module
 that start the process. A source declaration describes a need. Neither
@@ -246,6 +248,19 @@ The test image can replace the whole pair. Never join two layers, use a
 role alias, or take authority from a live settings page. Only a start
 with Network can use this pair. Read the checked set directly so that
 there is no second table of grants or independent limit on its size.
+
+Only a signed owner row with both fields and `trust_store` can add
+`network_redirect_hosts`. The list names exact HTTPS redirect destinations
+on the same port. Omission gives no extra host. Reject an empty list,
+locks, and names that repeat the initial host or another destination
+under ASCII case folding. A comma cannot occur in a host name. Joining
+the names with commas keeps their order in one chosen text value.
+Its byte limit is a format property. There is no separate host count.
+
+The root service copies the same list into the read-only network grant
+and the read-only origin. Index zero always names the initial host.
+A positive index names a redirect destination in plan order. A redirect
+cannot supply authority, change the trust store or select a new port.
 
 Until the Add command enters the ring, the root service owns the transfer
 and revokes each copy on failure. After that point the network service
@@ -476,8 +491,16 @@ tag until its completion, even during close. Only post a free buffer.
 A refusal ends the download, so an unresolved operation cannot carry over
 to another request.
 
-Serialize the request against the single granted name before
-opening the port. Draw the TCP secret and TLS entropy separately from
+The isolated release test uses two certificates and two IP addresses.
+The first DNS answer stays valid, so an address cache keyed only by endpoint breaks the second connection.
+The pin names the original release path even when the redirect includes a temporary query.
+
+The first request can use only the initial name. For an archive redirect,
+select the destination from the signed names before DNS. Git keeps the
+initial name for every request. Open_Name takes an index into the grant:
+zero for the initial name, then one per redirect destination. A cached
+answer belongs to one exact name. Use that same spelling for TLS and Host.
+Draw the TCP secret and TLS entropy separately from
 the process generator. Use only the address and port from Open_Name.
 
 The pump in module_files owns a service-wide TCP table and its queues.
@@ -626,7 +649,7 @@ A private repository needs a token. A token is a secret of the principal: an obj
 Each layer adds one capability to a system that works, and each is a tested commit.
 
 1. **The certificate path and the trust store.** Use Formula `std:net/tls` and build the trust store from pinned Mozilla NSS data. Host tests read chains of `github.com`, `release-assets.githubusercontent.com`, `codeberg.org` and `gitlab.com`, captured as test vectors with the date of their capture, and try to break the check: an expired chain, a chain before its date, a wrong name, a wildcard in a second label, a missing intermediate, a trust root that the store does not hold, a root after its date of distrust, SHA-1, a broken name constraint, a cut DER at each length, a path longer than the bound.
-2. **HTTPS with a host name grant.** `modus:source_transport`, `modus:source_tls`, `modus:http_client`, the DNS client of the network service and the host name grant. The peer of the machine tests serves HTTPS with a certificate of a test trust root, and answers DNS for its names; the machine test refuses a name outside the grant, a redirect to another host, and a certificate of another name.
+2. **HTTPS with a host name grant.** `modus:source_transport`, `modus:source_tls`, `modus:http_client`, the DNS client of the network service and the host name grant. The peer of the machine tests serves HTTPS with a certificate of a test trust root, and answers DNS for its names; the machine test refuses a name outside the grant, a Git redirect to an archive host, and a certificate of another name.
 3. **The archive source end to end.** The loaded declaration supplies the address to `lexicons.update`. The Recipes service keeps the verified tree. A build checks both hashes before it uses a missing archive input.
 4. **The git source.** Smart HTTP version 2, `ls-refs` and `fetch` of one commit, the pack with its deltas, the SHA-1 of each object, the tree of the commit as a modus tree. `catalog.jj.source` takes its fetch from here.
 5. **The GitHub sources.** `catalog.github.source` and `catalog.github.release` over layers 3 and 4, with the hosts of GitHub.
@@ -660,7 +683,7 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 - **A tag of git can move.** A host can move a tag. The pin fixes the commit, and a later `lexicons.update` shows the move as a changed line of `pins.lex`.
 - **The release file can change.** GitHub lets a maintainer replace a file of a release. The pin of the bytes refuses the new file at the fetch until `lexicons.update` runs again.
 - **The time to live of a DNS answer** bounds the admission of its addresses; a connection that opened stays until it closes.
-- **Each host of a GitHub release** is in the grant of the source module, so a change of the redirect hosts of GitHub is a change of the source module, with a new hash of that module.
+- **Each host of a GitHub release** belongs to the signed grant. Changing the list requires a new signed plan.
 
 ## State
 

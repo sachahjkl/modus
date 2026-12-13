@@ -268,7 +268,7 @@ The guides below give the details. `docs/DEMONSTRATIONS.md` says what the test s
 | `docs/PRINCIPALS.md` | The principals: the machine, account and session selection, its unlock and its lock, the session of each process, the store of a principal, and what is not built |
 | `docs/ASSISTANT.md` | The assistant: a window where a principal asks an agent on the host for help, the acts that it proposes, and the acts that wait for the principal on the trusted display |
 | `docs/CONSOLE.md` | The line of the console: the caret, the completion list, the history and its search, the colors of the code |
-| `docs/LEX.md` | Lex, the language and runtime of modus: the grammar, values, pipes, declarations, plans, lexicons, pinned archive builds and offline reuse, record stream short forms, evaluation diagrams, and errors |
+| `docs/LEX.md` | Lex, the language and runtime of modus: the grammar, values, pipes, declarations, plans, lexicons, GitHub release archives, pinned builds and offline reuse, record stream short forms, evaluation diagrams, and errors |
 | `docs/CRYPTOGRAPHY.md` | The cryptography of QUIC and TLS 1.3: which proven code the system takes, and how it checks it |
 | `docs/STORAGE.md` | The stored data: objects, trees and stores; what a process reaches, the format on the disk, and the steps that are not built |
 | `docs/FONTS.md` | The text of the system: the vector font, the grid fit, the subpixel bands and the cache of the glyphs |

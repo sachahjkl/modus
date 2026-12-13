@@ -410,7 +410,7 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 		kind, _ := decl_lazy_field(ws, source, "kind") or_return
 		bytes_value, has_bytes := decl_lazy_field(ws, pin, "bytes") or_return
 		absent: declaration_eval.Failure_Kind
-		if value_text(eval, kind) == "archive" {
+		if value_text(eval, kind) == "archive" || value_text(eval, kind) == "github_release" {
 			address, _ := decl_lazy_field(ws, source, "address") or_return
 			pinned_address, found := decl_lazy_field(ws, pin, "address") or_return
 			bytes, hash_ok := hash_of(eval, bytes_value)
@@ -770,6 +770,20 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 		}
 		item := host_to_value(eval, argument) or_return
 		add_pair(ws, &pairs, &pair_count, parameter, item, chunk) or_return
+	}
+	if function.name == "github_release" {
+		buffer: [lexicon_pins.ADDRESS_BYTES_MOST]u8
+		length, problem := lexicon_pins.github_release_address(buffer[:], arguments[0].text, arguments[1].text, arguments[2].text)
+		if problem != "" {
+			decl_host_fail(ws, .Type_Error, problem, {})
+			return {}, false
+		}
+		address := text_arena_alloc(eval, string(buffer[:length])) or {
+			ws.exhausted = .Text
+			decl_host_fail(ws, .Pool_Exhausted, "address", {})
+			return {}, false
+		}
+		add_pair(ws, &pairs, &pair_count, "address", address, chunk) or_return
 	}
 	if reference_count > 1 {
 		// The detail names the two references, so the reader sees which to drop.

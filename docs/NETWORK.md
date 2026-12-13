@@ -49,8 +49,9 @@ The network log gives the number of servers and the first address, or says that 
 Each renewal replaces the list. When the lease ends, the list expires with it.
 A missing list still permits connections by address.
 For a TCP name grant, `Info` returns the remote port and address zero.
-Call `Open_Name` with a local port from the endpoint block. The service
-resolves the name in the grant. It returns an IPv4 address and the remote
+Call `Open_Name` with a local port in word 0 and a name index in word 1.
+Index zero selects the initial name. Positive indices select redirect names in order, starting at one.
+The service resolves that exact name. It returns an IPv4 address and the remote
 port. Use them for the connection and the TCP checksum. A second open
 on the same local port returns `Callee_Busy`. After the connection ends,
 call `Close_Name` with that local port. An active connection keeps its
@@ -369,7 +370,11 @@ Pass a parsed response to `redirect` to check the next address. The
 default limit is ten redirects. A 307 or 308 cannot forward a POST
 body to another origin, even when both hosts have grants.
 
-A source download follows up to ten redirects on the granted host.
+An archive download starts only at `network_host`. It follows up to ten redirects.
+To permit redirects to other hosts, add `network_redirect_hosts` to the same signed row as `trust_store`.
+For GitHub releases, use `network_host = "github.com"` and
+`network_redirect_hosts = ["release-assets.githubusercontent.com", "objects.githubusercontent.com"]`.
+Use exact names. Git repository transfers stay on the initial host.
 Each request uses a new local port, TCP connection and TLS session.
 The download keeps the same endpoint and deadline. It discards each
 redirect body and checks the next host before DNS resolution.
@@ -377,7 +382,8 @@ redirect body and checks the next host before DNS resolution.
 Run `modustool machine https` to fetch `https://source.test/source` from
 the isolated peer. The signed test plan names the peer's test root.
 The guest checks the certificate against the UTC date page. It follows
-a redirect to `/archive` and reads a gzip archive across HTTP chunks.
+a redirect to `https://assets.test/archive?ticket=temporary` and reads a chunked gzip archive.
+The two hosts have distinct addresses and certificates. The first DNS answer remains valid.
 The peer checks both requests and both TLS close notifications.
 The guest checks the 13-byte file inside the archive. The host compares
 both hashes against the compressed bytes and an independent tree encoder.

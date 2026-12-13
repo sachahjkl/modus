@@ -1,6 +1,7 @@
 #module source_transport
 
 #import "modus:contract/source_trust"
+#import "modus:contract/datagram"
 #import "modus:contract/blake3"
 #import "std:net/tls"
 #import "modus:http_client"
@@ -47,9 +48,27 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 	defer if problem != .None do system.arena_reset(response)
 	target, placed := system.arena_take(work, u8, len(url) + 1)
 	if placed != .Succeeded do return {}, .Setup
-	hosts := [1]string{host}
-	request, made := http_client.request_make(target, hosts[:], url, .Get)
+	initial := [1]string{host}
+	hosts := initial[:]
+	request, made := http_client.request_make(target, hosts, url, .Get)
 	if made != .None do return {}, .Request
+	if git == nil {
+		redirects := source_trust.redirects(ctx)
+		names := 1
+		for {
+			if _, present := datagram.redirect_host(redirects, u64(names)); !present do break
+			names += 1
+		}
+		if names > 1 {
+			list, allocated := system.arena_take(work, string, names)
+			if allocated != .Succeeded do return {}, .Setup
+			list[0] = host
+			for index in 1 ..< names {
+				list[index], _ = datagram.redirect_host(redirects, u64(index))
+			}
+			hosts = list
+		}
+	}
 	step := Git_Step.Discovery
 	if git != nil {
 		if git.command == nil do return {}, .Setup
@@ -79,7 +98,11 @@ download :: proc "contextless" (ctx: ^system.Context, url: string, response, wor
 		if measured != .None do return {}, .Request
 		wire, allocated := system.arena_take(work, u8, size)
 		if allocated != .Succeeded do return {}, .Setup
-		status := exchange(client, ctx, &generator, roots, handshake, request, wire, http_client.response_receive, &reader, deadline)
+		// request_size validated the name against this ordered grant.
+		index := 0
+		for index < len(hosts) && hosts[index] != request.host do index += 1
+		if index == len(hosts) do return {}, .Request
+		status := exchange(client, ctx, &generator, roots, handshake, request, wire, http_client.response_receive, &reader, deadline, u64(index))
 		if status == .Tls {
 			result.terminal = client.stream.terminal
 			if result.terminal == .Transport_Error && client.connections[0].state == .Close_Wait &&
