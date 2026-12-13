@@ -70,7 +70,7 @@
 // a process with the grant to inspect the machine also reads the counts of
 // the whole service.
 //
-// **What it does not do**: no DHCP and no DNS (the address is static), no
+// **What it does not do**: no DNS queries, no
 // fragments of IPv4 (a fragment is a problem `Unsupported`), and no state
 // of a TCP connection.
 //

@@ -205,6 +205,20 @@ a_hostile_reply_is_refused :: proc(t: ^testing.T) {
 		outside.items[4].bytes = word_bytes(&arena, router)
 		add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&outside)), .Router_Outside)
 	}
+	for size in ([?]int{0, 1, 3, 5, 253, 255}) {
+		bad := good_options(&arena, .Ack)
+		bytes, _ := memory.arena_allocate_bytes(&arena, size, 1)
+		opt_append(&bad, Test_Option{u8(Option.Name_Servers), bytes})
+		add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&bad)), .Bad_Option_Length)
+	}
+	for server in ([?]u32{0, 1, ADDRESS, 0x7F00_0001, 0x0A00_0200, 0x0A00_02FF, 0xE000_0001, max(u32)}) {
+		bad := good_options(&arena, .Ack)
+		pair, _ := memory.arena_allocate_bytes(&arena, 8, 1)
+		be32_put(pair, 0, SERVER)
+		be32_put(pair, 4, server)
+		opt_append(&bad, Test_Option{u8(Option.Name_Servers), pair})
+		add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&bad)), .Bad_Name_Server)
+	}
 	Times :: struct {
 		renew, rebind: u32,
 	}
@@ -417,10 +431,57 @@ a_static_address_of_the_plan_is_read_at_its_border :: proc(t: ^testing.T) {
 	testing.expect(t, found && problem == .None && static.address == ADDRESS && static.mask == MASK && static.prefix == 24 && static.gateway == SERVER)
 }
 
+@(test)
+lease_name_servers :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(32 * 1024))
+	defer _rt.heap_free(backing)
+	arena := memory.arena_make(backing[:32 * 1024])
+	client: Client
+	out: [MESSAGE_CAPACITY]u8
+	client_start(&client, HARDWARE, 0)
+	discover := client_tick(&client, out[:], 0, TRANSACTION)
+	asked := false
+	for at := MESSAGE_LEAST; at + 1 < discover.length && out[at] != u8(Option.End); {
+		size := int(out[at + 1])
+		if out[at] == u8(Option.Parameters) {
+			for code in out[at + 2:at + 2 + size] {
+				if code == 6 do asked = true
+			}
+		}
+		at += 2 + size
+	}
+	testing.expect(t, asked)
+	offer := good_options(&arena, .Offer)
+	opt_append(&offer, Test_Option{6, word_bytes(&arena, SERVER)})
+	client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&offer)), out[:], 1)
+	testing.expect(t, client.phase == .Requesting && client.lease.name_server_count == 0)
+
+	servers: [252]u8
+	for i in 0 ..< 63 do be32_put(servers[:], i * 4, 0xC000_0201 + u32(i))
+	ack := good_options(&arena, .Ack)
+	opt_append(&ack, Test_Option{6, servers[:]})
+	client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&ack)), out[:], 2)
+	testing.expect(t, client.phase == .Bound && client.lease.name_server_count == 63)
+	for address, i in client.lease.name_servers do testing.expect(t, address == 0xC000_0201 + u32(i))
+
+	expiring := client
+	lost := client_tick(&expiring, out[:], 2 + 86400 * 1000, TRANSACTION + 1)
+	testing.expect(t, lost.event == .Lost && expiring.lease.name_server_count == 0)
+
+	now := client.deadline
+	client_tick(&client, out[:], now, TRANSACTION + 1)
+	renew := good_options(&arena, .Ack)
+	message := reply_of(&arena, ADDRESS, opt_slice(&renew))
+	be32_put(message, 4, TRANSACTION + 1)
+	result, _ := client_receive(&client, message, out[:], now + 1)
+	testing.expect(t, result.event == .Renewed && client.lease.name_server_count == 0)
+}
+
 run_dhcp_client_test :: proc() -> int {
 	state: testing.T
 	a_hostile_reply_is_refused(&state)
 	the_exchange_and_the_times_of_a_lease(&state)
+	lease_name_servers(&state)
 	a_refused_request_starts_again(&state)
 	a_static_address_of_the_plan_is_read_at_its_border(&state)
 	return state.failed

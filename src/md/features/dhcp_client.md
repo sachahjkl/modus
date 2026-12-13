@@ -25,6 +25,21 @@ A message comes from any machine of the network, so each field is hostile. The b
 
 The options that the client does not use are passed over by their length; the overload option (52) is refused, so the fields `file` and `sname` are never read.
 
+## DNS servers of a lease
+
+Ask for option 6 in DISCOVER and each REQUEST. The ACK supplies the
+ordered list of IPv4 name servers (RFC 2132, section 3.8). The client
+accepts one instance of each option. Its one-byte length holds at most
+63 whole addresses. Reject an empty or partial list and any non-unicast
+address. A server can be outside the local subnet. Check the network and
+broadcast addresses only against a subnet we know.
+
+The lease owns the list. An OFFER does not install it. A renewal replaces
+the list, even when the new ACK omits option 6. A lost lease removes it.
+The absence of option 6 does not prevent communication by address.
+The network service logs the first server and the number of servers
+without giving any process a DNS endpoint.
+
 ## As built
 
 - The service reads its plan values at its start: a whole static address holds, and a refused one starts DHCP with one line of the log that names the rule (`Address_Static_Refused`).

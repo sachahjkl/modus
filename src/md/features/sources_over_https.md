@@ -202,6 +202,10 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 
 ## State
 
+The network service requests the DNS servers of the DHCP lease. It keeps
+their order and replaces them on renewal. Queries and the host name grant
+still need integration.
+
 The pinned Formula library checks server certificate paths, subject alternative names, extended key usage, DNS and IP name constraints and root distrust dates. `modustool pins check` verifies the vendored library. `modustool trust-store` builds and reads the canonical object from pinned NSS data. The running system still uses pinned Ed25519 keys in `tls_tcp`. `modus:source_tls` completes an in-memory TLS 1.3 handshake with the decoded object. The HTTPS client and trust store recipe are not yet connected to Lex.
 
 Left: integration of the six layers above, the token of a private repository, and the "Maybe" entries of `ROADMAP.md` (TLS 1.2, a filter of revoked certificates, DNS over HTTPS, HTTP/2 and HTTP/3).

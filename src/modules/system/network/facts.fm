@@ -286,3 +286,12 @@ address_field :: proc "contextless" (address: u32) -> [ADDRESS_FIELD_BYTES]u8 {
 	network.address_write(&writer, address)
 	return value_kinds.text_field(system.written(&writer), ADDRESS_FIELD_BYTES)
 }
+
+@(log_fact = "network: DHCP supplied {count} DNS servers, first {first}")
+Lease_Name_Servers :: struct {
+	first: [ADDRESS_FIELD_BYTES]u8,
+	count: u64,
+}
+
+@(log_fact = "network: DHCP supplied no DNS servers")
+Lease_No_Name_Servers :: struct {}
