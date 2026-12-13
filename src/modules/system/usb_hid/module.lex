@@ -2,7 +2,7 @@
 // (src/md/features/device_services.md).
 {
   name = "usb_hid",
-  about = "The USB HID class device service: decodes boot keyboard and mouse reports over an isolated modus:contract/usb endpoint handle",
+  about = "Decodes USB boot reports and forwards keyboard transitions to the input service",
   form = .Process,
   category = .Service,
 }

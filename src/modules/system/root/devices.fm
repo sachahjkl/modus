@@ -74,6 +74,7 @@ gpu_device_started: ^Started
 usb_xhci_client_ring_memory: system.Handle
 usb_xhci_device_started: ^Started
 usb_hid_service_started: ^Started
+usb_keyboard_memory: system.Handle
 // The sound service receives its Serve ring in pci.GRANT_FIRMWARE (slot 13)
 // because pci.GRANT_BAR occupies slots 5..10 and collides with system.GRANT_SERVICE (5).
 SOUND_SERVICE_RING_SLOT :: pci.GRANT_FIRMWARE
@@ -175,8 +176,7 @@ usb_xhci_driver_start :: proc "contextless" () -> bool {
 
 // usb_hid_service_start starts the least-privilege usb_hid class device
 // service when usb_xhci is running and usb_hid is in the boot image.
-// Gives usb_hid ONLY the modus:contract/usb ring handle and read-only
-// usb_xhci process handle (zero PCI, zero MMIO, zero IOMMU).
+// The separate keyboard ring keeps the compositor ring private to input.
 usb_hid_service_start :: proc "contextless" () -> bool {
 	if usb_hid_service_started != nil {
 		return true
@@ -199,12 +199,18 @@ usb_hid_service_start :: proc "contextless" () -> bool {
 		system.log_fact(.Warning, Usb_Hid_Service_Failed{status = .Callee_Busy})
 		return false
 	}
+	keyboard, keyboard_status := system.memory_create(ring.PAGE_COUNT)
+	if keyboard_status != .Succeeded {
+		system.log_fact(.Warning, Usb_Hid_Service_Failed{status = keyboard_status})
+		return false
+	}
 	start_grant_set := start_grant_set_of("usb_hid")
 	context_grants: system.Context_Grants
 	values: system.Context_Values
 	system.grant_put(&context_grants, op.CONTEXT_LOG, log_grant(start_grant_set))
 	system.grant_put(&context_grants, usb.GRANT_RING, {usb_xhci_client_ring_memory, {.Read, .Write}})
 	system.grant_put(&context_grants, usb.GRANT_SERVICE, {usb_xhci_device_started.process, {.Read}})
+	system.grant_put(&context_grants, usb.GRANT_KEYBOARD, {keyboard, {.Read, .Write}})
 	mappings: [1]system.Mapping
 	mapping_count := 0
 	fresh_bytes_page_give(slot, mappings[:], &mapping_count, &values)
@@ -221,6 +227,7 @@ usb_hid_service_start :: proc "contextless" () -> bool {
 		process, status = system.process_start(module_bytes, "usb_hid", context_grants.grants, random.values_with_seed(&process_generator, values.values), hid_budget.amounts, mappings[:mapping_count], nil, load_source(), ready = &hid_ready, start_modules = start_modules)
 	}
 	if status != .Succeeded {
+		system.close(keyboard)
 		fresh_bytes_forget(slot)
 		system.log_fact(.Warning, Usb_Hid_Service_Failed{status = status})
 		return false
@@ -235,6 +242,7 @@ usb_hid_service_start :: proc "contextless" () -> bool {
 	slot.granted = {.Log}
 	copy(slot.name[:len(slot.name) - 1], "usb_hid")
 	usb_hid_service_started = slot
+	usb_keyboard_memory = keyboard
 	system.log_fact(.Info, Usb_Hid_Service_Started{})
 	return true
 }

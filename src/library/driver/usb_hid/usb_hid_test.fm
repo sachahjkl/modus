@@ -286,9 +286,22 @@ boot_mouse_parser_edges_buttons_motion_and_wheel :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.total_dx, i64(0))
 }
 
+@(test)
+keyboard_positions :: proc(t: ^testing.T) {
+	for usage in ([?]u64{0, 1, 2, 3, 255, 256, 260, max(u64)}) {
+		position, ok := keyboard_position(usage)
+		testing.expect(t, !ok && position == 0)
+	}
+	for pair in ([?][2]u32{{4, 0x1e}, {40, 0x1c}, {82, 0x148}, {88, 0x11c}, {100, 0x56}, {225, 0x2a}, {230, 0x138}}) {
+		position, ok := keyboard_position(u64(pair[0]))
+		testing.expect(t, ok && position == pair[1])
+	}
+}
+
 run_usb_hid_test :: proc() -> int {
 	state: _ft.T
 	hid_descriptor_classification_and_config_tree_matching(&state)
+	keyboard_positions(&state)
 	boot_keyboard_parser_edges_rollover_and_diffing(&state)
 	boot_mouse_parser_edges_buttons_motion_and_wheel(&state)
 	return state.failed

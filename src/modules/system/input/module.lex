@@ -1,6 +1,6 @@
 {
   name = "input",
-  about = "The input service: the device service of the PS/2 keyboard and mouse (docs/ARCHITECTURE.md, U4)",
+  about = "The input service: PS/2 keyboard and mouse, USB keyboard and virtio tablet",
   form = .Process,
   category = .Service,
 }

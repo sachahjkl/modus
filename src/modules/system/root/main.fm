@@ -121,6 +121,7 @@ terminal :: #import "modus:terminal"
 #import "modus:contract/errors"
 #import "modus:contract/font_outlines"
 #import "modus:contract/input_context"
+#import "modus:contract/fixed_addresses"
 #import "modus:contract/log_scope"
 #import "modus:contract/root_ring"
 #import "driver:pci"
@@ -1137,8 +1138,13 @@ input_start :: proc "contextless" () -> call_outcome.Call_Outcome {
 	// With no settings page, no mapping and no bit of its range: the input
 	// service reads nothing at the range.
 	input_values: system.Context_Values
-	input_mappings: [2]system.Mapping
+	input_mappings: [3]system.Mapping
 	input_mapping_count := 0
+	if usb_keyboard_memory != 0 {
+		input_mappings[input_mapping_count] = {memory = usb_keyboard_memory, address = fixed_addresses.USB_KEYBOARD_ADDRESS, page_count = ring.PAGE_COUNT, flags = {.Write}}
+		input_mapping_count += 1
+		system.range_mapped_put(&input_values, .Usb_Keyboard)
+	}
 	if settings_memory != 0 {
 		input_mappings[input_mapping_count] = {memory = settings_memory, address = settings.PAGE_ADDRESS, first = 0, page_count = 1}
 		input_mapping_count += 1

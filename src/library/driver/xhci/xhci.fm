@@ -979,7 +979,6 @@ capture_interrupt_transfer_event :: proc "contextless" (ctrl: ^Controller, ev: T
 		}
 		sr.intr_report_len = capped
 		sr.intr_report_ready = true
-		intr_enqueue_normal_trb(ctrl, sr)
 	}
 	return true
 }
@@ -1310,12 +1309,17 @@ poll_interrupt_in_granted :: proc "contextless" (
 	if !sr.intr_report_ready {
 		return 0, false, .None
 	}
-	n := min(sr.intr_report_len, u32(len(out_buf)))
+	if int(sr.intr_report_len) > len(out_buf) {
+		return 0, false, .Transfer_Too_Large
+	}
+	n := sr.intr_report_len
 	if n > 0 {
 		copy(out_buf[:n], sr.intr_report_data[:n])
 	}
 	sr.intr_report_ready = false
 	sr.intr_report_len = 0
+	// Another completion must not overwrite an unread report.
+	intr_enqueue_normal_trb(ctrl, sr)
 	return n, true, .None
 }
 

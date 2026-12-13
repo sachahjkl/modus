@@ -18,6 +18,7 @@ RING_CAPACITY :: 32
 SERVICE_RING :: 0
 GRANT_RING :: 6
 GRANT_SERVICE :: 10
+GRANT_KEYBOARD :: 11 // The HID service alone writes this ring.
 
 // Format property: standard USB 2.0/3.0 descriptor byte sizes.
 DEVICE_DESCRIPTOR_BYTES :: 18

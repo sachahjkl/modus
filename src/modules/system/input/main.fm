@@ -1,6 +1,5 @@
-// The input service: the device service of the PS/2 keyboard and mouse
-// (docs/ARCHITECTURE.md, U4). It has the ports of the controller and its two
-// interrupts, and nothing else. It sends input records to the compositor.
+// The input service combines the PS/2 controller, USB keyboard and
+// virtio tablet into one stream of input records for the compositor.
 //
 // **What it is for.** It shows that a driver is a process, not a part of
 // the kernel. This process is a [device service](term:device-service): the
@@ -60,6 +59,8 @@
 #import "driver:pci"
 #import "driver:virtio"
 #import "driver:keyboard_layout"
+#import "driver:usb_hid"
+#import "modus:contract/enum_word"
 #import "internal:input/ps2_controller"
 #import "internal:input/tablet"
 #import "modus:contract/fixed_addresses"
@@ -275,7 +276,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		controller_start()
 	}
 	tablet_device_open(ctx)
-	if !controller_present {
+	keyboard: ring.Ring
+	if .Usb_Keyboard in fixed_addresses.ranges_mapped(&ctx.values) {
+		keyboard = ring.open(rawptr(uintptr(fixed_addresses.USB_KEYBOARD_ADDRESS)), ring.PAGE_COUNT) or {
+			system.log_fact(.Info, No_Ring{})
+			system.stop(.Failed)
+		}
+	}
+	if !controller_present && keyboard.head == nil {
 		if !tablet_active {
 			// No controller and no tablet: the stop is a refusal, which no
 			// start policy restarts, since neither comes back.
@@ -295,6 +303,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			pointer_backlog_send()
 			tablet_backlog_send()
 			tablet_poll()
+			if keyboard.head != nil && ring.count(&keyboard.commands) != 0 {
+				needed := keyboard_layout.key_records_needed(&dead_key) + (choice_now().slow_keys_ms != .Off ? 1 : 0)
+				if int(ring.count(&output.commands)) + needed > int(ring.capacity(&output.commands)) {
+					held = true
+					room_needed = u32(needed)
+					break
+				}
+				if event, got := system.receive(&keyboard.commands); got {
+					usb_key(event)
+					continue
+				}
+			}
 			// An absent controller reads all ones: no byte waits there.
 			if !controller_present {
 				break
@@ -323,6 +343,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				keyboard_byte(value)
 			}
 		}
+		if keyboard.head != nil && !held do system.wait_records(&wait, &keyboard.commands)
 		if held != held_before {
 			held_before = held
 			if held {
@@ -411,6 +432,21 @@ keyboard_byte :: proc "contextless" (value: u8) {
 		code |= display.KEY_EXTENDED
 		extended = false
 	}
+	// A PS/2 prefix must not change the next USB key.
+	keyboard_transition(code, pressed)
+}
+
+usb_key :: proc "contextless" (event: ring.Record) {
+	action := enum_word.member_of_word(usb_hid.Key_Action, u64(event.kind)) or { return }
+	code := usb_hid.keyboard_position(event.values[0]) or { return }
+	switch action {
+	case .None: return
+	case .Pressed: keyboard_transition(code, true)
+	case .Released: keyboard_transition(code, false)
+	}
+}
+
+keyboard_transition :: proc "contextless" (code: u32, pressed: bool) {
 	choice := choice_now()
 	bit: u32
 	switch code {

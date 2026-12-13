@@ -1,12 +1,8 @@
 // Least-privilege user-space USB HID boot-protocol class device service
 // (src/md/features/device_services.md).
 //
-// Consumes ONLY a modus:contract/usb ring handle (and optional read-only host
-// controller process handle) with zero PCI, zero MMIO, zero interrupts, and
-// zero IOMMU access. Binds one enumerated USB HID boot keyboard or mouse via
-// an isolated per-USB-device Device_Endpoint_Grant token, configures Boot
-// Protocol, reads reports through EP0 GET_REPORT and Interrupt-IN polling,
-// decodes them with driver:usb_hid, and emits structured input facts.
+// The HID service uses an isolated device grant. It writes keyboard
+// transitions to input and has no access to the compositor ring.
 #module usb_hid_service
 
 #import "driver:usb_hid"
@@ -24,6 +20,7 @@ usb_ring: ring.Ring
 usb_service_process: system.Handle
 usb_tag: u32
 keyboard_state: usb_hid.Keyboard_State
+keyboard_output: ring.Ring
 mouse_state: usb_hid.Mouse_State
 
 @(private = "file")
@@ -98,10 +95,12 @@ decode_and_log_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw:
 		}
 		for i in 0 ..< n {
 			ev := events[i]
-			system.log_fact(.Info, Keyboard_Event_Fact{
-				keycode = u64(ev.keycode),
-				action  = action_field(ev.action),
-			})
+			record := ring.Record{kind = u32(ev.action), values = {0 = u64(ev.keycode)}}
+			for !system.send(&keyboard_output.commands, record) {
+				wait := system.wait_begin()
+				system.wait_room_for(&wait, &keyboard_output.commands, 1)
+				system.wait_end(&wait)
+			}
 		}
 		return n
 	case .Boot_Mouse:
@@ -161,6 +160,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("cannot open USB class ring")
 	}
 	usb_service_process = ctx.handles[usb.GRANT_SERVICE]
+	if keyboard_output, ring_status = system.ring_open(ctx.handles[usb.GRANT_KEYBOARD]); ring_status != .Succeeded {
+		fail("cannot open the keyboard ring")
+	}
 
 	info_reply, info_ok := usb_call(.Controller_Info)
 	if !info_ok {
@@ -189,6 +191,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		kind := usb_hid.classify_interface_codes(iface_class, iface_subclass, iface_protocol) or {
 			continue
 		}
+		if found_kind != .None && kind != .Boot_Keyboard do continue
 		found_kind = kind
 		found_port = u8(dev_reply.values[1] & 0xFF)
 		found_vendor = u16(dev_reply.values[3] & 0xFFFF)
@@ -198,7 +201,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		found_intr_dci = u8((dev_reply.values[5] >> 16) & 0xFF)
 		found_intr_mps = u16((dev_reply.values[5] >> 24) & 0xFFFF)
 		found_intr_interval = u8((dev_reply.values[5] >> 40) & 0xFF)
-		break
+		if kind == .Boot_Keyboard do break
 	}
 
 	if found_kind == .None {
@@ -283,6 +286,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				_, inline_count := usb.payload_unpack(poll_reply.values, &buf)
 				if inline_count > 0 {
 					_ = decode_and_log_report(found_kind, buf[:inline_count])
+					// Drain a burst before waiting for the next idle poll.
+					continue
 				}
 			}
 		}

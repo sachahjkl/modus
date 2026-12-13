@@ -38,11 +38,6 @@ Initial_Report :: struct {
 	interrupt_in: u64,
 }
 
-@(log_fact = "usb_hid: key {keycode} {action}")
-Keyboard_Event_Fact :: struct {
-	keycode: u64,
-	action:  [16]u8,
-}
 
 @(log_fact = "usb_hid: mouse button {button} {action}")
 Mouse_Button_Fact :: struct {

@@ -171,7 +171,8 @@ Use `build/tool/work/machine/usb/modus-usb.img` as the input file.
 Select the USB key in the one-time boot menu.
 Record the last visible boot step, then check whether the console appears.
 If it appears, type `shutdown()`. Record keyboard input separately.
-The virtual test uses a PS/2 keyboard. It does not establish which keyboard the laptop has.
+The first virtual boot uses a USB boot keyboard with the PS/2 controller disabled.
+The second uses PS/2. Neither identifies the keyboard of the laptop.
 
 ## 6. A new release
 

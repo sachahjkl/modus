@@ -205,7 +205,7 @@ qemu_session_start :: proc(
 	}
 
 	qargs := collections.array_make(string, 0, memory.arena_allocator(arena))
-	_ = collections.append(&qargs, "-machine"); _ = collections.append(&qargs, "q35")
+	_ = collections.append(&qargs, "-machine"); _ = collections.append(&qargs, "q35,i8042=off" if disks == .Usb_Only else "q35")
 	if os.exists("/dev/kvm") {
 		_ = collections.append(&qargs, "-accel"); _ = collections.append(&qargs, "kvm")
 	}
@@ -256,6 +256,9 @@ qemu_session_start :: proc(
 		_ = collections.append(&qargs, "-drive"); _ = collections.append(&qargs, strings.to_string(&b))
 		if usb_boot {
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "qemu-xhci,id=usb")
+			if disks == .Usb_Only {
+				_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-kbd,bus=usb.0")
+			}
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "usb-storage,bus=usb.0,drive=boot,removable=on,bootindex=0")
 		} else {
 			_ = collections.append(&qargs, "-device"); _ = collections.append(&qargs, "virtio-blk-pci,drive=boot,bootindex=0")
@@ -316,7 +319,7 @@ qemu_session_start :: proc(
 		trace_path := join_path(arena, work_dir, "keyboard.log") or { return sess, false }
 		sess.keyboard_reads = trace_path
 		sess.keyboard_timeout_ms = keyboard_timeout_ms
-		trace_arg := fmt_arena(arena, "enable=ps2_read_data,file={}", trace_path) or { return sess, false }
+		trace_arg := fmt_arena(arena, "enable={},file={}", "usb_xhci_xfer_success" if disks == .Usb_Only else "ps2_read_data", trace_path) or { return sess, false }
 		_ = collections.append(&qargs, "-trace"); _ = collections.append(&qargs, trace_arg)
 	}
 	// Prepare argv C-strings.
@@ -607,7 +610,7 @@ qmp_send_key_name :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, qkey: strin
 // Send the press and release together. QEMU can discard scheduled
 // send-key events before they reach the virtual keyboard during a burst.
 @(private = "file")
-qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: string, qkey: string, shifted: bool = false) -> bool {
+qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: string, qkey: string, shifted: bool = false, wait_release: bool = true) -> bool {
 	if !sess.qmp_connected do return false
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
@@ -628,8 +631,8 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 	events := strings.to_string(&b)
 	if len(sess.keyboard_reads) == 0 do return qmp_input(arena, sess, events)
 
-	// QMP returns before the guest reads the PS/2 controller. This test
-	// uses translated scan codes: one make and one break per key.
+	// QMP returns before the guest reads the controller. Wait for one
+	// PS/2 byte or USB interrupt transfer per transition.
 	file := os.open(sess.keyboard_reads, {.Read}) or { return false }
 	defer _ = os.close(file)
 	offset := os.file_size(file) or { return false }
@@ -639,13 +642,15 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 	}
 	// The arrow keys in the manual also send E0 before both bytes.
 	if qkey == "down" || qkey == "up" do remaining += 2
+	// Shutdown can stop the controller before the release of Enter.
+	if !wait_release do remaining -= 1
 	if !qmp_input(arena, sess, events) do return false
 	deadline := os.monotonic_nanoseconds() + sess.keyboard_timeout_ms * 1_000_000
 	// Stream the trace in page-sized chunks, even when a line spans reads.
 	buffer: [4096]u8
 	for remaining > 0 {
 		if os.monotonic_nanoseconds() >= deadline {
-			sess.failure_reason = "the guest did not read the injected PS/2 keys"
+			sess.failure_reason = "the guest did not read the injected keys"
 			return false
 		}
 		end := os.file_size(file) or { return false }
@@ -661,7 +666,7 @@ qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: s
 }
 
 @(private = "file")
-qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string) -> bool {
+qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string, wait_enter_release: bool = true) -> bool {
 	for ch in transmute([]u8)text {
 		qkey := ""
 		shifted := false
@@ -706,7 +711,7 @@ qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: str
 		}
 		if !qmp_send_key_name(arena, sess, qkey, shifted) do return false
 	}
-	return qmp_send_key_name(arena, sess, "ret", false)
+	return qmp_send_key_combo(arena, sess, "", "ret", wait_release = wait_enter_release)
 }
 
 // ============================================================================
@@ -1025,7 +1030,7 @@ build_desktop_scenario_volume :: proc(
 	if !kres.ok do return "", 0, false
 	// Build full desktop module set (compositor, gpu_device, frame, network, terminal, input, clock, files, notes, console, code, edit, doom, manual, grants, etc.).
 	desktop_modules :: "root,recipes,start_policy,log,wiring,compositor,gpu_device,frame,sound,network,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,inspect,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda,code,edit,browser,gears,kino,trame_demo,manual,grants,doom,linux,linuxulator,session_bus,wm,shell,notifications,installer"
-	desktop_filter := desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules
+	desktop_filter := desktop_modules + ",persistence_check" if persistence_test else desktop_modules + ",module_files" if download_test else desktop_modules + ",usb_xhci,usb_hid" if no_block_devices else desktop_modules
 	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
 	if !mres.ok do return "", 0, false
 
@@ -2005,7 +2010,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	memory_mib := "26624" if rebuild_size > 0 else "1024"
 	// Linux receives a quarter of the machine for its kernel, initrd and desktop.
 	if len(guest_disk) > 0 do memory_mib = "8192"
-	wait_for_keyboard := opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
+	wait_for_keyboard := disks == .Usb_Only || opts.command == .Screenshots || opts.subcommand == "desktop" || opts.subcommand == "trame_resize" ||
 	                     opts.subcommand == "windows" || opts.subcommand == "session" || opts.subcommand == "link" || power != nil || image_pass != .Normal
 	listener: socket.Tcp_Listener
 	download_port: u16
@@ -2159,13 +2164,13 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			return false
 		}
 		if disks == .Usb_Only do out_str("modustool: [PASS] USB desktop opened the console without a data disk\n")
-		if !qmp_type_ascii_line(arena, &sess, "shutdown()") do return false
+		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false
 		if _, typed := qemu_session_wait_for(arena, &sess, "[console] #00000000:4a1033 0ai73687574646f776e2829", 0, timeout_ms, max(int)); !typed ||
 		   !qemu_session_wait_clean_exit(arena, &sess, timeout_ms) {
 			print_session_failure(arena, "usb keyboard", &sess)
 			return false
 		}
-		out_str("modustool: [PASS] USB desktop accepted shutdown() from the keyboard\n")
+		out_fmt(arena, "modustool: [PASS] USB desktop accepted shutdown() from the {} keyboard\n", "USB" if disks == .Usb_Only else "PS/2")
 		return true
 	}
 	if opts.subcommand == "settings" {
