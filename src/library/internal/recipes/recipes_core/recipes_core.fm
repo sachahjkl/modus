@@ -490,7 +490,7 @@ retention_make_room :: proc "contextless" (state: ^Recipes_State, bytes: u64) ->
 	return .Store_Full
 }
 
-@(private = "file")
+@(private)
 blocks_of_bytes :: proc "contextless" (bytes: u64) -> i64 {
 	return i64((bytes + STORE_BLOCK_BYTES - 1) / STORE_BLOCK_BYTES)
 }
@@ -498,7 +498,7 @@ blocks_of_bytes :: proc "contextless" (bytes: u64) -> i64 {
 // retention_fits says if needed blocks more stay under the share of the
 // store, once freed blocks are gone. A need past the whole share is
 // Store_Full: no remove helps.
-@(private = "file")
+@(private)
 retention_fits :: proc "contextless" (state: ^Recipes_State, needed: i64, freed: i64) -> (fits: bool, refusal: pr.Recipe_Refusal) {
 	blocks, limit, status := pr.private_store_usage(&state.store)
 	if status != .Ok || blocks < 0 || limit < 0 {

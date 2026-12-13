@@ -204,6 +204,30 @@ The step 1 of the substitution policy reads the local store. The local store is 
 - **Refused: one object for the realisation and its output.** A realisation could not then share its output with another, nor an output be read by its hash as an input; and a stop between the steps of the write of a large object left a head whose bytes no reader could tell from the whole.
 - **Refused: a ledger of the uses for a retention by the last use.** One more object written at each hit, which a stop can leave behind the store.
 
+### Pinned source archives
+
+The trusted recipes core takes archive bytes and the two hashes of a pin.
+It checks both hashes before it touches the private store. The archive
+writer supplies blobs and canonical tree nodes in child-first order.
+The root is the last commit. An empty file is a blob of zero bytes.
+An archive grants no network access and creates no realisation.
+
+The service serialises the import with collection. It checks each existing
+object against its kind, length and hash, even on a repeated import.
+It checks the retention share before each new object. Running eviction
+inside the walk can remove a child before its parent names it.
+
+Large writes commit in steps. The service reserves `archive_staging`
+outside the hash namespace for its single import. After it checks the pin,
+it clears any staging object left by a stop before it counts used blocks.
+Only an atomic rename can publish a complete object under its hash.
+If a write or rename stops early, cleanup targets staging alone for that
+object. A cache hit needs no write or rename.
+
+On refusal it removes only objects it added, in reverse order. A stop
+can leave unreferenced children for the next collection. The caller must
+pin the root or register its recipe before collection to keep the tree.
+
 ### The fetcher
 
 The fetcher is the one builder with the network. Its argument record holds an address and the hash of the output, given in advance. Its network grant names the host of the address and nothing else. It refuses an output whose tree hash is not the hash given in advance: the service `recipes` discards the store "out" and writes no realisation.

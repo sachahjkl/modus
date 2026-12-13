@@ -1,0 +1,89 @@
+#module recipes_core
+
+#import "modus:contract/blake3"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:source_archive"
+
+@(private)
+ARCHIVE_STAGING_NAME :: "archive_staging"
+
+@(private)
+Archive_Import :: struct {
+	state: ^Recipes_State,
+	added: []blake3.Hash,
+	count: int,
+	refusal: pr.Recipe_Refusal,
+}
+
+// Only the trusted service supplies pins. A successful import needs a
+// recipe or a pin before the next collection.
+import_archive :: proc "contextless" (
+	state: ^Recipes_State,
+	space: []u8,
+	input: []u8,
+	expected: source_archive.Identity,
+) -> (source_archive.Problem, pr.Recipe_Refusal) {
+	prepared, problem := source_archive.prepare(space, input, expected)
+	if problem != .None do return problem, .None
+
+	// A stopped import can leave committed pieces against the share.
+	if state.store.remove != nil {
+		status := pr.private_store_remove(&state.store, ARCHIVE_STAGING_NAME)
+		if status != .Ok && status != .Absent do return .Write, .Store_Failed
+	}
+
+	added := prepared.journal
+	transaction := Archive_Import{state = state, added = added}
+	problem = source_archive.write(&prepared, {data = &transaction, put = archive_put})
+	if problem != .None {
+		for transaction.count > 0 {
+			transaction.count -= 1
+			name := pr.blob_object_name(added[transaction.count])
+			status := pr.private_store_remove(&state.store, pr.private_object_name_text(&name))
+			if status != .Ok && status != .Absent do transaction.refusal = .Store_Failed
+		}
+	}
+	return problem, transaction.refusal
+}
+
+@(private)
+archive_put :: proc "contextless" (data: rawptr, directory: bool, hash: blake3.Hash, bytes: []u8) -> bool {
+	transaction := (^Archive_Import)(data)
+	state := transaction.state
+	kind: object_cache.Cache_Object_Kind = directory ? .Tree : .Blob
+	size := u64(len(bytes))
+	switch stored_output_check(state, hash, kind, size) {
+	case .Whole:
+		return true
+	case .Damaged:
+		transaction.refusal = .Store_Damaged
+		return false
+	case .Absent:
+	}
+
+	// Reserve the data and its block node. There is no realisation head.
+	// Eviction here can collect children that the root does not yet name.
+	if state.store.usage != nil {
+		fits, refusal := retention_fits(state, blocks_of_bytes(size) + 1, 0)
+		if !fits {
+			transaction.refusal = refusal == .None ? .Store_Full : refusal
+			return false
+		}
+	}
+	name := pr.blob_object_name(hash)
+	if state.store.remove == nil {
+		transaction.refusal = .Store_Failed
+		return false
+	}
+	// Large writes commit prefixes. Only the rename can expose the hash.
+	if pr.private_store_write(&state.store, ARCHIVE_STAGING_NAME, bytes) != .Ok ||
+	   pr.private_store_rename(&state.store, ARCHIVE_STAGING_NAME, pr.private_object_name_text(&name)) != .Ok {
+		_ = pr.private_store_remove(&state.store, ARCHIVE_STAGING_NAME)
+		transaction.refusal = .Store_Failed
+		return false
+	}
+	transaction.added[transaction.count] = hash
+	transaction.count += 1
+	return true
+}

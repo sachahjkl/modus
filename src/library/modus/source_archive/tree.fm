@@ -8,6 +8,53 @@ Identity :: struct {
 	bytes, tree: blake3.Hash,
 }
 
+Writer :: struct {
+	data: rawptr,
+	put: proc "contextless" (data: rawptr, directory: bool, hash: blake3.Hash, bytes: []u8) -> bool,
+}
+
+@(private)
+Walk :: struct {
+	writer: Writer,
+	encoded: []u8,
+	refused: bool,
+}
+
+Prepared :: struct {
+	archive: Archive,
+	arena: memory.Arena,
+	journal: []blake3.Hash,
+}
+
+prepare :: proc "contextless" (space, input: []u8, expected: Identity) -> (Prepared, Problem) {
+	arena := memory.arena_make(space)
+	archive, problem := unpack(input, &arena, &expected)
+	if problem != .None do return {}, problem
+	// Each path component contributes at most one object and one part
+	// of a split folder. The root has no path component.
+	components := len(archive.members)
+	for member in archive.members {
+		for index in 0 ..< len(member.path) {
+			if member.path[index] == '/' do components += 1
+		}
+	}
+	added := memory.arena_allocate_slice(&arena, blake3.Hash, 1 + 2 * components) or { return {}, .Space }
+	return {archive = archive, arena = arena, journal = added}, .None
+}
+
+// The archive and its input must remain immutable for the whole walk.
+write :: proc "contextless" (prepared: ^Prepared, writer: Writer) -> Problem {
+	if prepared == nil do return .Space
+	arena, archive := &prepared.arena, prepared.archive
+	if writer.put == nil do return .Write
+	walk := Walk{writer = writer}
+	hash, ok := members_hash(arena, archive.members, &walk)
+	if walk.refused do return .Write
+	if !ok do return .Space
+	if hash != archive.tree do return .Tree
+	return .None
+}
+
 @(private)
 Folder :: struct {
 	name: string,
@@ -16,14 +63,19 @@ Folder :: struct {
 
 @(private)
 node_write :: proc "contextless" (data: rawptr, entries: []tree_hash.Tree_Entry) -> (blake3.Hash, bool) {
-	buffer := (^[]u8)(data)
-	count := tree_hash.tree_encode(entries, buffer^) or { return {}, false }
-	hash := tree_hash.tree_hash(buffer^[:count]) or { return {}, false }
+	walk := (^Walk)(data)
+	count := tree_hash.tree_encode(entries, walk.encoded) or { return {}, false }
+	bytes := walk.encoded[:count]
+	hash := tree_hash.tree_hash(bytes) or { return {}, false }
+	if walk.writer.put != nil && !walk.writer.put(walk.writer.data, true, hash, bytes) {
+		walk.refused = true
+		return {}, false
+	}
 	return hash, true
 }
 
 @(private)
-members_hash :: proc "contextless" (arena: ^memory.Arena, members: []Member) -> (blake3.Hash, bool) {
+members_hash :: proc "contextless" (arena: ^memory.Arena, members: []Member, output: ^Walk = nil) -> (blake3.Hash, bool) {
 	mark := memory.arena_mark(arena)
 	defer memory.arena_reset(arena, mark)
 	depth := 1
@@ -43,7 +95,10 @@ members_hash :: proc "contextless" (arena: ^memory.Arena, members: []Member) -> 
 	pools := tree_hash.Cut_Pools{entries = entries, parts = parts}
 	capacity := tree_hash.HEADER_SIZE + min(len(members), shape.node_entries) * tree_hash.ENTRY_SIZE_MOST
 	encoded := memory.arena_allocate_bytes(arena, capacity) or { return {}, false }
-	writer := tree_hash.Node_Writer{data = &encoded, write = node_write}
+	measure: Walk
+	walk := output if output != nil else &measure
+	walk.encoded = encoded
+	writer := tree_hash.Node_Writer{data = walk, write = node_write}
 	stack[0] = {cut = tree_hash.cut_folder_start(&pools)}
 	top := 0
 	for index in 0 ..= len(members) {
@@ -73,7 +128,12 @@ members_hash :: proc "contextless" (arena: ^memory.Arena, members: []Member) -> 
 				top += 1
 				stack[top] = {name = name, cut = tree_hash.cut_folder_start(&pools)}
 			} else {
-				entry := tree_hash.tree_entry_make(.Object, name, blake3.hash(member.data)) or { return {}, false }
+				hash := blake3.hash(member.data)
+				if walk.writer.put != nil && !walk.writer.put(walk.writer.data, false, hash, member.data) {
+					walk.refused = true
+					return {}, false
+				}
+				entry := tree_hash.tree_entry_make(.Object, name, hash) or { return {}, false }
 				if tree_hash.cut_entry_add(&pools, &stack[top].cut, shape, writer, entry) != .None do return {}, false
 			}
 			start = end + 1

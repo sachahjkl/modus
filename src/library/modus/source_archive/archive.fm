@@ -8,7 +8,7 @@
 #import "std:sort"
 #import "std:strings"
 
-Problem :: enum {None, Bytes, Gzip, Tar, Kind, Path, Duplicate, Parent_File, Space, Tree}
+Problem :: enum {None, Bytes, Gzip, Tar, Kind, Path, Duplicate, Parent_File, Space, Tree, Write}
 
 Member :: struct {
 	path: string,

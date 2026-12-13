@@ -28,6 +28,7 @@ lex_archive :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	case .Parent_File: err_str("An archive file also names a parent directory.\n")
 	case .Space: err_str("The tool has too little memory to read this archive.\n")
 	case .Bytes, .Tree: err_str("The archive does not match the pin.\n")
+	case .Write: err_str("Cannot write an archive object.\n")
 	}
 	if problem != .None do return EXIT_FAILURE
 	pin, refusal, field := lexicon_pins.archive_pin_make(args[1], args[2], archive.bytes, archive.tree)

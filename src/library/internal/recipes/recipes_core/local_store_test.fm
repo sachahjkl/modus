@@ -93,7 +93,7 @@ large_store_grow :: proc "contextless" (store: ^Large_Store) {
 	store.capacity = new_cap
 }
 
-large_store_port :: proc(store: ^Large_Store) -> pr.Private_Store_Port {
+large_store_port :: proc "contextless" (store: ^Large_Store) -> pr.Private_Store_Port {
 	return {
 		user = store,
 		read = proc "contextless" (user: rawptr, name: string, into: []u8) -> (int, pr.Private_Store_Status) {
@@ -143,6 +143,29 @@ large_store_port :: proc(store: ^Large_Store) -> pr.Private_Store_Port {
 				store.entries[idx] = {name = key, bytes = bytes, generation = store.generation}
 				store.count += 1
 			}
+			return .Ok
+		},
+		rename = proc "contextless" (user: rawptr, from_name: string, to_name: string) -> pr.Private_Store_Status {
+			store := (^Large_Store)(user)
+			source := large_store_lower_bound(store, from_name) or { return .Absent }
+			target, found := large_store_lower_bound(store, to_name)
+			if found || len(to_name) == 0 do return .Failed
+			key := ([^]u8)(_rt.heap_alloc(len(to_name)))[:len(to_name)]
+			copy(key, to_name)
+			object := store.entries[source]
+			_rt.heap_free(raw_data(object.name))
+			// Removing the source shifts a later insertion point left.
+			if target > source do target -= 1
+			for source > target {
+				store.entries[source] = store.entries[source - 1]
+				source -= 1
+			}
+			for source < target {
+				store.entries[source] = store.entries[source + 1]
+				source += 1
+			}
+			store.generation += 1
+			store.entries[target] = {name = string(key), bytes = object.bytes, generation = store.generation}
 			return .Ok
 		},
 		read_range = proc "contextless" (user: rawptr, name: string, offset: u64, into: []u8) -> (int, pr.Private_Store_Status) {

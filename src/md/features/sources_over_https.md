@@ -107,6 +107,13 @@ sibling. The work stack depends on path depth, never on recursion.
 The byte hash is checked before decompression. Check the tree hash
 before exposing the members of a pinned download.
 
+Prepare the verified members and a rollback journal in the caller's
+scratch bytes. The recipes service records only new hashes in the journal.
+Replay the same cut to write the verified tree. The writer borrows each
+file or encoded node for one call. Children precede their parent. A
+refusal stops the walk, so the writer never receives a parent that refers
+to a refused child. Keep the input immutable until the walk ends.
+
 ### The fetch
 
 The fetch recipe is the fetcher of [recipes.md](recipes.md), "The fetcher", with the source module as its code and the pin as its argument: the address, the identity in the format and the tree hash. The substitution policy reads first: an object cache that has the tree by its hash gives it, with no access to the host of the source. Only then does the fetcher reach the host. It refuses a tree whose hash is not the hash of the pin, and `recipes` writes no realisation.
