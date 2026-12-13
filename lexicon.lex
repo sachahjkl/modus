@@ -88,6 +88,7 @@ lexicon {
   },
   outputs       = {
     catalog = described({
+      images = import("images.lex"),
       modules = modules,
       release_modules = release_modules,
       mozilla = mozilla,

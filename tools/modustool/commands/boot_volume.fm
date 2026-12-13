@@ -316,35 +316,19 @@ cmd_boot_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	// 1. Prepare zero-copy non-test source view (zero Odin, zero formula-translate).
 	if !prepare_source_view(arena, opts.clean) do return EXIT_FAILURE
 
+	boot_mods, filter, selected := boot_run_files(arena, opts.release)
+	if !selected {
+		err_str("modustool: boot-run: cannot resolve the module list in images.lex\n")
+		return EXIT_FAILURE
+	}
+
 	// 2. Build Formula `kernel.module` (with 0-SIMD proof + v9 validation).
 	kres := build_kernel_formula(arena, tc, opts.release)
 	if !kres.ok do return EXIT_FAILURE
 
-	// 3. Build Formula `root.module` and `math.module` (zero Odin).
-	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, "root,math", opts.clean)
+	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, filter, opts.clean)
 	if !mres.ok do return EXIT_FAILURE
-
-	kernel_bytes, k_ok := read_file_bytes(arena, kres.module_path)
-	root_bytes, r_ok := read_file_bytes(arena, WORK_MODULES_DIR + "/root/root.module")
-	math_bytes, ma_ok := read_file_bytes(arena, WORK_MODULES_DIR + "/math/math.module")
-	if !k_ok || !r_ok || !ma_ok {
-		err_str("modustool: boot-run: cannot read Formula kernel/root/math modules\n")
-		return EXIT_FAILURE
-	}
-
-	// 4. Sign the minimal pure-Formula Modus boot image with Ed25519 + BLAKE3.
-	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or {
-		err_str("modustool: boot-run: cannot read Ed25519 seed from resources/keys/test_signing_key\n")
-		return EXIT_FAILURE
-	}
-	boot_mods := [2]Boot_Image_File{
-		{name = "root", data = root_bytes},
-		{name = "math", data = math_bytes},
-	}
-	signed_img := signed_boot_image_encode(arena, kernel_bytes, boot_mods[:], nil, seed) or {
-		err_str("modustool: boot-run: cannot assemble/sign pure-Formula boot image\n")
-		return EXIT_FAILURE
-	}
+	signed_img := boot_run_sign(arena, kres.module_path, WORK_MODULES_DIR, boot_mods) or { return EXIT_FAILURE }
 	signed_img_path := WORK_BOOT_RUN_DIR + "/boot_signed.image"
 	if os.write_entire_file(signed_img_path, signed_img) != .None {
 		err_str("modustool: boot-run: cannot write signed boot image\n")

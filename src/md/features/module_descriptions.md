@@ -199,6 +199,8 @@ module_build({
 
 - **A boot image is a recipe over module recipes**: the kernel of its volume, the module of each description whose placement and `boot_image` select it, and the resources. The release boot image takes no description of the group `tests` and no `boot_image`, as `release_test_module_problem` refuses today.
 - **The description of the boot volumes moves** from `boot_volumes.odin` to `images.lex`, which `lexicon.lex` reads, and the tool reads it through the evaluator, as it reads `module.lex`.
+  For the minimal boot test, placement determines eligibility. An ordered list in `images.lex` selects the files. A catalog entry resolves each selected name in the requested mode. This keeps the minimal image independent of old files in the build directory. The kernel is separate from the module list. The minimal test has no resources. The selection is not itself a recipe for a signed image: the host still assembles and signs it.
+  The normal build and both compiler stages of the bootstrap proof use the same selection and signing path. A module filter adds compilation targets without changing the boot image. Desktop resources belong to desktop images.
 - **A recipe holds no secret.** The recipe of the release volume gives the image and its system description. The signature by the key of the publisher is an object that the job of the release adds beside it, with its own record. The test volumes use the test key, which the repository holds, so their recipe signs.
 
 ### The host build

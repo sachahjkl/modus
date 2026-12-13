@@ -47,6 +47,16 @@ A tool with no grant to inspect the machine reads nothing. It says so in its win
 | `debugger` | machine, Inspect; boot image; debug image; the commands `Debug`, `Debuggable`, `Debug_Store` and `Debug_Start` of the root ring | `Process_Report`, `Module_Report` and `Thread_Table_Report` of the process that it debugs; the registers and the memory of that process through its handle with `Debug` ("The debugger"). It serves the exports of the debugger |
 | `inspect` | machine, Inspect; boot image; debug image | `Process_Report`, `Module_Report`, and the four reports below, of the process that the principal chooses. It serves `mappings()`, `threads()` and `modules()` |
 
+## Build the minimal boot image
+
+`modustool build`, `modustool boot-run` and `modustool bootstrap-verify` read `boot_run` from `images.lex`.
+The kernel is `kernel`. The module list starts with `root` and contains no duplicates.
+Each module must have placement `.Boot_Images` and no restriction to a test image.
+This image has no resources.
+
+Use `modustool build --modules=NAME` to compile another module alongside the boot modules.
+Only the ordered list in `images.lex` determines which modules enter the image.
+
 ## Build an installation disk image
 
 Run `modustool install --out=build/installed.img` after building the EFI program and boot image.

@@ -1,0 +1,96 @@
+#module commands
+
+#import "modus:contract/declaration_eval"
+#import "modus:contract/modus_source"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+
+// The declaration tree omits source bytes. Its recipe hashes prove that the
+// entries resolve, but they must never identify the compiled files.
+boot_run_selection :: proc(arena: ^memory.Arena, tree: ^Search_Tree, release: bool, descriptions: []Module_Desc) -> ([]Boot_Image_File, bool) {
+	mode := "release_modules" if release else "modules"
+	program := fmt_arena(arena, "let catalog = declaration(here()).catalog, image = catalog.images.boot_run, modules = catalog.{} in [image.kernel, image.resources, map(image.modules, (name) => [name, field(modules, name).module])]", mode) or { return nil, false }
+	result := catalog_evaluate(arena, tree, program, "images.lex", false) or { return nil, false }
+	_, reader, issue := declaration_eval.output_read_header(result)
+	if issue != .None do return nil, false
+	if !selection_list(&reader, 3) do return nil, false
+	if selection_text(&reader) != "kernel" || !selection_list(&reader, 0) do return nil, false
+	tag := declaration_eval.output_read_tag(&reader) or { return nil, false }
+	count := declaration_eval.output_read_u32(&reader) or { return nil, false }
+	if tag != .List || count == 0 || int(count) > len(descriptions) do return nil, false
+	files := memory.arena_allocate_slice(arena, Boot_Image_File, int(count)) or { return nil, false }
+	for &file, index in files {
+		if !selection_list(&reader, 2) do return nil, false
+		name := selection_text(&reader)
+		if name == "" || (index == 0 && name != "root") do return nil, false
+		for previous in files[:index] {
+			if previous.name == name do return nil, false
+		}
+		eligible := false
+		for item in descriptions {
+			if item.name != name do continue
+			eligible = item.placement == "Boot_Images" && item.boot_image == "" && item.target == "Freestanding" && strings.has_prefix(item.source, "src/modules/")
+			break
+		}
+		if !eligible do return nil, false
+		entry := declaration_eval.output_read_tag(&reader) or { return nil, false }
+		if entry != .Entry_Ref do return nil, false
+		_ = declaration_eval.output_read_hash(&reader) or { return nil, false }
+		output := declaration_eval.output_read_string(&reader) or { return nil, false }
+		if output != "module" do return nil, false
+		file = {name = name}
+	}
+	return files, reader.offset == len(result)
+}
+
+selection_list :: proc(reader: ^declaration_eval.Output_Reader, expected: u32) -> bool {
+	tag := declaration_eval.output_read_tag(reader) or { return false }
+	count := declaration_eval.output_read_u32(reader) or { return false }
+	return tag == .List && count == expected
+}
+
+selection_text :: proc(reader: ^declaration_eval.Output_Reader) -> string {
+	tag := declaration_eval.output_read_tag(reader) or { return "" }
+	if tag != .Text do return ""
+	text := declaration_eval.output_read_string(reader) or { return "" }
+	return text
+}
+
+boot_run_sign :: proc(arena: ^memory.Arena, kernel_path, directory: string, boot_mods: []Boot_Image_File) -> ([]u8, bool) {
+	kernel_bytes := read_file_bytes(arena, kernel_path) or { return nil, false }
+	for &file in boot_mods {
+		module_path := fmt_arena(arena, "{}/{}/{}.module", directory, file.name, file.name) or { return nil, false }
+		file.data = read_file_bytes(arena, module_path) or {
+			err_fmt(arena, "modustool: boot-run: cannot read {}\n", module_path)
+			return nil, false
+		}
+	}
+
+	seed := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key") or {
+		err_str("modustool: boot-run: cannot read Ed25519 seed from resources/keys/test_signing_key\n")
+		return nil, false
+	}
+	signed_img := signed_boot_image_encode(arena, kernel_bytes, boot_mods[:], nil, seed) or {
+		err_str("modustool: boot-run: cannot assemble/sign pure-Formula boot image\n")
+		return nil, false
+	}
+	return signed_img, true
+}
+
+boot_run_files :: proc(arena: ^memory.Arena, release: bool) -> ([]Boot_Image_File, string, bool) {
+	source := Catalog_Source{arena = arena, declarations_only = true, objects = collections.array_make(modus_source.Object_Entry, 0, memory.arena_allocator(arena))}
+	tree: Search_Tree
+	tree.root = catalog_folder(&source, "") or { return nil, "", false }
+	catalog := catalog_encode(&source, tree.root) or { return nil, "", false }
+	tree.bytes = catalog.data
+	descriptions, issue := discover_all_modules(arena)
+	if issue != "" do return nil, "", false
+	files := boot_run_selection(arena, &tree, release, descriptions) or { return nil, "", false }
+	filter := strings.builder_make(0, memory.arena_allocator(arena))
+	for file, index in files {
+		if index != 0 do _ = sb_append_str(&filter, ",")
+		_ = sb_append_str(&filter, file.name)
+	}
+	return files, strings.to_string(&filter), true
+}

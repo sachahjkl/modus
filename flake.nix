@@ -494,6 +494,7 @@
       root = ./.;
       fileset = lib.fileset.unions [
         ./lexicon.lex
+        ./images.lex
         ./pins.lex
         ./vendor
         ./tools/modustool/build.fm
@@ -542,6 +543,7 @@
       ./flake.nix
       ./flake.lock
       ./lexicon.lex
+      ./images.lex
       ./pins.lex
       ./vendor
       ./CHANGELOG.md
@@ -608,7 +610,7 @@
       name = "modus-sdk-check";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
+        fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./images.lex ./pins.lex ./vendor];
       };
       nativeBuildInputs = [formula modustoolBinary];
       buildPhase = ''
@@ -628,7 +630,7 @@
         name = "modus-machine-console";
         src = lib.fileset.toSource {
           root = ./.;
-          fileset = lib.fileset.unions [./src ./tools/modustool ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
+          fileset = lib.fileset.unions [./src ./tools/modustool ./resources ./flake.nix ./lexicon.lex ./images.lex ./pins.lex ./vendor];
         };
         nativeBuildInputs = [formula modustoolBinary pkgs.clang pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
         buildPhase = ''
@@ -662,6 +664,7 @@
             ./tools/modustool
             ./flake.nix
             ./lexicon.lex
+            ./images.lex
             ./pins.lex
             ./vendor
             ./README.md
@@ -688,12 +691,13 @@
 
     # Pure-Formula full OS build check: kernel.module (0 SIMD), all 187+ modules,
     # signed build/boot.image, BOOTX64.EFI, and UEFI FAT32 build/boot_volume.img.
+    bootSelectionSource = lib.fileset.toSource {
+      root = ./.;
+      fileset = lib.fileset.unions [./src ./resources ./tools/modustool ./flake.nix ./lexicon.lex ./images.lex ./pins.lex ./vendor];
+    };
     systemBuildCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-system-build";
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
-        };
+        src = bootSelectionSource;
         nativeBuildInputs = [formula modustoolBinary pkgs.clang pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped];
         buildPhase = ''
           export HOME=$TMPDIR
@@ -712,10 +716,7 @@
     # Live headless QEMU/OVMF boot check (zero Odin).
     bootRunCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-boot-run";
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [./src ./resources ./flake.nix ./lexicon.lex ./pins.lex ./vendor];
-        };
+        src = bootSelectionSource;
         nativeBuildInputs = [formula modustoolBinary pkgs.clang pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
         buildPhase = ''
           export HOME=$TMPDIR
@@ -734,10 +735,7 @@
     # End-to-end zero-Odin self-bootstrap + Lex Object Cache + QEMU boot proof.
     bootstrapVerifyCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-bootstrap-verify";
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = lib.fileset.unions [./src ./resources ./lexicon.lex ./pins.lex ./vendor ./flake.nix];
-        };
+        src = bootSelectionSource;
         nativeBuildInputs = buildTools ++ [modustoolBinary];
         buildPhase = ''
           export HOME=$TMPDIR

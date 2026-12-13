@@ -467,13 +467,15 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 
-	sample_filter :: "math,entropy,store_library,root"
+	boot_mods, required, selected := boot_run_files(arena, true)
+	if !selected do return EXIT_FAILURE
+	sample_filter := fmt_arena(arena, "{},entropy,store_library", required) or { return EXIT_FAILURE }
 	m_installed := build_modules_formula(arena, installed, true, opts.jobs, sample_filter, true, installed_mods_dir)
 	if !m_installed.ok do return EXIT_FAILURE
 	m_rebuilt := build_modules_formula(arena, rebuilt, true, opts.jobs, sample_filter, true, rebuilt_mods_dir)
 	if !m_rebuilt.ok do return EXIT_FAILURE
 
-	sample_names := [4]string{"math", "entropy", "store_library", "root"}
+	sample_names, _ := split_by_byte(arena, sample_filter, ',')
 	for sname in sample_names {
 		cl_p_b := strings.builder_make(0, memory.arena_allocator(arena))
 		_ = sb_append_str(&cl_p_b, installed_mods_dir); _ = sb_append_byte(&cl_p_b, '/')
@@ -493,20 +495,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	}
 
 	// Both compilers must embed the same signed image for the EFI comparison.
-	kbytes, kok := read_file_bytes(arena, k_rebuilt.module_path)
-	root_ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&root_ch_p_b, rebuilt_mods_dir); _ = sb_append_str(&root_ch_p_b, "/root/root.module")
-	math_ch_p_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&math_ch_p_b, rebuilt_mods_dir); _ = sb_append_str(&math_ch_p_b, "/math/math.module")
-	rbytes, rok := read_file_bytes(arena, strings.to_string(&root_ch_p_b))
-	mbytes, mok := read_file_bytes(arena, strings.to_string(&math_ch_p_b))
-	seed, sok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
-	if !kok || !rok || !mok || !sok {
-		err_str("modustool: [BOOTSTRAP FAIL] cannot read rebuilt kernel/root/math or signing seed\n")
-		return EXIT_FAILURE
-	}
-	bmods := [2]Boot_Image_File{{name = "root", data = rbytes}, {name = "math", data = mbytes}}
-	signed_img := signed_boot_image_encode(arena, kbytes, bmods[:], nil, seed) or { return EXIT_FAILURE }
+	signed_img := boot_run_sign(arena, k_rebuilt.module_path, rebuilt_mods_dir, boot_mods) or { return EXIT_FAILURE }
 	boot_img_path, _ := join_path(arena, WORK_BOOTSTRAP_DIR, "bootstrap_boot.image")
 	if os.write_entire_file(boot_img_path, signed_img) != .None do return EXIT_FAILURE
 

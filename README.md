@@ -325,7 +325,7 @@ modustool run
 | Command | Action |
 |---|---|
 | `build` | Build `kernel.module` (0-SIMD verified), all freestanding `src/modules/` in parallel with BLAKE3 caching, signed `build/boot.image`, `BOOTX64.EFI`, and UEFI FAT32 `build/boot_volume.img` purely with Formula (zero Odin) |
-| `boot-run` | Assemble a pure-Formula Ed25519+BLAKE3 signed UEFI FAT32 image and verify live headless QEMU/OVMF boot (5/5 milestones) |
+| `boot-run` | Resolve the ordered modules in `images.lex`, sign the UEFI image and verify five boot milestones in headless QEMU. |
 | `machine formula --debug` | Rebuild Formula twice. Rebuild the console modules, kernel, signed image, `BOOTX64.EFI` and FAT32 volume on modus. Check the reference hashes and compare the final disk byte for byte. Boot the volume written by modus. |
 | `machine native_desktop --debug` | Build Formula from `hex0` on modus. Boot the first desktop and rebuild it. Compare both disks byte for byte. Boot the second desktop and check Clock, two sizes of Trame, Notes, Files and the first frame of Doom. |
 | `machine linux <desktop.img> <guest.img>` | Boot a desktop volume with a temporary overlay on a MODUSLNX disk. Check automatic login, the result of `uname` over hvc0 and clean shutdown. Requires nested AMD SVM. |

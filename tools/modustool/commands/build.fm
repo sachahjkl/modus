@@ -1889,41 +1889,19 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	kres := build_kernel_formula(arena, tc, opts.release)
 	if !kres.ok do return EXIT_FAILURE
 
-	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, opts.module_filter, opts.clean)
+	boot_mods, required, selected := boot_run_files(arena, opts.release)
+	if !selected do return EXIT_FAILURE
+	filter := opts.module_filter
+	if filter != "" {
+		filter = fmt_arena(arena, "{},{}", filter, required) or { return EXIT_FAILURE }
+	}
+	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, filter, opts.clean)
 	if !mres.ok do return EXIT_FAILURE
 
-	// Assemble Ed25519+BLAKE3 signed `build/boot.image` when `root.module` and `math.module` are present.
-	boot_image_path := ""
-	root_mod_path := WORK_MODULES_DIR + "/root/root.module"
-	math_mod_path := WORK_MODULES_DIR + "/math/math.module"
-	if is_regular_file(root_mod_path) && is_regular_file(math_mod_path) {
-		kbytes, kok := read_file_bytes(arena, kres.module_path)
-		rbytes, rok := read_file_bytes(arena, root_mod_path)
-		mbytes, mok := read_file_bytes(arena, math_mod_path)
-		seed, sok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
-		if kok && rok && mok && sok {
-			bmods := [2]Boot_Image_File{
-				{name = "root", data = rbytes},
-				{name = "math", data = mbytes},
-			}
-			extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
-			compositor_mod_path := WORK_MODULES_DIR + "/compositor/compositor.module"
-			if is_regular_file(compositor_mod_path) {
-				if !append_desktop_resources(arena, &extra_res) do return EXIT_FAILURE
-				tree_bytes := encode_image_tree_v2(arena, collections.to_slice(&extra_res)) or { return EXIT_FAILURE }
-				if collections.append(&extra_res, Boot_Image_File{name = "image_tree", data = tree_bytes}) != .None do return EXIT_FAILURE
-			} else if !append_default_plan(arena, &extra_res) {
-				return EXIT_FAILURE
-			}
-			if signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, bmods[:], collections.to_slice(&extra_res), seed); sign_ok {
-				_ = os.make_directory_all("build")
-				if os.write_entire_file("build/boot.image", signed_img) == .None {
-					boot_image_path = "build/boot.image"
-					out_fmt(arena, "modustool: [BOOT-IMG] build/boot.image: {} bytes (Ed25519+BLAKE3, blake3={})\n", len(signed_img), blake3_short_hex(arena, signed_img))
-				}
-			}
-		}
-	}
+	signed_img := boot_run_sign(arena, kres.module_path, WORK_MODULES_DIR, boot_mods) or { return EXIT_FAILURE }
+	boot_image_path := "build/boot.image"
+	if os.write_entire_file(boot_image_path, signed_img) != .None do return EXIT_FAILURE
+	out_fmt(arena, "modustool: [BOOT-IMG] build/boot.image: {} bytes (Ed25519+BLAKE3, blake3={})\n", len(signed_img), blake3_short_hex(arena, signed_img))
 
 	bres := build_boot_formula(arena, tc, opts.release, kres.module_path, boot_image_path)
 	if !bres.ok do return EXIT_FAILURE
