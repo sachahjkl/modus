@@ -272,6 +272,16 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// The grants of a role follow its holder: a holder that the plan names
 	// gets the row of the role (role_policy.grant_row_name_of_module).
 	work.start_grant_set = start_grant_set_of(role_policy.grant_row_name_of_module(&role_holder_names, name))
+	// The status key alone must not put a machine handle in the listener.
+	if name == "ssh_server" && work.principal == principals.MACHINE && work.hold == .None {
+		status := system.image_resource_find(image, "ssh_authorized")
+		shutdown := system.image_resource_find(image, "ssh_shutdown")
+		if status != nil && shutdown != nil && status.size == 32 && shutdown.size == 32 &&
+		   image_entry_give(status) && image_entry_give(shutdown) &&
+		   string(image[status.offset:][:status.size]) != string(image[shutdown.offset:][:shutdown.size]) {
+			work.start_grant_set.grants += {.Stop}
+		}
+	}
 	if work.development_console != 0 {
 		if name != "console" || console_renderer != .Desktop_Terminal || desktop_absent() {
 			return start_refuse(work, .Operation_Unsupported, .Unsupported, .Terminal)

@@ -14,8 +14,9 @@ transport_stream :: proc(t: ^testing.T) {
 	s := (^Session)(runtime.heap_alloc(size_of(Session)))
 	defer runtime.heap_free(s)
 	entropy: random.Generator
-	seed, host, authorized: [32]u8
-	seed[0], host[0], authorized[0] = 1, 2, 3
+	seed, host: [32]u8
+	authorized: Permissions
+	seed[0], host[0], authorized.status[0] = 1, 2, 3
 	testing.expect(t, !start(s, &host, &authorized, &entropy))
 	testing.expect(t, random.generator_seed(&entropy, &seed, .Processor))
 	testing.expect(t, start(s, &host, &authorized, &entropy))

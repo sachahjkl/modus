@@ -19,7 +19,7 @@ run_protocol_test :: proc() -> int {
 Protocol_Test :: struct {
 	protocol: Protocol,
 	session_id: [32]u8,
-	key: [32]u8,
+	keys: Permissions,
 	last: ssh.Message_Type,
 	output: [512]u8,
 	length: int,
@@ -42,7 +42,7 @@ record_reply :: proc "contextless" (user: rawptr, payload: []u8) -> bool {
 
 try_request :: proc(state: ^Protocol_Test, payload: string) -> bool {
 	state.length = 0
-	return dispatch(&state.protocol, &state.session_id, &state.key, transmute([]u8)payload, record_reply, state)
+	return dispatch(&state.protocol, &state.session_id, &state.keys, transmute([]u8)payload, record_reply, state)
 }
 
 @(test)
@@ -50,7 +50,7 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	state: Protocol_Test
 	seed: [32]u8
 	secret := string(seed[:])
-	key := state.key[:]
+	key := state.keys.status[:]
 	err: errors.Error_Record
 	_, size := cryptography_primitives.ed25519_public_key(&secret, &key, &err)
 	testing.expect_value(t, size, i64(32))
@@ -62,7 +62,7 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	testing.expect(t, try_request(&state, "\x32\x00\x00\x00\x05modus\x00\x00\x00\x0essh-connection\x00\x00\x00\x04none"))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
 	blob: [51]u8
-	n, status := ssh.encode_ssh_ed25519_public_key(state.key, blob[:])
+	n, status := ssh.encode_ssh_ed25519_public_key(state.keys.status, blob[:])
 	testing.expect_value(t, status, ssh.Status.Ok)
 	buffer: [ssh.MAX_AUTH_SIGN_DATA]u8
 	length, sign_status := ssh.build_userauth_publickey_sign_data(&state.session_id, "modus", blob[:n], buffer[:])
@@ -75,10 +75,10 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	testing.expect(t, try_request(&state, string(request)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
 	request[5] = 'm'
-	state.key[0] ~= 1
+	state.keys.status[0] ~= 1
 	testing.expect(t, try_request(&state, string(request)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
-	state.key[0] ~= 1
+	state.keys.status[0] ~= 1
 	testing.expect(t, try_request(&state, string(request)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Pk_Ok)
 	testing.expect(t, !try_request(&state, open))
@@ -95,6 +95,28 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	out := ssh.encoder_init(buffer[length:])
 	testing.expect(t, ssh.encode_ssh_bytes(&out, signature_blob[:written]))
 	full := buffer[36:length + out.offset]
+	shutdown :: "\x62\x00\x00\x00\x00\x00\x00\x00\x04exec\x01\x00\x00\x00\x08shutdown"
+	other := Protocol_Test{protocol = {phase = .Authentication}}
+	other.keys.shutdown = state.keys.status
+	testing.expect(t, try_request(&other, string(full)))
+	testing.expect_value(t, other.last, ssh.Message_Type.Userauth_Failure)
+	other.keys.allow_shutdown = true
+	other.keys.status = other.keys.shutdown
+	testing.expect(t, try_request(&other, string(full)))
+	testing.expect_value(t, other.last, ssh.Message_Type.Userauth_Failure)
+	other.keys.status[0] ~= 1
+	other.session_id[0] = 1
+	testing.expect(t, try_request(&other, string(full)))
+	testing.expect_value(t, other.protocol.permission, Permission.None)
+	testing.expect(t, !try_request(&other, shutdown))
+	other.session_id[0] = 0
+	testing.expect(t, try_request(&other, string(full)))
+	testing.expect_value(t, other.protocol.permission, Permission.Shutdown)
+	testing.expect(t, try_request(&other, open))
+	testing.expect(t, try_request(&other, exec))
+	testing.expect_value(t, other.last, ssh.Message_Type.Channel_Failure)
+	testing.expect(t, !try_request(&other, shutdown + "x"))
+	testing.expect(t, !other.protocol.shutdown_requested && !other.protocol.done)
 	state.session_id[0] = 1
 	testing.expect(t, try_request(&state, string(full)))
 	testing.expect_value(t, state.last, ssh.Message_Type.Userauth_Failure)
@@ -113,6 +135,13 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 	testing.expect(t, !try_request(&state, exec))
 	testing.expect(t, try_request(&state, open))
 	testing.expect_value(t, state.last, ssh.Message_Type.Channel_Open_Confirmation)
+	testing.expect(t, try_request(&state, shutdown))
+	testing.expect_value(t, state.last, ssh.Message_Type.Channel_Failure)
+	testing.expect(t, !state.protocol.shutdown_requested)
+	testing.expect(t, try_request(&other, shutdown))
+	testing.expect(t, other.protocol.shutdown_requested && other.protocol.done)
+	testing.expect_value(t, other.last, ssh.Message_Type.Channel_Close)
+	testing.expect(t, !try_request(&other, shutdown))
 	testing.expect(t, try_request(&state, "\x62\x00\x00\x00\x00\x00\x00\x00\x07pty-req\x01"))
 	testing.expect_value(t, state.last, ssh.Message_Type.Channel_Failure)
 	testing.expect(t, try_request(&state, "\x62\x00\x00\x00\x00\x00\x00\x00\x03env\x00\x00\x00\x00\x01X\x00\x00\x00\x01Y"))
@@ -131,6 +160,7 @@ protocol_authentication_and_status :: proc(t: ^testing.T) {
 protocol_waits_for_peer_window :: proc(t: ^testing.T) {
 	state: Protocol_Test
 	state.protocol.phase = .Authenticated
+	state.protocol.permission = .Status
 	testing.expect(t, try_request(&state, "\x5a\x00\x00\x00\x07session\x00\x00\x00\x09\x00\x00\x00\x01\x00\x00\x40\x00"))
 	testing.expect(t, !try_request(&state, "\x5d\x00\x00\x00\x00\xff\xff\xff\xff"))
 	testing.expect_value(t, state.protocol.window, u32(1))

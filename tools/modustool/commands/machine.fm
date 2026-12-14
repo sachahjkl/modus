@@ -1082,6 +1082,7 @@ build_desktop_scenario_volume :: proc(
 	wifi_record: []u8 = nil,
 	wifi_selector: []u8 = nil,
 	ssh_authorized: []u8 = nil,
+	ssh_shutdown: []u8 = nil,
 	persistence_test: bool = false,
 
 	viewer_test: bool = false,
@@ -1152,6 +1153,10 @@ build_desktop_scenario_volume :: proc(
 	case len(wifi_bundle) != 0:
 		if !no_block_devices && len(wifi_record) != wifi_profile.SEALED_BYTES do return "", 0, false
 		additional = ",usb_xhci,usb_hid,intel_wifi"
+		if len(ssh_authorized) != 0 {
+			if !no_block_devices || len(wifi_selector) == 0 do return "", 0, false
+			additional = ",usb_xhci,usb_hid,intel_wifi,ssh_server"
+		}
 	case len(ssh_authorized) != 0: additional = ",ssh_server"
 	case git_test: additional = ",git_check"
 	case mozilla: additional = ",nss_builder"
@@ -1220,6 +1225,10 @@ build_desktop_scenario_volume :: proc(
 		if collections.append(&extra_res, Boot_Image_File{name = "no_block_devices", data = transmute([]u8)string("1")}) != .None do return "", 0, false
 	}
 	if len(wifi_bundle) != 0 && collections.append(&extra_res, Boot_Image_File{name = "intel7265", data = wifi_bundle}) != .None do return "", 0, false
+	if len(ssh_shutdown) != 0 {
+		if len(ssh_authorized) != 32 || len(ssh_shutdown) != 32 || string(ssh_shutdown) == string(ssh_authorized) do return "", 0, false
+		if collections.append(&extra_res, Boot_Image_File{name = "ssh_shutdown", data = ssh_shutdown}) != .None do return "", 0, false
+	}
 	if len(ssh_authorized) != 0 {
 		if len(ssh_authorized) != 32 || collections.append(&extra_res, Boot_Image_File{name = "ssh_authorized", data = ssh_authorized}) != .None do return "", 0, false
 	}
@@ -1957,7 +1966,7 @@ run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 	development: Development_Image
 	includes_wad: bool
-	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, installed_path = opts.installed_path, includes_wad = &includes_wad, ssh_authorized = ssh.authorized, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" || opts.subcommand == "mozilla" else nil, name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, public_asset = opts.subcommand == "github_asset", asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", origin_test = opts.subcommand == "origin", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean, installed_path = opts.installed_path, includes_wad = &includes_wad, ssh_authorized = ssh.authorized, ssh_shutdown = ssh.shutdown, wifi_bundle = wifi_bundle, wifi_record = wifi_record, development = &development if opts.subcommand == "development" || opts.subcommand == "mozilla" else nil, name_test = opts.subcommand == "dns", https_roots = roots, https_host = host, public_asset = opts.subcommand == "github_asset", asset_redirect = opts.subcommand == "fetch" || scenario == .Redirect || scenario == .Foreign_Redirect, remote_window_test = opts.subcommand == "remote_window", target_test = opts.subcommand == "target", growth_test = opts.subcommand == "store_growth", close_test = opts.subcommand == "close", origin_test = opts.subcommand == "origin", fetch_test = opts.subcommand == "fetch" || opts.subcommand == "fetch_file", git_test = opts.subcommand == "git" || opts.subcommand == "git_wire", git_fixture_tree = git_fixture_tree, tag_fixture = tagged, mozilla = opts.subcommand == "mozilla", archive_test = opts.subcommand == "archive" || opts.subcommand == "git_pin", archive_build = source_build)
 	if !vok do return false
 	if opts.subcommand == "store_growth" {
 		disk := join_path(arena, work_dir, "data_disk.img") or { return false }
@@ -2839,7 +2848,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "ssh", &sess)
 			return false
 		}
-		return qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) && qemu_session_wait_clean_exit(arena, &sess, timeout_ms)
+		return qemu_session_wait_clean_exit(arena, &sess, timeout_ms)
 	}
 	if opts.subcommand == "viewer" || opts.subcommand == "viewer_control" {
 		if machine_viewer(arena, &sess, opts, dns_peer.relay_port, timeout_ms) do return true
@@ -3239,7 +3248,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 	}
 	if opts.subcommand == "usb" {
 		if disks == .Usb_Hotplug && !usb_attach_inputs(arena, &sess) do return false
-		if len(opts.positional) == 5 {
+		if len(opts.positional) >= 5 {
 			cursor := qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 77696669", 0, timeout_ms) or { print_session_failure(arena, "Wi-Fi prompt", &sess); return false }
 			// Use only a public fixture. A console that took the keys must fail the test.
 			skip := disks == .Usb_With_Test_Disk
@@ -3781,7 +3790,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  close            Check a refused save in Notes and a window that never answers\n")
 		out_str("  link             Check a download across a network disconnect and reconnect\n")
 		out_str("  dns              Check a TCP name grant against a local DHCP and DNS peer\n")
-		out_str("  ssh              Check a native SSH listener with two disposable OpenSSH identities\n")
+		out_str("  ssh              Check a native SSH listener with three disposable OpenSSH identities\n")
 		out_str("  https            Follow a redirect and verify the source archive\n")
 		out_str("  https_refusals   Check certificate, shutdown and redirect refusals\n")
 		out_str("  fetch            Download an archive from the console into the recipe store\n")
@@ -3801,7 +3810,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  power            Restart at each block, root sector and flush of a storage commit\n")
 		out_str("  round_trip <previous.img> <next.img>   Check saved settings across three boots\n")
 		out_str("  refuse_disk <previous.img> <next.img> Check rejection of an incompatible disk\n")
-		out_str("  usb [bundle]     Check USB input and disk exclusion; optionally include Intel 7265 firmware\n")
+		out_str("  usb [bundle [ssid bssid channel [status.pub [shutdown.pub]]]]   Check diskless USB input and optional Wi-Fi and SSH\n")
 		out_str("  linux <desktop.img> <guest.img>   Check the Linux terminal with a MODUSLNX disk snapshot\n")
 		out_str("  linux_graphics <desktop.img> <guest.img>   Verify Foot under Cage on the desktop\n")
 		out_str("  linux_chromium <desktop.img> <guest.img>   Verify a local page and keyboard input in Chromium\n")
@@ -3856,10 +3865,27 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		start := os.monotonic_nanoseconds()
 		folder :: WORK_MACHINE_DIR + "/usb"
 		image := folder + "/modus-usb.img"
-		if len(opts.positional) > 2 && len(opts.positional) != 5 do return EXIT_USAGE
+		if len(opts.positional) > 2 && (len(opts.positional) < 5 || len(opts.positional) > 7) do return EXIT_USAGE
+		client_key, shutdown_key: []u8
+		if len(opts.positional) >= 6 {
+			client_key = ssh_authorized_key(arena, opts.positional[5]) or {
+				err_str("modustool: the USB image needs one OpenSSH Ed25519 public key\n")
+				return EXIT_USAGE
+			}
+		}
+		if len(opts.positional) == 7 {
+			shutdown_key = ssh_authorized_key(arena, opts.positional[6]) or {
+				err_str("modustool: the shutdown key must be an OpenSSH Ed25519 public key\n")
+				return EXIT_USAGE
+			}
+			if string(shutdown_key) == string(client_key) {
+				err_str("modustool: use different keys for status and shutdown\n")
+				return EXIT_USAGE
+			}
+		}
 		selector_bytes: [wifi_profile.SELECTOR_BYTES]u8
 		public_network: []u8
-		if len(opts.positional) == 5 {
+		if len(opts.positional) >= 5 {
 			ssid, bssid, channel := opts.positional[2], opts.positional[3], opts.positional[4]
 			selector: wifi_profile.Selector
 			if len(ssid) > len(selector.ssid) || len(bssid) != 17 || len(channel) == 0 || len(channel) > 3 do return EXIT_USAGE
@@ -3882,7 +3908,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		if len(opts.positional) >= 2 {
 			bundle = intel_wifi_bundle(arena, opts.positional[1]) or { return EXIT_FAILURE }
 		}
-		volume, count, ok := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, no_block_devices = true, wifi_bundle = bundle, wifi_selector = public_network)
+		volume, count, ok := build_desktop_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, no_block_devices = true, wifi_bundle = bundle, wifi_selector = public_network, ssh_authorized = client_key, ssh_shutdown = shutdown_key)
 		if !ok do return EXIT_FAILURE
 		if !usb_desktop_image(arena, image, volume) {
 			err_str("modustool: cannot build or verify the GPT USB image\n")

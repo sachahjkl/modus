@@ -22,7 +22,8 @@ FRAME_SIZE :: 4 + ssh.MAX_PACKET_LENGTH + ssh.POLY1305_TAG_SIZE
 Session :: struct {
 	phase: Phase,
 	protocol: Protocol,
-	host_seed, authorized: ^[32]u8,
+	host_seed: ^[32]u8,
+	authorized: ^Permissions,
 	entropy: ^random.Generator,
 	session_id: [32]u8,
 	receive_key, send_key: [ssh.CHACHA20_POLY1305_KEY_SIZE]u8,
@@ -45,7 +46,7 @@ destroy :: proc "contextless" (s: ^Session) {
 	crypto.zero_explicit(s, size_of(Session))
 }
 
-start :: proc "contextless" (s: ^Session, host_seed, authorized: ^[32]u8, entropy: ^random.Generator) -> bool {
+start :: proc "contextless" (s: ^Session, host_seed: ^[32]u8, authorized: ^Permissions, entropy: ^random.Generator) -> bool {
 	if s == nil {
 		return false
 	}

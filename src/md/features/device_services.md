@@ -283,6 +283,30 @@ On failure, remove only those outputs and the empty directory.
 The console must open before the test sends a key. This separates failure
 to reach the desktop from failure to accept input.
 
+## I²C HID touchpad input
+
+On the Acer, ACPI identifies the Synaptics touchpad (`06cb:cd41`) as
+`I2C1.TPD1` (`SYN1B7F`). The controller is `00:15.1` (`8086:9d61`).
+The seven-bit address is `0x2c` at 400 kHz. The HID `_DSM` returns
+descriptor register `0x20`. The level interrupt is active low. Firmware
+derives its pin from `GPDI` at initialization. The zero in the resource
+template is a placeholder. These facts locate the device but do not
+describe its report fields.
+
+In touchpad mode, reports give absolute finger positions. A USB boot mouse
+decoder reads relative bytes and cannot identify the finger that moved.
+Use the report layout from the HID descriptor, not the laptop model.
+The I²C length includes its own two bytes. Ignore transfer padding only
+after checking that the declared report fits and matches the layout.
+
+Keep the position and contact identifier for one confident finger.
+A lift, a second finger or a change of identifier breaks the motion
+baseline. Otherwise a finger placed elsewhere can move the pointer
+across the screen. Keep the physical button independent of contact:
+a click can span a lift. Reject a damaged report before changing either
+state. The decoder operates on caller memory. It does not own the bus,
+select the device mode or publish events.
+
 ## Intel 7265 on the Acer
 
 The Acer has a documented firmware format and a known PCI subsystem.

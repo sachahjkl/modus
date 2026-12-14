@@ -12,11 +12,25 @@ net :: #import "std:net/address"
 Ssh_Check :: struct {
 	directory: string,
 	port: u16,
-	authorized: []u8,
-	allowed, denied, hosts: string,
+	authorized, shutdown: []u8,
+	allowed, control, denied, hosts: string,
 }
 
-// Only the public part of one disposable identity enters the signed image.
+ssh_authorized_key :: proc(arena: ^memory.Arena, path: string) -> ([]u8, bool) {
+	text := read_text_file(arena, path) or { return nil, false }
+	line := strings.trim_space(text)
+	if strings.contains(line, "\n") || strings.contains(line, "\r") do return nil, false
+	fields := split_by_byte(arena, line, ' ') or { return nil, false }
+	if len(fields) < 2 || fields[0] != "ssh-ed25519" do return nil, false
+	blob := encoding.base64_decode(fields[1], true, memory.arena_allocator(arena)) or { return nil, false }
+	key, status := ssh_client.parse_ssh_ed25519_public_key(blob)
+	if status != .Ok do return nil, false
+	bytes := memory.arena_allocate_bytes(arena, len(key), 1) or { return nil, false }
+	copy(bytes, key[:])
+	return bytes, true
+}
+
+// Only the public keys for the two distinct permissions enter the signed image.
 ssh_prepare :: proc(arena: ^memory.Arena, check: ^Ssh_Check) -> bool {
 	allocator := memory.arena_allocator(arena)
 	directory := os.make_directory_temp("", "modus-ssh-", allocator) or { return false }
@@ -26,19 +40,15 @@ ssh_prepare :: proc(arena: ^memory.Arena, check: ^Ssh_Check) -> bool {
 	check.allowed = join_path(arena, directory, "allowed") or { return false }
 	check.denied = join_path(arena, directory, "denied") or { return false }
 	check.hosts = join_path(arena, directory, "hosts") or { return false }
-	for path in ([?]string{check.allowed, check.denied}) {
+	check.control = join_path(arena, directory, "control") or { return false }
+	for path in ([?]string{check.allowed, check.control, check.denied}) {
 		output := run_capture(arena, "ssh-keygen", []string{"-q", "-t", "ed25519", "-N", "", "-f", path}) or { return false }
 		if output.exit_code != 0 do return false
 	}
-	public_path := join_path(arena, directory, "allowed.pub") or { return false }
-	text := read_text_file(arena, public_path) or { return false }
-	fields := split_by_byte(arena, text, ' ') or { return false }
-	if len(fields) < 2 || fields[0] != "ssh-ed25519" do return false
-	blob := encoding.base64_decode(fields[1], true, allocator) or { return false }
-	key, status := ssh_client.parse_ssh_ed25519_public_key(blob)
-	if status != .Ok do return false
-	check.authorized = memory.arena_allocate_bytes(arena, len(key), 1) or { return false }
-	copy(check.authorized, key[:])
+	allowed_path := join_path(arena, directory, "allowed.pub") or { return false }
+	control_path := join_path(arena, directory, "control.pub") or { return false }
+	check.authorized = ssh_authorized_key(arena, allowed_path) or { return false }
+	check.shutdown = ssh_authorized_key(arena, control_path) or { return false }
 	listener := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1) or { return false }
 	defer socket.listener_close(&listener)
 	address := socket.tcp_local_address(listener) or { return false }
@@ -75,10 +85,20 @@ ssh_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, check: ^Ssh_Check, 
 	port := fmt_arena(arena, "{}", check.port) or { return false }
 	hosts := fmt_arena(arena, "UserKnownHostsFile={}", check.hosts) or { return false }
 	bound := fmt_arena(arena, "{}", foundation.HANG_BOUND / 1_000_000_000) or { return false }
-	Trial :: enum { Unlisted_Key, Other_Command, Status }
+	Trial :: enum { Unlisted_Key, Other_Command, Status_Cannot_Stop, Stop_Cannot_Read, Status, Shutdown }
 	for trial in Trial {
-		identity := check.denied if trial == .Unlisted_Key else check.allowed
-		command := "help" if trial == .Other_Command else "status"
+		identity := check.allowed
+		command := "status"
+		switch trial {
+		case .Unlisted_Key: identity = check.denied
+		case .Other_Command: command = "help"
+		case .Status_Cannot_Stop: command = "shutdown"
+		case .Stop_Cannot_Read: identity = check.control
+		case .Status:
+		case .Shutdown:
+			identity = check.control
+			command = "shutdown"
+		}
 		args := [?]string{bound, "ssh", "-F", "/dev/null", "-nT", "-p", port, "-i", identity,
 			"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
 			"-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null", "-o", hosts,
@@ -90,14 +110,19 @@ ssh_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, check: ^Ssh_Check, 
 				out_str("modustool: [PASS] SSH refused the unlisted Ed25519 key\n")
 				continue
 			}
-		case .Other_Command:
+		case .Other_Command, .Status_Cannot_Stop, .Stop_Cannot_Read:
 			if output.exit_code == 255 && len(output.stdout_bytes) == 0 && strings.contains(string(output.stderr_bytes), "exec request failed") {
-				out_str("modustool: [PASS] SSH refused another command with the authorized key\n")
+				out_str("modustool: [PASS] SSH refused an unauthorized command\n")
 				continue
 			}
 		case .Status:
 			if output.exit_code == 0 && string(output.stdout_bytes) == "modus: SSH ready\n" {
 				out_str("modustool: [PASS] OpenSSH verified the host key and ran status with the authorized key\n")
+				continue
+			}
+		case .Shutdown:
+			if output.exit_code == 0 && len(output.stdout_bytes) == 0 {
+				out_str("modustool: [PASS] SSH accepted shutdown with the separate shutdown key\n")
 				return true
 			}
 		}

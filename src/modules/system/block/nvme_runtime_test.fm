@@ -10,6 +10,7 @@
 #import "modus:contract/block"
 #import "modus:contract/byte_order"
 #import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 #import "modus:contract/gpt_disk"
 #import "modus:contract/nvme"
 #import "modus:system"
@@ -320,7 +321,8 @@ nvme_runtime_refuses_bad_hardware_and_serves_live_io_roundtrip :: proc() -> int 
 	sim.admin_sq_head, sim.admin_cq_tail, sim.admin_cq_phase = 0, 0, true
 
 	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .None do return 21
-	if !rt.initialized || rt.sector_size != 512 || rt.disk_blocks != 1024 || rt.max_transfer_bytes != 32 * block.BLOCK_SIZE do return 22
+	if !rt.initialized || rt.sector_size != 512 || rt.disk_blocks != 0 || rt.max_transfer_bytes != 32 * block.BLOCK_SIZE do return 22
+	sim_store_window(rt)
 
 	region_phys := u64(0x4000_0000)
 	region_bytes := u64(64 * block.BLOCK_SIZE)
@@ -339,7 +341,7 @@ nvme_runtime_refuses_bad_hardware_and_serves_live_io_roundtrip :: proc() -> int 
 
 	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 10, values = {0 = 2, 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
 	if outcome != .Succeeded || progress != .Sent do return 28
-	if sim.last_io_sqe.prp1 != region_phys || sim.last_io_sqe.prp2 != 0 || sim.last_io_sqe.cdw10 != 16 || sim.last_io_sqe.cdw12 != 7 do return 29
+	if sim.last_io_sqe.prp1 != region_phys || sim.last_io_sqe.prp2 != 0 || u64(sim.last_io_sqe.cdw10) != gpt_disk.GPT_ALIGN_SECTORS + 16 || sim.last_io_sqe.cdw12 != 7 do return 29
 
 	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 11, values = {0 = 5, 1 = 2, 2 = block.BLOCK_SIZE}}, .Write, true, region_phys, region_bytes, 100)
 	if outcome != .Succeeded || progress != .Sent do return 30
@@ -459,6 +461,7 @@ nvme_fault_injection_and_deterministic_reset_replay :: proc() -> int {
 	driver_harness.fault_injector_mark_reset(&inj)
 	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 64) != .None do return 63
 	if rt.controller_fatal || !driver_harness.fault_injector_trace_matches(&clean_startup_inj, &inj) do return 64
+	sim_store_window(rt)
 
 	harvested: [NVME_IO_QUEUE_SIZE]Nvme_Harvested
 	outcome, progress, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 900, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, 0x4000_0000, 4 * block.BLOCK_SIZE, 100)
@@ -502,6 +505,7 @@ maxio_map1202_quirks_clamp_queue_depth_transfer_size_and_keep_hmb_disabled :: pr
 	if !rt.initialized || rt.hmb_enabled do return 75
 	if rt.io_queue_size != NVME_MAXIO_MAP1202_IO_QUEUE_SIZE || sim.io_queue_size != NVME_MAXIO_MAP1202_IO_QUEUE_SIZE do return 76
 	if rt.max_transfer_bytes != NVME_MAXIO_MAP1202_MAX_TRANSFER_BYTES do return 77
+	sim_store_window(rt)
 
 	region_phys := u64(0x6000_0000)
 	region_bytes := u64(64 * block.BLOCK_SIZE)
@@ -527,6 +531,27 @@ maxio_map1202_quirks_clamp_queue_depth_transfer_size_and_keep_hmb_disabled :: pr
 
 @(private = "file")
 test_gpt_disk_buf: [8192 * gpt_disk.GPT_SECTOR_SIZE]u8
+
+// Queue tests use synthetic DMA addresses and need a window without probe traffic.
+@(private = "file")
+sim_store_window :: proc(rt: ^Nvme_Runtime) {
+	sectors := rt.namespace_blocks - gpt_disk.GPT_ALIGN_SECTORS - gpt_disk.GPT_TAIL_SECTORS
+	rt.partition_window = {first_lba = gpt_disk.GPT_ALIGN_SECTORS, sector_count = sectors, active = true}
+	rt.disk_blocks = sectors / (block.BLOCK_SIZE / gpt_disk.GPT_SECTOR_SIZE)
+}
+
+@(private = "file")
+sim_probe_refused :: proc(rt: ^Nvme_Runtime, sim: ^Sim_Nvme_Controller) -> bool {
+	if nvme_runtime_probe_gpt(rt, gpt_head_buf[:], gpt_tail_buf[:]) do return false
+	if rt.partition_window.active || rt.disk_blocks != 0 do return false
+	before := sim.io_doorbell_writes
+	commands := [3]block.Command{.Read, .Write, .Flush}
+	for kind in commands {
+		outcome, progress, values := nvme_runtime_submit_block(rt, {kind = u32(kind), values = {1 = 1}}, kind, true, 0x8000_0000, block.BLOCK_SIZE, 100)
+		if outcome != .Wrong_State || progress != .Done || values != errors.ring_fail(u32(kind), .State, .None) do return false
+	}
+	return sim.io_doorbell_writes == before && rt.in_flight == 0
+}
 
 @(private = "file")
 gpt_partition_window_slices_nvme_capacity_and_translates_lba :: proc() -> int {
@@ -568,7 +593,35 @@ gpt_partition_window_slices_nvme_capacity_and_translates_lba :: proc() -> int {
 	}
 	ops := make_sim_ops(&sim)
 	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .None do return 92
-	if rt.disk_blocks != 1024 do return 93
+	if rt.disk_blocks != 0 || rt.partition_window.active do return 93
+
+	sim.fail_next_io = true
+	if !sim_probe_refused(rt, &sim) do return 100
+	test_gpt_disk_buf[510] = 0
+	if !sim_probe_refused(rt, &sim) do return 101
+	test_gpt_disk_buf[510] = 0x55
+	// Refuse either damaged copy even when the other one is intact.
+	offsets := [4]int{512, 1024, len(test_gpt_disk_buf) - gpt_disk.GPT_TAIL_BYTES, len(test_gpt_disk_buf) - 512}
+	for offset in offsets {
+		test_gpt_disk_buf[offset] ~= 1
+		if !sim_probe_refused(rt, &sim) do return 102
+		test_gpt_disk_buf[offset] ~= 1
+	}
+	foreign_layout := layout
+	foreign_layout.partitions[1].type_guid = gpt_disk.GUID_LINUX_FILESYSTEM
+	if gpt_disk.gpt_write_tables(test_gpt_disk_buf[:], foreign_layout) != .None || !sim_probe_refused(rt, &sim) do return 103
+	small := layout
+	small.partitions[1].last_lba = small.partitions[1].first_lba + 6
+	if gpt_disk.gpt_write_tables(test_gpt_disk_buf[:], small) != .None || !sim_probe_refused(rt, &sim) do return 104
+	small.partitions[1].last_lba += 1
+	if gpt_disk.gpt_write_tables(test_gpt_disk_buf[:], small) != .None do return 105
+	if !nvme_runtime_probe_gpt(rt, gpt_head_buf[:], gpt_tail_buf[:]) || rt.disk_blocks != 1 do return 106
+	// A second probe must revoke the previous grant even on blank media.
+	for i in 0 ..< len(test_gpt_disk_buf) {
+		test_gpt_disk_buf[i] = 0
+	}
+	if !sim_probe_refused(rt, &sim) do return 107
+	if gpt_disk.gpt_write_tables(test_gpt_disk_buf[:], layout) != .None do return 108
 
 	if !nvme_runtime_probe_gpt(rt, gpt_head_buf[:], gpt_tail_buf[:]) do return 94
 	expected_sectors := u64((8192 - 34) - 4096 + 1)
@@ -583,29 +636,13 @@ gpt_partition_window_slices_nvme_capacity_and_translates_lba :: proc() -> int {
 	if slba != 4096 do return 98
 
 	// Out-of-bounds block must be refused before reaching the device.
-	o_oob, p_oob, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 2, values = {0 = expected_blocks, 1 = 1, 2 = 0}}, .Write, true, 0x8000_0000, 4 * block.BLOCK_SIZE, 100)
-	if o_oob != .Argument_Refused || p_oob != .Done do return 99
+	before := sim.io_doorbell_writes
+	o_oob, p_oob, values := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 2, values = {0 = expected_blocks, 1 = 1, 2 = 0}}, .Write, true, 0x8000_0000, 4 * block.BLOCK_SIZE, 100)
+	if o_oob != .Argument_Refused || p_oob != .Done || sim.io_doorbell_writes != before do return 99
+	if values != errors.ring_fail(u32(block.Command.Write), .Out_Of_Range, .Blocks, 1, i64(expected_blocks + 1), i64(expected_blocks)) do return 110
 
-	// 2. Raw (non-GPT) disk keeps partition_window inactive and full capacity.
-	for i in 0 ..< len(test_gpt_disk_buf) {
-		test_gpt_disk_buf[i] = 0
-	}
-	test_nvme_queue_mem = {}
-	test_nvme_rt = {}
-	sim = Sim_Nvme_Controller{
-		cap             = u64(255) | (u64(0) << 32) | (u64(1) << 37),
-		queue_base_virt = uintptr(raw_data(test_nvme_queue_mem[:])),
-		queue_base_phys = 0x7000_0000,
-		admin_cq_phase  = true,
-		io_cq_phase     = true,
-		ns_sectors      = 8192,
-		lbads           = 9,
-		mdts            = 0,
-		disk_image      = test_gpt_disk_buf[:],
-	}
-	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .None do return 100
-	if nvme_runtime_probe_gpt(rt, gpt_head_buf[:], gpt_tail_buf[:]) do return 101
-	if rt.partition_window.active || rt.disk_blocks != 1024 do return 102
+	last, progress, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 3, values = {0 = expected_blocks - 1, 1 = 1}}, .Write, true, 0x8000_0000, block.BLOCK_SIZE, 100)
+	if last != .Succeeded || progress != .Sent || u64(sim.last_io_sqe.cdw10) != 4096 + (expected_blocks - 1) * 8 do return 109
 	return 0
 }
 

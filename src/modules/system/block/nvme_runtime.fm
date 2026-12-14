@@ -475,13 +475,11 @@ nvme_runtime_start :: proc "contextless" (
 	if sectors_per_block == 0 {
 		return .Bad_Namespace
 	}
-	disk_blocks := nsze / sectors_per_block
-	if disk_blocks == 0 {
+	if nsze < sectors_per_block {
 		return .Bad_Namespace
 	}
 	rt.sector_size = sector_size
 	rt.namespace_blocks = nsze
-	rt.disk_blocks = disk_blocks
 
 	// 3. Create I/O Completion Queue 1 and I/O Submission Queue 1.
 	create_cq, cq_ref := nvme.build_create_io_cq(nvme_next_command_id(rt), NVME_IO_QUEUE_ID, io_qsize, rt.io_cq_phys, 0, true)
@@ -574,11 +572,13 @@ nvme_read_sectors_sync :: proc "contextless" (
 // GUID_MODUS_STORE partition, it activates rt.partition_window and sets
 // rt.disk_blocks to that partition's logical 4 KiB block count.
 nvme_runtime_probe_gpt :: proc "contextless" (rt: ^Nvme_Runtime, head_buf: []u8, tail_buf: []u8) -> bool {
-	if rt == nil || !rt.initialized {
+	if rt == nil {
 		return false
 	}
+	// A failed probe must revoke any previous window before the first read.
 	rt.partition_window = {}
-	if rt.sector_size != gpt_disk.GPT_SECTOR_SIZE || rt.namespace_blocks < gpt_disk.GPT_MIN_DISK_SECTORS {
+	rt.disk_blocks = 0
+	if !rt.initialized || rt.sector_size != gpt_disk.GPT_SECTOR_SIZE || rt.namespace_blocks < gpt_disk.GPT_MIN_DISK_SECTORS {
 		return false
 	}
 	if len(head_buf) < gpt_disk.GPT_HEAD_BYTES || len(tail_buf) < gpt_disk.GPT_TAIL_BYTES {
@@ -597,6 +597,7 @@ nvme_runtime_probe_gpt :: proc "contextless" (rt: ^Nvme_Runtime, head_buf: []u8,
 		return false
 	}
 	sectors_per_block := u64(block.BLOCK_SIZE) / u64(rt.sector_size)
+	if win.sector_count < sectors_per_block do return false
 	rt.partition_window = win
 	rt.disk_blocks = win.sector_count / sectors_per_block
 	return true
@@ -613,7 +614,7 @@ nvme_runtime_submit_block :: proc "contextless" (
 	region_bytes: u64,
 	now_ms: u64,
 ) -> (ended: call_outcome.Call_Outcome, progress: Request_Progress, values: [7]u64) {
-	if rt == nil || !rt.initialized {
+	if rt == nil || !rt.initialized || !rt.partition_window.active {
 		return .Wrong_State, .Done, errors.ring_fail(command.kind, .State, .None)
 	}
 	first, count, offset := command.values[0], command.values[1], command.values[2]
@@ -883,7 +884,9 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []
 		fail("the nvme controller did not start")
 	}
 
-	_ = nvme_runtime_probe_gpt(&nvme_state, gpt_head_buf[:], gpt_tail_buf[:])
+	if !nvme_runtime_probe_gpt(&nvme_state, gpt_head_buf[:], gpt_tail_buf[:]) {
+		fail("the NVMe disk has no verified modus store partition")
+	}
 
 	disk_blocks = nvme_state.disk_blocks
 	has_flush = true

@@ -34,9 +34,12 @@ Client :: struct {
 	first, end: int,
 	progress: u64,
 	release_pending: bool,
+	shutdown_pending: bool,
 }
 
-host_seed, authorized: [32]u8
+host_seed: [32]u8
+authorized: transport.Permissions
+machine: system.Handle
 generator: random.Generator
 clients: [CAPACITY]Client
 connections: [CAPACITY]tcp.Connection
@@ -49,8 +52,18 @@ identity :: proc "contextless" (ctx: ^system.Context, fact: ^Listening) -> bool 
 	defer system.memory_unmap(address)
 	image := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 	key := system.image_resource_find(image, "ssh_authorized")
-	if key == nil || key.size != len(authorized) || !system.image_entry_check(image, nil, key) do return false
-	copy(authorized[:], image[key.offset:][:key.size])
+	if key == nil || key.size != len(authorized.status) || !system.image_entry_check(image, nil, key) do return false
+	copy(authorized.status[:], image[key.offset:][:key.size])
+	machine = ctx.handles[system.GRANT_MACHINE]
+	shutdown := system.image_resource_find(image, "ssh_shutdown")
+	if shutdown != nil {
+		if machine == 0 || shutdown.size != len(authorized.shutdown) || !system.image_entry_check(image, nil, shutdown) do return false
+		copy(authorized.shutdown[:], image[shutdown.offset:][:shutdown.size])
+		if authorized.status == authorized.shutdown do return false
+		authorized.allow_shutdown = true
+	} else if machine != 0 {
+		return false
+	}
 
 	error: errors.Error_Record
 	if !random.generator_from_context(&generator, ctx) || !random.fill_for_a_key(&generator, host_seed[:], .Processor, &error) do return false
@@ -76,6 +89,7 @@ clear_session :: proc "contextless" (client: ^Client) {
 abort :: proc "contextless" (index: int) {
 	tcp.abort(&table, index)
 	clear_session(&clients[index])
+	clients[index].shutdown_pending = false
 	clients[index].release_pending = true
 }
 
@@ -95,6 +109,7 @@ transfer :: proc "contextless" (index: int, now: u64) -> bool {
 			continue
 		}
 		if transport.finished(session) {
+			client.shutdown_pending = session.protocol.shutdown_requested
 			clear_session(client)
 			return tcp.close(&table, index).kind == 0
 		}
@@ -179,6 +194,9 @@ exchange :: proc "contextless" (now: u64) -> u64 {
 	for event in events[:count] {
 		index := int(event.connection)
 		client := &clients[index]
+		if .Reset in event.kinds || .Timed_Out in event.kinds || .Accepted in event.kinds {
+			client.shutdown_pending = false
+		}
 		if .Reset in event.kinds || .Timed_Out in event.kinds || .Closed in event.kinds {
 			clear_session(client)
 			client.release_pending = true
@@ -189,6 +207,12 @@ exchange :: proc "contextless" (now: u64) -> u64 {
 	}
 	for &connection, index in connections {
 		client := &clients[index]
+		// A queued response is not proof that the peer received it.
+		if client.shutdown_pending && connection.send_length == 0 {
+			client.shutdown_pending = false
+			system.call(.Machine_Stop, u64(machine), 0)
+			system.stop(.Failed)
+		}
 		if connection.state == .Established || connection.state == .Close_Wait {
 			before := connection.send_length
 			if now >= client.progress + IDLE_LIMIT || !transfer(index, now) do abort(index)

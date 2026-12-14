@@ -66,6 +66,13 @@ The service takes ownership of a new region handle received through its ring, ev
 - **Deterministic layout planner.** `gpt_plan_layout` takes total disk sectors, a disk GUID, and up to `GPT_MAX_PARTITIONS` partition specs. A spec with `sectors > 0` gets its exact sector count (rounded up to 2048 sectors for the next partition start). At most one trailing or explicitly sized flexible spec with `sectors == 0` claims the remaining usable sectors up to `last_usable_lba`.
 - **Region-based and full-buffer I/O.** `gpt_write_table_regions` and `gpt_validate_regions` operate on two fixed slices: the 34-sector head (`GPT_HEAD_BYTES = 17408`) and the 33-sector tail (`GPT_TAIL_BYTES = 16896`). `gpt_write_tables` and `gpt_validate` wrap these for in-memory disk slices used by tests.
 
+### NVMe store access
+
+Controller startup permits reads of the partition tables only. It grants no blocks to the storage service.
+The service can format an empty store, so a failed probe must never expose the namespace as a raw disk.
+Require a protective MBR, matching primary and backup GPT copies and a `GUID_MODUS_STORE` partition with at least one complete block.
+Expose only complete blocks within that partition. If any check or read fails, stop before announcing readiness.
+
 ### Installed FAT32 volume (`modus:install_esp`)
 
 The host and the system use the same encoder. The caller supplies a planned

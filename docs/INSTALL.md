@@ -127,6 +127,11 @@ Run `start("installer")` to check whether the installer has a destination disk.
 The current desktop grants it no disk. The window explains why installation cannot start.
 Use the host tool to prepare a disk image.
 
+For NVMe storage, use a disk with 512-byte sectors and a dedicated modus store partition (`GUID_MODUS_STORE`).
+The block service checks the protective MBR and both GPT copies before it accepts requests.
+If the check fails or the partition holds less than one 4 KiB block, the service stops.
+It never uses the entire NVMe disk as the store.
+
 ### USB rehearsal
 
 Build the development image with `nix develop -c modustool machine usb --debug --jobs=2`.
@@ -339,6 +344,11 @@ nix develop -c modustool machine usb acer-7265.bundle lab 02:00:00:00:00:02 36 -
 The signed image contains the public network selection and both firmware
 images. It gives no block device to the system. The virtual machine uses
 a public test passphrase and checks that the console receives no text.
+
+To enable SSH, append the OpenSSH Ed25519 public key for `status` after the channel.
+To allow remote shutdown, append a second, distinct public key for `shutdown`.
+Keep both private keys on the client.
+See [the SSH server](NETWORK.md#the-ssh-server) for the address and host key.
 
 On the laptop, check the network name in the Wi-Fi window.
 Click the keyboard layout or press F2. Select a layout from the list.

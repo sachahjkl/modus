@@ -305,9 +305,15 @@ endpoint_revoke :: proc "contextless" (item: ^Started) -> (count: u64, ok: bool)
 	return 1, true
 }
 
+@(log_fact = "root: the Wi-Fi SSH listener did not start (outcome {outcome})")
+Wifi_Ssh_Not_Started :: struct {
+	outcome: call_outcome.Call_Outcome,
+}
+
 // network_answers reads the completions of the control ring of each network
 // service: a refused endpoint goes on the log.
 network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
+	address_ready := false
 	for &item in started {
 		if item.process == 0 || item.network.head == nil {
 			continue
@@ -318,7 +324,10 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 			outcome, error := call_outcome.completion_outcome(record.kind, record.values)
 			if record.tag != 0 && record.tag == wifi_address_tag {
 				wifi_address_tag = 0
-				if wifi_status == .Address && outcome == .Succeeded && record.values[0] == 1 do wifi_status = .Connected
+				if wifi_status == .Address && outcome == .Succeeded && record.values[0] == 1 {
+					wifi_status = .Connected
+					address_ready = true
+				}
 				continue
 			}
 			if record.tag != 0 {
@@ -345,6 +354,15 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 		endpoint_removals_flush(&item, false)
 		if wait != nil {
 			system.wait_records(wait, &item.network.completions)
+		}
+	}
+	// Starting a client can change the process table. Finish the scan first.
+	if address_ready && wifi_diskless() {
+		key := system.image_resource_find(image, "ssh_authorized")
+		if key != nil && key.size == 32 && system.image_entry_check(image, &image_checks, key) {
+			if outcome := start("ssh_server"); outcome != .Succeeded && outcome != .Name_Already_Taken {
+				system.log_fact(.Warning, Wifi_Ssh_Not_Started{outcome = outcome})
+			}
 		}
 	}
 	// Drain replies before testing the deadline so a queued reply wins.

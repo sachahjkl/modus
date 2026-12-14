@@ -34,7 +34,7 @@ Each part of the network is a process or a library of user space. The table name
 | Network service | `src/modules/system/network` | Gives each process with the grant one endpoint. It checks the header of each datagram and each segment against the grant, writes and checks the IPv4 header, and copies a datagram or a segment that arrives one time. On send it copies 8 bytes (14 for a name grant) of the header, and the device reads the rest from the datagram region. It computes no checksum of UDP or TCP and leaves TCP acknowledgements and retries to the process |
 | Protocol library | `src/library/modus/network` | For the network service: Ethernet, ARP, IPv4, ICMP echo, and the checks of the header of UDP and TCP (`parse`). For a process with a datagram endpoint: the UDP header and its checksum (`udp_header_write`, `udp_data_read`) |
 | Server | `src/modules/demonstrations/server` | A process with a listen grant on the TCP port 80. One thread serves all its connections from one connection table. It speaks a small HTTP/1.1 |
-| SSH server | `src/modules/system/ssh_server` | The SSH test image gives this process a TCP listen grant on port 22 and one authorized Ed25519 public key. |
+| SSH server | `src/modules/system/ssh_server` | The SSH test image gives this process a TCP listen grant on port 22. Each key permits one command. |
 | Client | `src/modules/demonstrations/fetch` | A process with a segment grant of one remote. It fetches pages and measures |
 | Module file service | `src/modules/system/module_files` | A client with the same grant: it fetches a module file and stores it in the store `module_files` of its principal (`MODULE_CONTRACT.md`, "A module from a disk") |
 | QUIC server | `src/modules/demonstrations/quic_echo` | A process with a listen grant of UDP on the port 4433: QUIC in the process (`docs/QUIC.md`, section 6) |
@@ -607,19 +607,47 @@ Run the OpenSSH interoperability test without a physical network:
 nix develop -c modustool machine ssh --debug --jobs=2
 ```
 
-The test creates two disposable Ed25519 identities. Only the public key
-of the authorized identity goes into the signed resource `ssh_authorized`.
+The test creates three disposable Ed25519 identities. Two signed image
+resources each hold one raw 32-byte public key for the account `modus`:
+
+- `ssh_authorized` permits only `status`.
+- `ssh_shutdown` permits only `shutdown`. This optional key must differ from the status key.
+
+Without the shutdown key, root gives the server no machine handle.
+With both keys, the handle has only the Stop right.
 The guest starts `network` and `ssh_server`. QEMU forwards a loopback
 port to guest TCP port 22. The host reads the guest host key from the
 serial log and pins it before connecting. The host key changes each
 time the service starts.
 
-OpenSSH first offers the other key and checks for a public-key refusal.
-It then authenticates as `modus` with the authorized key and checks
-that the server refuses `help`. On a new connection, it runs `status`
-and checks for `modus: SSH ready` and exit status 0.
+OpenSSH checks that the server refuses the unlisted key and `help`.
+It tries each command with the wrong key before testing both permissions.
+The status key returns `modus: SSH ready` and exit status 0.
+The shutdown key requests a clean stop. The guest waits for TCP to
+acknowledge the response. The test checks exit status 0 and a clean QEMU exit.
 The service grants no shell, terminal, file transfer or forwarding.
-The ordinary desktop and the Acer USB image have no SSH listener.
+The ordinary desktop has no SSH listener. On a diskless Wi-Fi image,
+supply a public key to enable the listener. See [the USB image](INSTALL.md).
+After DHCP assigns an IPv4 address, root starts the service once.
+If you skip Wi-Fi, the listener stays off.
+
+Read the last address and the public host key on the laptop console:
+
+```text
+log.records(0) |> facts(network_service.Address_Bound)
+log.records(0) |> facts(ssh_server.Listening)
+```
+
+Check the Ed25519 host key against the displayed hexadecimal bytes before connecting.
+If the laptop is on a private LAN, use an SSH jump host on that LAN.
+The client keeps the private key. The jump host needs no agent forwarding.
+
+```sh
+ssh -J relay -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -i client-key modus@address status
+```
+
+Replace `relay`, `client-key` and `address` with the jump host, client identity and current address.
+Pin the new host key each time the service starts.
 
 ## The listen grant of UDP
 

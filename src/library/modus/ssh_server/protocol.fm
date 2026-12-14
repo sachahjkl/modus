@@ -14,7 +14,28 @@ Protocol_Phase :: enum {
 	Executing,
 }
 
+Permission :: enum {
+	None,
+	Status,
+	Shutdown,
+}
+
+Permissions :: struct {
+	status: [32]u8,
+	shutdown: [32]u8,
+	allow_shutdown: bool,
+}
+
+permission_for :: proc "contextless" (keys: ^Permissions, key: [32]u8) -> Permission {
+	if keys.allow_shutdown && keys.status == keys.shutdown do return .None
+	if key == keys.status do return .Status
+	if keys.allow_shutdown && key == keys.shutdown do return .Shutdown
+	return .None
+}
+
 Protocol :: struct {
+	permission: Permission,
+	shutdown_requested: bool,
 	phase: Protocol_Phase,
 	peer: u32,
 	window: u32,
@@ -34,7 +55,7 @@ authentication_failure :: proc "contextless" (emit: Emit, user: rawptr) -> bool 
 		emit(user, ssh.encoder_bytes(&out))
 }
 
-authenticate :: proc "contextless" (p: ^Protocol, session_id, authorized: ^[32]u8, request: ^ssh.Packet_Decoder, emit: Emit, user: rawptr) -> bool {
+authenticate :: proc "contextless" (p: ^Protocol, session_id: ^[32]u8, authorized: ^Permissions, request: ^ssh.Packet_Decoder, emit: Emit, user: rawptr) -> bool {
 	account := ssh.decode_ssh_bytes(request) or_return
 	service := ssh.decode_ssh_bytes(request) or_return
 	method := ssh.decode_ssh_bytes(request) or_return
@@ -45,7 +66,8 @@ authenticate :: proc "contextless" (p: ^Protocol, session_id, authorized: ^[32]u
 	algorithm := ssh.decode_ssh_bytes(request) or_return
 	blob := ssh.decode_ssh_bytes(request) or_return
 	key, status := ssh.parse_ssh_ed25519_public_key(blob)
-	if string(algorithm) != ssh.ALG_HOST_KEY || status != .Ok || !ssh.bytes_equal(key[:], authorized[:]) {
+	permission := permission_for(authorized, key)
+	if string(algorithm) != ssh.ALG_HOST_KEY || status != .Ok || permission == .None {
 		return authentication_failure(emit, user)
 	}
 	if !signed {
@@ -84,6 +106,7 @@ authenticate :: proc "contextless" (p: ^Protocol, session_id, authorized: ^[32]u
 	if !emit(user, success[:]) {
 		return false
 	}
+	p.permission = permission
 	p.phase = .Authenticated
 	return true
 }
@@ -112,6 +135,10 @@ send_status :: proc "contextless" (p: ^Protocol, emit: Emit, user: rawptr) -> bo
 		p.sent += count
 		p.window -= u32(count)
 	}
+	return finish_request(p, emit, user)
+}
+
+finish_request :: proc "contextless" (p: ^Protocol, emit: Emit, user: rawptr) -> bool {
 	exit: [1 + 4 + 4 + len("exit-status") + 1 + 4]u8
 	out := ssh.encoder_init(exit[:])
 	if !ssh.encode_byte(&out, u8(ssh.Message_Type.Channel_Request)) ||
@@ -126,7 +153,7 @@ send_status :: proc "contextless" (p: ^Protocol, emit: Emit, user: rawptr) -> bo
 	return true
 }
 
-dispatch :: proc "contextless" (p: ^Protocol, session_id, authorized: ^[32]u8, payload: []u8, emit: Emit, user: rawptr) -> bool {
+dispatch :: proc "contextless" (p: ^Protocol, session_id: ^[32]u8, authorized: ^Permissions, payload: []u8, emit: Emit, user: rawptr) -> bool {
 	if p.done || len(payload) == 0 {
 		return false
 	}
@@ -208,7 +235,14 @@ dispatch :: proc "contextless" (p: ^Protocol, session_id, authorized: ^[32]u8, p
 		reply := ssh.decode_bool(&request) or_return
 		if p.phase == .Channel && string(name) == "exec" {
 			command := ssh.decode_ssh_bytes(&request) or_return
-			if string(command) == "status" && ssh.decoder_remaining(&request) == 0 {
+			if ssh.decoder_remaining(&request) != 0 do return false
+			if p.permission == .Shutdown && string(command) == "shutdown" {
+				if reply && !channel_reply(p, .Channel_Success, emit, user) do return false
+				if !finish_request(p, emit, user) do return false
+				p.shutdown_requested = true
+				return true
+			}
+			if p.permission == .Status && string(command) == "status" {
 				if reply && !channel_reply(p, .Channel_Success, emit, user) {
 					return false
 				}
