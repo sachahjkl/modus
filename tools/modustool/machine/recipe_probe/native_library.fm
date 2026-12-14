@@ -1,0 +1,110 @@
+#module recipe_probe
+
+#import "tool:c_units"
+#import "modus:system"
+#import "modus:volume_transfer"
+#import "modus:contract/block"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+writer :: #import "std:binary/modus"
+#import "std:memory"
+#import "std:os"
+
+Block_Answer :: struct { outcome: call_outcome.Call_Outcome, value: i64 }
+Encode_Block :: #type proc "c" (pixels, encoded: ^module.Table_Place, error: ^errors.Error_Record) -> Block_Answer
+
+check_blocks :: proc(encode: Encode_Block) {
+	pixels: [32]u8
+	output: [17]u8
+	output[0] = 91
+	for channels in 1 ..= 2 {
+		for i in 0 ..< 16 {
+			pixels[i*channels] = u8((i%2)*255)
+			if channels == 2 do pixels[i*channels+1] = 255-pixels[i*channels]
+		}
+		input := module.Table_Place{address = u64(uintptr(&pixels[0])), count = u64(16*channels-1), capacity = len(pixels)}
+		dst := module.Table_Place{address = u64(uintptr(&output[0])), count = 1, capacity = u64(8*channels)}
+		before := output
+		error: errors.Error_Record
+		answer := encode(&input, &dst, &error)
+		expected := errors.Error_Record{kind = i64(errors.Kind.Bad_Value), unit = i64(errors.Unit.Bytes), operation = 1, argument = 1, value = i64(input.count), limit = 32}
+		if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("partial texture block")
+		input.count += 1
+		answer = encode(&input, &dst, &error)
+		expected = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 1, argument = 2, value = i64(dst.capacity-1), limit = i64(8*channels)}
+		if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("short texture output")
+		dst.capacity += 1
+		answer = encode(&input, &dst, &error)
+		if answer.outcome != .Succeeded || answer.value != i64(8*channels) || dst.count != dst.capacity || output[0] != 91 do fail("append texture block")
+		for channel in 0 ..< channels {
+			data := output[1+8*channel:][:8]
+			indices := u64(0)
+			for byte, index in data[2:] do indices |= u64(byte) << u64(8*index)
+			for i in 0 ..< 16 {
+				index := (indices >> u64(3*i)) & 7
+				if index >= 2 || data[index] != pixels[i*channels+channel] do fail("texture endpoint")
+			}
+		}
+	}
+}
+
+native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> ! {
+	// The compiler and assembler use the same scratch reservation as the desktop C build.
+	work := os.arena_reserve(1 << 30) or { fail("C workspace") }
+	files: [len(c_units.STB_DXT_FILES)]c_units.File
+	for &file, index in files {
+		file.name = c_units.STB_DXT_FILES[index]
+		entry := system.image_resource_find(image, file.name)
+		if entry == nil do fail(file.name)
+		file.data = image[entry.offset:][:entry.size]
+		if file.name == "stb_dxt_entry.c" {
+			// chibicc has no clang intrinsic for the absolute value of a double.
+			prefix :: "static double __builtin_fabs(double x) { union { double d; unsigned long u; } v; v.d = x; v.u &= ~(1UL << 63); return v.d; }\n"
+			source := memory.arena_allocate_bytes(&work, len(prefix)+len(file.data)) or { fail("C source") }
+			copy(source, transmute([]u8)string(prefix))
+			copy(source[len(prefix):], file.data)
+			file.data = source
+		}
+	}
+	space := system.Module_Space{next = op.MODULE_BASE}
+	compiler := c_units.C_Compiler{&space, seed}
+	system.log_text("compiling stb_dxt_entry.c")
+	result, place, problem := c_units.build(&work, files[:], {"stb_dxt_encode"}, c_units.invoke_unit, &compiler)
+	if len(problem) > 0 {
+		system.log_text(place)
+		fail(problem)
+	}
+	fields: [7]writer.Field_Description
+	for name, index in ([?]string{"kind", "unit", "operation", "argument", "value", "limit", "found"}) {
+		fields[index] = {name = name, offset = u32(8*index), type = .Integer, detail = 8}
+	}
+	records := [?]writer.Record_Description{{name = "Error_Record", size = size_of(errors.Error_Record), fields = fields[:]}}
+	exports := [?]writer.Export_Part{{
+		name = "stb_dxt_encode", code_offset = result.offsets[0],
+		about = "Append a BC4 block for 16 R8 bytes or a BC5 block for 32 interleaved RG8 bytes. Return the number of bytes appended.",
+		parameters = {.Bytes, .Bytes}, parameter_names = {"pixels", "encoded"},
+		parameter_directions = {.Read, .Append}, result = .Integer, error_record = 1,
+	}}
+	parts := writer.Module_Parts{about = "Compress a 4 by 4 texture block as BC4 or BC5.", segments = result.segments, rebases = result.rebases, records = records[:], exports = exports[:]}
+	size, issue := writer.file_size_needed(parts)
+	if issue.refusal != .None do fail("library layout", u64(issue.refusal))
+	file := memory.arena_allocate_bytes(&work, int(size)) or { fail("library bytes") }
+	_, issue = writer.write(parts, file)
+	if issue.refusal != .None || module.validate(file) != .None do fail("library format", u64(issue.refusal))
+	load: module.Load_Error
+	index := system.module_space_load(&space, file, &load) or { fail("library load", u64(load.stage)) }
+	address := module.export_address(file, uintptr(space.modules[index].base), module.export_find(file, "stb_dxt_encode")) or { fail("library export") }
+	check_blocks(transmute(Encode_Block)address)
+	_ = system.module_space_release(&space, index, &load)
+	system.log_text("native BC4 and BC5 verified")
+	put_library(file)
+	digest := blake3.hash(file)
+	receipt: [block.BLOCK_SIZE]u8
+	copy(receipt[:], digest[:])
+	if reason := volume_transfer.write(ctx.handles[block.GRANT_RING], receipt[:]); len(reason) > 0 do fail(reason)
+	system.log_text("verified catalog")
+	system.stop(.Done)
+}

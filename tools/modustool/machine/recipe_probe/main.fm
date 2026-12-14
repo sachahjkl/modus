@@ -234,10 +234,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	pools := lex_evaluator.declaration_pools_of_scale(2)
 	room := os.arena_reserve(lex_evaluator.declaration_workspace_bytes(pools)) or { fail("reserve Lex workspace") }
 	if !lex_evaluator.declaration_workspace_carve(&workspace, room.buffer, pools) do fail("Lex workspace")
-	if libraries := system.image_resource_find(image, "library_catalog"); libraries != nil {
+	libraries := system.image_resource_find(image, "library_catalog")
+	seed := system.image_resource_find(image, "compiler_seed")
+	if libraries != nil || seed != nil {
 		system.call_connection_end(&connection)
 		connection = system.service_connection(&ring, 2, "recipes") or status { fail("connect recipes", u64(status)) }
 		service = system.image_find(image, "recipes")
+		if seed != nil do native_library(ctx, image, image[seed.offset:][:seed.size])
 		build_libraries(ctx, image, string(image[libraries.offset:][:libraries.size]))
 	}
 	resource := system.image_resource_find(image, modus_source.RESOURCE_NAME)

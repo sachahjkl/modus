@@ -917,6 +917,7 @@ build_console_scenario_volume :: proc(
 	desktop_reference: []u8 = nil,
 	scenario: Console_Test = .None,
 	libraries: []string = nil,
+	native_library: bool = false,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	formula := native_reference != nil
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
@@ -958,6 +959,9 @@ build_console_scenario_volume :: proc(
 		if len(libraries) == 0 {
 			compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
 			if collections.append(&bmods, compiler) != .None do return "", 0, false
+		} else if native_library {
+			targets = libraries[1:]
+			if !native_library_inputs(arena, tc, libraries[0], &extra) do return "", 0, false
 		} else {
 			targets = libraries[1:]
 			project := join_path(arena, libraries[0], "project.lex") or { return "", 0, false }
@@ -1404,6 +1408,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if opts.command == .Cache_Libraries do targets = opts.positional[2:]
 		for name in targets {
 			marker := fmt_arena(arena, "[recipe_probe] cache-only hit {}", name) or { return false }
+			if opts.command == .Cache_Libraries && opts.subcommand == "native" do marker = "[recipe_probe] native BC4 and BC5 verified"
 			cursor = qemu_session_wait_for(arena, &sess, marker, cursor, timeout_ms) or {
 				print_session_failure(arena, "recipes", &sess)
 				return false
@@ -1413,7 +1418,9 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			print_session_failure(arena, "recipes", &sess)
 			return false
 		}
-		if opts.command == .Cache_Libraries {
+		if opts.command == .Cache_Libraries && opts.subcommand == "native" {
+			out_str("modustool: [PASS] native BC4 and BC5 encoding and refusals\n")
+		} else if opts.command == .Cache_Libraries {
 			out_str("modustool: [PASS] library recipes built, compared with inputs and read from the guest cache\n")
 		} else {
 			out_str("modustool: [PASS] recipes: calendar, agenda, math, drawing and c_compiler cache miss, isolated build, module and debug verified, cache-only hit\n")

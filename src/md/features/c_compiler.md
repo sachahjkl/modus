@@ -1,5 +1,17 @@
 # The C compiler: `chibicc`, ported
 
+## Native library proof
+
+Two fresh machines compile the same pinned stb_dxt sources. The host supplies the
+compiler seed and closed source table, never an object file for the library.
+The header digest binds the extracted file to the archive selected by lexpkgs.
+The adapter and glue come from the pinned catalog. The manifest digest guards
+the typed export description: chibicc cannot infer buffer directions from C pointers.
+The assembler resolves the entry label. The guest writes a callable module,
+loads it and checks BC4 and BC5 before depositing its bytes in Recipes.
+The host extracts both modules from separate stores and compares every byte.
+This proof does not publish a packaging receipt as evidence of compilation.
+
 The module `c_compiler` compiles a C source into a text of assembly that the assembler module reads. It is the step "3. `chibicc`, ported" of [first_compiler.md](first_compiler.md), with the part of the step "4. A thin libc over the handles" that `chibicc` calls. With the assembler, a machine of modus turns a C function into a module, and calls it.
 
 The terms C compiler and Thin libc are in [`docs/glossary/code.md`](../../../docs/glossary/code.md). The build of its C part: [../infrastructure/outside_source.md](../infrastructure/outside_source.md). The guide: [`docs/MODULE_CONTRACT.md`](../../../docs/MODULE_CONTRACT.md), "The C compiler".
