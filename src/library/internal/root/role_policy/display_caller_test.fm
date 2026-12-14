@@ -37,6 +37,7 @@ names_of_the_image :: proc() -> Holder_Names {
 	names: Holder_Names
 	names.defaults[.Display] = "compositor"
 	names.defaults[.Plans] = "plans"
+	names.defaults[.Lexicons] = "lexicons"
 	names.defaults[.Console] = "console"
 	return names
 }
@@ -102,11 +103,22 @@ display_caller_amount_gives_an_asker_of_acts_its_amount_to_the_display_only :: p
 	testing.expect_value(t, display_caller_amount(&names, "compositor", "assistant", true), pr.DISPLAY_AMOUNT_ACT_ASKER)
 }
 
+@(test)
+display_caller_amount_follows_lexicons :: proc(t: ^testing.T) {
+	names := names_of_the_image()
+	kept: Override_Names
+	testing.expect_value(t, display_caller_amount(&names, "storage", "lexicons", false), 0)
+	roles_move(t, &names, &kept, {role_word = u64(role_contract.Role.Lexicons), module_hash = other_plans_hash})
+	testing.expect_value(t, display_caller_amount(&names, "compositor", "lexicons", false), 0)
+	testing.expect_value(t, display_caller_amount(&names, "compositor", "other_plans", false), pr.DISPLAY_AMOUNT_LEXICONS_HOLDER)
+}
+
 run_display_caller_test :: proc() -> int {
 	state: _ft.T
 	display_caller_amount_refuses_each_caller_that_is_not_the_holder_of_plans(&state)
 	display_caller_amount_follows_the_role_and_not_the_module_name(&state)
 	display_caller_amount_gives_the_holder_of_the_image(&state)
+	display_caller_amount_follows_lexicons(&state)
 	display_caller_amount_gives_an_asker_of_acts_its_amount_to_the_display_only(&state)
 	return state.failed
 }

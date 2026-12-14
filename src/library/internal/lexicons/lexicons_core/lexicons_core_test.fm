@@ -365,6 +365,26 @@ test_lexicon_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 	testing.expect_value(t, nested_ref, pr.Lexicon_Refusal.Consent_Required)
 	testing.expect_value(t, nested_diff.added_store_count, u32(1))
 
+	receipt := Nested_Consent{ctx.console_id, 1, nested_diff.spec_hash, .Accepted}
+	for bad in ([4]Nested_Consent{
+		{ctx.console_id+1, 1, nested_diff.spec_hash, .Accepted},
+		{ctx.console_id, 2, nested_diff.spec_hash, .Accepted},
+		{ctx.console_id, 1, spec_hash, .Accepted},
+		{ctx.console_id, 1, nested_diff.spec_hash, .Refused},
+	}) {
+		answer := bad
+		_, _, denied := enter_lexicon_session(state, &nested_spec, nil, nil, nested = &answer)
+		testing.expect_value(t, denied, pr.Lexicon_Refusal.Untrusted_Consent)
+		testing.expect_value(t, state.counters.active_consoles, u64(1))
+	}
+	nested_child, _, granted := enter_lexicon_session(state, &nested_spec, nil, nil, nested = &receipt)
+	testing.expect_value(t, granted, pr.Lexicon_Refusal.None)
+	testing.expect(t, nested_child.consent_verified && nested_child.depth == 2)
+	_, closed := exit_lexicon_with_report(state, nested_child.console_id, 1)
+	testing.expect_value(t, closed, pr.Lexicon_Refusal.None)
+	_, _, replay := enter_lexicon_session(state, &nested_spec, nil, nil, nested = &receipt)
+	testing.expect_value(t, replay, pr.Lexicon_Refusal.Untrusted_Consent)
+
 	// Exit revokes both temporary modules and both temporary stores, restoring root console.
 	report, exit_ref := exit_current_lexicon(state, 1)
 	testing.expect_value(t, exit_ref, pr.Lexicon_Refusal.None)

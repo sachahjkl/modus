@@ -129,8 +129,8 @@ acts_for_principal :: proc "contextless" () -> bool {
 }
 
 // plan_display_caller says if the caller of the export that runs may ask
-// for the dialog of a difference and read its decision: the holder of Plans
-// acts for nobody, and the root service names it in the amount of its grant
+// for a difference. Root identifies the holders of Plans and Lexicons
+// by the amount of the grant. Only the asker can read the decision
 // (src/md/features/declarations.md, "The trusted display of a plan").
 plan_display_caller :: proc "contextless" () -> bool {
 	caller := system.service_caller()
@@ -785,9 +785,8 @@ revoke_grant_export :: proc "c" (grant_id: i64, error: ^errors.Error_Record) -> 
 // view holds, Accept counts only once the view showed the last one.
 // While the dialog shows, no window receives a key or a press.
 //
-// **Grant**: the caller must be the holder of the role Plans, which the
-// root service names in the amount of its grant, or **act for the
-// principal**; else the error kind `No_Grant`, with the call outcome Grant_Or_Right_Missing.
+// **Grant**: the caller must hold Plans or Lexicons, or act for the
+// principal. Other callers get No_Grant.
 //
 // ```
 // connect("compositor")
@@ -849,9 +848,8 @@ plan_diff_ask_export :: proc "c" (plan_name: ^string, difference: i64, added_byt
 // it on the trusted display. The dialog keeps the decision of the last
 // dialog only.
 //
-// **Grant**: the caller must be the holder of the role Plans, which the
-// root service names in the amount of its grant, or **act for the
-// principal**; else the error kind `No_Grant`, with the call outcome Grant_Or_Right_Missing.
+// **Grant**: the caller must hold Plans or Lexicons, or act for the
+// principal. Only the connection that asked can read the decision. Other callers get No_Grant.
 //
 // ```
 // connect("compositor")
@@ -860,7 +858,7 @@ plan_diff_ask_export :: proc "c" (plan_name: ^string, difference: i64, added_byt
 @(export, link_name = "plan_diff_poll")
 plan_diff_poll_export :: proc "c" (serial: i64, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	// The decision on an act is no decision on a plan.
-	caller := bar.Plan_Difference_Caller{allowed = plan_display_caller(), is_asker = true}
+	caller := bar.Plan_Difference_Caller{allowed = plan_display_caller(), is_asker = dialog_asker_is(system.service_caller())}
 	decision, known, refusal := bar.plan_difference_poll(&plan_difference_dialog, .Plan, caller, serial)
 	return dialog_poll_result(decision, known, refusal, serial, error)
 }

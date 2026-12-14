@@ -42,7 +42,7 @@ remote_window_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start: in
 	// Window_Close_Answered excludes a forced stop after an unanswered close.
 	if !qmp_send_key_combo(arena, sess, "alt", "q", true) do return false
 	_ = qemu_session_wait_for(arena, sess, "[compositor] #00000000:0d732b 72656d6f7465", cursor, timeout_ms) or { return false }
-	_ = qemu_session_wait_for(arena, sess, "[root] #00000000:41956a 02i72656d6f7465", cursor, timeout_ms) or { return false }
+	_ = qemu_session_wait_for(arena, sess, "[root] #00000000:87cf9d 02i72656d6f7465", cursor, timeout_ms) or { return false }
 	_ = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "shutdown()", wait_enter_release = false) || !qemu_session_wait_clean_exit(arena, sess, timeout_ms) do return false
 	out_str("modustool: [PASS] remote window opened, resized, regained focus, scrolled and closed\n")

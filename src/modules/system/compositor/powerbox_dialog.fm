@@ -380,7 +380,13 @@ plan_difference_reading_step :: proc "contextless" () {
 	plan_reading.serial, plan_reading.memory, plan_reading.read = 0, 0, {}
 	plan_reading_stage_set(.Idle)
 	if adopted && plan_difference_dialog.open {
-		system.log_fact(.Info, Plan_Difference_Shown{added = u64(plan_difference_dialog.added_count), removed = u64(plan_difference_dialog.removed_count), plan = value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)})
+		name := value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)
+		added, removed := u64(plan_difference_dialog.added_count), u64(plan_difference_dialog.removed_count)
+		if dialog_asker.nested_console {
+			system.log_fact(.Info, Nested_Console_Grants_Shown{added = added, removed = removed, lexicon = name})
+		} else {
+			system.log_fact(.Info, Plan_Difference_Shown{added = added, removed = removed, plan = name})
+		}
 	}
 	damage_whole_screen()
 }
@@ -427,7 +433,9 @@ act_dialog_cancelled :: proc "contextless" () {
 Dialog_Asker :: struct {
 	connection: ^system.Connection,
 	ring:       system.Handle,
+	serial:     u32,
 	name:       system.Name,
+	nested_console: bool,
 }
 
 dialog_asker: Dialog_Asker
@@ -435,24 +443,23 @@ dialog_asker: Dialog_Asker
 dialog_asker_bind :: proc "contextless" (connection: ^system.Connection) {
 	dialog_asker = {}
 	if connection != nil {
-		dialog_asker = {connection = connection, ring = connection.ring_memory, name = connection.caller}
+		dialog_asker = {connection = connection, ring = connection.ring_memory, serial = connection.serial, name = connection.caller, nested_console = pr.nested_console_caller(connection.grant)}
 	}
 }
 
 // dialog_asker_is says if a connection is the one that asked for the
 // last dialog: a decision goes to its asker only.
 dialog_asker_is :: proc "contextless" (connection: ^system.Connection) -> bool {
-	return connection != nil && dialog_asker.connection == connection && dialog_asker.ring == connection.ring_memory && dialog_asker.name == connection.caller
+	return connection != nil && dialog_asker.connection == connection && dialog_asker.serial == connection.serial && dialog_asker.ring == connection.ring_memory && dialog_asker.name == connection.caller && dialog_asker.nested_console == pr.nested_console_caller(connection.grant)
 }
 
-// dialog_asker_allowed says if the asker may still ask for the dialog of
-// the face that shows: a plan for the holder of Plans or a caller that
-// acts for its principal, an act for an act asker or such a caller.
+// A change of role cannot turn a plan decision into permission to
+// start a nested console, or the reverse.
 @(private = "file")
 dialog_asker_allowed :: proc "contextless" (grant: u64) -> bool {
 	switch plan_difference_dialog.face {
 	case .Plan:
-		return pr.plan_display_caller_allowed(grant)
+		return pr.plan_display_caller_allowed(grant) && dialog_asker.nested_console == pr.nested_console_caller(grant)
 	case .Act:
 		return pr.act_display_caller_allowed(grant)
 	}
@@ -472,7 +479,7 @@ plan_difference_asker_check :: proc "contextless" () {
 	if asker == nil {
 		return
 	}
-	ended := asker.calls.head == nil || asker.ring_memory != dialog_asker.ring || asker.caller != dialog_asker.name
+	ended := asker.calls.head == nil || asker.serial != dialog_asker.serial || asker.ring_memory != dialog_asker.ring || asker.caller != dialog_asker.name
 	if ended {
 		dialog_asker.connection = nil
 	}
@@ -482,7 +489,12 @@ plan_difference_asker_check :: proc "contextless" () {
 	dialog_asker.connection = nil
 	switch plan_difference_dialog.face {
 	case .Plan:
-		system.log_fact(.Warning, Plan_Difference_Asker_Lost{plan = value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)})
+		name := value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)
+		if dialog_asker.nested_console {
+			system.log_fact(.Warning, Nested_Console_Asker_Lost{lexicon = name})
+		} else {
+			system.log_fact(.Warning, Plan_Difference_Asker_Lost{plan = name})
+		}
 	case .Act:
 		system.log_fact(.Warning, Act_Asker_Lost{asker = value_kinds.text_field(bar.plan_difference_name(&plan_difference_dialog), PLAN_NAME_FIELD_BYTES)})
 	}
@@ -501,14 +513,22 @@ plan_difference_answer :: proc "contextless" (decision: bar.Plan_Difference_Deci
 	case .Accepted:
 		switch dialog.face {
 		case .Plan:
-			system.log_fact(.Info, Plan_Difference_Accepted{plan = name})
+			if dialog_asker.nested_console {
+				system.log_fact(.Info, Nested_Console_Grants_Allowed{lexicon = name})
+			} else {
+				system.log_fact(.Info, Plan_Difference_Accepted{plan = name})
+			}
 		case .Act:
 			system.log_fact(.Info, Act_Allowed{asker = name, act = act})
 		}
 	case .Refused:
 		switch dialog.face {
 		case .Plan:
-			system.log_fact(.Info, Plan_Difference_Refused{plan = name})
+			if dialog_asker.nested_console {
+				system.log_fact(.Info, Nested_Console_Grants_Refused{lexicon = name})
+			} else {
+				system.log_fact(.Info, Plan_Difference_Refused{plan = name})
+			}
 		case .Act:
 			system.log_fact(.Info, Act_Refused{asker = name, act = act})
 		}
@@ -720,6 +740,9 @@ plan_difference_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	item_font := interface.Font{}
 	switch dialog.face {
 	case .Plan:
+		if dialog_asker.nested_console {
+			element, header, name_label, accept = "nested console grants", "TRUSTED NESTED CONSOLE GRANTS", "lexicon", "Allow once"
+		}
 	case .Act:
 		element, header, name_label, accept = "act", "TRUSTED ACT", "asker", "Allow once"
 		add_heading = "runs"

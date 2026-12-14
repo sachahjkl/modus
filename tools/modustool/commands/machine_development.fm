@@ -144,9 +144,13 @@ development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, development
 	write_store :: `math.module], stores = [store(\"console\", .Read | .Write)`
 	if !qmp_type_ascii_line(arena, sess, `storage.write(0,"greeting","parent-text")`) do return false
 	store_declaration: string
+	write_declaration: string
+	plain_declaration: string
 	for choice in ([7]string{"math.missing", "host.module", store_request, write_store, "start_policy.module", "math.module", read_store}) {
 		line := fmt_arena(arena, "{}{}{}{}{}{}{}", `storage.write(0,"lexicon.lex","let modules = declaration(blake3:`, catalog_hash, `).catalog.`, catalog, ` in lexicon { source = here(), about = \"Tests the development console.\", license = \"MIT\", development = { modules = [modules.host.module, modules.`, choice, `] } }")`) or { return false }
 		if choice == read_store do store_declaration = line
+		if choice == write_store do write_declaration = line
+		if choice == "math.module" do plain_declaration = line
 		if !qmp_type_ascii_line(arena, sess, line) || !qmp_type_ascii_line(arena, sess, `lexicons.load_store("console")`) do return false
 		if choice == "host.module" {
 			cursor = qemu_session_wait_for(arena, sess, "[console]   outcome    Argument_Refused", cursor, timeout_ms) or { return false }
@@ -189,6 +193,69 @@ development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, development
 		}
 	}
 	out_str("modustool: [PASS] refused an absent output, ran math in a child and returned to the parent\n")
+	// Reloading the declaration from the original terminal changes the next
+	// request. It cannot change the active child's private connection.
+	if !qmp_type_ascii_line(arena, sess, `lexicons.enter("console")`) do return false
+	cursor = development_child_ready(arena, sess, cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `lexicons.enter("console")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console] Lexicon console.", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `storage.read(0,"greeting")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console] parent-text\r", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `storage.write(0,"greeting","denied")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console]   outcome    Grant_Or_Right_Missing", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "exit()") do return false
+	cursor = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 764x816", cursor, timeout_ms) or { return false }
+	focused :: "[compositor] #00000000:ef08a6 636f6e736f6c65"
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	cursor = qemu_session_wait_for(arena, sess, focused, cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, write_declaration) || !qmp_type_ascii_line(arena, sess, `lexicons.load_store("console")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console] 1\r", cursor, timeout_ms) or { return false }
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	cursor = qemu_session_wait_for(arena, sess, focused, cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `lexicons.enter("console")`) do return false
+	shown :: "[compositor] #00000000:038650 01u636f6e736f6c65"
+	cursor = qemu_session_wait_for(arena, sess, shown, cursor, timeout_ms) or { return false }
+	if !qmp_tap_keys(arena, sess, []string{"esc"}) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console]   outcome    Grant_Or_Right_Missing", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `lexicons.enter("console")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, shown, cursor, timeout_ms) or { return false }
+	if !qmp_tap_keys(arena, sess, []string{"tab"}) do return false
+	// Display ignores Enter until its own consent clock arms the button.
+	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+	for !strings.contains(strings.to_string(&sess.com1_log)[cursor:], "[console] Lexicon console.") {
+		if sess.exited || sess.failure_reason != "" || os.monotonic_nanoseconds() >= deadline do return false
+		if !qmp_tap_keys(arena, sess, []string{"ret"}) do return false
+		qemu_session_poll_once(arena, sess, SYS_POLL_WAIT_MS)
+	}
+	cursor = qemu_session_wait_for(arena, sess, "[console] Lexicon console.", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `storage.write(0,"greeting","child-text")`) do return false
+	if !qmp_type_ascii_line(arena, sess, `storage.read(0,"greeting")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console] child-text\r", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `storage.open_store("notes")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console]   outcome    Grant_Or_Right_Missing", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "exit()") do return false
+	cursor = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 764x816", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `storage.write(0,"greeting","leaked")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console]   outcome    Grant_Or_Right_Missing", cursor, timeout_ms) or { return false }
+	out_str("modustool: [PASS] nested console inherited read access, refused and then accepted write access, parent stayed read-only\n")
+	// Removing a store from the next declaration drops the connection.
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	cursor = qemu_session_wait_for(arena, sess, focused, cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, plain_declaration) || !qmp_type_ascii_line(arena, sess, `lexicons.load_store("console")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console] 1\r", cursor, timeout_ms) or { return false }
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	cursor = qemu_session_wait_for(arena, sess, focused, cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, `lexicons.enter("console")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console] Lexicon console.", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "storage.stores()") do return false
+	cursor = qemu_session_wait_for(arena, sess, "no command has the name storage.stores", cursor, timeout_ms) or { return false }
+	if !qmp_send_key_combo(arena, sess, "alt", "tab") do return false
+	cursor = qemu_session_wait_for(arena, sess, focused, cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "exit()") do return false
+	cursor = qemu_session_wait_for(arena, sess, "[terminal] display: console: the first picture of 1532x816", cursor, timeout_ms) or { return false }
+	if !qmp_type_ascii_line(arena, sess, "lexicons.active_console_count()") do return false
+	cursor = qemu_session_wait_for(arena, sess, "[console] 0\r", cursor, timeout_ms) or { return false }
+	out_str("modustool: [PASS] omitted store was absent and closing the parent stopped both sessions\n")
 	if !qmp_type_ascii_line(arena, sess, declaration) do return false
 	previous_output, previous_module := "", ""
 	for value in ([2]string{"one", "two"}) {
@@ -210,9 +277,9 @@ development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, development
 		if !qmp_type_ascii_line(arena, sess, `start_from_disk("counter",recipes.deliver_module(built.output,"module","counter"))`) do return false
 		marker := fmt_arena(arena, "[counter] count {}\r", value) or { return false }
 		cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
-		stop := qemu_session_wait_for(arena, sess, "[root] #00000000:21c2dd 01i01i636f756e746572", cursor, timeout_ms, max(int)) or { return false }
+		stop := qemu_session_wait_for(arena, sess, "[root] #00000000:41956a 01i01i636f756e746572", cursor, timeout_ms, max(int)) or { return false }
 		// The compact log encodes the module hash before the name in the start fact.
-		started := qemu_session_wait_for(arena, sess, "[root] #00000000:087d70 ", end, timeout_ms, max(int)) or { return false }
+		started := qemu_session_wait_for(arena, sess, "[root] #00000000:8b37e5 ", end, timeout_ms, max(int)) or { return false }
 		name := qemu_session_wait_for(arena, sess, "636f756e746572\r", started, timeout_ms, max(int)) or { return false }
 		digest := strings.to_string(&sess.com1_log)[started:name-len("636f756e746572\r")]
 		if name > stop || digest == "" || digest == previous_module {

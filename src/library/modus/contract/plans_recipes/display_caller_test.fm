@@ -57,10 +57,23 @@ act_display_caller_refuses_each_grant_that_names_no_asker_of_acts :: proc(t: ^te
 	testing.expect(t, act_display_caller_allowed(isolated.caller_grant_make(0, 1, true)))
 }
 
+@(test)
+nested_console_grant_only_allows_differences :: proc(t: ^testing.T) {
+	others := [?]u64{0, DISPLAY_AMOUNT_PLANS_HOLDER, DISPLAY_AMOUNT_ACT_ASKER, DISPLAY_AMOUNT_LEXICONS_HOLDER + 1, isolated.CALLER_AMOUNT_MASK}
+	for amount in others {
+		testing.expect(t, !nested_console_caller(isolated.caller_grant_make(amount, 3, false)))
+	}
+	grant := isolated.caller_grant_make(DISPLAY_AMOUNT_LEXICONS_HOLDER, 3, false)
+	testing.expect(t, !act_display_caller_allowed(grant))
+	testing.expect(t, nested_console_caller(grant))
+	testing.expect(t, plan_display_caller_allowed(grant))
+}
+
 run_display_caller_test :: proc() -> int {
 	state: _ft.T
 	plan_display_caller_refuses_each_grant_that_names_no_holder_of_plans(&state)
 	plan_display_caller_serves_the_holder_of_plans_and_a_caller_that_acts_for_its_principal(&state)
 	act_display_caller_refuses_each_grant_that_names_no_asker_of_acts(&state)
+	nested_console_grant_only_allows_differences(&state)
 	return state.failed
 }

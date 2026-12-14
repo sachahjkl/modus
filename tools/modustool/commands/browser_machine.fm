@@ -697,7 +697,7 @@ const machine = new host.BrowserMachine({
   onSerialLine: (line) => {
     console.log("serial: " + line);
     tracker.serialLine(line);
-    if (line.startsWith("[root] #00000000:59f548 ")) {
+    if (line.startsWith("[root] #00000000:d5ff4e ")) {
       if (!line.endsWith("73746172745f6c697374")) throw new Error("the desktop did not select start_list");
       normalStart = true;
     }

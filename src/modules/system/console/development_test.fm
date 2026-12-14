@@ -2,6 +2,8 @@
 #module console
 
 #import "std:testing"
+#import "modus:contract/ring"
+#import "modus:contract/call_outcome"
 #import "modus:contract/blake3"
 info :: #import "modus:contract/boot_info"
 pr :: #import "modus:contract/plans_recipes"
@@ -18,8 +20,11 @@ run_development_tests :: proc() -> int {
 	child.spec.modules[1], _ = pr.lexicon_development_module_make("numbers", blake3.Hash{2})
 	testing.expect(&t, !development_context_valid(&child))
 	child.console_id = 1
+	child.parent_connection = 1
 	child.depth = 2
 	testing.expect(&t, !development_context_valid(&child))
+	child.spec.parent_console_id = 2
+	testing.expect(&t, development_context_valid(&child))
 	child.depth = 1
 	child.spec.parent_console_id = 1
 	testing.expect(&t, !development_context_valid(&child))
@@ -43,6 +48,8 @@ run_development_tests :: proc() -> int {
 	testing.expect(&t, development_context_valid(&child))
 	child.spec.store_count = 0
 	child.parent_connection = 0
+	testing.expect(&t, !development_context_valid(&child))
+	child.parent_connection = 1
 	child.spec.module_count = pr.MAX_DEVELOPMENT_MODULES + 1
 	testing.expect(&t, !development_context_valid(&child))
 	child.spec.module_count = 2
@@ -92,7 +99,30 @@ run_development_tests :: proc() -> int {
 	ended := Sandbox{name = "storage", service = true}
 	testing.expect(&t, sandbox_start(&ended) == .Wrong_State && ended.process == 0)
 	testing.expect(&t, command_known("storage.read") == nil)
-	testing.expect(&t, command_count == 2 && command_find("help") != nil && command_find("exit") != nil)
+	testing.expect(&t, command_count == 3 && command_find("help") != nil && command_find("exit") != nil)
+	testing.expect(&t, command_find("lexicons.enter") != nil)
+	answer := ring.Record{tag = 2, kind = u32(call_outcome.Call_Outcome.Succeeded)}
+	missing_id, _ := development_answer(answer, 2)
+	testing.expect(&t, missing_id == .Answer_Unreadable)
+	answer.values[0] = 7
+	wrong_tag, _ := development_answer(answer, 1)
+	testing.expect(&t, wrong_tag == .Answer_Unreadable)
+	answer.values[6] = 1
+	extra, _ := development_answer(answer, 2)
+	testing.expect(&t, extra == .Answer_Unreadable)
+	answer.values[6] = 0
+	answer.kind = u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing)
+	unexpected_id, _ := development_answer(answer, 2)
+	testing.expect(&t, unexpected_id == .Answer_Unreadable)
+	answer.values[0] = 0
+	refused, _ := development_answer(answer, 2)
+	testing.expect(&t, refused == .Grant_Or_Right_Missing)
+	answer.kind = 0xffffffff
+	unknown, _ := development_answer(answer, 2)
+	testing.expect(&t, unknown == .Answer_Unreadable)
+	answer.kind, answer.values[0] = u32(call_outcome.Call_Outcome.Succeeded), 7
+	outcome, id := development_answer(answer, 2)
+	testing.expect(&t, outcome == .Succeeded && id == 7)
 	for name in ([?]string{"connect", "start", "load", "history_clear", "shutdown", "monitor.processes"}) {
 		testing.expect(&t, command_known(name) == nil)
 	}

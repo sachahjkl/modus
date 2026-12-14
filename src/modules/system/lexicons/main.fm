@@ -9,6 +9,8 @@
 #import "internal:lexicons/lexicons_core"
 #import "modus:contract/call_outcome"
 #import "modus:contract/errors"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/ring"
 #import "modus:contract/value_kinds"
@@ -82,7 +84,6 @@ active_console_count :: proc "c" (error: ^errors.Error_Record) -> (outcome: call
 	return .Succeeded, i64(service_state.counters.active_consoles)
 }
 
-@(private = "file")
 process_console :: proc "contextless" (id: u64) -> bool {
 	if id == 0 do return false
 	for process, index in development_processes {
@@ -258,8 +259,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	lexicons_core.loaded_lexicons_init(&loaded_lexicons, store_port)
 	system.log_fact(.Info, Service_Ready{store = store_open ? 1 : 0})
 
+	// Two words per ring plus the event word. The other rings carry
+	// service names, pending closes, delegated commands and late starts.
+	wait_words :: 1 + 2*(isolated.SERVICE_CONNECTION_CAPACITY + lexicons_core.MAX_ACTIVE_CONSOLES + 4)
+	words: [wait_words]op.Word
+	parts: [wait_words]system.Wait_Part
+	set := system.wait_set_of(words[:], parts[:])
 	for {
-		wait := system.wait_begin()
+		wait := system.wait_begin(&set)
 		development_reap()
 		if export_ok {
 			system.service_run(&export_service)
@@ -278,6 +285,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 			system.wait_records(&wait, &service_ring.commands)
 		}
-		system.wait_end(&wait)
+		deadline := nested_step(&wait)
+		system.wait_end(&wait, deadline)
 	}
 }

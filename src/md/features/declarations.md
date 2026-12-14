@@ -198,9 +198,14 @@ The subtle point of the measure. The role holders are modules of the signed boot
 
 ### The trusted display of a plan
 
-`plans` shows each difference on the trusted display and reads the decision there (`compositor.plan_diff_ask`, `compositor.plan_diff_poll`). `plans` acts for nobody: its start grant set has no `Acts_For_Principal`, so it never sees what a service keeps for all the callers of a principal. The display serves those two exports to the holder of the role Plans, and to a caller that acts for its principal; each other caller gets `No_Grant` with its error record.
+`plans` shows each difference on the trusted display and reads the decision there (`compositor.plan_diff_ask`, `compositor.plan_diff_poll`). `plans` acts for nobody: its start grant set has no `Acts_For_Principal`, so it never sees what a service keeps for all the callers of a principal. The display serves those two exports to the holders of Plans and Lexicons, and to a caller that acts for its principal; each other caller gets `No_Grant` with its error record.
 
 The identity is the one that the root service writes, with no new source of trust. The amount of a grant (`isolated.CALLER_AMOUNT_MASK`) has the meaning that its service gives it, as the log service packs its scope there. On a connection to the holder of Display, the amount `plans_recipes.DISPLAY_AMOUNT_PLANS_HOLDER` says that the caller holds the role Plans now (`role_policy.display_caller_amount`). The display reads it with `plans_recipes.plan_display_caller_allowed`.
+
+The separate amount `DISPLAY_AMOUNT_LEXICONS_HOLDER` selects the nested
+console dialog. It names the lexicon and the added rights. The display
+checks the connection serial, ring and caller before returning a decision.
+A later connection in the same slot cannot collect the answer.
 
 A holder of Display serves its exports with `system.service_run`, which applies each `Grant` of its service ring before the next call, so a grant that the root service wrote again holds from the next call on. When the grant of the asker of an open dialog no longer names the holder of Plans, or its connection ends, the compositor refuses the dialog and closes it (`Plan_Difference_Asker_Lost`): the principal never answers for a module that lost the role.
 
@@ -611,11 +616,24 @@ development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read | 
 - `modules` is a list of module values: `catalog.odin`, `module(blake3:…)`, an output of a declaration input, or a name that a `let` binds to one of them. The name of a module is the name of its commands, as with `connect`: the commands of `odin` are `odin.…`.
 - `stores` is a list of stores of the principal, each with its rights.
 - `lexicons.load_store(p)` evaluates the complete declaration and its pins from the same bundle. It gives both results to `lexicons.load` in one call. A build still selects only `outputs.default`: evaluating a development field must not become a prerequisite for building an output.
-- `lexicons.enter(p)`: the service `lexicons` asks the root service to start a child console of the principal of the caller. At its start, the child console connects each module of `modules`, by its hash: it is what `connect("odin")` does, declared in advance. Its context holds a connection to each store of `stores`, with the rights of the record. Each such store is a store of the principal, and each right is a right that the console that asks already holds.
+- `lexicons.enter(p)`: the service `lexicons` asks the root service to start a child console of the principal of the caller. At its start, the child console connects each module of `modules`, by its hash: it is what `connect("odin")` does, declared in advance. Its context holds a connection to each store of `stores`, with the rights of the record. Each such store is a store of the principal, and each right comes from the active console or a single decision of the principal.
 
   On the desktop, a console that holds the boot image can already isolate its modules. The root service marks only this caller on the Lexicons connection. Lexicons looks up the declaration by principal and name. Each verified boot module is within that caller's existing rights.
 
   The child can also receive one read-only connection to the caller's `console` store. The child binds `storage` from the mapped service file, using the private ring, region and service handle together. The storage service enforces the rights. A module named `storage` cannot share that prefix. An incomplete connection or a connection without the grant refuses the start. The child has no root ring: losing the connection ends access. Reconnecting by name can select a different store or wider rights.
+
+  A nested console asks Lexicons through the private startup ring. It never
+  gets a root ring or general access to Lexicons. The ring identifies the
+  parent. Only the name of a loaded lexicon crosses it. Each child has its
+  own terminal and evaluator. The declaration selects exactly the module
+  hashes and store rights to pass. Omission drops a right.
+
+  Lexicons compares that selection with the active parent. The trusted
+  display must approve any addition, including write access to the console
+  store. The answer belongs to one pending request and its resolved
+  specification. An answer cannot widen the parent. The original console's
+  live connection bounds the whole chain. Losing a parent or its authority
+  ends dependent sessions. No declaration can select another private store.
 
   The first child receives its own terminal, the read-only image and the checked development specification. The host entry selects the executable for isolated calls. A process entry alone gives no command. The service owns the child process handle. It removes the session on process stop, including a window close, and rolls it back if root refuses the start.
   The object index and the realisation index evict entries independently. A realisation alone cannot supply its output. If its object leaves the index, recall the persistent record or recreate the entry from the signed image.

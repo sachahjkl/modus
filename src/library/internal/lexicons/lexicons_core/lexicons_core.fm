@@ -297,6 +297,15 @@ enter_lexicon :: proc "contextless" (
 	return ctx, .None
 }
 
+// The service owns this receipt. Only the trusted display connection can
+// supply the decision. No caller sends a receipt through the service ring.
+Nested_Consent :: struct {
+	parent: u64,
+	principal: u64,
+	spec_hash: blake3.Hash,
+	decision: pr.Plan_Display_Decision,
+}
+
 // enter_lexicon_session opens a bounded, isolated child lexicon console from
 // spec. If spec requests any module connection or store grant outside the
 // caller's active session grants (or parent child console grants when nested),
@@ -310,7 +319,13 @@ enter_lexicon_session :: proc "contextless" (
 	consent_dialog: ^powerbox.Dialog_Record = nil,
 	consent_answer: ^powerbox.Grant_Answer = nil,
 	applied_plan_hash: blake3.Hash = {},
+	nested: ^Nested_Consent = nil,
 ) -> (ctx: Child_Console_Context, diff: pr.Lexicon_Development_Grant_Diff, refusal: pr.Lexicon_Refusal) {
+	receipt: Nested_Consent
+	if nested != nil {
+		receipt = nested^
+		nested^ = {}
+	}
 	if spec == nil {
 		state.counters.total_refusals += 1
 		return {}, {}, .Zero_Hash
@@ -341,7 +356,13 @@ enter_lexicon_session :: proc "contextless" (
 		return {}, {}, refusal
 	}
 
-	if diff.needs_consent {
+	if nested != nil {
+		if !diff.needs_consent || receipt.decision != .Accepted || receipt.parent == 0 ||
+		   receipt.parent != spec.parent_console_id || receipt.principal != spec.principal || receipt.spec_hash != diff.spec_hash {
+			state.counters.total_refusals += 1
+			return {}, diff, .Untrusted_Consent
+		}
+	} else if diff.needs_consent {
 		consent_ref := verify_console_consent(state.trusted_display_slot, spec.principal, diff.spec_hash, consent_dialog, consent_answer)
 		if consent_ref != .None {
 			state.counters.total_refusals += 1

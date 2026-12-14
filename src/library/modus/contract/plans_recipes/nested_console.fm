@@ -1,0 +1,41 @@
+#module plans_recipes
+
+#import "modus:contract/ring"
+
+// After Ready, the first word gives the byte count. The other words
+// hold the name and zero padding across both records.
+Nested_Console_Command :: enum u32 {
+	Name = 1,
+	Continuation = 2,
+}
+
+nested_console_request :: proc "contextless" (name: string, tag: u32) -> (first, second: ring.Record, ok: bool) {
+	if tag == 0 || !lex_field_name_valid(transmute([]u8)name) do return {}, {}, false
+	first.kind = u32(Nested_Console_Command.Name)
+	second.kind = u32(Nested_Console_Command.Continuation)
+	first.tag, second.tag = tag, tag
+	first.values[0] = u64(len(name))
+	written := copy(([^]u8)(&first.values[1])[:size_of(first.values) - size_of(u64)], name)
+	copy(([^]u8)(&second.values[0])[:size_of(second.values)], name[written:])
+	return first, second, true
+}
+
+nested_console_name :: proc "contextless" (first, second: ring.Record, buffer: ^[MAX_ENTRY_NAME_BYTES]u8) -> (string, bool) {
+	if buffer == nil || first.tag == 0 || first.tag != second.tag ||
+	   first.kind != u32(Nested_Console_Command.Name) || second.kind != u32(Nested_Console_Command.Continuation) ||
+	   first.values[0] == 0 || first.values[0] > MAX_ENTRY_NAME_BYTES do return "", false
+	bytes: [MAX_ENTRY_NAME_BYTES]u8
+	written := copy(bytes[:], ([^]u8)(&first.values[1])[:size_of(first.values) - size_of(u64)])
+	tail := ([^]u8)(&second.values[0])[:size_of(second.values)]
+	used := copy(bytes[written:], tail)
+	for byte in tail[used:] {
+		if byte != 0 do return "", false
+	}
+	length := int(first.values[0])
+	for byte in bytes[length:] {
+		if byte != 0 do return "", false
+	}
+	if !lex_field_name_valid(bytes[:length]) do return "", false
+	buffer^ = bytes
+	return string(buffer[:length]), true
+}

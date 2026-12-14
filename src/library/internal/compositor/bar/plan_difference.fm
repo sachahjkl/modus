@@ -783,12 +783,8 @@ plan_difference_act_ask :: proc "contextless" (dialog: ^Plan_Difference_Dialog, 
 	return plan_difference_act_open(dialog, asker, act, now_milliseconds)
 }
 
-// plan_difference_poll gives the decision of the dialog of a face with a
-// serial, for a caller: Pending while it shows. known is false for a
-// serial that is not the last dialog, for the last dialog when it has the
-// other face, and on the act face for a caller that is not its asker: a
-// decision on an act goes to the one that asked. A caller that may not
-// ask is refused with No_Grant, a serial under 1 with Bad_Serial.
+// Only the connection that opened the dialog can read its decision.
+// A different face, serial or connection gives an unknown decision.
 plan_difference_poll :: proc "contextless" (dialog: ^Plan_Difference_Dialog, face: Plan_Difference_Face, caller: Plan_Difference_Caller, serial: i64) -> (decision: Plan_Difference_Decision, known: bool, refusal: Plan_Difference_Refusal) {
 	if !caller.allowed {
 		return .Pending, false, .No_Grant
@@ -797,15 +793,8 @@ plan_difference_poll :: proc "contextless" (dialog: ^Plan_Difference_Dialog, fac
 		return .Pending, false, .Bad_Serial
 	}
 	decision, known = plan_difference_decision_of_serial(dialog, u64(serial))
-	if !known || dialog.face != face {
+	if !known || dialog.face != face || !caller.is_asker {
 		return .Pending, false, .None
-	}
-	switch face {
-	case .Plan:
-	case .Act:
-		if !caller.is_asker {
-			return .Pending, false, .None
-		}
 	}
 	return decision, true, .None
 }

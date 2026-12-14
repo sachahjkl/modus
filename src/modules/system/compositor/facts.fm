@@ -1468,6 +1468,28 @@ Window_Grants_Ended :: struct {
 	window: value_kinds.Module_Name_Field,
 }
 
+@(log_fact = "compositor: nested console grants for {lexicon} shown: {added} added, {removed} removed")
+Nested_Console_Grants_Shown :: struct {
+	added:   u64,
+	removed: u64,
+	lexicon: [56]u8,
+}
+
+@(log_fact = "compositor: nested console grants for {lexicon} allowed once")
+Nested_Console_Grants_Allowed :: struct {
+	lexicon: [56]u8,
+}
+
+@(log_fact = "compositor: nested console grants for {lexicon} refused")
+Nested_Console_Grants_Refused :: struct {
+	lexicon: [56]u8,
+}
+
+@(log_fact = "compositor: nested console grants for {lexicon} closed: the asker lost its connection or grant")
+Nested_Console_Asker_Lost :: struct {
+	lexicon: [56]u8,
+}
+
 // The difference of a plan shows on the trusted display.
 @(log_fact = "compositor: the difference of the plan {plan} shows: {added} added, {removed} removed")
 Plan_Difference_Shown :: struct {

@@ -35,10 +35,10 @@ development_drain :: proc "contextless" (wait: ^system.Wait) {
 }
 
 @(private = "file")
-development_ready :: proc "contextless" (process, channel: system.Handle, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
-	defer system.close(channel)
+development_ready :: proc "contextless" (process, channel: system.Handle, link: ^Console_Link, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+	defer if link.memory == 0 do system.close(channel)
 	startup := system.ring_open(channel) or status { return system.own_operation_outcome(status) }
-	defer system.ring_close(&startup)
+	defer if link.memory == 0 do system.ring_close(&startup)
 	deadline := system.answer_deadline(system.time())
 	for {
 		wait := system.wait_begin()
@@ -59,6 +59,8 @@ development_ready :: proc "contextless" (process, channel: system.Handle, error:
 				system.wait_room_for(&consumed, &startup.completions, ring.capacity(&startup.completions))
 				system.wait_end(&consumed, deadline)
 			}
+			link.memory = channel
+			link.port = startup
 			return .Succeeded
 		}
 		system.wait_records(&wait, &startup.commands)
@@ -67,23 +69,30 @@ development_ready :: proc "contextless" (process, channel: system.Handle, error:
 }
 
 development_reap :: proc "contextless" () {
-	for &process, index in development_processes {
-		if process == 0 do continue
-		state, _, _ := system.process_state(process)
-		if state != .None && state != .Stopped do continue
-		child := &service_state.consoles[index]
-		report := lexicons_core.exit_lexicon_with_report(&service_state, child.console_id, child.principal) or refusal {
-			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
-			continue
+	// Children can occupy earlier slots than their parents. Reap leaves first.
+	for depth := u32(pr.MAX_LEXICON_CONSOLE_DEPTH); depth > 0; depth -= 1 {
+		for &process, index in development_processes {
+			if process == 0 || service_state.consoles[index].depth != depth do continue
+			state, _, _ := system.process_state(process)
+			if state != .None && state != .Stopped do continue
+			child := &service_state.consoles[index]
+			report := lexicons_core.exit_lexicon_with_report(&service_state, child.console_id, child.principal) or refusal {
+				system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
+				continue
+			}
+			link := &console_links[index]
+			system.ring_close(&link.port)
+			system.close(link.memory)
+			link^ = {}
+			system.close(process)
+			process = 0
+			system.log_fact(.Info, Lexicon_Exited{console_id = report.exited_console_id, principal = report.principal})
 		}
-		system.close(process)
-		process = 0
-		system.log_fact(.Info, Lexicon_Exited{console_id = report.exited_console_id, principal = report.principal})
 	}
 }
 
 @(private = "file")
-development_start :: proc "contextless" (child: ^lexicons_core.Child_Console_Context, spec: ^pr.Lexicon_Development_Spec, parent_connection: u64, error: ^errors.Error_Record) -> (system.Handle, call_outcome.Call_Outcome) {
+development_start :: proc "contextless" (link: ^Console_Link, child: ^lexicons_core.Child_Console_Context, spec: ^pr.Lexicon_Development_Spec, parent_connection: u64, error: ^errors.Error_Record) -> (system.Handle, call_outcome.Call_Outcome) {
 	if late_start_tag != 0 do return 0, .Callee_Busy
 	requests, opened := system.ring_open(resolver_root, receive_handles = true)
 	if opened != .Succeeded do return 0, system.own_operation_outcome(opened)
@@ -128,7 +137,7 @@ development_start :: proc "contextless" (child: ^lexicons_core.Child_Console_Con
 		if channel != 0 do system.close(channel)
 		return 0, .Answer_Unreadable
 	}
-	if ready := development_ready(process, channel, error); ready != .Succeeded {
+	if ready := development_ready(process, channel, link, error); ready != .Succeeded {
 		system.close(process)
 		return 0, ready
 	}
@@ -147,16 +156,20 @@ enter :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> (outco
 	}
 	name, name_failure, name_ok := name_copy(lexicon_name, copied_lexicon_name[:], 1, error)
 	if !name_ok do return name_failure, 0
+	development_reap()
+	return development_enter(name, principal, parent_connection, 0, 0, error)
+}
+
+development_enter :: proc "contextless" (name: []u8, principal, parent_connection, parent: u64, tag: u32, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
 	lexicon := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name) or refusal {
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
 	resolution := Development_Resolution{error = error}
-	spec := pr.lexicon_development_spec_from_declaration(&lexicon.declaration, principal, 0, resolve_development_entry, &resolution) or refusal {
+	spec := pr.lexicon_development_spec_from_declaration(&lexicon.declaration, principal, parent, resolve_development_entry, &resolution) or refusal {
 		if resolution.outcome == .Nothing_Has_That_Name do return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Modules)
 		if resolution.outcome != .Succeeded do return resolution.outcome, 0
 		return lexicon_refusal_fail(error, refusal, 1)
 	}
-	if spec.store_count == 0 do parent_connection = 0
 	if !pr.development_store_valid(&spec, parent_connection) do return lexicon_refusal_fail(error, .Store_Rights_Exceeded, 1)
 	// The parent can already isolate exactly the files in its boot image.
 	held := spec.modules[:spec.module_count]
@@ -170,13 +183,22 @@ enter :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> (outco
 		}
 		requested = binding
 	}
-	development_reap()
+	// Only the original image console already holds every verified module.
+	if parent != 0 {
+		return nested_enter(string(name), &spec, parent_connection, tag, error)
+	}
 	child, _, refusal := lexicons_core.enter_lexicon_session(&service_state, &spec, spec.stores[:spec.store_count], held)
 	if refusal != .None do return lexicon_refusal_fail(error, refusal, 1)
+	return development_launch(child, &spec, parent_connection, error)
+}
+
+development_launch :: proc "contextless" (child: lexicons_core.Child_Console_Context, spec: ^pr.Lexicon_Development_Spec, parent_connection: u64, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	principal := spec.principal
 	for &slot, index in service_state.consoles {
 		if !slot.active || slot.console_id != child.console_id do continue
 		start_error: errors.Error_Record
-		process, started := development_start(&child, &spec, parent_connection, &start_error)
+		link := &console_links[index]
+		process, started := development_start(link, &child, spec, parent_connection, &start_error)
 		if started != .Succeeded {
 			_, _ = lexicons_core.exit_lexicon_with_report(&service_state, child.console_id, principal)
 			if start_error.kind != 0 {
@@ -186,6 +208,7 @@ enter :: proc "c" (lexicon_name: ^string, error: ^errors.Error_Record) -> (outco
 			return call_outcome.fail(error, started, .Refused, .Connection)
 		}
 		development_processes[index] = process
+		link.original = parent_connection
 		system.log_fact(.Info, Lexicon_Entered{console_id = child.console_id, principal = principal})
 		return .Succeeded, i64(child.console_id)
 	}

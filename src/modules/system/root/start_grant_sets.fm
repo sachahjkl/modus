@@ -348,7 +348,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "archive_source", scope = .Session, grants = {.Serve, .Network}, terms = {on_demand = true}},
 	// The holder of the role Lexicons: the pins of each lexicon in its
 	// private store (src/md/features/declarations.md).
-	{name = "lexicons", scope = .Session, grants = {.Serve, .Store, .Connect, .Image}, terms = {callable = {0 = "recipes"}, on_demand = true}},
+	{name = "lexicons", scope = .Session, grants = {.Serve, .Store, .Connect, .Image}, terms = {callable = {0 = "recipes", 1 = "display"}, on_demand = true}},
 	// The collector of principal 0: the audit spaces of the record outputs
 	// that a wiring gives it, as segments chained by their hash in its
 	// private store, and the act records of the wide grants

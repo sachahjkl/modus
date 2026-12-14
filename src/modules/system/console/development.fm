@@ -1,5 +1,7 @@
 #module console
 
+#import "base:intrinsics"
+
 module :: #import "modus:contract/module"
 op :: #import "modus:contract/operation"
 pr :: #import "modus:contract/plans_recipes"
@@ -13,6 +15,10 @@ pr :: #import "modus:contract/plans_recipes"
 development_console: bool
 commands_loading: u32
 development_host: []u8
+// Only the line thread uses the private ring. Ready has tag 1.
+development_ring: ring.Ring
+development_tag: u32 = 1
+development_pending: bool
 
 development_context_valid :: proc "contextless" (child: ^pr.Development_Console) -> bool {
 	if !pr.development_console_valid(child, child.spec.principal) do return false
@@ -88,16 +94,67 @@ development_confirm :: proc "contextless" () -> bool {
 	if memory == 0 do return false
 	defer system.close(memory)
 	startup := system.ring_open(memory) or { return false }
-	defer system.ring_close(&startup)
 	request := ring.Record{kind = u32(root_ring.Root_Command.Ready), tag = 1}
 	if !system.send(&startup.commands, request) do return false
 	answer := system.root_answer_wait(&startup, request.tag) or { return false }
-	// This ring carries one answer. It never crosses the half-full wake threshold.
+	// The service waits for the read of Ready before it accepts commands.
 	system.wake_writer(&startup.completions)
-	return answer.kind == u32(call_outcome.Call_Outcome.Succeeded) && answer.values == {}
+	if answer.kind != u32(call_outcome.Call_Outcome.Succeeded) || answer.values != {} do return false
+	development_ring = startup
+	return true
+}
+
+development_answer :: proc "contextless" (answer: ring.Record, tag: u32) -> (call_outcome.Call_Outcome, u64) {
+	if tag == 0 || answer.tag != tag do return .Answer_Unreadable, 0
+	outcome, _ := call_outcome.outcome_of_word(u64(answer.kind))
+	for word in answer.values[1:] {
+		if word != 0 do return .Answer_Unreadable, 0
+	}
+	if (answer.values[0] != 0) != (outcome == .Succeeded) do return .Answer_Unreadable, 0
+	return outcome, answer.values[0]
+}
+
+enter_nested_console :: proc "contextless" (arguments: []Value) -> Value {
+	name :: "lexicons.enter"
+	answers := &development_ring.completions
+	// Escape ends the wait, not the request. Do not send another request
+	// until the service has answered the previous one.
+	if development_pending {
+		late, received := system.receive(answers)
+		if !received || late.tag != development_tag do return fail(name, ": the previous request still awaits a decision")
+		development_pending = false
+	}
+	tag := development_tag + 1
+	if tag == 0 do tag = 1
+	first, second, ok := pr.nested_console_request(arguments[0].text, tag)
+	if !ok do return fail(name, ": use a Lex name of 1 to 64 bytes")
+	queue := &development_ring.commands
+	if !ring.empty(queue) || !ring.push(queue, first) || !system.send(queue, second) {
+		return fail(name, ": the console did not send the request")
+	}
+	development_tag, development_pending = tag, true
+	call_stoppable_enter()
+	defer call_stoppable_leave()
+	for {
+		wait := system.wait_begin()
+		if answer, received := system.receive(answers); received {
+			development_pending = false
+			outcome, child := development_answer(answer, tag)
+			if outcome != .Succeeded {
+				record := call_outcome.record_explained(outcome, {})
+				return export_failure(command_find(name), &record, outcome)
+			}
+			return {kind = .Integer, integer = i64(child)}
+		}
+		if intrinsics.atomic_load(&work.cancel) != 0 do return fail(name, ": stopped waiting for the decision")
+		system.wait_word(&wait, &work.cancel, 0)
+		system.wait_records(&wait, answers)
+		system.wait_end(&wait, system.WAIT_FOREVER)
+	}
 }
 
 development_commands :: proc "contextless" () {
+	command("lexicons.enter", {.Text}, .Integer, "open a child console for a lexicon", enter_nested_console)
 	command("help", {.None}, .Table, "list the commands or describe one command", help, optional_last = true)
 	command("exit", {}, .None, "leave the console of a lexicon", exit_lexicon_console)
 }

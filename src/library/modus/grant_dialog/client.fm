@@ -1,0 +1,125 @@
+// A decision belongs to the connection that gave the display its difference.
+#module grant_dialog
+
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/role_contract"
+#import "modus:system"
+
+Client :: struct {
+	connected:   bool,
+	requests:    ^ring.Ring,
+	tag:         u32,
+	connection:  system.Call_Connection,
+	file:        []u8, // The module file of the display: the descriptions of its exports.
+	ask_export:  u32,
+	poll_export: u32,
+}
+
+// Only a new question can connect. Check the export descriptions against
+// the hash of the current Display holder before giving it the difference.
+@(private = "file")
+connect :: proc "contextless" (client: ^Client, requests: ^ring.Ring, tag: u32, image: []u8) -> bool {
+	if client.connected {
+		return true
+	}
+	if len(image) == 0 || requests == nil {
+		return false
+	}
+	connection, outcome := system.service_connection(requests, tag, role_contract.role_properties(.Display).name)
+	if outcome != .Succeeded {
+		return false
+	}
+	defer if !client.connected {
+		system.service_disconnection(requests, tag, connection.process)
+		system.call_connection_end(&connection)
+	}
+	entry := system.image_entry_of(image, connection.module_hash)
+	if entry == nil do return false
+	file := image[entry.offset:][:entry.size]
+	if blake3.hash(file) != connection.module_hash do return false
+	ask_index := module.export_find(file, "plan_diff_ask")
+	poll_index := module.export_find(file, "plan_diff_poll")
+	if ask_index == 0 || poll_index == 0 do return false
+	client.connection = connection
+	client.requests = requests
+	client.tag = tag
+	client.file = file
+	client.ask_export = ask_index
+	client.poll_export = poll_index
+	client.connected = true
+	return true
+}
+
+// Disconnect through root so the display also discards a pending decision.
+disconnect :: proc "contextless" (client: ^Client) {
+	if client.connected {
+		system.service_disconnection(client.requests, client.tag, client.connection.process)
+		system.call_connection_end(&client.connection)
+		client^ = {}
+	}
+}
+
+// The display reads both sides on a worker after the call. Give it a
+// read-only copy of the handle and revoke that copy on refusal.
+ask :: proc "contextless" (client: ^Client, requests: ^ring.Ring, tag: u32, image: []u8, name, added, removed: string) -> (serial: u64, ok: bool) {
+	total := len(added) + len(removed)
+	if total == 0 || !connect(client, requests, tag, image) {
+		return 0, false
+	}
+	pages := (u64(total) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	memory, status := system.memory_create(pages)
+	if status != .Succeeded {
+		return 0, false
+	}
+	defer system.close(memory)
+	address, map_status := system.memory_map(memory, {.Write})
+	if map_status != .Succeeded {
+		return 0, false
+	}
+	bytes := ([^]u8)(address)[:total]
+	copy(bytes, added)
+	copy(bytes[len(added):], removed)
+	system.memory_unmap(address)
+	connection := &client.connection
+	given, give_status := system.give(connection.ring_memory, memory, {.Read})
+	if give_status != .Succeeded {
+		return 0, false
+	}
+	arguments := [4]isolated.Argument{{text = transmute([]u8)name}, {integer = u64(given)}, {integer = u64(len(added))}, {integer = u64(len(removed))}}
+	error: errors.Error_Record
+	result, outcome := system.call_isolated(connection, client.file, client.ask_export, arguments[:], &error, deadline = system.answer_deadline(system.time()))
+	if outcome != .Succeeded || result <= 0 {
+		// The display closes the copy of a call that it refused; a call
+		// that did not reach it leaves the copy there, which this revokes.
+		// The copy is the one holding that came from memory. The display
+		// reads the object by system.memory_read, so a revocation during a
+		// reading is a status there, never a fault.
+		system.handle_revoke(memory)
+		if system.connection_to_renew(outcome) {
+			disconnect(client)
+		}
+		return 0, false
+	}
+	return u64(result), true
+}
+
+poll :: proc "contextless" (client: ^Client, serial: u64) -> (decision: pr.Plan_Display_Decision, ok: bool) {
+	if !client.connected || serial == 0 || serial > u64(max(i64)) {
+		return .Unknown, false
+	}
+	arguments := [1]isolated.Argument{{integer = serial}}
+	error: errors.Error_Record
+	result, outcome := system.call_isolated(&client.connection, client.file, client.poll_export, arguments[:], &error, deadline = system.answer_deadline(system.time()))
+	if outcome != .Succeeded {
+		if system.connection_to_renew(outcome) {
+			disconnect(client)
+		}
+		return .Unknown, false
+	}
+	return pr.plan_display_decision_of_word(result)
+}

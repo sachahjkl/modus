@@ -1,0 +1,177 @@
+#module lexicons_service
+
+#import "internal:lexicons/lexicons_core"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:grant_dialog"
+#import "modus:system"
+
+// The root service gives this ring only to one child and Lexicons.
+// Neither the principal nor the parent identity travels in a command.
+Console_Link :: struct {
+	memory: system.Handle,
+	port: ring.Ring,
+	original: u64,
+	first: ring.Record,
+	partial: bool,
+}
+
+console_links: [lexicons_core.MAX_ACTIVE_CONSOLES]Console_Link
+display_client: grant_dialog.Client
+display_requests: ring.Ring
+
+// Display has one trusted surface. Keep the resolved snapshot, not a name
+// that another console can reload before the decision arrives.
+Pending_Entry :: struct {
+	serial: u64,
+	tag: u32,
+	consent: lexicons_core.Nested_Consent,
+	spec: pr.Lexicon_Development_Spec,
+	next_poll: u64,
+}
+
+pending_entry: Pending_Entry
+
+// Plan value: poll at the same interval as plans.apply while Display waits.
+CONSENT_POLL_MILLISECONDS :: 25
+
+nested_ask :: proc "contextless" (name: string, spec: ^pr.Lexicon_Development_Spec, tag: u32, diff: ^pr.Lexicon_Development_Grant_Diff) -> bool {
+	if pending_entry.serial != 0 || late_start_tag != 0 do return false
+	// Each row has one fixed label, one contract name and one separator.
+	prefix :: "Connect module: "
+	write :: "Read and write store: "
+	read :: "Read store: "
+	rows: [pr.MAX_ENTRY_NAME_BYTES+1 + pr.MAX_DEVELOPMENT_MODULES*(len(prefix)+pr.MAX_ENTRY_NAME_BYTES+1) + pr.MAX_DEVELOPMENT_STORES*(len(write)+pr.MAX_ENTRY_NAME_BYTES+1)]u8
+	length := 0
+	// The title has fewer bytes than a Lex name. Show a long name whole
+	// in the scrollable body instead of losing its distinguishing suffix.
+	title := name
+	if len(name) > pr.PLAN_DISPLAY_NAME_BYTES {
+		title = "See first line"
+		length = copy(rows[:], name)
+	}
+	for &item in diff.added_modules[:diff.added_module_count] {
+		if length != 0 {
+			rows[length] = '\n'
+			length += 1
+		}
+		length += copy(rows[length:], prefix)
+		length += copy(rows[length:], item.name_bytes[:item.name_length])
+	}
+	for &item in diff.added_stores[:diff.added_store_count] {
+		if length != 0 {
+			rows[length] = '\n'
+			length += 1
+		}
+		rights := pr.plan_store_rights_of_word(item.rights_word) or { return false }
+		length += copy(rows[length:], write if rights == .Read_Write else read)
+		length += copy(rows[length:], item.name_bytes[:item.name_length])
+	}
+	if display_requests.head == nil {
+		display_requests = system.ring_open(resolver_root, receive_handles = true) or { return false }
+	}
+	development_tag += 1
+	if development_tag < 3 do development_tag = 3
+	serial := grant_dialog.ask(&display_client, &display_requests, development_tag, resolver_image, title, string(rows[:length]), "") or { return false }
+	if serial == 0 do return false
+	pending_entry = {
+		serial = serial, tag = tag, spec = spec^,
+		consent = {parent = spec.parent_console_id, principal = spec.principal, spec_hash = diff.spec_hash},
+	}
+	return true
+}
+
+nested_enter :: proc "contextless" (name: string, spec: ^pr.Lexicon_Development_Spec, original: u64, tag: u32, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) {
+	child, diff, refusal := lexicons_core.enter_lexicon_session(&service_state, spec, nil, nil)
+	if refusal == .Consent_Required {
+		if !nested_ask(name, spec, tag, &diff) do return .Callee_Busy, 0
+		// A nonzero child id is the only immediate success.
+		return .Succeeded, 0
+	}
+	if refusal != .None do return lexicon_refusal_fail(error, refusal, 1)
+	return development_launch(child, spec, original, error)
+}
+
+nested_reply :: proc "contextless" (link: ^Console_Link, tag: u32, outcome: call_outcome.Call_Outcome, id: i64) {
+	answer := ring.Record{tag = tag, kind = u32(outcome)}
+	if outcome == .Succeeded do answer.values[0] = u64(id)
+	_ = system.send(&link.port.completions, answer)
+}
+
+nested_poll :: proc "contextless" () {
+	if pending_entry.serial == 0 || system.time() < pending_entry.next_poll do return
+	// A disconnect must not consume a late start answer on the root ring.
+	if late_start_tag != 0 {
+		pending_entry.next_poll = system.time() + CONSENT_POLL_MILLISECONDS
+		return
+	}
+	if !process_console(pending_entry.consent.parent) {
+		grant_dialog.disconnect(&display_client)
+		pending_entry = {}
+		return
+	}
+	decision, ok := grant_dialog.poll(&display_client, pending_entry.serial)
+	if ok && decision == .Pending {
+		pending_entry.next_poll = system.time() + CONSENT_POLL_MILLISECONDS
+		return
+	}
+	defer pending_entry = {}
+	for &parent, index in service_state.consoles {
+		if !parent.active || parent.console_id != pending_entry.consent.parent || development_processes[index] == 0 do continue
+		link := &console_links[index]
+		if !ok || decision != .Accepted {
+			nested_reply(link, pending_entry.tag, .Grant_Or_Right_Missing, 0)
+			return
+		}
+		pending_entry.consent.decision = decision
+		spec := &pending_entry.spec
+		child, _, refusal := lexicons_core.enter_lexicon_session(&service_state, spec, nil, nil, nested = &pending_entry.consent)
+		if refusal != .None {
+			nested_reply(link, pending_entry.tag, .Grant_Or_Right_Missing, 0)
+			return
+		}
+		error: errors.Error_Record
+		outcome, id := development_launch(child, spec, link.original, &error)
+		nested_reply(link, pending_entry.tag, outcome, id)
+		return
+	}
+}
+
+nested_step :: proc "contextless" (wait: ^system.Wait) -> u64 {
+	nested_poll()
+	for &link, index in console_links {
+		if link.memory == 0 do continue
+		parent := &service_state.consoles[index]
+		if pending_entry.serial != 0 && pending_entry.consent.parent == parent.console_id do continue
+		if ring.full(&link.port.completions) do continue
+		if !link.partial do link.first, link.partial = system.receive(&link.port.commands)
+		if link.partial {
+			if last, received := system.receive(&link.port.commands); received {
+				link.partial = false
+				buffer: [pr.MAX_ENTRY_NAME_BYTES]u8
+				name, valid := pr.nested_console_name(link.first, last, &buffer)
+				if !valid {
+					nested_reply(&link, link.first.tag, .Argument_Refused, 0)
+				} else {
+					error: errors.Error_Record
+					outcome, id := development_enter(buffer[:len(name)], parent.principal, link.original, parent.console_id, link.first.tag, &error)
+					if outcome != .Succeeded || id != 0 do nested_reply(&link, link.first.tag, outcome, id)
+				}
+			}
+		}
+	}
+	// A new child can occupy a slot before the parent that opened it.
+	for &link, index in console_links {
+		if link.memory == 0 do continue
+		if pending_entry.serial != 0 && pending_entry.consent.parent == service_state.consoles[index].console_id do continue
+		if ring.full(&link.port.completions) {
+			system.wait_room(wait, &link.port.completions)
+		} else {
+			system.wait_records(wait, &link.port.commands)
+		}
+	}
+	if pending_entry.serial != 0 do return pending_entry.next_poll
+	return system.WAIT_FOREVER
+}

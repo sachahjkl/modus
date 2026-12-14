@@ -1416,6 +1416,9 @@ Do not use: console (for this field), environment record, env, environment, shel
 
 The console of a lexicon is the child console that `lexicons.enter` starts for a lexicon: it runs the commands of the modules that the development field of the lexicon names.
 
+A nested console is a console that another lexicon console opens.
+Its declaration selects the rights from its parent. The trusted display asks before adding rights for this child.
+
 `exit()` stops it and gives the line back to the console before. It connects each module of the development field, by its hash, as `connect` does, and holds a connection to each store, with the rights of the record. Nothing is installed, and no other console sees these commands.
 
 The design: `src/md/features/declarations.md`, "The console of a lexicon".

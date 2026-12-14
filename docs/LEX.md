@@ -424,6 +424,24 @@ If the parent loses its store connection, the child stops.
 This path accepts installed modules. It refuses missing entries and duplicate files.
 The child cannot start a process by name, connect to a service, or read the parent's command history.
 
+### Open a nested console
+
+In a development console, run `lexicons.enter("console")` again.
+The new terminal starts with its own variables.
+Only the modules and store rights in the loaded declaration pass to it.
+If the declaration omits the store, the new console has no storage commands.
+
+To request write access, switch to the original terminal.
+Change the store entry to `store("console", .Read | .Write)`.
+Run `lexicons.load_store("console")`.
+Return to the read-only console. Run `lexicons.enter("console")`.
+
+The trusted display lists the added rights. Press Escape to refuse.
+To grant them for this child, select **Allow once**. Press Enter.
+The parent stays read-only. Another private store remains inaccessible.
+If you close the parent, all its descendants stop.
+If you revoke the original store connection, the consoles that depend on it stop.
+
 ### Lexicon names and inputs
 
 The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lexicon"):

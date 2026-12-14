@@ -534,14 +534,22 @@ plan_display_item_lines :: proc "contextless" (item: string) -> int {
 // display show it a difference.
 DISPLAY_AMOUNT_PLANS_HOLDER :: u64(1)
 
+// The display identifies nested console grants by the connection, never
+// by the name or text of a difference.
+DISPLAY_AMOUNT_LEXICONS_HOLDER :: u64(4)
+
+nested_console_caller :: proc "contextless" (grant: u64) -> bool {
+	return grant & isolated.CALLER_AMOUNT_MASK == DISPLAY_AMOUNT_LEXICONS_HOLDER
+}
+
 // plan_display_caller_allowed says if the trusted display serves
 // plan_diff_ask and plan_diff_poll to a connection with this grant: the
-// holder of Plans, or a caller that acts for its principal.
+// holder of Plans or Lexicons, or a caller that acts for its principal.
 //
 // Example: `plan_display_caller_allowed(DISPLAY_AMOUNT_PLANS_HOLDER)` is
 // true; `plan_display_caller_allowed(0)` is false.
 plan_display_caller_allowed :: proc "contextless" (grant: u64) -> bool {
-	return grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0 || grant & isolated.CALLER_AMOUNT_MASK == DISPLAY_AMOUNT_PLANS_HOLDER
+	return grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0 || grant & isolated.CALLER_AMOUNT_MASK == DISPLAY_AMOUNT_PLANS_HOLDER || nested_console_caller(grant)
 }
 
 // The amount of the grant of a connection to the holder of Display whose

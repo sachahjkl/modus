@@ -32,7 +32,7 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	refusal :: "01m01m6f726368617264"
 	// Act_Names_Given: one session mode from the window named unlock.
 	mode :: "01m756e6c6f636b"
-	window :: "[unlock] #00000000:970c0c "
+	window :: "[unlock] #00000000:2701c2 "
 	// Wait for the root service to reap unlock (Itself, Done). Only one
 	// instance can run, including the initial scan of the empty disk.
 	stopped :: "01i01i756e6c6f636b"
@@ -48,7 +48,7 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	cursor = machine_fact(arena, sess, "[root] #", principal, cursor, timeout_ms) or { return false }
 	cursor = machine_fact(arena, sess, "[root] #", stopped, cursor, timeout_ms) or { return false }
 	// Creating the first account replaces the boot desktop and its terminal.
-	cursor = qemu_session_wait_for(arena, sess, "[root] #00000000:c1ebf5 7368656c6c\r", cursor, timeout_ms) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, "[root] #00000000:cfca9d 7368656c6c\r", cursor, timeout_ms) or { return false }
 	cursor = unlock_console(arena, sess, cursor, timeout_ms) or { return false }
 	if !qmp_type_ascii_line(arena, sess, "lock()") do return false
 	cursor = machine_fact(arena, sess, "[unlock] #", principal, cursor, timeout_ms) or { return false }

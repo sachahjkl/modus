@@ -320,7 +320,10 @@ grant_for :: proc "contextless" (caller: ^Started, service: ^Started, serial: u3
 			amount = store_blocks_planned(role_policy.store_name_of_module(&role_holder_names, system.name_of(caller.name[:])), start_grant_set)
 		}
 		if caller.development_console {
-			return isolated.caller_grant_make(amount, caller.principal, false) | isolated.CALLER_READS_ONLY
+			if caller.parent_storage == nil do amount = 0
+			grant := isolated.caller_grant_make(amount, caller.principal, false)
+			if caller.development.store != .Read_Write do grant |= isolated.CALLER_READS_ONLY
+			return grant
 		}
 		grant := isolated.caller_grant_make(amount, caller.principal, acts)
 		// The grant to erase versions is a right over the private store: it
@@ -379,6 +382,8 @@ log_grant :: proc "contextless" (start_grant_set: Start_Grant_Set) -> system.Gra
 // A process that this service started.
 Started :: struct {
 	development_console: bool,
+	development: Development_Request,
+	development_parent: ^Started,
 	parent_lexicons: ^Connection,
 	parent_storage: ^Connection,
 	process:         system.Handle, // 0: the slot is free.
@@ -2827,7 +2832,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 		storage_completions_drain(service)
 		// A pending Client_Closed can remove the parent's last storage ring.
 		if caller.development_console {
-			if store_start == nil || !development_store_bind(caller, store_start.asker, store_start.parent_connection) {
+			if store_start == nil || !development_bind(store_start) {
 				return nil, nil, 0, 0, root_ring.refuse(refusal, .Grant_Or_Right_Missing, u32(root_ring.Root_Command.Start_Development_Console), .No_Grant, .Stores, 1)
 			}
 		}
@@ -3119,6 +3124,7 @@ Process_Stop :: struct {
 // compositor. stop is the stop that the reap read; a start that this
 // service abandons, or a process that it lets go with no reap, gives none.
 release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
+	if item.development_console do development_children_stop(item)
 	// The row goes before the handle closes: the kernel can then give the
 	// slot to another process, which the row must not name.
 	disk_process_page_remove(item)
