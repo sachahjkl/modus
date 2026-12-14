@@ -4,6 +4,8 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Now
 
+- **Build chibicc from the native C chain.** Use M2-Planet to build the next compiler stages. Replace the clang seed after two native chibicc generations match. [Design](src/md/features/bootstrap.md)
+
 - **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
 

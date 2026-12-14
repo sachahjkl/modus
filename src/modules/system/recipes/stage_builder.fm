@@ -22,10 +22,7 @@ pr :: #import "modus:contract/plans_recipes"
 #import "driver:storage_port"
 #import "modus:system"
 
-// Plan value: the text of one stage, the sum of its inputs. The largest text
-// of the chain is a source of a C compiler with its library, under 1 MiB;
-// the bound is the bound of an object that put_memory takes, so a text that
-// a principal put whole is a text that a stage reads.
+// Plan value: accept as much text as a principal can supply in one object.
 STAGE_TEXT_BYTES_MOST :: recipes_core.PUT_MEMORY_BYTES_MOST
 
 // Plan value: bridge emits 1,657,463 bytes for 356,870 source bytes.
@@ -210,7 +207,9 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	// A stage can report its required arena before it knows the output size.
 	work_capacity := min(max(text_size * STAGE_WORK_BYTES_FOR_EACH_TEXT_BYTE, STAGE_WORK_BYTES_LEAST), STAGE_WORK_FIRST_BYTES_MOST)
 	capacity := min(max(text_size * STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE, STAGE_OUTPUT_FIRST_BYTES_LEAST), recipes_core.OUTPUT_BYTES_MOST)
-	grew_work, grew_output := false, false
+	// Every retry spends the same build budget.
+	deadline := system.time() + builder.BUILD_TIME_BOUND_MILLISECONDS
+	grew_output := false
 	for {
 		work_bytes: []u8
 		if stage_build.work_memory, work_bytes, refusal = stage_memory_make(work_capacity); refusal != .None {
@@ -224,7 +223,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 		stage_build.output_address = raw_data(output_bytes)
 		count: u64
 		needed: u64
-		if count, refusal = stage_call(sandbox, host_file, stage_file, export, text, output_bytes, work_bytes, &needed); refusal != .None {
+		if count, refusal = stage_call(sandbox, host_file, stage_file, export, text, output_bytes, work_bytes, &needed, deadline); refusal != .None {
 			return nil, refusal
 		}
 		if needed == 0 && count <= u64(len(output_bytes)) {
@@ -235,9 +234,12 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 		system.close(stage_build.work_memory)
 		stage_build.output_address, stage_build.output_memory, stage_build.work_memory = nil, 0, 0
 		if needed != 0 {
-			if grew_work || needed > op.MEMORY_PAGE_LIMIT * system.PAGE_SIZE do return nil, .Memory_Past_Bound
-			work_capacity = needed
-			grew_work = true
+			// A parser can discover more live objects on each pass. Even a
+			// request for one extra byte must make geometric progress.
+			limit := u64(op.MEMORY_PAGE_LIMIT) * system.PAGE_SIZE
+			if needed > limit || needed <= work_capacity do return nil, .Memory_Past_Bound
+			work_capacity = max(needed, min(limit, 2 * work_capacity))
+			system.log(.Info, "stage work bytes ", work_capacity)
 			continue
 		}
 		if grew_output || count > recipes_core.OUTPUT_BYTES_MOST {
@@ -259,7 +261,7 @@ stage_input_name :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, index
 // work memory, and ends the call host. It gives the count of the output that
 // the stage gave: the whole answer, also past the capacity.
 @(private = "file")
-stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: []u8, stage_file: []u8, export: u32, text: []u8, output: []u8, work: []u8, needed: ^u64) -> (count: u64, refusal: pr.Recipe_Refusal) {
+stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: []u8, stage_file: []u8, export: u32, text: []u8, output: []u8, work: []u8, needed: ^u64, deadline: u64) -> (count: u64, refusal: pr.Recipe_Refusal) {
 	values: [op.CONTEXT_VALUES]u64
 	seed := builder.seed_values(sandbox.recipe_hash)
 	for index in 0 ..< op.CONTEXT_VALUE_SEED_COUNT {
@@ -289,7 +291,6 @@ stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: 
 		{table = {records = work, count = u64(len(work)), memory_handle = u64(stage_build.work_memory)}},
 	}
 	error: errors.Error_Record
-	deadline := system.time() + builder.BUILD_TIME_BOUND_MILLISECONDS
 	_, outcome := system.call_isolated(&connection, stage_file, export, arguments[:], &error, keep_memory_objects = true, deadline = deadline)
 	switch {
 	case outcome == .Succeeded:

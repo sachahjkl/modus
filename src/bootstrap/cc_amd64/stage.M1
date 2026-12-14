@@ -1,0 +1,82 @@
+# cc_amd64 uses r13 for the heap. The stage keeps r8 for its writable
+# table, r9 for the input end, r10 for the output and r11 for unwinding.
+:_start
+'55534154415541564157' # preserve rbp, rbx and r12..r15
+'57488B46085052514989E3' # save arguments, r11 = rsp
+'4C8B3F4D89F94C034F08' # r15 = input, r9 = input end
+'4989F2' # r10 = output descriptor
+'4C8B024D89C64C037208' # r8 = work, r14 = work end
+'4C89C7' # rdi = writable primitive types
+'488D35' %prim_types
+'B9' %ELF_end>prim_types
+'4C8D2C0F' # r13 = first byte after the table
+'4D39F5' '0F87' %work_short
+'F3A4' # copy the relative type records before fix_types changes them
+jmp %compile
+
+:malloc
+'4C89EF4801C7' # rdi = heap cursor + size
+'0F82' %bad_source
+'4C39F7' '0F87' %work_short
+'4C89E84989FD' # return the old cursor
+ret
+
+:fgetc
+'4D39CF' '0F83' %input_end
+'490FB60749FFC7' # return one unsigned byte
+ret
+:input_end
+mov_rax, %-4
+ret
+
+:fputc
+# Count past the end so Recipes can retry with the exact output size.
+'5251'
+'498B5208' # rdx = count
+'493B5210' '0F83' %count_only
+'498B0A880411' # output[rdx] = al
+:count_only
+'49FF4208'
+'595A'
+ret
+
+:Done
+'498B5208492B5310' # output count less the initial count
+'31C0'
+jmp %finish
+
+:work_short
+'498B0B498B5308' # error and work descriptors
+'48C7010300000048C7410801000000' # Too_Small, Bytes
+'48C7411803000000' # argument 3
+'488B420848894120' # current capacity
+'48FFC048894128' # request growth; Recipes chooses the next capacity
+jmp %refuse
+
+:bad_source
+'498B0B'
+'48C7010400000048C7410801000000' # Bad_Value, Bytes
+'48C7411801000000' # argument 1
+:refuse
+'B80100000031D2'
+:finish
+'498D6320415F415E415D415C5B5DC3' # unwind from any parser depth
+
+# Each list is printed once. Reverse it in place instead of spending one
+# call frame per emitted instruction on the stage stack.
+:recursive_output
+push_rbx
+call %Reverse_List
+mov_rbx,rax
+:print_next
+cmp_rbx, %0
+je %print_done
+mov_rax,[rbx+BYTE] !16
+call %File_Print
+mov_rbx,[rbx]
+jmp %print_next
+:print_done
+pop_rbx
+ret
+
+:compile

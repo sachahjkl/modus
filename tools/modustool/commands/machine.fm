@@ -893,11 +893,13 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
 	}
 	if collections.append(resources, Boot_Image_File{name = "bad.fm", data = transmute([]u8)string("main :: proc(\n")}) != .None do return {}, false
+	if collections.append(resources, Boot_Image_File{name = "bad.c", data = transmute([]u8)string("int main() { return undeclared; }\n")}) != .None do return {}, false
 	if len(tc.stage0_posix_source) == 0 do return {}, false
 	folder := join_path(arena, tc.stage0_posix_source, "AMD64") or { return {}, false }
 	for name in ([?]string{"ELF-amd64.hex2", "M0_AMD64.hex2", "hex1_AMD64.hex0", "cc_amd64.M1"}) {
 		path := join_path(arena, folder, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
+		if name == "cc_amd64.M1" && !native_cc_sources(arena, tc.stage0_posix_source, bytes, resources) do return {}, false
 		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
 	}
 	if collections.append(resources, Boot_Image_File{name = "bad_label.hex2", data = transmute([]u8)string("%missing\n")}) != .None do return {}, false
@@ -1425,14 +1427,14 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		// Reset the stall bound at each compiler boundary.
 		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
 		offset := 0
-		for marker in ([?]string{"[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
+		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
 			offset = qemu_session_wait_for(arena, &sess, marker, offset, bound) or {
 				print_session_failure(arena, "stages", &sess)
 				return false
 			}
 			formula_phase(arena, &since, marker)
 		}
-		out_str("modustool: [PASS] stages: hex0 through bootstrap, Formula driver reference hash, eighteen cache hits\n")
+		out_str("modustool: [PASS] stages: hex0 through native M2-Planet and Formula, compiler fixed point and cache hits\n")
 	}
 	if scenario == .Recipes {
 		// Each cache hit proves that another isolated build finished.
@@ -3625,7 +3627,10 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 
 run_machine_stages :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
 	folder :: WORK_MACHINE_DIR + "/stages"
-	volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Stages)
+	// The seed proof must also work on a host without a C toolchain.
+	tools := tc
+	tools.clang_bin, tools.chibicc_bin, tools.lld_bin, tools.nasm_bin = "", "", "", ""
+	volume, count, ok := build_console_scenario_volume(arena, tools, folder, opts.release, opts.jobs, opts.clean, scenario = .Stages)
 	return ok && boot_console_volume(arena, tc, opts, folder, volume, "4096", count, 0, scenario = .Stages)
 }
 

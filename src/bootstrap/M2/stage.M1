@@ -1,0 +1,101 @@
+# The same entry runs the compiler produced by cc_amd64 and its successor.
+# Neither compiler uses r8..r12. Keep r13..r15 for the second generation.
+:M2_entry
+'55534154415541564157'
+'488B4608505652514989E3' # save initial count, output, work and error
+'4C8B0F4D89CA4C035708' # r9 = input cursor, r10 = end
+'4C8D05' %M2_io
+'4C8D25' %M2_address
+
+# Only the data suffix needs to be writable. Function pointers stay in RX.
+'488D35' %GLOBAL___fputc_buffer
+'56' # [r11-8] = first data address
+'488B3A4889F84829F050' # [r11-16] = work - data
+'B9' %ELF_end>GLOBAL___fputc_buffer
+'488D040F50' # [r11-24] = initial break
+'4889F84803420850' # [r11-32] = work end
+'483B4A08' '0F87' %M2_short
+'F3A4'
+
+# argv is closed: read the joined text, write bootstrap M1 for AMD64.
+'6A00'
+'488D05' %M2_mode
+'50'
+'488D05' %M2_arch
+'50'
+'488D05' %M2_select
+'50'
+'488D05' %M2_name
+'50'
+'4889E04889E56A04506A00' # argv, base, argc, argv, envp
+call %FUNCTION_main
+'4889C7'
+:M2_exit
+'4885FF' '0F85' %M2_error
+'498B4310488B5008492B531831C0' # exclude the caller's existing prefix
+jmp %M2_finish
+
+:M2_name
+"M2"
+:M2_select
+"--architecture"
+:M2_arch
+"amd64"
+:M2_mode
+"--bootstrap-mode"
+
+# The macro calls r12 instead of lea. Its return address names the
+# signed displacement. Preserve flags and skip that word on return.
+:M2_address
+'9C51'
+'488B4C24104863014883C1044801C8'
+'493B43F8' '0F82' %M2_code
+'490343F0'
+:M2_code
+'48894C2410599DC3'
+
+# The bootstrap libc needs only read, write, brk and exit. It has no
+# filesystem. Route the macro to r8, never to the machine.
+:M2_io
+'4885C0' '0F84' %M2_read
+'4883F801' '0F84' %M2_write
+'4883F80C' '0F84' %M2_break
+'4883F83C' '0F84' %M2_exit
+jmp %M2_error
+
+:M2_read
+'4885FF' '0F85' %M2_error
+'4C89D04C29C84839D0480F47C2' # min(end - cursor, count)
+'4889C14889F74C89CEF3A44989F1C3'
+
+:M2_write
+'4883FF01' '0F85' %M2_error
+'498B7B10488B4708488B4F10' # count and capacity
+'4839C1' '0F86' %M2_count
+'4829C14839D1480F47CA'
+'57488B3F4801C7F3A45F'
+:M2_count
+'480157084889D0C3'
+
+:M2_break
+'498B43E84885FF' '0F84' %M2_return
+'4839C7' '0F82' %M2_error
+'493B7BE0' '0F87' %M2_short
+'4889F8498943E8'
+:M2_return
+ret
+
+:M2_short
+'498B0B498B5308'
+'48C7010300000048C7410801000000' # Too_Small, Bytes
+'48C7411803000000'
+'488B42084889412048FFC048894128'
+jmp %M2_refuse
+:M2_error
+'498B0B'
+'48C7010400000048C7410801000000'
+'48C7411801000000'
+:M2_refuse
+'B80100000031D2'
+:M2_finish
+'498D6320415F415E415D415C5B5DC3'

@@ -1,0 +1,123 @@
+#module commands
+
+#import "std:collections"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:strings"
+
+// The upstream M1 program writes its own type table. Address those cells
+// through the work base in r8. Keep string literals relative to the code.
+@(private = "file")
+compiler_line :: proc(text: ^strings.Builder, line: string) -> bool {
+	item := strings.trim_space(line)
+	if strings.has_prefix(item, "mov_r14, %2 ") || strings.has_prefix(item, "mov_r15, %2 ") || strings.has_prefix(item, "syscall ") {
+		return sb_append_str(text, "jmp %bad_source\n")
+	}
+	if strings.has_prefix(item, "lea_rax,[rip+DWORD] %prim_types ") do return sb_append_str(text, "'4C89C0'\n")
+	if strings.has_prefix(item, "lea_rbx,[rip+DWORD] %prim_types ") do return sb_append_str(text, "'4C89C3'\n")
+	if strings.has_prefix(item, "mov_") && strings.contains(item, "[rip+DWORD]") {
+		space := strings.index(item, " ")
+		if space < 0 do return false
+		code := ""
+		switch item[:space] {
+		case "mov_rax,[rip+DWORD]": code = "498B80"
+		case "mov_rbx,[rip+DWORD]": code = "498B98"
+		case "mov_rcx,[rip+DWORD]": code = "498B88"
+		case "mov_[rip+DWORD],rax": code = "498980"
+		case "mov_[rip+DWORD],rbx": code = "498998"
+		case "mov_[rip+DWORD],rcx": code = "498988"
+		case "mov_[rip+DWORD],rdx": code = "498990"
+		case: return false
+		}
+		label := strings.trim_space(item[space:])
+		if end := strings.index(label, " "); end >= 0 do label = label[:end]
+		return strings.has_prefix(label, "%") && sb_append_str(text, "'") && sb_append_str(text, code) &&
+		       sb_append_str(text, "' ") && sb_append_str(text, label) && sb_append_str(text, ">prim_types\n")
+	}
+	return sb_append_str(text, line) && sb_append_str(text, "\n")
+}
+
+// Only splice the audited revision. An upstream change needs a fresh
+// check of the register allocation and every use of a writable cell.
+native_cc_sources :: proc(arena: ^memory.Arena, folder: string, upstream: []u8, resources: ^collections.Array(Boot_Image_File)) -> bool {
+	hash := blake3_hex(arena, blake3.hash(upstream)) or { return false }
+	if hash != "3299410e3398104bd87ebbf1051a85122cd87745c306965ef50b4f5b0fe83271" do return false
+	adapter := read_file_bytes(arena, "src/bootstrap/cc_amd64/stage.M1") or { return false }
+	alloc := memory.arena_allocator(arena)
+	text := strings.builder_make(0, alloc)
+	lines, err := strings.split(transmute(string)upstream, "\n", alloc)
+	if err != .None do return false
+	resume := ""
+	for line in lines {
+		if resume != "" {
+			if !strings.has_prefix(line, resume) do continue
+			resume = ""
+		}
+		switch line {
+		case ":_start":
+			if !sb_append_str(&text, transmute(string)adapter) || !sb_append_str(&text, "\n") do return false
+			resume = "    call %fix_types "
+		case ":Done":
+			if !sb_append_str(&text, "jmp %Done\n") do return false
+			resume = ":header_string1"
+		case ":malloc": resume = ":clear_white_space"
+		case ":fgetc": resume = ":Reverse_List"
+		case ":recursive_output": resume = ":File_Print"
+		case ":fputc": resume = ":enum_error_open_curly"
+		case:
+			if !compiler_line(&text, line) do return false
+		}
+	}
+	if resume != "" || !sb_append_str(&text, ":MODULE_end\n") do return false
+	if collections.append(resources, Boot_Image_File{name = "cc_stage.M1", data = transmute([]u8)strings.to_string(&text)}) != .None do return false
+
+	// File order and absence of separators follow mescc-tools-mini-kaem.kaem.
+	source := strings.builder_make(0, alloc)
+	for name in ([?]string{
+		"M2libc/amd64/linux/bootstrap.c", "M2-Planet/cc.h", "M2libc/bootstrappable.c",
+		"M2-Planet/cc_globals.c", "M2-Planet/cc_reader.c", "M2-Planet/cc_strings.c",
+		"M2-Planet/cc_types.c", "M2-Planet/cc_emit.c", "M2-Planet/cc_core.c",
+		"M2-Planet/cc_macro.c", "M2-Planet/cc.c",
+	}) {
+		path := join_path(arena, folder, name) or { return false }
+		file := read_file_bytes(arena, path) or { return false }
+		if !sb_append_str(&source, transmute(string)file) do return false
+	}
+	input := transmute([]u8)strings.to_string(&source)
+	digest := blake3_hex(arena, blake3.hash(input)) or { return false }
+	if digest != "237933522f75d241e37ddbe28b7eb75443b26d9e030807469c0956eb142afa70" do return false
+	if !m2_preamble(arena, folder, "AMD64/amd64_defs.M1", "cc_defs.M1", resources) ||
+	   !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "m2_defs.M1", resources) do return false
+	if collections.append(resources, Boot_Image_File{name = "stage_end.hex2", data = transmute([]u8)string("\n:MODULE_end\n")}) != .None do return false
+	return collections.append(resources, Boot_Image_File{name = "M2-0.c", data = input}) == .None
+}
+
+// Keep the two upstream calling conventions separate. Both use the same
+// stage register bindings for the writable suffix and the lent buffers.
+@(private = "file")
+m2_preamble :: proc(arena: ^memory.Arena, folder, path, name: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
+	definitions := join_path(arena, folder, path) or { return false }
+	file := read_file_bytes(arena, definitions) or { return false }
+	adapter := read_file_bytes(arena, "src/bootstrap/M2/stage.M1") or { return false }
+	alloc := memory.arena_allocator(arena)
+	text := strings.builder_make(0, alloc)
+	lines, err := strings.split(transmute(string)file, "\n", alloc)
+	if err != .None do return false
+	address, io := false, false
+	for line in lines {
+		value := line
+		switch line {
+		case "DEFINE lea_rax,[rip+DWORD] 488D05":
+			if address do return false
+			address = true
+			value = "DEFINE lea_rax,[rip+DWORD] 41FFD4"
+		case "DEFINE syscall 0F05":
+			if io do return false
+			io = true
+			value = "DEFINE syscall 41FFD0"
+		}
+		if !sb_append_str(&text, value) || !sb_append_str(&text, "\n") do return false
+	}
+	if !address || !io || !sb_append_str(&text, transmute(string)adapter) || !sb_append_str(&text, "\n") do return false
+	return collections.append(resources, Boot_Image_File{name = name, data = transmute([]u8)strings.to_string(&text)}) == .None
+}

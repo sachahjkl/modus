@@ -100,6 +100,16 @@ Input :: struct {
 	hash: blake3.Hash,
 }
 
+m2_link :: proc "contextless" (m0, hex2, header, end, definitions, text: blake3.Hash) -> blake3.Hash {
+	expand := register(.Blob, {{"00_definitions", .Blob, definitions}, {"01_text", .Blob, text}, {pr.STAGE_INPUT_NAME, .Blob, m0}})
+	body := built("M0 expands M2-Planet", expand, .Build_Only, .Built_Locally)
+	system.log(.Info, "M2-Planet hex2 bytes ", output_size(body))
+	link := register(.Blob, {{"00_header", .Blob, header}, {"01_body", .Blob, body}, {"02_end", .Blob, end}, {pr.STAGE_INPUT_NAME, .Blob, hex2}})
+	file := built("hex2 links M2-Planet", link, .Build_Only, .Built_Locally)
+	system.log(.Info, "M2-Planet module bytes ", output_size(file))
+	return file
+}
+
 // register gives the recipe hash of a recipe of the stage builder.
 @(private = "file")
 register :: proc "contextless" (output_kind: object_cache.Cache_Object_Kind, inputs: []Input) -> blake3.Hash {
@@ -341,6 +351,48 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	cc_elf := built("hex2 builds cc_amd64", cc_elf_recipe, .Build_Only, .Built_Locally)
 	system.log_fact(.Info, Stage_Output{size = output_size(cc_elf), hash = value_kinds.Hash_Field(cc_elf)}, "hex2 gives cc_amd64 of stage0-posix")
 
+	// The ELF comparison above never supplies executable bytes to the native branch.
+	cc_source, _ := put("cc_stage.M1")
+	cc_text_recipe := register(.Blob, {{"source", .Blob, cc_source}, {pr.STAGE_INPUT_NAME, .Blob, m0_mod}})
+	cc_text := built("M0 expands native cc_amd64", cc_text_recipe, .Build_Only, .Built_Locally)
+	cc_native_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_body", .Blob, cc_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	cc_native := built("hex2 links native cc_amd64", cc_native_recipe, .Build_Only, .Built_Locally)
+	m2_source, _ := put("M2-0.c")
+	m2_recipe := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, cc_native}})
+	m2_text := built("native cc_amd64 compiles M2-Planet", m2_recipe, .Build_Only, .Built_Locally)
+	system.log(.Info, "native M2-Planet assembly bytes ", output_size(m2_text))
+
+	cc_defs, _ := put("cc_defs.M1")
+	m2_defs, _ := put("m2_defs.M1")
+	stage_end, _ := put("stage_end.hex2")
+	first := m2_link(m0_mod, hex2_mod, module_header, stage_end, cc_defs, m2_text)
+	first_recipe := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, first}})
+	generation_one := built("M2-Planet builds generation one", first_recipe, .Build_Only, .Built_Locally)
+	system.log(.Info, "M2-Planet generation one bytes ", output_size(generation_one))
+	second := m2_link(m0_mod, hex2_mod, module_header, stage_end, m2_defs, generation_one)
+	bad_c, _ := put("bad.c")
+	refused_as_asked("undeclared C identifier", register(.Blob, {{"source", .Blob, bad_c}, {pr.STAGE_INPUT_NAME, .Blob, second}}), .Builder_Failed)
+	original, loaded := chain_read_output(nil, second, chain_actual_buffer[:])
+	if !loaded || blake3.hash(original) != second do wrong("cannot read the first M2-Planet module", 0)
+	second_recipe := register(.Blob, {{"source", .Blob, m2_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
+	generation_two := built("M2-Planet builds generation two", second_recipe, .Build_Only, .Built_Locally)
+	if generation_one != generation_two || first == second do wrong("M2-Planet did not reproduce its own source output", 0)
+	system.log(.Info, "M2-Planet fixed point bytes ", output_size(generation_two))
+	relinked := m2_link(m0_mod, hex2_mod, module_header, stage_end, m2_defs, generation_two)
+	reproduction, copied := chain_read_output(nil, relinked, chain_actual_buffer[len(original):])
+	if !copied || len(original) != len(reproduction) do wrong("M2-Planet module size changed", u64(len(reproduction)))
+	for value, index in original {
+		if value != reproduction[index] do wrong("M2-Planet module differs at byte", u64(index))
+	}
+	if second != relinked do wrong("M2-Planet module hash changed", 0)
+	system.log(.Info, "identical M2-Planet modules, bytes ", u64(len(original)))
+	digits: [2 * blake3.HASH_SIZE]u8
+	for value, index in relinked {
+		digits[2*index] = "0123456789abcdef"[value >> 4]
+		digits[2*index+1] = "0123456789abcdef"[value & 15]
+	}
+	system.log_text(string(digits[:]))
+
 	// The bridge source is data. No executable from the host enters this chain.
 	proto_source, _ := put("proto.M1")
 	bridge_os, _ := put("bridge_linux.fm")
@@ -421,6 +473,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{m0_recipe, m0_mod},
 		{cc_hex2_recipe, cc_hex2},
 		{cc_elf_recipe, cc_elf},
+		{cc_text_recipe, cc_text},
+		{cc_native_recipe, cc_native},
+		{m2_recipe, m2_text},
+		{first_recipe, generation_one},
+		{second_recipe, generation_two},
 		{proto_text_recipe, proto_text},
 		{proto_recipe, proto_module},
 		{bridge_recipe, bridge_text},
@@ -460,6 +517,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "m0", recipe_hash = m0_recipe, kind = .Present},
 		{name = "cc_amd64_hex2", recipe_hash = cc_hex2_recipe, kind = .Equals_Hash, expected_hash = {0x3e, 0xde, 0xc7, 0x74, 0x16, 0xd3, 0x39, 0xb9, 0x27, 0xea, 0xdb, 0x29, 0xc2, 0x7a, 0x85, 0xe2, 0x9d, 0x38, 0xa1, 0x22, 0x71, 0xb7, 0x88, 0xea, 0x4f, 0xa1, 0x15, 0xbd, 0x78, 0x76, 0xb1, 0xcd}},
 		{name = "cc_amd64_elf", recipe_hash = cc_elf_recipe, kind = .Equals_Hash, expected_hash = {0xe9, 0x13, 0x76, 0xde, 0xe1, 0xac, 0x7a, 0xa4, 0xef, 0x6d, 0xc5, 0xb8, 0x6c, 0x3e, 0x73, 0xf0, 0x8b, 0x71, 0xfc, 0x78, 0xb5, 0xe0, 0x69, 0xf5, 0xe8, 0x00, 0x35, 0x95, 0x5e, 0xb9, 0x71, 0xe4}},
+		{name = "cc_native", recipe_hash = cc_native_recipe, kind = .Present},
+		{name = "m2_assembly", recipe_hash = m2_recipe, kind = .Equals_Hash, expected_hash = {0xa1, 0xbd, 0xe5, 0x6b, 0x2e, 0x2d, 0x52, 0xb4, 0x49, 0x14, 0x65, 0x3b, 0x93, 0xc7, 0x06, 0x8b, 0xa6, 0xd0, 0xb8, 0xef, 0x26, 0x97, 0x88, 0x84, 0x5c, 0x13, 0x6a, 0xeb, 0xb9, 0x0b, 0x0a, 0x93}},
+		{name = "m2_first", recipe_hash = first_recipe, kind = .Equals_Hash, expected_hash = {0x30, 0x3c, 0xa5, 0xa0, 0xe6, 0xce, 0xae, 0x39, 0xe6, 0x49, 0x58, 0x46, 0xae, 0x1b, 0x87, 0xdb, 0x0e, 0x49, 0xda, 0xff, 0xd4, 0x03, 0x96, 0x9e, 0x26, 0x53, 0x26, 0x75, 0x0d, 0x1c, 0xc1, 0x7c}},
+		{name = "m2_second", recipe_hash = second_recipe, kind = .Equals_Hash, expected_hash = generation_one},
 		{name = "proto_text", recipe_hash = proto_text_recipe, kind = .Present},
 		{name = "proto_module", recipe_hash = proto_recipe, kind = .Present},
 		{name = "bridge_text", recipe_hash = bridge_recipe, kind = .Equals_Hash, expected_hash = {0x68, 0xc4, 0x86, 0x6e, 0x00, 0xd7, 0x19, 0x1c, 0x0e, 0x11, 0xee, 0x64, 0x50, 0xf6, 0x80, 0xba, 0x90, 0x97, 0x7f, 0xab, 0x3d, 0x9a, 0xd9, 0xd3, 0xa8, 0x90, 0x4a, 0xe9, 0xa8, 0x7e, 0x7d, 0x8b}},

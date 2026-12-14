@@ -40,7 +40,7 @@ The first comparison targets the same hex2 text as Formula's host proto. The two
 
 The explicit `#stage` directive asks proto for a relocatable body instead of the host executable. Hex2 links the stage header, the bridge adapter and that body. The adapter supplies the five OS functions of the pinned Formula bridge core. Its input and output names refer only to the two lent buffers. The caller supplies the arena. A compiler error returns to the stage entry without publishing any bytes.
 
-The service can retry once for the scratch size and once for the output size. Only a `Too_Small` record for the work argument can request more scratch memory. The bridge arena is 64 MiB. A smaller stage does not pay for it.
+A compiler can exhaust scratch space before it knows the final size. Each retry at least doubles the work buffer up to the memory object limit. All attempts share one deadline. The service retries once for the exact output size. Only a `Too_Small` record for the work argument can request more scratch memory. The bridge arena is 64 MiB. A smaller stage does not pay for it.
 
 The seed comparison orders the pinned files as in Formula's reference build. The output is the host-target hex2 text for seed. Running seed requires a separate target and adapter.
 
@@ -103,6 +103,37 @@ A machine run measures elapsed time on the host from preparation through shutdow
 The compiler of a module and the builder of an image have different inputs. The latter also needs the module descriptions, import hashes, resources and image layout. A matching module does not prove that the image matches. A fixed point of the compiler does not prove its origin either.
 
 The current Formula seed chain is hex0, hex2, m0, proto, bridge, seed and bootstrap. It needs no C compiler. Each stage needs a native execution and a byte comparison before it can replace the corresponding reference. The earlier C and Odin work below records the previous design.
+
+### Native C compiler
+
+The separate C branch starts at the same native M0 and hex2. The ELF
+version of cc_amd64 is a reference, never an input executable. M0 reads
+the pinned stage0-posix compiler with a stage entry in place of its file
+and process operations. The code stays read-only. Each invocation copies
+the primitive types and globals into its own lent work buffer. Relative
+addresses in that table remain valid at the new base.
+
+The first input is the eleven source files of M2-Planet in the order of
+the upstream AMD64 bootstrap. Compare the entire M1 output with the
+independent run. Both versions of M2-Planet use the same stage entry.
+Its assembly definitions bind the four bootstrap libc operations to lent
+buffers. Loads of data addresses use the writable copy of the data suffix.
+Function addresses still name the original executable segment. The first
+generation uses the AMD64 definitions of stage0. Later generations use
+those of M2libc because the compiler now uses a separate locals register.
+A cache hit is not a second compilation. Read the first module before
+the second compilation. Run M0 and hex2 again in build-only mode and
+compare the two complete module files. The existing chibicc seed remains
+outside this proof.
+
+The input comes from stage0-posix 1.9.1 (GPL-3.0-or-later). Its compiler
+sources are test inputs, not desktop resources. The port reverses the
+output list before printing it. The upstream recursive printer used one
+stack frame per instruction and exhausted the stack on M2-Planet.
+
+The next compiler needs floating-point types. M2-Planet cannot parse the
+`long double strtold` declaration of the thin libc. Changing that type to
+an integer changes the contract. Keep the Mes compiler stage instead.
 
 ## Historical design of the C and Odin chain
 
