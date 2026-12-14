@@ -228,6 +228,7 @@ mes_translation_unit :: proc(arena: ^memory.Arena, folder: string, resources: ^c
 assembler_sources :: proc(arena: ^memory.Arena, folder, mes: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	if !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/assembler.M1", "assembler_defs.M1", resources) do return false
 	for tool in ([?]struct {name: string, parts: []string}{
+		{"tinycc_link.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c"}},
 		{"macro.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/stringify.c", "mescc-tools/M1-macro.c"}},
 		{"linker.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/hex2.h", "mescc-tools/hex2_linker.c", "mescc-tools/hex2_word.c", "mescc-tools/hex2.c"}},
 	}) {
@@ -242,11 +243,20 @@ assembler_sources :: proc(arena: ^memory.Arena, folder, mes: string, resources: 
 			file := read_file_bytes(arena, path) or { return false }
 			if !sb_append_str(&source, transmute(string)file) do return false
 		}
+		if name == "tinycc_link.c" {
+			prepare := read_file_bytes(arena, "src/bootstrap/M2/tinycc_link.c") or { return false }
+			if !sb_append_str(&source, transmute(string)prepare) do return false
+		}
 		if collections.append(resources, Boot_Image_File{name = name, data = transmute([]u8)strings.to_string(&source)}) != .None do return false
 	}
 	path := join_path(arena, mes, "lib/x86_64-mes/x86_64.M1") or { return false }
 	instructions := read_file_bytes(arena, path) or { return false }
 	entry := read_file_bytes(arena, "src/bootstrap/M2/answer.hex2") or { return false }
+	tinycc := read_file_bytes(arena, "src/bootstrap/M2/tinycc.hex2") or { return false }
+	if collections.append(resources, Boot_Image_File{name = "tinycc.hex2", data = tinycc}) != .None do return false
+	for item in ([?][2]string{{"unit.separator", "\n|\n"}, {"answer.symbol", ":answer\n"}, {"answer.c", "int answer(void) { return 20 + 22; }\n"}, {"embedded.c", "int answer(void){return 42;}\x00bad"}, {"missing.c", "extern int missing(void); int answer(void) { return missing(); }\n"}}) {
+		if collections.append(resources, Boot_Image_File{name = item[0], data = transmute([]u8)item[1]}) != .None do return false
+	}
 	return collections.append(resources, Boot_Image_File{name = "mescc_defs.M1", data = instructions}) == .None &&
 	       collections.append(resources, Boot_Image_File{name = "answer.hex2", data = entry}) == .None
 }

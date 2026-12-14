@@ -1405,7 +1405,11 @@ The reference and the guest use `result.M1` because mescc includes that name in 
 Each compilation gets one extra second per KiB of its largest matching signed source.
 The image identifies the M2, Mes, mescc and TinyCC inputs by hash.
 The test checks each assembly digest and replays its recipe from the cache.
-The ten assembly files still need linking and an execution test.
+M1-macro expands the ten units and the Mes runtime. The linker resolves local symbols and copies writable data into the stage work buffer.
+The guest checks the entire TinyCC module against an independent reference before running it.
+The test refuses an external function call because this stage accepts only code without relocations.
+TinyCC compiles the same integer function as mescc. The guest verifies the 18 instruction bytes, links them and compares the two return values.
+Look for `[bootstrap_chain] TinyCC answer() = 42` in the log.
 The separate `chibicc` build still starts with clang.
 
 ## The self-hosting of the C compiler
@@ -1563,7 +1567,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine linux_chromium <desktop.img> <guest.img>` | Run `modus-browser` under Cage. Check focus, resize, typing, press, drag, release and scroll on a local page. Requires nested AMD SVM. |
 | `bootstrap-verify c-compiler` | On the host, compile the pinned C compiler twice. Compare the image, rebases, segments and entry offsets. |
 | `machine recipes --debug` | Build `calendar`, `agenda`, `math`, `drawing` and `c_compiler` on modus. Check the source trees, dependencies, module bytes, debug data and cache hits. |
-| `machine stages --debug` | Build Formula, M2-Planet and GNU Mes from `hex0` on modus. Compile C with mescc and verify the cached stages. |
+| `machine stages --debug` | Build Formula and TinyCC from `hex0` on modus. Run code from mescc and TinyCC and verify the cached stages. |
 | `machine mescc --debug` | Build and run the first AMD64 function from C inside modus, starting at `hex0`. |
 | `cache-formula publish --endpoint=IP:PORT --signer-key PATH` | Run the compiler fixed point. Publish the manifest, recipe, module and signed realisation over TCP. The key must match `resources/keys/cache_signing_key.public`. |
 | `cache-formula verify --endpoint=IP:PORT` | Run `machine formula` first. Fetch the signed realisation and verify each frame against the local files. No signing key is needed. |

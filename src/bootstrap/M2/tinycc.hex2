@@ -1,0 +1,110 @@
+# Save the caller before switching to the Mes stack. Heap and stack
+# share work and grow towards each other.
+55 53 4154 4155 4156 4157
+57 56 52 51
+# Include the NUL, up to 15 alignment bytes and the first Mes frame.
+488B3A 488B4A08
+4C8B4708
+4981C0 %data_end>data_start
+4981C0 B8200000
+4C39C1 0F82 %need_work
+488D35 %data_start
+4889FB 4829F3
+4989F8
+4801F9 4883E1F0
+4989C9
+B9 %data_end>data_start
+F3A4
+498920
+49897808
+# Expand each offset pair to a full pointer in the copy.
+488D35 %fixups
+488D15 %fixups_end
+:fix_next
+4839D6 0F83 %fixed
+AD 498D0C00 AD 4C01C0 488901
+E9 %fix_next
+:fixed
+488B742418
+488B4E08
+488B36
+# tcc_compile_string must see every byte of the input.
+4885C9 0F84 %refuse
+5751 4889F7 31C0 F2AE 595F
+0F84 %refuse
+488D440F01
+49894008
+49897810
+F3A4 C60700
+4C89CC
+6A00 54 6A00 6A00 E8 %__init_io 4883C420
+E8 %tcc_new
+4885C0 0F84 %refuse
+50 6A04 50 E8 %tcc_set_output_type 4883C410
+85C0 0F85 %refuse
+488D05 %data_start
+FF741810 FF742408
+E8 %tcc_compile_string 4883C410
+85C0 0F85 %refuse
+# Section.reloc at 0x58 is the field read by put_elf_reloca.
+488D05 %text_section
+488B0418
+4885C0 0F84 %refuse
+4883785800 0F85 %refuse
+488B10 488B7008
+4885D2 0F84 %refuse
+488D05 %data_start
+488B2418
+488B442410
+# Return hex2 so the existing linker can wrap the code in a stage.
+488B4808 4801D2 4C8D0411
+4C3B4010 0F87 %count_only
+488B38 4801CF 4889D1 48D1E9
+4C8D0D %digits
+:encode
+0FB606 C1E804 418A0401 AA
+AC 83E00F 418A0401 AA
+48FFC9 0F85 %encode
+:count_only
+488B442410 4C894008 31C0
+E9 %restore
+:refuse
+488D05 %data_start
+488B2418
+488B0424
+48C70004000000 48C7400801000000 48C7401801000000
+E9 %failure
+:grow
+488D05 %data_start
+488B2418
+# A later allocation or frame needs another geometric attempt.
+488B542408 4C8B4208 49FFC0
+:need_work
+488B0424 488B542408
+48C70003000000 48C7400801000000 48C7401803000000
+488B4A08 48894820 4C894028
+:failure
+B801000000 31D2
+:restore
+4883C420 415F 415E 415D 415C 5B 5D C3
+
+# Only brk is needed by the allocator. Reject the other operations.
+:mes_call
+4883F80C 0F85 %refuse
+488D05 %data_start 4801D8
+4885FF 0F84 %read_break
+483B7808 0F82 %refuse
+488D9424 58DFFFFF 4839D7 0F83 %grow
+48897808
+:read_break
+488B4008 C3
+
+# Mes reserves its whole frame before writing the locals.
+:check_frame
+488D05 %data_start 4801D8
+# Keep a second Mes frame free for pushes before the next check.
+488D9424 B0BEFFFF
+483B5008 0F86 %grow
+C3
+:digits
+30313233343536373839414243444546

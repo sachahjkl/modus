@@ -348,7 +348,7 @@ modustool run
 | `machine linux_chromium <desktop.img> <guest.img>` | Run `modus-browser` under Cage. Check a local page before and after typing `1234`. Requires nested AMD SVM. |
 | `bootstrap-verify c-compiler` | On the host, compile the pinned C compiler twice. Compare the image, rebases, segments and entry offsets. |
 | `machine recipes --debug` | Build `calendar`, `agenda`, `math`, `drawing` and `c_compiler` on modus. Check the source trees, dependencies, module bytes, debug data and cache hits. |
-| `machine stages --debug` | Build Formula, M2-Planet and GNU Mes from `hex0` on modus. Compile C with mescc and verify the cached stages. |
+| `machine stages --debug` | Build Formula and TinyCC from `hex0` on modus. Run code from mescc and TinyCC and verify the cached stages. |
 | `machine mescc --debug` | Build and run the first AMD64 function from C inside modus, starting at `hex0`. |
 | `cache-formula verify --endpoint=IP:PORT` | Check the signed compiler realisation against the last machine run. |
 | `cache-modules verify --release --endpoint=IP:PORT` | Resolve every release image module from Lex and check its signed tree without a local build disk. |

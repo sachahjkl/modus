@@ -8,7 +8,6 @@ stage_contract :: #import "modus:contract/builder"
 @(rodata)
 TINYCC_UNITS := [?]string{"tccelf.c", "tccrun.c", "x86_64-link.c", "i386-asm.c", "tccasm.c", "libtcc.c", "tcc.c", "x86_64-gen.c", "tccpp.c", "tccgen.c"}
 
-@(private = "file")
 mes_record :: proc(record: ^strings.Builder, name, data: string) -> bool {
 	header: [16]u8
 	write_u64_le(header[:], 0, u64(len(name)))
@@ -39,6 +38,7 @@ mes_driver :: proc(arena: ^memory.Arena, folder: string) -> (string, bool) {
 
 mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	if nyacc == "" || tcc == "" do return false
+	if !tinycc_runtime(arena, folder, resources) do return false
 	alloc := memory.arena_allocator(arena)
 	boot_name :: "mes/module/mes/boot.scm"
 	boot_path := join_path(arena, folder, boot_name) or { return false }

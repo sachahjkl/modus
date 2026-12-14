@@ -76,7 +76,6 @@ recipes_file: []u8
 register_export: u32
 build_export: u32
 put_memory_export: u32
-realisations_export: u32
 cache_lookup_export: u32
 read_output_export: u32
 chain_actual_buffer: [BOOTSTRAP_BYTES]u8
@@ -118,7 +117,7 @@ register :: proc "contextless" (output_kind: object_cache.Cache_Object_Kind, inp
 		output_kind  = pr.Recipe_Object_Kind_Word(output_kind),
 		builder_hash = value_kinds.Hash_Field(pr.stage_builder_hash()),
 	}
-	rows: [len(SEED_FILES) + 1]pr.Recipe_Input_Row
+	rows: [pr.MAX_RECIPE_INPUTS]pr.Recipe_Input_Row
 	if len(inputs) > len(rows) {
 		wrong("a recipe of the test has too many inputs", u64(len(inputs)))
 	}
@@ -165,29 +164,26 @@ build :: proc "contextless" (recipe: blake3.Hash, mode: pr.Build_Mode) -> (row: 
 	return {}, found
 }
 
-// realisation_count gives the count of the realisations of recipes.
+// Query the refused recipe itself, even when the store has many entries.
 @(private = "file")
-realisation_count :: proc "contextless" () -> i64 {
-	rows: [32]pr.Realisation_Row
+require_absent :: proc "contextless" (recipe: blake3.Hash) {
+	reference := pr.Recipe_Reference{recipe_hash = value_kinds.Hash_Field(recipe)}
+	arguments := [1]isolated.Argument{{record = ([^]u8)(&reference)[:size_of(reference)]}}
 	error: errors.Error_Record
-	count, outcome := system.call_isolated(&connection, recipes_file, realisations_export, nil, &error, false, ([^]u8)(&rows[0])[:size_of(rows)])
-	if outcome != .Succeeded {
-		wrong("recipes.realisations did not answer; the call outcome", u64(outcome))
-	}
-	return count
+	count, outcome := system.call_isolated(&connection, recipes_file, cache_lookup_export, arguments[:], &error)
+	if outcome != .Succeeded do wrong("cache lookup did not answer", u64(outcome))
+	if count != 0 do wrong("unexpected realisation of a refused recipe", u64(count))
 }
 
 @(private = "file")
 refused_as_asked :: proc "contextless" (what: string, recipe: blake3.Hash, expected: pr.Recipe_Refusal) {
-	before := realisation_count()
+	require_absent(recipe)
 	_, refusal := build(recipe, .Build_Only)
 	if refusal != expected {
 		system.log_text(what)
 		wrong("a recipe of the stage builder was not refused as the test asks; the refusal", u64(refusal))
 	}
-	if after := realisation_count(); after != before {
-		wrong("a refused build left a realisation; the count", u64(after))
-	}
+	require_absent(recipe)
 	system.log_fact(.Info, Refused_As_Asked{refusal = u64(refusal)}, what)
 }
 
@@ -271,10 +267,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	register_export = module.export_find(recipes_file, "register")
 	build_export = module.export_find(recipes_file, "build")
 	put_memory_export = module.export_find(recipes_file, "put_memory")
-	realisations_export = module.export_find(recipes_file, "realisations")
 	cache_lookup_export = module.export_find(recipes_file, "cache_lookup")
 	read_output_export = module.export_find(recipes_file, "read_output")
-	if register_export == 0 || build_export == 0 || put_memory_export == 0 || realisations_export == 0 || cache_lookup_export == 0 || read_output_export == 0 {
+	if register_export == 0 || build_export == 0 || put_memory_export == 0 || cache_lookup_export == 0 || read_output_export == 0 {
 		wrong("recipes has no export register, build, put_memory, realisations, cache_lookup or read_output", 0)
 	}
 	system.ready()
@@ -473,6 +468,26 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{"tccgen.c", {0x2d, 0xbc, 0x6f, 0x36, 0xb7, 0x20, 0x73, 0x6b, 0xba, 0x49, 0x6e, 0xaf, 0x4a, 0x01, 0x67, 0x26, 0x5c, 0x86, 0x4e, 0x35, 0x51, 0xd3, 0xfb, 0x71, 0xeb, 0x46, 0x60, 0x3d, 0xd8, 0xdd, 0x83, 0x2c}},
 	}
 	unit_recipes: [len(units)]blake3.Hash
+	prepare_source, _ := put("tinycc_link.c")
+	prepare_recipe := register(.Blob, {{"source", .Blob, prepare_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
+	prepare_text := built("M2 compiles the TinyCC link adapter", prepare_recipe, .Build_Only, .Built_Locally)
+	prepare_reference := blake3.Hash{0x72, 0x7a, 0xdd, 0x09, 0x6d, 0x5b, 0x22, 0x5f, 0xa1, 0x17, 0x72, 0x95, 0xa1, 0x90, 0x4d, 0xde, 0x17, 0x10, 0x96, 0x0f, 0xf4, 0x28, 0xb7, 0x13, 0x7e, 0x58, 0xaa, 0xa9, 0x68, 0xce, 0x0c, 0x67}
+	if prepare_text != prepare_reference do wrong("TinyCC adapter assembly differs", output_size(prepare_text))
+	prepare := m2_link(m0_mod, hex2_mod, module_header, stage_end, m2_defs, prepare_text, "TinyCC link adapter bytes ")
+	runtime_input, _ := put("runtime.c")
+	runtime_recipe := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, tcc_input}, {"03_arguments", .Blob, runtime_input}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
+	runtime_text := built("mescc compiles the TinyCC runtime", runtime_recipe, .Build_Only, .Built_Locally)
+	runtime_reference := blake3.Hash{0x01, 0x81, 0x98, 0x74, 0x36, 0x2e, 0x64, 0xda, 0x84, 0xf5, 0x99, 0x99, 0x36, 0x77, 0x0b, 0xb0, 0xc6, 0xaa, 0x18, 0xe2, 0x62, 0x82, 0xac, 0x6b, 0x36, 0x6d, 0xbd, 0x68, 0xf0, 0x15, 0x13, 0xfc}
+	if runtime_text != runtime_reference do wrong("TinyCC runtime differs", output_size(runtime_text))
+	system.log(.Info, "TinyCC runtime bytes ", output_size(runtime_text))
+	runtime_expansion := register(.Blob, {{"00_definitions", .Blob, instructions}, {"01_text", .Blob, runtime_text}, {pr.STAGE_INPUT_NAME, .Blob, macro}})
+	runtime_body := built("M1 expands the Mes library", runtime_expansion, .Build_Only, .Built_Locally)
+	separator, _ := put("unit.separator")
+	// Each unit has a separator. The library is the final unit.
+	parts: [2 * len(units) + 2]Input
+	part_names := [?]string{"00", "01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"}
+	parts[2 * len(units)] = {part_names[2 * len(units)], .Blob, runtime_body}
+	parts[2 * len(units)+1] = {pr.STAGE_INPUT_NAME, .Blob, prepare}
 	for unit, index in units {
 		arguments, _ := put(unit.name)
 		recipe := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_modules", .Blob, mescc_files}, {"02_input", .Blob, tcc_input}, {"03_arguments", .Blob, arguments}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
@@ -480,8 +495,41 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_text(unit.name)
 		result := built("mescc compiles a TinyCC unit", recipe, .Build_Only, .Built_Locally)
 		if result != unit.reference do wrong("TinyCC assembly differs from the reference at unit", u64(index))
+		unit_expansion := register(.Blob, {{"00_definitions", .Blob, instructions}, {"01_text", .Blob, result}, {pr.STAGE_INPUT_NAME, .Blob, macro}})
+		body := built("M1 expands a TinyCC unit", unit_expansion, .Build_Only, .Built_Locally)
+		parts[2 * index] = {part_names[2 * index], .Blob, body}
+		parts[2 * index + 1] = {part_names[2 * index + 1], .Blob, separator}
 		system.log(.Info, "TinyCC unit bytes ", output_size(result))
 	}
+	combined_recipe := register(.Blob, parts[:])
+	combined := built("scope TinyCC symbols and relocate data", combined_recipe, .Build_Only, .Built_Locally)
+	combined_reference := blake3.Hash{0xa1, 0xf5, 0xad, 0x0e, 0x50, 0x3b, 0xf4, 0xb5, 0x9e, 0x76, 0xa0, 0xdc, 0xc7, 0x65, 0x8e, 0x84, 0x6a, 0x02, 0x74, 0x81, 0xc5, 0x30, 0x09, 0x3f, 0x05, 0x77, 0x10, 0x0b, 0xb6, 0x03, 0x57, 0x80}
+	if combined != combined_reference do wrong("TinyCC hex2 differs", output_size(combined))
+	system.log(.Info, "TinyCC hex2 bytes ", output_size(combined))
+	tinycc_entry, _ := put("tinycc.hex2")
+	tinycc_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, tinycc_entry}, {"02_body", .Blob, combined}, {"03_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
+	tinycc := built("link the TinyCC module", tinycc_recipe, .Build_Only, .Built_Locally)
+	tinycc_reference := blake3.Hash{0x8f, 0xd3, 0x4b, 0x8a, 0xae, 0x8c, 0x54, 0xbb, 0xfe, 0xca, 0x35, 0xd5, 0x04, 0xba, 0xe8, 0x0f, 0x90, 0xa4, 0xb8, 0xeb, 0x2d, 0x05, 0x19, 0xf6, 0x6b, 0xca, 0xa8, 0x3e, 0xc1, 0x2c, 0xaa, 0x5f}
+	if tinycc != tinycc_reference do wrong("TinyCC module differs", output_size(tinycc))
+	system.log(.Info, "TinyCC module bytes ", output_size(tinycc))
+	missing_source, _ := put("missing.c")
+	refused_as_asked("TinyCC code requires relocation", register(.Blob, {{"source", .Blob, missing_source}, {pr.STAGE_INPUT_NAME, .Blob, tinycc}}), .Builder_Failed)
+	terminated, _ := put("embedded.c")
+	refused_as_asked("TinyCC source contains a NUL", register(.Blob, {{"source", .Blob, terminated}, {pr.STAGE_INPUT_NAME, .Blob, tinycc}}), .Builder_Failed)
+	answer_source, _ := put("answer.c")
+	compile_recipe := register(.Blob, {{"source", .Blob, answer_source}, {pr.STAGE_INPUT_NAME, .Blob, tinycc}})
+	compiled := built("TinyCC compiles answer", compile_recipe, .Build_Only, .Built_Locally)
+	compiled_reference := blake3.Hash{0x46, 0xa7, 0xad, 0x0e, 0x6e, 0x01, 0x66, 0xe3, 0xb1, 0xce, 0x7c, 0x30, 0x2d, 0x6c, 0x11, 0x43, 0x32, 0x9e, 0xed, 0xd9, 0x92, 0x83, 0xa7, 0xab, 0x2f, 0xb8, 0x66, 0x58, 0x71, 0x65, 0x7e, 0xcb}
+	if compiled != compiled_reference do wrong("TinyCC text differs", output_size(compiled))
+	answer_symbol, _ := put("answer.symbol")
+	wrap_recipe := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_code}, {"02_symbol", .Blob, answer_symbol}, {"03_text", .Blob, compiled}, {"04_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
+	wrapped := built("link TinyCC output", wrap_recipe, .Build_Only, .Built_Locally)
+	wrapped_reference := blake3.Hash{0x88, 0xcc, 0x22, 0xd6, 0x1b, 0x64, 0x39, 0xb0, 0xe6, 0x82, 0x5e, 0x27, 0x52, 0x31, 0x84, 0x9e, 0x3c, 0x3c, 0xe3, 0x4f, 0xa0, 0x5a, 0xa7, 0xa6, 0x46, 0x15, 0xbd, 0x14, 0xd3, 0x8b, 0xec, 0xf3}
+	if wrapped != wrapped_reference do wrong("TinyCC answer module differs", output_size(wrapped))
+	execute_recipe := register(.Blob, {{"source", .Blob, answer_source}, {pr.STAGE_INPUT_NAME, .Blob, wrapped}})
+	answer_word := built("execute TinyCC output", execute_recipe, .Build_Only, .Built_Locally)
+	if answer_word != returned do wrong("TinyCC and mescc return different words", output_size(answer_word))
+	system.log(.Info, "TinyCC answer() = ", value)
 
 	// The bridge source is data. No executable from the host enters this chain.
 	proto_source, _ := put("proto.M1")
@@ -576,6 +624,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{expand_answer, expanded_reference},
 		{link_answer, module_reference},
 		{run_answer, returned},
+		{prepare_recipe, prepare_reference},
+		{runtime_recipe, runtime_reference},
+		{combined_recipe, combined_reference},
+		{tinycc_recipe, tinycc_reference},
+		{compile_recipe, compiled_reference},
+		{wrap_recipe, wrapped_reference},
+		{execute_recipe, returned},
 		{unit_recipes[0], units[0].reference},
 		{unit_recipes[1], units[1].reference},
 		{unit_recipes[2], units[2].reference},
@@ -637,6 +692,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "mescc expansion", recipe_hash = expand_answer, kind = .Equals_Hash, expected_hash = expanded_reference},
 		{name = "mescc module", recipe_hash = link_answer, kind = .Equals_Hash, expected_hash = module_reference},
 		{name = "mescc execution", recipe_hash = run_answer, kind = .Equals_Hash, expected_hash = returned},
+		{name = "TinyCC adapter", recipe_hash = prepare_recipe, kind = .Equals_Hash, expected_hash = prepare_reference},
+		{name = "TinyCC runtime", recipe_hash = runtime_recipe, kind = .Equals_Hash, expected_hash = runtime_reference},
+		{name = "TinyCC hex2", recipe_hash = combined_recipe, kind = .Equals_Hash, expected_hash = combined_reference},
+		{name = "TinyCC module", recipe_hash = tinycc_recipe, kind = .Equals_Hash, expected_hash = tinycc_reference},
+		{name = "TinyCC compile", recipe_hash = compile_recipe, kind = .Equals_Hash, expected_hash = compiled_reference},
+		{name = "TinyCC program", recipe_hash = wrap_recipe, kind = .Equals_Hash, expected_hash = wrapped_reference},
+		{name = "TinyCC execution", recipe_hash = execute_recipe, kind = .Equals_Hash, expected_hash = returned},
 		{name = units[0].name, recipe_hash = unit_recipes[0], kind = .Equals_Hash, expected_hash = units[0].reference},
 		{name = units[1].name, recipe_hash = unit_recipes[1], kind = .Equals_Hash, expected_hash = units[1].reference},
 		{name = units[2].name, recipe_hash = unit_recipes[2], kind = .Equals_Hash, expected_hash = units[2].reference},

@@ -194,6 +194,20 @@ tccelf use both standard streams. Only result.M1 is assembly. Handle the diagnos
 write separately and require both a successful exit and the output
 digest. A matching assembly is not a test of the linked compiler.
 
+Link the ten units with the Mes library built for TinyCC and the Mes
+abort routine. Keep header helpers and string labels local to their
+unit. The conditional expression in put_got_entry and its enclosing
+if have distinct joins even though mescc gives them the same name.
+A linker that chooses the first or last definition miscompiles one path.
+
+Use the library entry tcc_compile_string. No command line or path is
+needed. The Mes AMD64 backend leaves rbx free. Use it for the distance
+from the read-only data template to its copy in work. Rebuild address
+initializers there with full pointers. Replace system calls with a
+bounded heap in work. Unwind an error to the saved stage stack.
+The first execution check accepts only self-contained text without
+relocations. Compare all code bytes before calling the result.
+
 M2 emits absolute pointers for two static arrays. An address inside the
 reference executable cannot name the writable copy in a stage. Bind
 both pointers to their storage labels after copying the data suffix.
