@@ -168,12 +168,14 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		_, ok := library_batch(arena, discover_toolchain(arena), opts.positional[1], folder, opts.positional[2:])
 		return EXIT_OK if ok else EXIT_FAILURE
 	}
-	build := libraries && opts.subcommand == "build"
+	release_modules := opts.command == .Cache_Modules && opts.release
+	build := (libraries || release_modules) && opts.subcommand == "build"
 	if (libraries && (len(opts.positional) < 3 || !opts.release)) || (!libraries && len(opts.positional) != 1) ||
 	   (!publish && !build && opts.subcommand != "verify") || len(opts.signer_keys) != (1 if publish else 0) {
 		if libraries {
 			err_str("modustool: cache-libraries pins|build|publish|verify DIR NAME... --release [--endpoint=IP:PORT] [--signer-key PATH]\n")
 		} else {
+			err_str("modustool: cache-modules build --release\n")
 			err_str("modustool: cache-formula|cache-modules publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
 		}
 		return EXIT_USAGE
@@ -191,7 +193,7 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Recipes, libraries = opts.positional[1:], library_batch_out = &batch)
 			if !ok || !boot_console_volume(arena, tc, opts, folder, volume, "10240", count, 0, scenario = .Recipes) do return EXIT_FAILURE
 		}
-	} else if publish {
+	} else if publish && !release_modules {
 		tc := discover_toolchain(arena)
 		if opts.command == .Cache_Modules {
 			if !run_machine_recipes(arena, tc, opts) do return EXIT_FAILURE
@@ -212,6 +214,13 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK
 	}
 	if opts.command == .Cache_Modules {
+		if release_modules {
+			if reason := cache_release_modules(arena, opts, address, public, &private if publish else nil); reason != "" {
+				err_fmt(arena, "modustool: {}\n", reason)
+				return EXIT_FAILURE
+			}
+			return EXIT_OK
+		}
 		if reason := cache_module_outputs(arena, address, public, &private if publish else nil); len(reason) > 0 {
 			err_fmt(arena, "modustool: {}\n", reason)
 			return EXIT_FAILURE

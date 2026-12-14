@@ -37,10 +37,12 @@ let
   // module, a first-level input; the outside source is the tree of its folder.
   module_recipe = (item, source, mode, modules) =>
   let description = item.description in
-  module_build(from_entries(flat_map([
+  let inputs = from_entries(flat_map([
     [
       { name = "compiler", value = subtree(here(), "vendor/formula_compiler") },
       { name = "standard_library", value = subtree(here(), "vendor/std") },
+      { name = "trame", value = subtree(here(), "vendor/trame") },
+      { name = "trame_vendor", value = subtree(here(), "vendor/trame_vendor") },
       { name = "module", value = source },
       { name = "library", value = subtree(here(), "src/library") },
       { name = "runtime", value = subtree(here(), "src/runtime") },
@@ -55,7 +57,11 @@ let
       name = "outside_source",
       value = subtree(here(), "src/outside/" + name)
     }),
-  ], (list) => list))),
+  ], (list) => list)) in
+  if mode = "release" && (item.folder = "src/modulus" || item.folder = "tools/modustool/machine/formula_builder" ||
+      any(given(description, "outside_source"), (name) => name != "chibicc"))
+  then recipe(module(blake3:879aec19b9dbe784ab409f77bb8f0d9bf5b89218b7f09c175aae466944d9a38a), inputs)
+  else module_build(inputs),
   modules_for = (mode) =>
   let recipes = from_entries(map(module_items, (item) => {
     name = item.description.name,
@@ -137,6 +143,10 @@ lexicon {
       release_desktop_image = (builder, inputs) => desktop_image_for(release_modules, builder, inputs),
       modules = modules,
       release_modules = release_modules,
+      release_formula_builder = module_recipe({
+        description = { name = images.desktop.builder, form = .Callable, outside_source = "chibicc" },
+        folder = "tools/modustool/machine/formula_builder",
+      }, subtree(here(), "tools/modustool/machine/formula_builder"), "release", release_modules),
       mozilla = mozilla,
       trust_store = trust_store_for(modules),
       release_trust_store = trust_store_for(release_modules),

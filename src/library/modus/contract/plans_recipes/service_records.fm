@@ -29,6 +29,7 @@ GUEST_BUILDER_DOMAIN :: "modus builder guest linux v1"
 
 // The module build contract has one identity across compiler revisions.
 MODULE_BUILDER_DOMAIN :: "modus builder module v1"
+RELEASE_MODULE_BUILDER_DOMAIN :: "modus builder release module v1"
 
 // The prefix of the name of a module of the development field of a lexicon:
 // Lex gives a module of the list `modules` as its hash only.
@@ -608,6 +609,11 @@ guest_builder_hash :: proc "contextless" () -> blake3.Hash {
 // The signed image selects the implementation. The recipe pins its file hash.
 module_builder_hash :: proc "contextless" () -> blake3.Hash {
 	return blake3.derive_key(MODULE_BUILDER_DOMAIN, nil)
+}
+
+// The host links the kernel and compiles programs outside the isolated builder.
+release_module_builder_hash :: proc "contextless" () -> blake3.Hash {
+	return blake3.derive_key(RELEASE_MODULE_BUILDER_DOMAIN, nil)
 }
 
 // inputs_tree_build builds the output of the inputs tree builder: one tree

@@ -1,0 +1,55 @@
+#module commands
+
+#import "std:memory"
+#import "std:net/socket"
+#import "std:temporal"
+net :: #import "std:net/address"
+#import "modus:contract/debug_object"
+#import "modus:contract/tree_hash"
+module :: #import "modus:contract/module"
+cache :: #import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+
+verify_cached_module :: proc(arena: ^memory.Arena, address: net.Socket_Address, public, digest: [32]u8, recipe: Cache_File, expected_module: [32]u8 = {}) -> string {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+
+	// The realisation names the recipe, while the frame proofs name its encoded bytes.
+	if recipe.kind != .Blob || len(recipe.bytes) == 0 do return "expected a module recipe"
+	names: pr.Entry_Name_Table
+	spec := pr.Recipe_Spec{entry_names = &names}
+	key := pr.recipe_object_decode(recipe.bytes, &spec) or { return "cannot decode the module recipe" }
+	if key != digest || (spec.builder_hash != pr.module_builder_hash() && spec.builder_hash != pr.release_module_builder_hash()) || spec.output_kind != .Tree do return "the module recipe does not match the requested build"
+
+	client: Cache_Connection
+	client.send = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_REQUEST_BODY_BYTES, 8) or { return "cannot reserve the request frame" }
+	client.receive = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_RESPONSE_BODY_BYTES, 8) or { return "cannot reserve the response frame" }
+	client.stream = socket.tcp_connect(address) or { return "cannot connect to the object cache" }
+	defer socket.tcp_close(&client.stream)
+	// Match the TCP server's idle deadline.
+	if socket.tcp_set_timeout(client.stream, 30 * temporal.Second) != .None do return "cannot set the cache timeout"
+
+	reply := cache_exchange(&client, {kind = .Get_Realisation, recipe_hash = digest}) or { return "cannot retrieve the realisation" }
+	record := reply.realisation
+	if reply.status != .Ok || record.recipe_hash != digest || record.output_kind != .Tree || record.signer_public_key != public do return "the cache returned another realisation or signer"
+	message := cache.realisation_signing_bytes(&record) or { return "cannot read the signing bytes" }
+	if !cache_serve_verify_ed25519(public, message[:], record.signature) do return "the realisation signature does not match"
+	if !cache_check_object(&client, recipe) do return "the cache did not reproduce the module recipe"
+
+	tree: []u8
+	if !cache_check_object(&client, {.Tree, record.output_hash, nil}, arena, &tree) do return "cannot verify the module tree"
+	hash := tree_hash.tree_hash(tree) or { return "cannot decode the module tree" }
+	if hash != record.output_hash || tree_hash.tree_entry_count(tree) != 2 do return "unexpected module tree"
+	output, found, refusal := tree_hash.tree_lookup(tree, "module")
+	if refusal != .None || !found || output.kind != .Object do return "the tree has no module object"
+	if expected_module != {} && output.hash != expected_module do return "the module hash does not match the expected hash"
+	debug, has_debug, problem := tree_hash.tree_lookup(tree, "debug")
+	if problem != .None || !has_debug || debug.kind != .Object do return "the tree has no debug object"
+
+	code, symbols: []u8
+	if !cache_check_object(&client, {.Blob, output.hash, nil}, arena, &code) do return "cannot verify the module"
+	if module.validate(code) != .None do return "damaged module"
+	if !cache_check_object(&client, {.Blob, debug.hash, nil}, arena, &symbols) do return "cannot verify the debug object"
+	if debug_object.check(symbols) != .None || !debug_object.describes_module(symbols, output.hash) do return "debug object does not describe the module"
+	return ""
+}

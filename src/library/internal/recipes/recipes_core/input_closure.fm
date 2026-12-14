@@ -63,17 +63,19 @@ Seen_Hash :: struct {
 // The state of one walk: in the memory of the caller, as it holds a tree of
 // the largest size and the set of the seen hashes.
 Input_Closure :: struct {
-	taken:         [builder.MAX_INPUT_OBJECTS]blake3.Hash,
 	taken_count:   int,
-	pending:       [builder.MAX_INPUT_OBJECTS]Pending_Tree,
+	local_pending: [builder.MAX_INPUT_OBJECTS]Pending_Tree,
+	pending:       []Pending_Tree,
 	pending_count: int,
 	tree:          [tree_hash.MAX_ENCODED_TREE_BYTES]u8,
 	// A hash names a slot by its first 8 bytes: the hashes are BLAKE3 hashes
 	// that the walk checked, and a hash that a caller chose to collide only
 	// makes its own build slower, up to the bound of the walk.
-	seen:          [CLOSURE_SEEN_CAPACITY]Seen_Hash,
+	local_seen:    [CLOSURE_SEEN_CAPACITY]Seen_Hash,
+	local_slots:   [CLOSURE_SLOT_COUNT]u32,
+	seen:          []Seen_Hash,
 	seen_count:    int,
-	slots:         [CLOSURE_SLOT_COUNT]u32, // 1 + the index in seen; 0: an empty slot.
+	slots:         []u32, // 1 + the index in seen; 0: an empty slot.
 }
 
 // A tree that the walk reads next, and how deep it is under its input.
@@ -85,7 +87,7 @@ Pending_Tree :: struct {
 // input_closure_take gives each object of each input to take_object, once:
 // a blob of an input, each tree of an input and each tree and object under
 // it. A tree whose bytes are not canonical, or whose hash is not the hash
-// that names it, is Store_Damaged; more objects than MAX_INPUT_OBJECTS, or
+// that names it, is Store_Damaged; more objects than the walk can hold, or
 // a tree deeper than MAX_INPUT_TREE_DEPTH, is Input_Too_Large.
 input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Recipe_Input, read_tree: Input_Tree_Read_Proc, take_object: Input_Object_Take_Proc, data: rawptr) -> pr.Recipe_Refusal {
 	if walk == nil || read_tree == nil || take_object == nil {
@@ -94,7 +96,12 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 	walk.taken_count = 0
 	walk.pending_count = 0
 	walk.seen_count = 0
-	walk.slots = {}
+	if walk.pending == nil {
+		walk.pending = walk.local_pending[:]
+		walk.seen = walk.local_seen[:]
+		walk.slots = walk.local_slots[:]
+	}
+	for &slot in walk.slots do slot = 0
 	for &input in inputs {
 		switch input.kind {
 		case .Blob:
@@ -148,26 +155,26 @@ input_closure_take :: proc "contextless" (walk: ^Input_Closure, inputs: []pr.Rec
 @(private = "file")
 seen_find :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash) -> (seen: ^Seen_Hash, slot: int) {
 	key := u64(hash[0]) | u64(hash[1]) << 8 | u64(hash[2]) << 16 | u64(hash[3]) << 24 | u64(hash[4]) << 32 | u64(hash[5]) << 40 | u64(hash[6]) << 48 | u64(hash[7]) << 56
-	slot = int(key & (CLOSURE_SLOT_COUNT - 1))
+	slot = int(key & u64(len(walk.slots)-1))
 	for walk.slots[slot] != 0 {
 		item := &walk.seen[walk.slots[slot] - 1]
 		if item.hash == hash {
 			return item, slot
 		}
-		slot = (slot + 1) & (CLOSURE_SLOT_COUNT - 1)
+		slot = (slot + 1) & (len(walk.slots)-1)
 	}
 	return nil, slot
 }
 
 // seen_add notes a hash that is not seen, or gives nil when the walk has
-// seen CLOSURE_SEEN_CAPACITY hashes, which the bounds of the walk prevent.
+// filled the visited set.
 @(private = "file")
 seen_add :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash) -> ^Seen_Hash {
 	existing, slot := seen_find(walk, hash)
 	if existing != nil {
 		return existing
 	}
-	if walk.seen_count == CLOSURE_SEEN_CAPACITY {
+	if walk.seen_count == len(walk.seen) {
 		return nil
 	}
 	walk.seen[walk.seen_count] = {hash = hash}
@@ -186,7 +193,7 @@ closure_take_once :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash
 	if closure_taken(walk, hash) {
 		return .None
 	}
-	if walk.taken_count == builder.MAX_INPUT_OBJECTS {
+	if walk.taken_count == len(walk.pending) {
 		return .Input_Too_Large
 	}
 	seen := seen_add(walk, hash)
@@ -197,7 +204,6 @@ closure_take_once :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash
 		return refusal
 	}
 	seen.taken = true
-	walk.taken[walk.taken_count] = hash
 	walk.taken_count += 1
 	return .None
 }
@@ -212,7 +218,7 @@ closure_tree_add :: proc "contextless" (walk: ^Input_Closure, hash: blake3.Hash,
 	if seen, _ := seen_find(walk, hash); seen != nil {
 		return .None
 	}
-	if walk.pending_count == builder.MAX_INPUT_OBJECTS || seen_add(walk, hash) == nil {
+	if walk.pending_count == len(walk.pending) || seen_add(walk, hash) == nil {
 		return .Input_Too_Large
 	}
 	walk.pending[walk.pending_count] = {hash = hash, depth = depth}

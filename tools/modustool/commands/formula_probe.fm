@@ -5,7 +5,7 @@ pr :: #import "modus:contract/plans_recipes"
 #import "formula_compiler:checker"
 #import "std:collections"
 #import "std:hash/blake3"
-#import "std:hash/tree"
+#import "modus:contract/modus_source"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -143,8 +143,12 @@ build_formula_builder :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: str
 	b := strings.builder_make(0, alloc)
 	_ = sb_append_str(&b, "#module formula_builder\nPin :: struct { name: string, hash: [32]u8 }\npins := [?]Pin{\n")
 	for pair in ([?][2]string{{"compiler", "vendor/formula_compiler"}, {"standard_library", "vendor/std"}, {"tool", "tools/modustool"}}) {
-		digest, _, issue := tree.hash_folder(pair[1], alloc)
-		if issue != .None do return {}, false
+		// Pin exactly the tree that Recipes mounts, including its path rules.
+		mark := memory.arena_mark(arena)
+		roots := [1]string{pair[1]}
+		source := Catalog_Source{arena = arena, roots = roots[:], objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
+		digest := catalog_folder(&source, pair[1]) or { return {}, false }
+		memory.arena_reset(arena, mark)
 		_ = sb_append_str(&b, "{")
 		_ = append_quoted_literal(&b, pair[0])
 		_ = sb_append_str(&b, ", {")

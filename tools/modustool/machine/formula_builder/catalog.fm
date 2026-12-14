@@ -135,7 +135,7 @@ catalog_parse :: proc(job: ^Job) -> bool {
 			job.release = value == "release"
 		}
 	}
-	expected := 6 + len(c.desc.imports) + len(c.desc.children)
+	expected := 8 + len(c.desc.imports) + len(c.desc.children)
 	if c.desc.outside_source != "" do expected += 1
 	return r.offset == len(r.bytes) && len(c.rows) == expected
 }
@@ -202,6 +202,11 @@ prepare :: proc(job: ^Job, view: string) -> bool {
 	library := input_hash(c, "library", .Tree) or { return false }
 	standard := input_hash(c, "standard_library", .Tree) or { return false }
 	_ = input_hash(c, "runtime", .Tree) or { return false }
+	for name in ([?]string{"trame", "trame_vendor"}) {
+		tree := input_hash(c, name, .Tree) or { return false }
+		prefix := strings.concatenate({"vendor/", name, "/"}, alloc) or { return false }
+		if !read_sources(job, tree, prefix) do return false
+	}
 	rel := strings.trim_prefix(c.desc.source, "src/")
 	folder := strings.concatenate({view, "/", rel, "/"}, alloc) or { return false }
 	if !read_sources(job, root, folder) do return false

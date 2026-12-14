@@ -168,6 +168,8 @@ The native comparison builds a fixed set of outputs. It does not register a gene
 module_build({
   compiler = subtree(here(), "vendor/formula_compiler"),
   standard_library = subtree(here(), "vendor/std"),
+  trame = subtree(here(), "vendor/trame"),
+  trame_vendor = subtree(here(), "vendor/trame_vendor"),
   module  = subtree(here(), "src/modules/system/console"),
   library = subtree(here(), "src/library"),
   runtime = subtree(here(), "src/runtime"),
@@ -178,6 +180,7 @@ module_build({
 ```
 
 - **`module_build` is a name of the evaluation.** It gives a recipe whose builder is `module_builder_hash()`, the BLAKE3 key of the context `"modus builder module v1"`, as `inputs_tree_builder_hash()` names the builder of the inputs tree. Its first-level trees and output entries are its inputs; the other fields are its arguments.
+- **The host release builder has a separate identity.** The kernel, the external Formula builder and outside C programs other than chibicc use the key derived from `modus builder release module v1`. Their build programs differ from the isolated module compiler. A client can substitute these outputs without asking the isolated builder to execute an unsupported program.
 - **A cache miss starts an isolated builder.** The module builder key identifies the contract, not the file. The signed boot image selects the implementation named `formula_builder`. The service checks its file hash, module format and `build` export before sharing any store. An image without that implementation can still use a cached output. A local build on that image gives `Builder_Absent`.
 - **The catalog build.** Lex names the module folder, the source trees, the mode and the builder identity. The builder derives the program from the description and module text. It reads import names, hashes and memory costs from the resolved module files. The host and the builder use the same generator over borrowed texts. Only the builder selects the compiler source paths. An import is the output entry of a separate recipe, never a reference file from the host.
 - **A child is a build dependency, not an import.** Check its module and hash before compiling the parent. Only imports add slots and memory costs. Pass the canonical Boolean, decimal integer and text values of `defines` to Formula. A different value changes the recipe identity.

@@ -59,3 +59,31 @@ jobs:
       - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes dist/*
         env:
           GH_TOKEN: ${{ github.token }}
+
+  cache:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: cache
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - name: Resolve the object cache
+        run: |
+          address="$(getent ahostsv4 cache.modus.systems | awk 'NR == 1 {print $1}')"
+          test -n "$address"
+          echo "CACHE_ENDPOINT=$address:5010" >> "$GITHUB_ENV"
+      - name: Publish signed module trees
+        env:
+          CACHE_SIGNING_KEY: ${{ secrets.CACHE_SIGNING_KEY }}
+        run: |
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/cache-key.XXXXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$CACHE_SIGNING_KEY" > "$key"
+          unset CACHE_SIGNING_KEY
+          nix develop .#release -c modustool cache-modules publish --release --endpoint="$CACHE_ENDPOINT" --signer-key "$key"
+      - name: Verify the signed module catalog
+        run: nix develop .#release -c modustool cache-modules verify --release --endpoint="$CACHE_ENDPOINT"

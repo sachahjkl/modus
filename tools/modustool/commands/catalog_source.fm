@@ -19,7 +19,7 @@ Catalog_Source :: struct {
 	compiler_tree: [32]u8,
 }
 
-catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool) {
+catalog_folder :: proc(source: ^Catalog_Source, folder: string, child := false) -> ([32]u8, bool) {
 	arena := source.arena
 	items := list_dir(arena, folder if len(folder) > 0 else ".") or { return {}, false }
 	entries := memory.arena_allocate_slice(arena, tree_hash.Tree_Entry, len(items)) or { return {}, false }
@@ -58,7 +58,8 @@ catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool
 				hash = catalog_folder(source, prepared) or { return {}, false }
 				source.roots = roots
 			} else {
-				hash = catalog_folder(source, path) or { return {}, false }
+				hash = catalog_folder(source, path, true) or { return {}, false }
+				if hash == {} do continue
 			}
 		} else {
 			bytes := read_file_bytes(arena, path) or { return {}, false }
@@ -73,6 +74,9 @@ catalog_folder :: proc(source: ^Catalog_Source, folder: string) -> ([32]u8, bool
 		entries[i] = tree_hash.tree_entry_make(kind, item.name, hash) or { return {}, false }
 		n += 1
 	}
+	// Git omits empty descendants. The declaration view still needs the
+	// paths of source folders whose files it deliberately skips.
+	if child && n == 0 && !source.declarations_only do return {}, true
 	return catalog_node(source, entries[:n])
 }
 
@@ -86,7 +90,7 @@ catalog_node :: proc(source: ^Catalog_Source, entries: []tree_hash.Tree_Entry) -
 
 catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain, modules: []Boot_Image_File = nil, release: bool = false, desktop: ^Development_Image = nil, compiler: Boot_Image_File = {}, resources: []Boot_Image_File = nil) -> (Boot_Image_File, bool) {
 	alloc := memory.arena_allocator(arena)
-	roots := [?]string{"lexicon.lex", "images.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0", "src/outside"}
+	roots := [?]string{"lexicon.lex", "images.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "vendor/trame", "vendor/trame_vendor", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0", "src/outside"}
 	source := Catalog_Source{arena = arena, roots = roots[:], objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
 	// Keep the seed separate from the files that the compiler can include.
 	variable, _, known := outside_source_variable(arena, "chibicc")

@@ -317,7 +317,10 @@ generate_outside_module_build_fm :: proc(
 ) -> string {
 	floor := scan_module_floor_spec(arena, desc.source, desc.name)
 	base := generate_module_build_fm(arena, desc, src_dir_name, exports, dep_results, floor, records = records)
-	// Inject procedure-table dump (`<name>.procs.txt`) right before the final `}` of `build()`.
+	return with_procedure_table(arena, base, desc.name)
+}
+
+with_procedure_table :: proc(arena: ^memory.Arena, base, name: string) -> string {
 	close_idx := strings.last_index_byte(base, '}')
 	if close_idx < 0 do return base
 	b := strings.builder_make(0, memory.arena_allocator(arena))
@@ -325,7 +328,14 @@ generate_outside_module_build_fm :: proc(
 	_ = sb_append_str(&b, `	// Emit procedure offset table for companion DEBUGOBJ v2 builder.
 	if !#config(WRITE_PROCEDURE_TABLE, false) do return
 	p_count := compiler.procedure_count(w)
-	pb := compiler.bytes_new(p_count * 96 + 64)
+	// Two decimal int fields and separators take at most 43 bytes per row.
+	required := 21 // Decimal row count and newline.
+	rows := 0
+	for pi in 0 ..< p_count {
+		required += len(compiler.procedure_name(w, pi)) + 43
+		if !compiler.procedure_is_foreign(w, pi) && compiler.procedure_size(w, pi) > 0 do rows += 1
+	}
+	pb := compiler.bytes_new(required)
 	pcur := 0
 	put_dec :: proc(dst: []u8, cur: ^int, val: int) {
 		tmp: [24]u8
@@ -346,13 +356,15 @@ generate_outside_module_build_fm :: proc(
 			cur^ += 1
 		}
 	}
+	put_dec(pb, &pcur, rows)
+	pb[pcur] = '\n'; pcur += 1
 	for pi in 0 ..< p_count {
 		if compiler.procedure_is_foreign(w, pi) do continue
 		psize := compiler.procedure_size(w, pi)
 		if psize <= 0 do continue
 		pname := compiler.procedure_name(w, pi)
-		if len(pname) == 0 || pname == "(literal)" do continue
-		if pcur + len(pname) + 32 >= len(pb) do break
+		assert(len(pname) > 0)
+		assert(pcur + len(pname) + 43 <= len(pb))
 		put_dec(pb, &pcur, compiler.procedure_start(w, pi))
 		pb[pcur] = ' '; pcur += 1
 		put_dec(pb, &pcur, psize)
@@ -365,35 +377,30 @@ generate_outside_module_build_fm :: proc(
 	}
 	assert(compiler.output_write(`)
 	procs_name_b := strings.builder_make(0, memory.arena_allocator(arena))
-	_ = sb_append_str(&procs_name_b, desc.name)
+	_ = sb_append_str(&procs_name_b, name)
 	_ = sb_append_str(&procs_name_b, ".procs.txt")
 	_ = append_quoted_literal(&b, strings.to_string(&procs_name_b))
 	_ = sb_append_str(&b, ", pb[:pcur], false))\n}\n")
 	return strings.to_string(&b)
 }
 
-@(private = "file")
 parse_procs_txt :: proc(arena: ^memory.Arena, text: string) -> []Debug_Proc_Record {
 	out := collections.array_make(Debug_Proc_Record, 0, memory.arena_allocator(arena))
 	lines := split_by_byte(arena, text, '\n') or { return nil }
-	for line in lines {
-		t := strings.trim_space(line)
-		if len(t) == 0 do continue
-		sp1 := strings.index_byte(t, ' ')
-		if sp1 <= 0 do continue
-		rest := t[sp1 + 1:]
+	if len(lines) < 2 || lines[len(lines)-1] != "" do return nil
+	count := strconv.parse_i64(lines[0], 10) or { return nil }
+	if count != i64(len(lines)-2) do return nil
+	for line in lines[1:len(lines)-1] {
+		sp1 := strings.index_byte(line, ' ')
+		if sp1 <= 0 do return nil
+		rest := line[sp1 + 1:]
 		sp2 := strings.index_byte(rest, ' ')
-		if sp2 <= 0 do continue
-		start_v, ok1 := strconv.parse_i64(t[:sp1], 10)
-		size_v, ok2 := strconv.parse_i64(rest[:sp2], 10)
+		if sp2 <= 0 do return nil
+		start := strconv.parse_i64(line[:sp1], 10) or { return nil }
+		size := strconv.parse_i64(rest[:sp2], 10) or { return nil }
 		name := rest[sp2 + 1:]
-		if ok1 && ok2 && start_v >= 0 && size_v > 0 && len(name) > 0 {
-			_ = collections.append(&out, Debug_Proc_Record{
-				start = u32(start_v),
-				size  = u32(size_v),
-				name  = name,
-			})
-		}
+		if start < 0 || start > i64(max(u32)) || size <= 0 || size > i64(max(u32)) || len(name) == 0 || len(name) > int(max(u16)) do return nil
+		if collections.append(&out, Debug_Proc_Record{u32(start), u32(size), name}) != .None do return nil
 	}
 	return collections.to_slice(&out)
 }
@@ -626,6 +633,10 @@ build_outside_module :: proc(
 	_ = sb_append_str(&procs_path_b, desc.name); _ = sb_append_str(&procs_path_b, ".procs.txt")
 	procs_txt, _ := read_text_file(arena, strings.to_string(&procs_path_b))
 	proc_recs := parse_procs_txt(arena, procs_txt)
+	if len(proc_recs) == 0 {
+		res.error_text = "cannot read the compiler procedure table"
+		return res
+	}
 
 	src_files := collections.array_make(Debug_File_Record, 0, memory.arena_allocator(arena))
 	collect_outside_source_files(arena, module_dir, "", &src_files)

@@ -350,7 +350,7 @@ modustool run
 | `machine recipes --debug` | Build `calendar`, `agenda`, `math`, `drawing` and `c_compiler` on modus. Check the source trees, dependencies, module bytes, debug data and cache hits. |
 | `machine stages --debug` | Build and run `bootstrap` from `hex0` on modus. Verify the Formula driver and eighteen cache hits. |
 | `cache-formula verify --endpoint=IP:PORT` | Check the signed compiler realisation against the last machine run. |
-| `cache-modules verify --endpoint=IP:PORT` | Check the signed module trees against the last `machine recipes` run. |
+| `cache-modules verify --release --endpoint=IP:PORT` | Resolve every release image module from Lex and check its signed tree without a local build disk. |
 | `cache-libraries build DIR NAME... --release` | Compile pinned C sources in isolated Lex recipes. Use `publish` to sign the trees and `verify` to read them back. |
 | `cache-libraries native DIR NAME --release` | Compile any of the nine C libraries in lexpkgs from pinned sources in two fresh machines. Test the exports and compare the modules. |
 | `bootstrap-verify` | Check `hex0` through `cc_amd64` on the host. Separately, rebuild Formula, compare the system files, check the Lex cache and boot the rebuilt image. |

@@ -53,6 +53,11 @@ An output entry, `r.server`, is an input of a recipe, and the builder of a recip
 
 ### The builder
 
+The signed source index gives an upper bound on the number of additional
+objects that a module can reach. Reserve walk space for that count plus the
+ordinary store budget. Keep the visited set until the builder receives its
+read-only source pack. Membership in the index alone grants no access.
+
 A builder is a plain module that exports one function with a fixed contract:
 
 ```

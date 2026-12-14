@@ -800,7 +800,7 @@ Kernel_Build_Stats :: struct {
 	blake3_prefix:    string,
 }
 
-build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, work_dir_override: string = "") -> Kernel_Build_Stats {
+build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, work_dir_override: string = "", procedures := false) -> Kernel_Build_Stats {
 	stats: Kernel_Build_Stats
 	t_total := os.monotonic_nanoseconds()
 
@@ -818,7 +818,9 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	}
 
 	kernel_build_file := WORK_SRC_VIEW + "/modus_kernel_build.fm"
-	if !write_text_file(kernel_build_file, KERNEL_BUILD_FM) {
+	program := KERNEL_BUILD_FM
+	if procedures do program = with_procedure_table(arena, program, "kernel")
+	if !write_text_file(kernel_build_file, program) {
 		err_str("modustool: cannot write modus_kernel_build.fm\n")
 		return stats
 	}
@@ -827,6 +829,10 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	t_fm := os.monotonic_nanoseconds()
 	cmd := collections.array_make(string, 0, memory.arena_allocator(arena))
 	_ = collections.append(&cmd, "build"); _ = collections.append(&cmd, kernel_build_file)
+	if procedures {
+		_ = collections.append(&cmd, "--define")
+		_ = collections.append(&cmd, "WRITE_PROCEDURE_TABLE=true")
+	}
 	_ = collections.append(&cmd, "--no-simd")
 	if release do _ = collections.append(&cmd, "--release")
 	_ = collections.append(&cmd, "--collection"); _ = collections.append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
@@ -1453,6 +1459,7 @@ Module_Level_Job_Context :: struct {
 	tc:            Toolchain,
 	release:       bool,
 	clean:         bool,
+	procedures:    bool,
 	modules_out:   string,
 	toolchain_fp:  string,
 	lib_tree_hash: string,
@@ -1515,6 +1522,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		c_segment_count = len(c_part.segments)
 	}
 	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.to_slice(&deps), floor_spec, import_costs, res.records, c_load, c_segments, c_segment_count)
+	if ctx.procedures do build_fm_src = with_procedure_table(worker_arena, build_fm_src, desc.name)
 
 	out_dir, _ := join_path(worker_arena, ctx.modules_out, desc.name)
 	if os.make_directory_all(out_dir) != .None {
@@ -1598,6 +1606,10 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		_ = collections.append(&cmd, strings.to_string(&db))
 	}
 	_ = collections.append(&cmd, "--out"); _ = collections.append(&cmd, out_dir)
+	if ctx.procedures {
+		_ = collections.append(&cmd, "--define")
+		_ = collections.append(&cmd, "WRITE_PROCEDURE_TABLE=true")
+	}
 
 	proc_res, ran := run_capture(worker_arena, ctx.tc.formula_bin, collections.to_slice(&cmd))
 	if !ran || proc_res.exit_code != 0 {
@@ -1651,7 +1663,7 @@ Modules_Build_Stats :: struct {
 	workers_used:   int,
 }
 
-build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, jobs: int, filter_csv: string, clean := false, out_dir_override: string = "", verbose := false) -> Modules_Build_Stats {
+build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, jobs: int, filter_csv: string, clean := false, out_dir_override: string = "", verbose := false, procedures := false) -> Modules_Build_Stats {
 	stats: Modules_Build_Stats
 	t_wall := os.monotonic_nanoseconds()
 
@@ -1798,6 +1810,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 			tc            = tc,
 			release       = release,
 			clean         = clean,
+			procedures    = procedures,
 			modules_out   = modules_out,
 			toolchain_fp  = toolchain_fp,
 			lib_tree_hash = lib_tree_hash,
