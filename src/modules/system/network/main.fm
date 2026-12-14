@@ -1022,6 +1022,8 @@ controlled :: proc "contextless" (record: ring.Record) {
 	switch control_kind {
 	case .None:
 		// The border refused None above.
+	case .Address_Ready:
+		if link_up && local_address != 0 do values[0] = 1
 	case .Endpoint_Add, .Endpoint_Add_Name:
 		region_handle := system.Handle(record.values[1])
 		kind, _, through := system.handle_state(handle, control_memory)

@@ -4,6 +4,7 @@
 #import "modus:contract/root_ring"
 #import "modus:contract/call_outcome"
 #import "modus:contract/datagram"
+#import "modus:wifi_profile"
 #import "modus:contract/errors"
 op :: #import "modus:contract/operation"
 #import "modus:contract/object_cache"
@@ -37,6 +38,7 @@ endpoint_last_tag: u32
 endpoint_next_tag :: proc "contextless" () -> u32 {
 	for {
 		endpoint_last_tag = endpoint_last_tag == max(u32) ? 1 : endpoint_last_tag + 1
+		if endpoint_last_tag == wifi_address_tag do continue
 		taken := false
 		for &client in started {
 			if client.endpoint_add_tag == endpoint_last_tag {
@@ -314,6 +316,11 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 			if item.network_outstanding == 0 do continue
 			item.network_outstanding -= 1
 			outcome, error := call_outcome.completion_outcome(record.kind, record.values)
+			if record.tag != 0 && record.tag == wifi_address_tag {
+				wifi_address_tag = 0
+				if wifi_status == .Address && outcome == .Succeeded && record.values[0] == 1 do wifi_status = .Connected
+				continue
+			}
 			if record.tag != 0 {
 				for &client in started {
 					if client.network_service != &item || client.endpoint_add_tag != record.tag do continue
@@ -358,6 +365,7 @@ network_answers :: proc "contextless" (wait: ^system.Wait) -> u64 {
 
 // network_end forgets a network service that stopped.
 network_end :: proc "contextless" (item: ^Started) {
+	wifi_address_tag = 0
 	endpoint_removals_flush(item, true)
 	for &other in started {
 		if other.network_service == item {

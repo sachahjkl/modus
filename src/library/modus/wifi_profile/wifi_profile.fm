@@ -5,6 +5,16 @@
 aead :: #import "modus:cryptography/chacha20poly1305"
 crypto :: #import "modus:cryptography/compatibility_crypto"
 
+// The session reports association separately from address assignment.
+Status :: enum u32 {
+	Preparing = 0, Starting = 1, Associating = 2, Address = 3, Connected = 4,
+	No_Adapter = 5, Isolation = 6, Startup = 7, Radio_Off = 8, Scan = 9,
+	Association = 10, Exchange = 11, Install = 12, Stopped = 13, Unavailable = 14,
+	Mapping = 15, Firmware = 16, Calibration = 17,
+}
+
+STATUS_QUERY :: [7]u64{4 = 2}
+
 // The signed resource carries a nonce, the encrypted fields in declaration
 // order without padding, and the authentication tag. The channel is little endian.
 Profile :: struct {

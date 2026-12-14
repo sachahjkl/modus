@@ -502,6 +502,27 @@ from the typed WPA2 passphrase and signed SSID. Do not send the
 passphrase to root or store either secret in the image. An empty entry
 leaves networking off. Keep the PMK only for this boot.
 
+Start with the active layout. A local layout change affects subsequent
+scan codes only and clears the pending accent. Keep the passphrase
+masked until the person at the keyboard requests a preview. Mask it
+again on clear or submission. Reject a malformed passphrase in place
+so the person can correct it without retyping the whole value.
+The profile handoff does not prove association or an address lease.
+Start the network on submission. Keep the local card open while a
+worker derives the key and asks root for progress. Root accepts status
+queries only from that unlock process. Use the private driver ring for
+association and a tagged network control query for address readiness.
+Never grant an endpoint to the password window. Preserve the radio
+refusal after teardown. A key exchange failure does not identify a
+wrong password.
+
+After submission or a skip, keep the same local window for the desktop
+choice. The diskless image has no named principal records. Show its
+only principal, Machine (principal 0). Calling it a guest implies reduced
+rights that the machine session does not have. The Wi-Fi passphrase
+proves no identity. Select a layout of the running compositor from the
+built-in sessions without opening a store or changing any grants.
+
 A console can finish opening after the unlock window. Its place in the
 window order must not redirect local keys while the login card covers
 the desktop. Route keys to the local, capture-excluded unlock client

@@ -13,8 +13,14 @@ The principal drags an edge or a corner of a window, and the process draws its n
 
 ## The chosen form
 
-**The unlock card.** The compositor centers this modal card without a
-title bar. Its choices must fit without a resize. If the account names
+**The unlock card.** The unlock and protected Wi-Fi cards cover the same
+backdrop. Center each card on the full primary screen in logical pixels,
+without a title bar. Recompute the origin when the screen, scale or card
+size changes. The bar and any tile left by a previous occupant of the
+client slot have no part in this placement. A work area fit alone keeps
+the old origin when the screen grows.
+
+The choices must fit without a resize. If the account names
 do not fit in one row, show the selected name between controls for the
 previous and next accounts. The selected name must stay visible after
 a keyboard change. Use the same account targets for pointer selection.

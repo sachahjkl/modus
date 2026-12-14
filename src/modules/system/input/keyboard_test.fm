@@ -246,8 +246,8 @@ held_key_delivery :: proc(t: ^testing.T) {
 	testing.expect(t, repeat_step(choice, 999 * MS) == 0)
 	expect_key(t, 0x1e, 'a', true, 0)
 	testing.expect(t, repeat_step(choice, 999 * MS) == 0 && ring.empty(&output.commands))
-	choice.repeat_delay = .Long
-	choice.repeat_rate = .Slow
+	choice.repeat_delay = 500
+	choice.repeat_rate = 40
 	usb_key(key_event(4, .Pressed), choice, 1000 * MS)
 	expect_key(t, 0x1e, 'a', true, 0)
 	keyboard_byte(0x9e, choice, 1000 * MS)
@@ -255,11 +255,11 @@ held_key_delivery :: proc(t: ^testing.T) {
 	testing.expect(t, repeat_step(choice, 1500 * MS - 1) == 0 && ring.empty(&output.commands))
 	testing.expect(t, repeat_step(choice, 1500 * MS) == 0)
 	expect_key(t, 0x1e, 'a', true, 0)
-	testing.expect(t, repeating.due_ns == 1600 * MS)
+	testing.expect(t, repeating.due_ns == 1525 * MS)
 	usb_key(key_event(4, .Released), choice, 1600 * MS)
 	expect_key(t, 0x1e, 'a', false, 0)
 	testing.expect(t, repeat_step(choice, 1600 * MS) == 0 && ring.empty(&output.commands))
-	choice.repeat_rate = .Off
+	choice.repeat_rate = 0
 	keyboard_byte(0x1e, choice, 1700 * MS)
 	expect_key(t, 0x1e, 'a', true, 0)
 	keyboard_byte(0x1e, choice, 1800 * MS)

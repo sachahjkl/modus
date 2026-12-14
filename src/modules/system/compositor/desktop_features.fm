@@ -191,6 +191,8 @@ desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Posi
 				client.saved_x, client.saved_y = bar.window_place_after_bar_move(client.saved_x, client.saved_y, saved_frame, client.saved_height, before, work)
 			}
 			switch {
+			case is_unlock_client(&client):
+				client.x, client.y = unlock_card_origin(&client)
 			case client.maximized:
 				if window_waits_for_answer(&client) {
 					client.bar_refit_due = true

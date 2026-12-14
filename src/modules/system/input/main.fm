@@ -602,10 +602,10 @@ accepted_press :: proc "contextless" (source: Keyboard, code: u32, choice: setti
 	effective := key_path.sticky_keys_step(&sticky_keys, 0, true, choice.sticky_keys)
 	keyboard_emit(choice.keyboard_layout, code, true, effective, false, now)
 	repeating = {}
-	if choice.repeat_rate == .Off || effective & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 do return
+	if choice.repeat_rate == 0 || effective & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 do return
 	if keyboard_layout.key_records_needed(&dead_key) > 1 do return
 	if !repeatable(code, choice.keyboard_layout, effective) do return
-	repeating = {source = source, code = code, due_ns = now + settings.repeat_delay_ms(choice.repeat_delay) * 1_000_000}
+	repeating = {source = source, code = code, due_ns = now + u64(choice.repeat_delay) * 1_000_000}
 }
 
 repeatable :: proc "contextless" (code: u32, layout: settings.Keyboard_Layout, effective: u32) -> bool {
@@ -657,7 +657,7 @@ repeat_step :: proc "contextless" (choice: settings.Choice, now: u64) -> u32 {
 		}
 		return 0
 	}
-	rate := settings.repeats_per_second(choice.repeat_rate)
+	rate := u64(choice.repeat_rate)
 	effective := key_path.sticky_keys_effective(&sticky_keys, choice.sticky_keys)
 	if rate == 0 || effective & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 || !repeatable(key.code, choice.keyboard_layout, effective) {
 		repeating = {}

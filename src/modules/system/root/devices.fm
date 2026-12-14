@@ -1000,6 +1000,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	queue_pages := u64(pci.QUEUE_PAGES)
 	if single_message {
 		if !armed.iommu_covered || armed.iommu_group_id == 0 || armed.shared_iommu_group {
+			if intel_wifi do wifi_status = .Isolation
 			return armed, .Wrong_State
 		}
 	}

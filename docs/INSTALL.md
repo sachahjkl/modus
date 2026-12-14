@@ -341,11 +341,20 @@ images. It gives no block device to the system. The virtual machine uses
 a public test passphrase and checks that the console receives no text.
 
 On the laptop, check the network name in the Wi-Fi window.
+Click the keyboard layout or press F2 to change it for this field.
+Press F3 to show or hide the password. Escape clears the field.
+After submission, the window shows the connection stage or the reason the adapter stopped.
+An IPv4 address confirms local configuration. It does not confirm Internet access.
 Enter the passphrase on a local keyboard. Use 8 to 63 printable ASCII
 characters. To skip Wi-Fi, leave the field empty and press Enter.
 Only the derived key goes to the root service. It lasts for this boot.
 The first network request starts association. The prompt does not
 confirm that the access point accepted the key.
+
+After you enter or skip the passphrase, check the principal and session.
+The diskless image offers only Machine (principal 0). It has no named accounts.
+Use Left or Right to select i3 Tiling or Modus Desktop.
+Press Enter to continue. The choice lasts for this boot.
 
 On a mixed WPA2/WPA3 network, modus selects WPA2-PSK if the access
 point offers PSK and SAE with CCMP for both unicast and group traffic.

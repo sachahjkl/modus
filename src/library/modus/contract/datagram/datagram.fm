@@ -274,6 +274,7 @@ Control :: enum u32 {
 	// As Endpoint_Add, but values[2] is a read-only handle to one page
 	// with a Name_Grant. Only the network service receives this handle.
 	Endpoint_Add_Name = 4,
+	Address_Ready = 5, // Link up and IPv4 address assigned.
 }
 
 Name_Grant :: struct {
@@ -567,8 +568,8 @@ control_argument_name :: proc "contextless" (command: i64, argument: i64) -> str
 		return ""
 	}
 	switch member {
-	case .None:
-		// No control: its values have no names.
+	case .None, .Address_Ready:
+		// Neither takes arguments.
 	case .Endpoint_Add, .Endpoint_Add_Name:
 		names := [?]string{"ring", "region", "grant"}
 		return argument >= 1 && argument <= len(names) ? names[argument - 1] : ""

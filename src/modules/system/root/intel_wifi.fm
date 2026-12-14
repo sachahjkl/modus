@@ -9,6 +9,8 @@ rd :: #import "modus:contract/root_delegation"
 #import "modus:system"
 #import "modus:contract/frame"
 #import "modus:wifi_profile"
+#import "modus:contract/datagram"
+#import "modus:contract/enum_word"
 #import "modus:contract/root_ring"
 #import "driver:principals"
 
@@ -20,6 +22,38 @@ wifi_memory: system.Handle
 wifi_control: iwl7265.Service_Control
 wifi_profile_memory: system.Handle
 wifi_profile_address: rawptr
+
+wifi_status: wifi_profile.Status
+wifi_address_tag: u32
+
+wifi_progress :: proc "contextless" () -> wifi_profile.Status {
+	if wifi_status == .Address && wifi_address_tag == 0 {
+		for &service in started {
+			if service.process == 0 || service.network.head == nil do continue
+			tag := endpoint_next_tag()
+			if network_send(&service, {kind = u32(datagram.Control.Address_Ready), tag = tag}) do wifi_address_tag = tag
+			break
+		}
+	}
+	return wifi_status
+}
+
+wifi_failure :: proc "contextless" (word: u64) -> wifi_profile.Status {
+	issue := enum_word.member_of_word(iwl7265.Init_Refusal, word) or { return .Stopped }
+	switch issue {
+	case .None, .Stop: return .Stopped
+	case .Bad_Mapping: return .Mapping
+	case .Power, .Receive, .Configuration, .Command, .Command_Timeout, .Transmit: return .Startup
+	case .Transfer, .Alive_Timeout, .Alive_Refused: return .Firmware
+	case .Calibration: return .Calibration
+	case .Radio_Disabled: return .Radio_Off
+	case .Scan, .Results_Full: return .Scan
+	case .Authentication, .Association: return .Association
+	case .Key_Exchange: return .Exchange
+	case .Key_Installation: return .Install
+	}
+	unreachable()
+}
 
 wifi_configured :: proc "contextless" () -> bool {
 	return system.image_resource_find(image, "intel_wifi_profile") != nil || wifi_diskless()
@@ -70,9 +104,14 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 	kind := u32(root_ring.Root_Command.Wifi_Profile)
 	defer { #secure values^ = {} }
 	if item != find("unlock") || unlock_run.mode != .Unlock || unlock_run.stage != .Running ||
-	   wifi_profile_memory != 0 || !wifi_diskless() || system.image_resource_find(image, "intel_wifi_profile") != nil ||
+	   !wifi_diskless() || system.image_resource_find(image, "intel_wifi_profile") != nil ||
 	   system.image_resource_find(image, "no_block_devices") == nil {
 		return root_ring.refuse(answer, .Wrong_State, kind, .State, .Principals)
+	}
+	if wifi_profile_memory != 0 {
+		if values^ != wifi_profile.STATUS_QUERY do return root_ring.refuse(answer, .Wrong_State, kind, .State, .Principals)
+		answer[0] = u64(wifi_progress())
+		return .Succeeded
 	}
 	resource := system.image_resource_find(image, "wifi_selector")
 	selector: wifi_profile.Selector
@@ -93,6 +132,14 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 	}
 	wifi_profile_publish(&profile)
 	if wifi_profile_memory == 0 do return root_ring.refuse(answer, .Callee_Unavailable, kind, .State, .Principals)
+	wifi_status = .Starting
+	if _, present := classified_device_of_role(.Wireless_Device); !present {
+		wifi_status = .No_Adapter
+	} else {
+		refusal: [7]u64
+		if _, status := network_service(&refusal); status != .Succeeded && wifi_status == .Starting do wifi_status = .Startup
+	}
+	answer[0] = u64(wifi_status)
 	return .Succeeded
 }
 
@@ -102,6 +149,7 @@ wifi_deadline :: proc "contextless" () -> u64 {
 }
 
 wifi_ring_close :: proc "contextless" () {
+	if wifi_status == .Starting || wifi_status == .Associating || wifi_status == .Address || wifi_status == .Connected do wifi_status = .Stopped
 	system.ring_close(&wifi_ring)
 	system.close(wifi_memory)
 	wifi_process = nil
@@ -123,14 +171,17 @@ wifi_requests :: proc "contextless" (wait: ^system.Wait) {
 	if request, found := root_receive(&wifi_ring.commands, "the Intel wireless service"); found {
 		switch iwl7265.service_request(&wifi_control, request.kind, now) {
 		case .Revoke:
+			if request.kind == u32(iwl7265.Request.Stop) do wifi_status = wifi_failure(request.values[0])
 			started_process_stop(wifi_process)
 			return
 		case .Keep:
+			if request.kind == u32(iwl7265.Request.Serving) do wifi_status = .Address
 			if !wifi_process.bus_master_active || wifi_profile_memory == 0 {
 				started_process_stop(wifi_process)
 				return
 			}
 		case .Enable:
+			wifi_status = .Associating
 			place := wifi_process.device
 			if _, valid := classified_identity_at(place, .Wireless_Device); !valid || wifi_process.bus_master_active {
 				started_process_stop(wifi_process)

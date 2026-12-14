@@ -610,7 +610,7 @@ change :: proc "contextless" (choice: settings.Choice, zone_offset_minutes: i32,
 	if !values_same {
 		system.log_fact(.Info, Values_Changed{font = value_field(choice, .Font), subpixel_order = value_field(choice, .Subpixel_Order), pointer_theme = value_field(choice, .Pointer_Theme), grid_fit = value_field(choice, .Grid_Fit), keyboard_layout = value_field(choice, .Keyboard_Layout), appearance = value_field(choice, .Appearance), scale = value_field(choice, .Scale), tiling_modifier = value_field(choice, .Tiling_Modifier), store = store_field(keep_result)})
 		if current.repeat_delay != choice.repeat_delay || current.repeat_rate != choice.repeat_rate {
-			system.log_fact(.Info, Key_Repeat_Changed{delay_ms = settings.repeat_delay_ms(choice.repeat_delay), rate = settings.repeats_per_second(choice.repeat_rate)})
+			system.log_fact(.Info, Key_Repeat_Changed{delay_ms = u64(choice.repeat_delay), rate = u64(choice.repeat_rate)})
 		}
 	}
 	if current.zone_offset_minutes != zone {
@@ -1313,8 +1313,8 @@ setting_texts := [settings.Setting]Setting_Text {
 	.Sticky_Keys      = {"Sticky keys", "Latches modifier keys so shortcuts can be pressed one key at a time.", {0 = "Sticky keys off", 1 = "Sticky keys on"}},
 	.Slow_Keys_Ms     = {"Slow keys", "Minimum hold time before a key press is accepted.", {0 = "Slow keys off", 1 = "Short (150 ms)", 2 = "Medium (300 ms)", 3 = "Long (500 ms)"}},
 	.Audio_Muted      = {"Audio mute", "Mutes or unmutes master audio output.", {0 = "Unmuted", 1 = "Muted"}},
-	.Repeat_Delay     = {"Repeat delay", "Wait before a held key repeats.", {0 = "100 ms", 1 = "200 ms", 2 = "350 ms", 3 = "500 ms"}},
-	.Repeat_Rate      = {"Repeat rate", "Repetitions per second.", {0 = "Repeat off", 1 = "10", 2 = "25", 3 = "50"}},
+	.Repeat_Delay     = {"Repeat delay", "Wait in milliseconds before a held key repeats.", {}},
+	.Repeat_Rate      = {"Repeat rate", "Repeats per second, from 0 to 1000. Zero turns repeat off.", {}},
 }
 
 // Short, crisp segment labels for `draw_segmented_control` while `setting_texts`
@@ -1338,8 +1338,8 @@ segmented_short_labels := [settings.Setting][5]string {
 	.Sticky_Keys      = {0 = "Off", 1 = "On"},
 	.Slow_Keys_Ms     = {0 = "Off", 1 = "150 ms", 2 = "300 ms", 3 = "500 ms"},
 	.Audio_Muted      = {0 = "Unmuted", 1 = "Muted"},
-	.Repeat_Delay     = {0 = "100 ms", 1 = "200 ms", 2 = "350 ms", 3 = "500 ms"},
-	.Repeat_Rate      = {0 = "Off", 1 = "10", 2 = "25", 3 = "50"},
+	.Repeat_Delay     = {},
+	.Repeat_Rate      = {},
 }
 
 // Settings rendered as toggle switches instead of multi-segment bars.
@@ -1353,7 +1353,7 @@ setting_is_toggle :: proc "contextless" (setting: settings.Setting) -> bool {
 
 // Settings rendered as sliders instead of multi-segment bars (continuous or > 4 stops).
 setting_is_slider :: proc "contextless" (setting: settings.Setting) -> bool {
-	return setting == .Pointer_Speed
+	return setting == .Pointer_Speed || setting == .Repeat_Delay || setting == .Repeat_Rate
 }
 
 // Whether a toggle setting is currently in its "On" (right-side) visual state.
@@ -2365,6 +2365,81 @@ settings_layout :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Fra
 // The first line of the content in the view: the scroll bar and the wheel
 // move it, and the focus brings the element that has it into the view.
 view_scroll: int
+
+Repeat_Edit :: struct {
+	// Ten decimal digits hold a page word. One extra digit exposes overflow.
+	text: [11]u8,
+	count: int,
+	editing: bool,
+	track_maximum: int,
+}
+
+delay_edit, rate_edit: Repeat_Edit
+
+repeat_number :: proc "contextless" (setting: settings.Setting, text: string) -> (value: u32, ok: bool) {
+	if len(text) == 0 do return 0, false
+	for index in 0 ..< len(text) {
+		ch := text[index]
+		if ch < '0' || ch > '9' do return 0, false
+		digit := u32(ch - '0')
+		if value > (max(u32) - digit) / 10 do return 0, false
+		value = value * 10 + digit
+	}
+	return value, settings.value_valid(setting, value)
+}
+
+repeat_control :: proc "contextless" (frame: ^interface.Frame, area: interface.Area, setting: settings.Setting, current: u32, locked: bool, focus_area: ^interface.Area) -> (next: u32, redraw: bool) {
+	delay := setting == .Repeat_Delay
+	edit := delay ? &delay_edit : &rate_edit
+	name := delay ? "Repeat delay in milliseconds" : "Repeats per second"
+	slider_id := interface.identity_with(interface.identity("repeat slider"), int(setting))
+	field_id := interface.identity_with(interface.identity("repeat number"), int(setting))
+	// Leave room for ten digits and the inset of the text input.
+	field_width := 10 * graphics.CELL_WIDTH + 20
+	track := interface.Area{area.x, area.y, max(0, area.width - field_width - 8), area.height}
+	field := interface.Area{area.x + track.width + 8, area.y, field_width, area.height}
+	minimum := delay ? settings.REPEAT_DELAY_MIN_MS : 0
+	// Changing the range during a drag moves the thumb away from the pointer.
+	if frame.state.pressed != slider_id || edit.track_maximum == 0 {
+		edit.track_maximum = delay ? max(1000, int(current)) : settings.REPEAT_RATE_MAX
+	}
+	initial := delay ? settings.REPEAT_DELAY_DEFAULT_MS : settings.REPEAT_RATE_DEFAULT
+	value := int(current)
+	slider := interface.slider(frame, track, slider_id, &value, minimum, edit.track_maximum, 1, locked, setting_texts[setting].title, initial)
+	if slider.focused do focus_area^ = track
+	next = u32(value)
+	redraw = slider.changed
+	if slider.changed || locked || frame.state.focus != field_id do edit.editing = false
+	if !edit.editing {
+		builder: interface.Text_Builder
+		interface.text_put_number(&builder, u64(next))
+		edit.count = copy(edit.text[:], interface.text_of(&builder))
+	}
+	if locked {
+		interface.draw_text(frame.table, field.x, field.y + (field.height - interface.LINE) / 2, string(edit.text[:edit.count]), graphics.colors.dim, interface.FONT_INTERFACE)
+		return
+	}
+	result := interface.text_input(frame, field, field_id, edit.text[:], &edit.count, name = name)
+	if !result.focused do return
+	focus_area^ = field
+	edit.editing = true
+	if result.activated {
+		if parsed, ok := repeat_number(setting, string(edit.text[:edit.count])); ok {
+			next = parsed
+		}
+		edit.editing = false
+		redraw = true
+	} else {
+		for &key in frame.input.keys[:frame.input.key_count] {
+			if !key.taken && key.code == display.KEY_ESCAPE {
+				key.taken = true
+				edit.editing = false
+				redraw = true
+			}
+		}
+	}
+	return
+}
 
 // setting_slider draws an ordered multi-stop setting as a horizontal slider
 // with a readout pill on the right.
@@ -3856,6 +3931,20 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 								window_change(changed, choice.zone_offset_minutes, given)
 							}
 						}
+					} else if setting == .Repeat_Delay || setting == .Repeat_Rate {
+						next, redraw := repeat_control(&frame, control_area, setting, values[setting], locked, &focus_area)
+						if next != values[setting] {
+							changed := choice
+							if setting == .Repeat_Delay {
+								changed.repeat_delay = next
+							} else {
+								changed.repeat_rate = next
+							}
+							given: settings.Given
+							given.values[setting] = true
+							window_change(changed, choice.zone_offset_minutes, given)
+						}
+						if redraw do outcome.draw_again = true
 					} else if setting_is_slider(setting) {
 						slider_result, chosen_place := setting_slider(&frame, control_area, category, setting, values, locked)
 						if slider_result.focused {
@@ -4188,7 +4277,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_fact(.Warning, Pass_Refused{word = ctx.values[settings.VALUE_PASS]})
 		system.stop(.Refused)
 	}
-	if pass != .Window do store_open(ctx)
+	if pass != .Window do _ = store_open(ctx)
 	switch pass {
 	case .Window:
 		// The worker opens the store after the first frame.

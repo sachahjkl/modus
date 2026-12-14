@@ -14,7 +14,7 @@
 @(test)
 a_page_left_in_a_change :: proc(t: ^testing.T) {
 	page: Page
-	written := Choice{font = .Spleen, subpixel_order = .None, pointer_theme = .Of_The_System, grid_fit = .Off, keyboard_layout = .French, appearance = .Light, scale = .Eleven_Eighths}
+	written := Choice{font = .Spleen, subpixel_order = .None, pointer_theme = .Of_The_System, grid_fit = .Off, keyboard_layout = .French, appearance = .Light, scale = .Eleven_Eighths, repeat_delay = 1}
 	write(&page, written, 330, .Light)
 	choice, ok := read(&page)
 	testing.expect(t, ok)
@@ -140,6 +140,13 @@ refused_words_of :: proc(setting: Setting, words: ^[16]u32) -> int {
 		for word in ([?]u32{0, 1, scale_factor.EIGHTHS_OF_ONE - 1, u32(scale_factor.Scale.Sixteen_Eighths) + 1}) {
 			add(words, &count, word)
 		}
+	} else if setting == .Repeat_Delay {
+		add(words, &count, 0)
+		return count
+	} else if setting == .Repeat_Rate {
+		add(words, &count, REPEAT_RATE_MAX + 1)
+		add(words, &count, max(u32))
+		return count
 	} else if setting == .Window_Gap {
 		add(words, &count, WINDOW_GAP_MAX + 1)
 		add(words, &count, WINDOW_GAP_MAX + 2)
@@ -231,7 +238,7 @@ the_place_of_a_word :: proc(t: ^testing.T) {
 // value changed makes them differ, for each setting.
 @(test)
 values_differ_compares_the_values_only :: proc(t: ^testing.T) {
-	first := Choice{font = .Spleen, subpixel_order = .None, grid_fit = .Off, keyboard_layout = .French, appearance = .Auto, scale = .Ten_Eighths, change_count = 2}
+	first := Choice{font = .Spleen, subpixel_order = .None, grid_fit = .Off, keyboard_layout = .French, appearance = .Auto, scale = .Ten_Eighths, repeat_delay = REPEAT_DELAY_DEFAULT_MS, change_count = 2}
 	second := first
 	second.change_count = 1_000_002
 	testing.expect(t, !values_differ(first, second))
@@ -256,8 +263,8 @@ values_differ_compares_the_values_only :: proc(t: ^testing.T) {
 		sticky_keys      = .On,
 		slow_keys_ms     = .Long,
 		audio_muted      = .On,
-		repeat_delay     = .Long,
-		repeat_rate      = .Medium,
+		repeat_delay     = 501,
+		repeat_rate      = 27,
 		master_volume    = 50,
 	}
 	other_values := values_of(other)
@@ -1045,8 +1052,8 @@ chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	chosen.pointer_speed = .Fast
 	chosen.master_volume = 65
 	chosen.audio_muted = .On
-	chosen.repeat_delay = .Long
-	chosen.repeat_rate = .Slow
+	chosen.repeat_delay = 327
+	chosen.repeat_rate = 37
 	kept := kept_changes_of(defaults, 0, chosen, 0)
 	testing.expect_value(t, kept.count, 8)
 
@@ -1062,8 +1069,8 @@ chosen_settings_survive_a_record_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, restored.pointer_speed, Pointer_Speed.Fast)
 	testing.expect_value(t, restored.master_volume, Master_Volume(65))
 	testing.expect_value(t, restored.audio_muted, Audio_Muted.On)
-	testing.expect_value(t, repeat_delay_ms(restored.repeat_delay), u64(500))
-	testing.expect_value(t, repeats_per_second(restored.repeat_rate), u64(10))
+	testing.expect_value(t, restored.repeat_delay, u32(327))
+	testing.expect_value(t, restored.repeat_rate, u32(37))
 	testing.expect(t, !values_differ(restored, chosen))
 	testing.expect_value(t, layers.values[.Keyboard_Layout], chosen_values.Layer.Chosen)
 	testing.expect_value(t, layers.values[.Pointer_Speed], chosen_values.Layer.Chosen)
@@ -1133,8 +1140,27 @@ continuous_window_gap_and_open_category :: proc(t: ^testing.T) {
 	testing.expect_value(t, take_requested_category(&page), Open_Category.Default)
 }
 
+repeat_number_edges :: proc(t: ^testing.T) {
+	choice := choice_default()
+	testing.expect(t, choice.repeat_delay == 200 && choice.repeat_rate == 50)
+	testing.expect(t, !setting_borders[.Repeat_Delay](u64(max(u32)) + 1))
+	testing.expect(t, !setting_borders[.Repeat_Rate](max(u64)))
+	for delay in ([?]u32{1, 257, max(u32)}) {
+		for rate in ([?]u32{0, 1, 256, REPEAT_RATE_MAX}) {
+			choice.repeat_delay = delay
+			choice.repeat_rate = rate
+			page: Page
+			write(&page, choice, 0, .Dark)
+			read_back, ok := read(&page)
+			testing.expect(t, ok && read_back.repeat_delay == delay && read_back.repeat_rate == rate)
+			testing.expect(t, value_name_of(.Repeat_Delay, delay) == "" && value_name_of(.Repeat_Rate, rate) == "")
+		}
+	}
+}
+
 run_settings_test :: proc() -> int {
 	state: testing.T
+	repeat_number_edges(&state)
 	chosen_settings_survive_a_record_round_trip(&state)
 	continuous_window_gap_and_open_category(&state)
 	a_page_left_in_a_change(&state)

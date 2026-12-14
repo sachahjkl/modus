@@ -3238,11 +3238,20 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			cursor := qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 77696669", 0, timeout_ms) or { print_session_failure(arena, "Wi-Fi prompt", &sess); return false }
 			// Use only a public fixture. A console that took the keys must fail the test.
 			skip := disks == .Usb_With_Test_Disk
-			if !qmp_type_ascii_line(arena, &sess, "" if skip else "testwifi") do return false
+			if !skip {
+				if !qmp_tap_keys(arena, &sess, []string{"f2", "f3", "a", "ret", "f3"}) do return false
+			}
+			if !qmp_type_ascii_line(arena, &sess, "" if skip else "estwifi") do return false
+			if !skip {
+				cursor = qemu_session_wait_for(arena, &sess, "[unlock] #00000000:346df2 05", cursor, timeout_ms) or { return false }
+				if !qmp_send_key_name(arena, &sess, "ret", false) do return false
+			}
+			cursor = qemu_session_wait_for(arena, &sess, "[unlock] #00000000:4c7d0b", cursor, timeout_ms) or { return false }
+			if !qmp_tap_keys(arena, &sess, []string{"right", "left", "ret"}) do return false
 			_ = machine_fact(arena, &sess, "[root] #", "01i01i756e6c6f636b", cursor, timeout_ms) or { return false }
 			log := strings.to_string(&sess.com1_log)
 			if strings.contains(log, "7465737477696669") || strings.contains(log, "testwifi") do return false
-			if strings.contains(log, "[unlock] #00000000:501ce5") == skip do return false
+			if strings.contains(log, "[unlock] #00000000:571917") == skip do return false
 			if skip {
 				out_str("modustool: [PASS] empty Wi-Fi input left the session without a profile\n")
 			} else {
@@ -3272,6 +3281,16 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 				if !qmp_tap_keys(arena, &sess, []string{"backspace"}) do return false
 			}
 			out_str("modustool: [PASS] USB console completed settings.set( before connection\n")
+			if !qmp_type_ascii_line(arena, &sess, "start(\"settings\")") do return false
+			cursor = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 73657474696e6773", cursor, timeout_ms) or { return false }
+			if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
+			_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
+			cursor = len(strings.to_string(&sess.com1_log))
+			if !qmp_type_ascii_line(arena, &sess, "settings.set(keyboard_layout = .french)") do return false
+			_ = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el6672656e6368h6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
+			if !settings_shutdown(arena, &sess, timeout_ms) do return false
+			out_str("modustool: [PASS] diskless settings applied French and accepted shutdown() on AZERTY\n")
+			return true
 		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false
 		if _, typed := machine_fact(arena, &sess, "[console] #", "0ai73687574646f776e2829", 0, timeout_ms); !typed ||

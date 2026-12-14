@@ -69,7 +69,7 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 	refusal := iwl7265.start_radio(&session, driver_harness.mmio_register_io(registers), {now = now, yield_cpu = yield_cpu}, dma, &firmware.image, calibration[:])
 	if refusal == .None {
 		if configured do refusal = serve_frames(ctx, &session, &frames, &control)
-		if iwl7265.stop_radio(&session) != .None do refusal = .Stop
+		if stopped := iwl7265.stop_radio(&session); stopped != .None && refusal == .None do refusal = .Stop
 	}
 	if refusal != .None {
 		system.log_fact(.Error, Init_Refused{stage = u64(refusal)})
@@ -78,7 +78,7 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 	}
 	// Even a stop timeout must keep both DMA views and the domain alive.
 	// Root clears bus master and stops this process in that order.
-	_ = system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Stop)})
+	_ = system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Stop), values = {0 = u64(refusal)}})
 	for {
 		wait := system.wait_begin()
 		system.wait_end(&wait)

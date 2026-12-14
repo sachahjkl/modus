@@ -75,6 +75,11 @@ desktop_size_follow_screen :: proc "contextless" (zones: bool) {
 	desktop_width, desktop_height = logical_pixel_of(screen.width), logical_pixel_of(screen.height)
 	if zones {
 		desktop_features_resize() // desktop_features.odin
+		for &client in clients {
+			if client.created && is_unlock_client(&client) {
+				client.x, client.y = unlock_card_origin(&client)
+			}
+		}
 	}
 	before_x, before_y := pointer_x, pointer_y
 	pointer_x = clamp(pointer_x, 0, max(desktop_width - 1, 0))
@@ -216,6 +221,10 @@ window_fit_after_scale :: proc "contextless" (client: ^Client) {
 // window_size_ask, so the window keeps it as wanted and gets it back when
 // the work area grows.
 window_fit_target :: proc "contextless" (client: ^Client) -> (x, y, width, height, wanted_width, wanted_height: int) {
+	if is_unlock_client(client) {
+		x, y = unlock_card_origin(client)
+		return x, y, client.width, client.height, client.wanted_width, client.wanted_height
+	}
 	chrome_width, chrome_height := window_chrome_of(client) // window_resize.odin
 	x, y = client.x, client.y
 	width, height = client.wanted_width, client.wanted_height

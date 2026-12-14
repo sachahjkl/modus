@@ -32,7 +32,7 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	refusal :: "01m01m6f726368617264"
 	// Act_Names_Given: one session mode from the window named unlock.
 	mode :: "01m756e6c6f636b"
-	window :: "[unlock] #00000000:2701c2 "
+	window :: "[compositor] #00000000:087d70 756e6c6f636b"
 	// Wait for the root service to reap unlock (Itself, Done). Only one
 	// instance can run, including the initial scan of the empty disk.
 	stopped :: "01i01i756e6c6f636b"

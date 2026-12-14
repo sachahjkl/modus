@@ -3,6 +3,7 @@
 
 _ft :: #import "std:testing"
 #import "std:testing"
+#import "modus:display"
 
 @(test)
 sessions_parse_lex_records :: proc(t: ^testing.T) {
@@ -110,11 +111,43 @@ unlock_choices_fit :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+diskless_session_input :: proc(t: ^testing.T) {
+	mode = .Wifi
+	typed[0], typed_count = 'x', 1
+	enter(nil)
+	testing.expect(t, mode == .Wifi && typed_count == 1 && typed[0] == 'x')
+	key_run(nil, {code = KEY_F3})
+	testing.expect(t, wifi_visible)
+	key_run(nil, {code = KEY_F2})
+	testing.expect(t, unlock_hints.keyboard_layout == .French && typed[0] == 'x')
+	key_run(nil, {code = display.KEY_ESCAPE})
+	enter(nil)
+	testing.expect(t, mode == .Machine_Session && session_picker_visible())
+	machine_session_begin(nil)
+	testing.expect(t, !message_failed && sessions.count == 2 && session_ui.state == .Focused)
+	key_run(nil, {character = 'x'})
+	testing.expect(t, typed_count == 0)
+	key_run(nil, {code = display.KEY_RIGHT})
+	testing.expect_value(t, sessions_current_mode(&sessions), Session_Mode.Floating)
+	key_run(nil, {code = display.KEY_LEFT})
+	testing.expect_value(t, sessions_current_mode(&sessions), Session_Mode.I3)
+	key_run(nil, {character = '\n'})
+	testing.expect(t, mode == .Done)
+	mode = .Wifi
+	typed_count = copy(typed[:], transmute([]u8)"password")
+	enter(nil)
+	testing.expect(t, mode == .Machine_Session && typed_count == 8)
+	erase(typed[:])
+	typed_count = 0
+}
+
 run_sessions_test :: proc() -> int {
 	state: _ft.T
 	sessions_parse_lex_records(&state)
 	sessions_parse_rejects_legacy_tsv_and_bad_syntax(&state)
 	sessions_default_fallback_and_cycling(&state)
 	unlock_choices_fit(&state)
+	diskless_session_input(&state)
 	return state.failed
 }

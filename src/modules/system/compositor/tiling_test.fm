@@ -6,6 +6,7 @@ _ft :: #import "std:testing"
 #import "internal:compositor/palette"
 #import "modus:contract/draw_record"
 #import "modus:contract/ring"
+#import "modus:contract/scale_factor"
 #import "modus:contract/settings"
 wmp :: #import "modus:contract/wm_protocol"
 #import "modus:display"
@@ -509,6 +510,46 @@ typed_dmenu_filtering_navigation_and_value :: proc(t: ^testing.T) {
 	testing.expect_value(t, dmenu_key(&s, display.KEY_UP, 0), Dmenu_Status.Open)
 	testing.expect_value(t, s.selected, 3)
 	testing.expect_value(t, dmenu_key(&s, display.KEY_ESCAPE, 0), Dmenu_Status.Cancelled)
+}
+
+@(test)
+protected_wifi_card_follows_primary_screen :: proc(t: ^testing.T) {
+	saved_w, saved_h := desktop_width, desktop_height
+	saved_screen, saved_scale := screen, scale
+	saved_ready, saved_i3 := tiling_shell_ready, tiling_session_i3
+	saved_ctrl, saved_client := tiling_controller_state, clients[0]
+	defer {
+		desktop_width, desktop_height = saved_w, saved_h
+		screen, scale = saved_screen, saved_scale
+		tiling_shell_ready, tiling_session_i3 = saved_ready, saved_i3
+		tiling_controller_state, clients[0] = saved_ctrl, saved_client
+	}
+	tiling_shell_ready, tiling_session_i3 = true, true
+	manager := &tiling_controller_state.manager
+	tiling_init(manager)
+	testing.expect(t, tiling_insert(manager, 0, 0))
+	card := &clients[0]
+	card^ = {created = true, width = 580, height = 324, wanted_width = 580, wanted_height = 324, decoration = .Client}
+	copy(card.title[:], transmute([]u8)string("wifi"))
+	card.local_input_only = true
+	testing.expect(t, !is_unlock_client(card))
+	card.exclude_from_capture = true
+	card.tiling_rect = {1440, 0, 480, 540}
+	tiling_notify_window_opened(0)
+	testing.expect(t, !manager.window_present[0])
+
+	screen.width, screen.height = 1920, 1080
+	factors := [3]scale_factor.Scale{.Eight_Eighths, .Nine_Eighths, .Ten_Eighths}
+	for factor in factors {
+		scale = factor
+		desktop_width, desktop_height = logical_pixel_of(screen.width), logical_pixel_of(screen.height)
+		card.x, card.y = 1100, 12
+		card.x, card.y, _, _, _, _ = window_fit_target(card)
+		card.surface.width, card.surface.height = screen_pixel_of(card.width), screen_pixel_of(card.height)
+		box := surface_screen_box(card)
+		testing.expect(t, abs(box.left + box.right - screen.width) <= 2)
+		testing.expect(t, abs(box.top + box.bottom - screen.height) <= 2)
+	}
 }
 
 @(test)
@@ -1931,6 +1972,7 @@ run_tiling_test :: proc() -> int {
 	tiling_i3_work_area_and_bottom_i3bar(&state)
 	tiling_mod_r_resize_mode_and_mod_right_drag(&state)
 	typed_dmenu_filtering_navigation_and_value(&state)
+	protected_wifi_card_follows_primary_screen(&state)
 	tiling_strict_clipping_and_content_box(&state)
 	tiling_empty_i3_session_on_initial_unlock(&state)
 	tiling_csd_floating_clamping_and_hints(&state)

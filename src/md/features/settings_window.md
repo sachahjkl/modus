@@ -30,7 +30,15 @@ A principal who opens the window must see each choice, what it does, the value i
 
 The Keyboard card keeps the initial delay and the repeat rate separately.
 The default is 200 ms, then 50 presses per second, for short holds while editing.
-A rate of Off leaves the delay intact. Both values use the same plan, session and store as the layout.
+The input service waits in whole milliseconds. One millisecond is the
+shortest delay and sets the fastest rate at 1,000 repeats per second.
+Zero disables repeat without losing the delay. The page holds the delay
+in a 32-bit unsigned word. The store and plan use `repeat_delay_ms` and
+`repeats_per_second`. New names prevent a stored preset index from
+becoming a delay or rate.
+The delay slider covers the first second for easy pointing. A longer
+typed delay extends the track. Its range stays fixed during a drag. Enter commits a complete number so intermediate
+digits never change the rate of a held key. Escape discards the edit.
 
 ## Saved settings in System
 
@@ -94,6 +102,7 @@ it drew. Only the worker owns the poll deadlines.
 ## Subtle points
 
 - **One writer, the store first when present.** When `settings` has a private store, a change is written to the store first, then to the page (`change_decision`).
+- **A storage connection does not imply a private store.** Even without a data disk, the window maps fonts and pointer themes from read-only image trees. The root service names the storage mode in the context of each settings pass. In session mode the page carries choices across passes. A refused read in private store mode never selects session mode.
 - **One process settings at a time.** The root service raises the running window on a second start.
 - **The act names.** Each of the seven core settings registers `settings.set:<setting>` on its active control when visible, so the Super palette jumps directly to it.
 - **The element names are the labels.** Each option segment, scale stop, and language button keeps its distinct label as its element name.

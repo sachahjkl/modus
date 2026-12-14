@@ -1107,7 +1107,17 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 settings_keyboard_click :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&layout_tree_lock)
 	defer sync.spin_lock_release(&layout_tree_lock)
-	has_store = false
+	for word in ([?]u64{2, max(u64)}) {
+		private_store, valid := private_store_of(word, true)
+		testing.expect(t, !valid && !private_store)
+	}
+	private_store, usable := private_store_of(u64(settings.Storage_Mode.Private_Store), false)
+	testing.expect(t, !usable && !private_store)
+	private_store, usable = private_store_of(u64(settings.Storage_Mode.Private_Store), true)
+	testing.expect(t, usable && private_store)
+	// A diskless window still has a connection for fonts and pointer themes.
+	has_store, usable = private_store_of(u64(settings.Storage_Mode.Session), true)
+	testing.expect(t, usable && !has_store)
 	page = nil
 	kept_plan = {}
 	kept_record_length = 0
@@ -1174,6 +1184,13 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 	settings.write(&live_page, merged, 0, .Dark)
 	committed, valid := settings.read(&live_page)
 	testing.expect(t, valid)
+	// A later settings pass starts with only the page and its image trees.
+	page = &live_page
+	defer page = nil
+	kept_record_length = 0
+	kept_choice = {}
+	testing.expect_value(t, kept_load(), Kept_Load.No_Store)
+	testing.expect_value(t, kept_choice.keyboard_layout, settings.Keyboard_Layout.French)
 	// A service call can commit a layout before the next picker action.
 	testing.expect(t, owner_layout_refused(&store_shared, choice.keyboard_layout, .Unchanged))
 	testing.expect(t, !owner_layout_refused(&store_shared, choice.keyboard_layout, .Cleared))
@@ -1185,6 +1202,56 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 	window_store_sync()
 	testing.expect_value(t, store_view.active_layout, settings.Keyboard_Layout.French)
 	testing.expect_value(t, keyboard_subtitle(&store_view, false), "Layout changes last only for this session.")
+}
+
+settings_repeat_controls :: proc(t: ^testing.T) {
+	for bad in ([?]string{"", "-1", "1.5", "12a", "1001", "42949672960"}) {
+		_, ok := repeat_number(.Repeat_Rate, bad)
+		testing.expect(t, !ok)
+	}
+	for bad in ([?]string{"0", "4294967296", "42949672960"}) {
+		_, ok := repeat_number(.Repeat_Delay, bad)
+		testing.expect(t, !ok)
+	}
+	delay, parsed := repeat_number(.Repeat_Delay, "4294967295")
+	testing.expect(t, parsed && delay == max(u32))
+
+	records: [256]interface.Draw_Record
+	text: [1024]u8
+	table := interface.Draw_Table{records = records[:], text = text[:]}
+	state: interface.Interface_State
+	focus: interface.Area
+	slider := interface.identity_with(interface.identity("repeat slider"), int(settings.Setting.Repeat_Rate))
+	field := interface.identity_with(interface.identity("repeat number"), int(settings.Setting.Repeat_Rate))
+	rate_edit = {}
+	defer rate_edit = {}
+	for expected, step in ([?]u32{50, 51, 0, 50, 37, 50}) {
+		input: interface.Input
+		state.focus = slider
+		switch step {
+		case 0, 1:
+			_ = interface.input_add(&input, {kind = .Key, code = display.KEY_RIGHT, pressed = true})
+		case 2:
+			state.pressed = slider
+			input.button_held = true
+			input.pointer_known = true
+			input.pointer_x = 0
+		case 3, 4, 5:
+			state.focus = field
+			if step != 4 {
+				_ = interface.input_add(&input, {kind = .Key, character = 'a', modifiers = display.MODIFIER_CONTROL, pressed = true})
+				_ = interface.input_add(&input, {kind = .Key, character = '3', pressed = true})
+				_ = interface.input_add(&input, {kind = .Key, character = '7', pressed = true})
+			}
+			if step == 4 do _ = interface.input_add(&input, {kind = .Key, code = display.KEY_ENTER, pressed = true})
+			if step == 5 do _ = interface.input_add(&input, {kind = .Key, code = display.KEY_ESCAPE, pressed = true})
+		}
+		frame := interface.frame_begin(&table, &state, &input)
+		value, _ := repeat_control(&frame, {0, 0, 300, 30}, .Repeat_Rate, 50, step == 0, &focus)
+		interface.frame_end(&frame)
+		testing.expect_value(t, value, expected)
+	}
+	testing.expect(t, !rate_edit.editing)
 }
 
 run_settings_tests :: proc() -> int {
@@ -1210,6 +1277,7 @@ run_settings_tests :: proc() -> int {
 	settings_picker_focus(&t)
 	settings_keyboard_click(&t)
 	settings_pending_volume(&t)
+	settings_repeat_controls(&t)
 	settings_startup_handoff(&t)
 	return t.failed
 }

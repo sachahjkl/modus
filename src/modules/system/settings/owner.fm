@@ -203,11 +203,28 @@ owner_publish :: proc "contextless" (languages_done: bool = false, stale: bool =
 	system.word_wake(&discovered_dirty)
 }
 
-store_open :: proc "contextless" (ctx: ^system.Context) {
-	store, has_store = storage.open(ctx)
+// A connection can serve image trees alone. A missing connection must
+// never turn a promised private store into a session-only choice.
+private_store_of :: proc "contextless" (word: u64, connected: bool) -> (private_store, ok: bool) {
+	mode, valid := settings.storage_mode_of_word(word)
+	if !valid do return false, false
+	switch mode {
+	case .Session: return false, true
+	case .Private_Store: return connected, connected
+	}
+	return false, false
+}
+
+store_open :: proc "contextless" (ctx: ^system.Context) -> bool {
+	connected: bool
+	store, connected = storage.open(ctx)
+	valid: bool
+	has_store, valid = private_store_of(ctx.values[settings.VALUE_STORAGE], connected)
+	if !valid do system.stop(.Refused)
 	if !has_store {
 		system.log_fact(.Warning, No_Store{})
 	}
+	return connected
 }
 
 // The renderer has its own record room. The worker must not borrow it.
@@ -276,9 +293,9 @@ window_store_sync :: proc "contextless" () {
 }
 
 owner_entry :: proc "c" (argument: rawptr) -> ! {
-	store_open((^system.Context)(argument))
+	connected := store_open((^system.Context)(argument))
 	resources: Startup_Resources
-	if has_store {
+	if connected {
 		resources.fonts = display.font_mappings_read(&store)
 		preview_load(&resources)
 	}

@@ -315,15 +315,15 @@ tiling_notify_window_opened :: proc "contextless" (index: int) {
 		return
 	}
 	client := &clients[index]
-	// Keep the modal unlock dialog and layer-shell surfaces out of the tiling tree.
-	if is_unlock_client(client) || client.is_layer_surface {
-		return
-	}
 	// Defensive state-machine reset for rapid close/reopen slot reuse:
 	// evict any stale BSP leaf and reset floating strictly from decoration.
 	m := &tiling_controller_state.manager
 	if m.window_present[index] {
 		tiling_remove(m, index)
+	}
+	// A modal card or layer must not inherit the previous occupant's tile.
+	if is_unlock_client(client) || client.is_layer_surface {
+		return
 	}
 	client.tiling_decline_retries = 0
 	// Client-decorated windows provide their own frame.

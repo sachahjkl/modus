@@ -1791,8 +1791,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 		// Render the unlock login manager as a centered borderless card over
 		// the full-screen dark backdrop.
 		client.decoration = .Client
-		client.x = max(0, (desktop_width - client.width) / 2)
-		client.y = max(0, (desktop_height - client.height) / 2)
+		client.x, client.y = unlock_card_origin(client)
 	} else {
 		// A free place of the work area, or a cascade place that covers no title
 		// (src/md/features/window_placement.md). A window larger than the work
@@ -2392,6 +2391,10 @@ window_content_box :: proc "contextless" (client: ^Client) -> (win_x, win_y, con
 
 // The console can finish opening behind a modal login card.
 unlock_keyboard: ^Client
+
+unlock_card_origin :: proc "contextless" (client: ^Client) -> (x, y: int) {
+	return max(0, (desktop_width - client.width) / 2), max(0, (desktop_height - client.height) / 2)
+}
 
 is_unlock_client :: proc "contextless" (client: ^Client) -> bool {
 	if client == nil do return false

@@ -714,8 +714,10 @@ the_interface_text_follows_the_setting_of_the_font :: proc(t: ^testing.T) {
 		kind: Font_Kind,
 	}
 	cases := [?]Case{{.Spleen, .Cells_8x16}, {.Vector, .Interface}, {.Spleen, .Cells_8x16}}
+	choice := settings.choice_default()
 	for each in cases {
-		settings.write(page, settings.Choice{font = each.font, scale = scale_factor.DEFAULT}, 0, .Dark)
+		choice.font = each.font
+		settings.write(page, choice, 0, .Dark)
 		testing.expect(t, display.text_settings_apply(), "the change of the font is told")
 		testing.expect(t, !display.text_settings_apply(), "a read with no change tells no change")
 		testing.expect_value(t, font_in_use(&table, FONT_INTERFACE, 5).kind, each.kind)
@@ -730,7 +732,8 @@ the_interface_text_follows_the_setting_of_the_font :: proc(t: ^testing.T) {
 	// interface font with vector.
 	for each in cases[:2] {
 		page.change_count = 0
-		settings.write(page, settings.Choice{font = each.font, scale = scale_factor.DEFAULT}, 0, .Dark)
+		choice.font = each.font
+		settings.write(page, choice, 0, .Dark)
 		_ = display.text_settings_apply()
 		memory^ = {}
 		table = font_table_of(memory, &font.font)

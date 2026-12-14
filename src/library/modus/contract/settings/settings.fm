@@ -75,6 +75,16 @@ PAGE_ADDRESS :: fixed_addresses.SETTINGS_PAGE_ADDRESS // Where a process maps th
 PRESENTATION_PAGE_ADDRESS :: fixed_addresses.PRESENTATION_PAGE_ADDRESS
 GRANT_PAGE :: 12 // The handle of the context of the process `settings`: the page, with Read and Write.
 VALUE_PASS :: op.CONTEXT_VALUE_SETTINGS_PASS // The process `settings`: the word of its Pass.
+VALUE_STORAGE :: op.CONTEXT_VALUE_SETTINGS_STORAGE
+
+Storage_Mode :: enum u64 {
+	Session = 0,
+	Private_Store = 1,
+}
+
+storage_mode_of_word :: proc "contextless" (word: u64) -> (mode: Storage_Mode, ok: bool) {
+	return enum_word.member_of_word(Storage_Mode, word)
+}
 
 // The pass that the process `settings` runs, as its starter names it in
 // the context value VALUE_PASS. The values cross the context, so they are
@@ -380,29 +390,11 @@ slow_keys_milliseconds :: proc "contextless" (mode: Slow_Keys_Ms) -> u32 {
 	return 0
 }
 
-Repeat_Delay :: enum u32 {
-	Brief = 0,
-	Short = 1,
-	Medium = 2,
-	Long = 3,
-}
-
-Repeat_Rate :: enum u32 {
-	Off = 0,
-	Slow = 1,
-	Medium = 2,
-	Fast = 3,
-}
-
-repeat_delay_ms :: proc "contextless" (delay: Repeat_Delay) -> u64 {
-	delays := [Repeat_Delay]u64{.Brief = 100, .Short = 200, .Medium = 350, .Long = 500}
-	return delays[delay]
-}
-
-repeats_per_second :: proc "contextless" (rate: Repeat_Rate) -> u64 {
-	rates := [Repeat_Rate]u64{.Off = 0, .Slow = 10, .Medium = 25, .Fast = 50}
-	return rates[rate]
-}
+// The input wait uses milliseconds. Zero is the absent deadline.
+REPEAT_DELAY_MIN_MS :: 1
+REPEAT_RATE_MAX :: 1000 // One repeat per millisecond.
+REPEAT_DELAY_DEFAULT_MS :: 200
+REPEAT_RATE_DEFAULT :: 50
 
 // Whether master audio output is muted.
 Audio_Muted :: enum u32 {
@@ -454,7 +446,7 @@ Description :: struct {
 	name:        string, // The name in the exports and in the console: "subpixel_order".
 	title:       string, // For the window.
 	value_names: [VALUE_NAME_CAPACITY]string, // The name of each value, by its place; "" past the values.
-	value_count: u32, // The values of the setting.
+	value_count: u32, // Number of named values. Numeric controls have none.
 	first_word:  u32, // The word of the value at the place 0: the word of a value is its place plus this.
 }
 
@@ -481,8 +473,8 @@ descriptions := [Setting]Description {
 	.Sticky_Keys      = {"sticky_keys", "sticky keys", {0 = "off", 1 = "on"}, len(Sticky_Keys), 0},
 	.Slow_Keys_Ms     = {"slow_keys_ms", "slow keys", {0 = "off", 1 = "short", 2 = "medium", 3 = "long"}, len(Slow_Keys_Ms), 0},
 	.Audio_Muted      = {"audio_muted", "audio muted", {0 = "off", 1 = "on"}, len(Audio_Muted), 0},
-	.Repeat_Delay     = {"repeat_delay", "repeat delay", {0 = "brief", 1 = "short", 2 = "medium", 3 = "long"}, len(Repeat_Delay), 0},
-	.Repeat_Rate      = {"repeat_rate", "repeat rate", {0 = "off", 1 = "slow", 2 = "medium", 3 = "fast"}, len(Repeat_Rate), 0},
+	.Repeat_Delay     = {"repeat_delay_ms", "repeat delay", {}, 0, REPEAT_DELAY_MIN_MS},
+	.Repeat_Rate      = {"repeats_per_second", "repeat rate", {}, 0, 0},
 }
 #assert(len(scale_factor.Scale) <= VALUE_NAME_CAPACITY)
 #assert(len(Keyboard_Layout) <= VALUE_NAME_CAPACITY)
@@ -510,6 +502,7 @@ value_name_of :: proc "contextless" (setting: Setting, word: u32) -> string {
 	place := value_place_of_word(setting, word) or {
 		return ""
 	}
+	if place >= int(descriptions[setting].value_count) do return ""
 	return descriptions[setting].value_names[place]
 }
 
@@ -521,8 +514,10 @@ first_word_of :: proc "contextless" (setting: Setting) -> u32 {
 	switch setting {
 	case .Font, .Subpixel_Order, .Pointer_Theme, .Grid_Fit, .Keyboard_Layout, .Appearance, .Tiling_Modifier,
 	     .Contrast_Mode, .Motion_Mode, .Pointer_Size, .Scroll_Direction, .Primary_Button, .Focus_Policy,
-	     .Window_Gap, .Pointer_Speed, .Sticky_Keys, .Slow_Keys_Ms, .Audio_Muted, .Repeat_Delay, .Repeat_Rate:
+	     .Window_Gap, .Pointer_Speed, .Sticky_Keys, .Slow_Keys_Ms, .Audio_Muted, .Repeat_Rate:
 		return 0
+	case .Repeat_Delay:
+		return REPEAT_DELAY_MIN_MS
 	case .Scale:
 		return u32(min(scale_factor.Scale))
 	}
@@ -571,9 +566,9 @@ value_counts :: proc "contextless" (setting: Setting) -> u32 {
 	case .Audio_Muted:
 		return len(Audio_Muted)
 	case .Repeat_Delay:
-		return len(Repeat_Delay)
+		return max(u32) - REPEAT_DELAY_MIN_MS + 1
 	case .Repeat_Rate:
-		return len(Repeat_Rate)
+		return REPEAT_RATE_MAX + 1
 	}
 	return 0
 }
@@ -832,8 +827,8 @@ Choice :: struct {
 	sticky_keys:         Sticky_Keys,
 	slow_keys_ms:        Slow_Keys_Ms,
 	audio_muted:         Audio_Muted,
-	repeat_delay:        Repeat_Delay,
-	repeat_rate:         Repeat_Rate,
+	repeat_delay:        u32, // Milliseconds.
+	repeat_rate:         u32, // Repeats per second, or zero to disable.
 	master_volume:       Master_Volume,
 	appearance_in_force: Appearance_In_Force, // The appearance that each process draws now.
 	zone_offset_minutes: i32, // The time zone that the principal chose, kept valid.
@@ -843,15 +838,15 @@ Choice :: struct {
 
 // choice_default gives the choice of a principal who set nothing: the dark
 // appearance, the scale 1.25, standard pointer speed, 80% master volume, and
-// the first value of each other setting. A Choice of all zero is not it: the
+// repeat after 200 ms at 50 per second. A Choice of all zero is not it: the
 // zero of the scale names no member.
 choice_default :: proc "contextless" () -> Choice {
 	return {
 		appearance    = .Dark,
 		scale         = scale_factor.DEFAULT,
 		pointer_speed = .Standard,
-		repeat_delay  = .Short,
-		repeat_rate   = .Fast,
+		repeat_delay  = REPEAT_DELAY_DEFAULT_MS,
+		repeat_rate   = REPEAT_RATE_DEFAULT,
 		master_volume = MASTER_VOLUME_DEFAULT,
 	}
 }
@@ -863,9 +858,7 @@ page_defaults_write :: proc "contextless" (page: ^Page) {
 	write(page, choice_default(), 0, .Dark)
 }
 
-// value_valid says if a word names a value of a setting: the word of a
-// member of the enumeration of the setting, and for the scale a member
-// that scale_factor.scale_of_word takes.
+// Each setting takes a member of its enum or a number in its range.
 value_valid :: proc "contextless" (setting: Setting, word: u32) -> bool {
 	switch setting {
 	case .Font:
@@ -924,12 +917,8 @@ value_valid :: proc "contextless" (setting: Setting, word: u32) -> bool {
 	case .Audio_Muted:
 		_, ok := enum_word.member_of_word(Audio_Muted, u64(word))
 		return ok
-	case .Repeat_Delay:
-		_, ok := enum_word.member_of_word(Repeat_Delay, u64(word))
-		return ok
-	case .Repeat_Rate:
-		_, ok := enum_word.member_of_word(Repeat_Rate, u64(word))
-		return ok
+	case .Repeat_Delay, .Repeat_Rate:
+		return word_of_setting_valid(setting, u64(word))
 	}
 	return false
 }
@@ -971,8 +960,10 @@ choice_of_values :: proc "contextless" (values: [Setting]u32) -> (choice: Choice
 	choice.sticky_keys, member_ok[.Sticky_Keys] = enum_word.member_of_word(Sticky_Keys, u64(values[.Sticky_Keys]))
 	choice.slow_keys_ms, member_ok[.Slow_Keys_Ms] = enum_word.member_of_word(Slow_Keys_Ms, u64(values[.Slow_Keys_Ms]))
 	choice.audio_muted, member_ok[.Audio_Muted] = enum_word.member_of_word(Audio_Muted, u64(values[.Audio_Muted]))
-	choice.repeat_delay, member_ok[.Repeat_Delay] = enum_word.member_of_word(Repeat_Delay, u64(values[.Repeat_Delay]))
-	choice.repeat_rate, member_ok[.Repeat_Rate] = enum_word.member_of_word(Repeat_Rate, u64(values[.Repeat_Rate]))
+	choice.repeat_delay = values[.Repeat_Delay]
+	member_ok[.Repeat_Delay] = value_valid(.Repeat_Delay, choice.repeat_delay)
+	choice.repeat_rate = values[.Repeat_Rate]
+	member_ok[.Repeat_Rate] = value_valid(.Repeat_Rate, choice.repeat_rate)
 	choice.master_volume = MASTER_VOLUME_DEFAULT
 	for setting in Setting {
 		if !member_ok[setting] {
@@ -1082,8 +1073,8 @@ values_of :: proc "contextless" (choice: Choice) -> (values: [Setting]u32) {
 	values[.Sticky_Keys] = u32(choice.sticky_keys)
 	values[.Slow_Keys_Ms] = u32(choice.slow_keys_ms)
 	values[.Audio_Muted] = u32(choice.audio_muted)
-	values[.Repeat_Delay] = u32(choice.repeat_delay)
-	values[.Repeat_Rate] = u32(choice.repeat_rate)
+	values[.Repeat_Delay] = choice.repeat_delay
+	values[.Repeat_Rate] = choice.repeat_rate
 	return values
 }
 

@@ -145,7 +145,7 @@ MODULE_START_OBJECTS :: [?]system.Start_Object{DERIVATION_MEMORY_PAGES}
 
 // The tool counts the module, its stack, its window at the largest scale and
 // the Argon2id work buffer in MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WIDTH, window_height = HEIGHT}
 
 // The cost record of the export argon2id of the module cryptography: the
 // same fields, in the same order (src/modules/libraries/cryptography).
@@ -206,6 +206,7 @@ drawing: interface.Window_Drawing
 
 Mode :: enum {
 	Wifi,
+	Machine_Session, // Diskless boot: choose the layout, not a new identity.
 	Unlock, // The passphrase of the principal of the file.
 	Create_First, // The passphrase of a new principal.
 	Create_Again, // The same passphrase again.
@@ -2701,7 +2702,7 @@ machine_passphrase_back :: proc "contextless" () -> bool {
 }
 
 session_picker_visible :: proc "contextless" () -> bool {
-	return mode == .Unlock || mode == .Create_First || mode == .Create_Again
+	return mode == .Machine_Session || mode == .Unlock || mode == .Create_First || mode == .Create_Again
 }
 
 session_mode_send :: proc "contextless" (window: ^display.Window) {
@@ -2805,6 +2806,16 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 	if !clicked {
 		return false
 	}
+	if mode == .Wifi {
+		if login_rect_contains(wifi_layout_box, x, y) {
+			wifi_layout_next()
+			return true
+		}
+		if login_rect_contains(wifi_preview_box, x, y) {
+			wifi_visible = !wifi_visible
+			return true
+		}
+	}
 	// When the Session dropdown is open, clicks pick an entry or dismiss it.
 	if session_picker_visible() && session_ui.state == .Open {
 		for i in 0 ..< sessions.count {
@@ -2895,7 +2906,11 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		enter_name = "Create"
 	case .Wifi:
 		label, subject = "Wi-Fi", string(wifi_target.ssid[:wifi_target.length])
-		enter_name = "Connect; empty: skip"
+		enter_name = typed_count == 0 ? "Skip" : "Connect"
+	case .Machine_Session:
+		label, subject = "Desktop", "Machine (0)"
+		prompt = "No named accounts on this diskless image."
+		enter_name, clears = "Continue", false
 	case .Machine_Unlock:
 		label, subject = "Machine passphrase", ""
 		enter_name = "Unlock; empty: skip"
@@ -2993,7 +3008,10 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	session_ui.principal_boxes = {}
 	USER_Y :: 56
 	USER_H :: 26
-	ux := interface.draw_text(table, 16, USER_Y + 5, "Account   ", graphics.colors.dim)
+	row_label := "Account   "
+	if mode == .Wifi do row_label = "Network   "
+	if mode == .Machine_Session do row_label = "Principal "
+	ux := interface.draw_text(table, 16, USER_Y + 5, row_label, graphics.colors.dim)
 	if mode == .Unlock && discovered_count > 0 {
 		widths: [principals.PRINCIPAL_CAPACITY]int
 		for i in 0 ..< discovered_count {
@@ -3035,7 +3053,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		shown := string(recovery_text[:])
 		interface.draw_text(table, x, FIELD_Y + 4, shown, graphics.colors.text)
 		interface.element_name(&frame, {x, FIELD_Y + 4, len(shown) * graphics.CELL_WIDTH, graphics.CELL_HEIGHT}, "recovery_key")
-	case .Change_Result, .Machine_Reseal_Result, .Write_Result:
+	case .Change_Result, .Machine_Reseal_Result, .Write_Result, .Machine_Session:
 		// Nothing is typed: the sentence of the end is the message below.
 	case .Machine_Recovery, .Principal_Recovery:
 		end := interface.draw_text(table, x, FIELD_Y + 4, string(typed[:typed_count]), graphics.colors.text)
@@ -3046,13 +3064,20 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		field_border := session_ui.state == .Idle ? graphics.Color(0x4C7899) : graphics.Color(0x333D4A)
 		interface.draw_rectangle(table, x, FIELD_Y, field_w, 26, graphics.Color(0x0B0F17))
 		interface.draw_outline(table, x, FIELD_Y, field_w, 26, 1, field_border)
-		dots := text_encoding.character_count(typed[:typed_count])
-		max_dots := max(0, (field_w - 16) / 10)
-		shown_dots := min(dots, max_dots)
-		for index in 0 ..< shown_dots {
-			interface.draw_rectangle(table, x + 8 + index * 10, FIELD_Y + 10, 6, 6, graphics.COLOR_WHITE)
+		if mode == .Wifi && wifi_visible {
+			// WPA2 accepts printable ASCII. Keep the last character and caret in view.
+			start := max(0, typed_count - (field_w - 18) / graphics.CELL_WIDTH)
+			end := interface.draw_text(table, x + 8, FIELD_Y + 4, string(typed[start:typed_count]), graphics.colors.text)
+			interface.draw_rectangle(table, end, FIELD_Y + 5, 2, 16, graphics.colors.text)
+		} else {
+			dots := text_encoding.character_count(typed[:typed_count])
+			max_dots := max(0, (field_w - 16) / 10)
+			shown_dots := min(dots, max_dots)
+			for index in 0 ..< shown_dots {
+				interface.draw_rectangle(table, x + 8 + index * 10, FIELD_Y + 10, 6, 6, graphics.COLOR_WHITE)
+			}
+			interface.draw_rectangle(table, x + 8 + shown_dots * 10, FIELD_Y + 5, 2, 16, graphics.Color(0x4C7899))
 		}
-		interface.draw_rectangle(table, x + 8 + shown_dots * 10, FIELD_Y + 5, 2, 16, graphics.Color(0x4C7899))
 	}
 
 	// Session Dropdown / Select control (y = 140..166).
@@ -3077,6 +3102,16 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		interface.draw_text(table, sx + select_w - 18, SESSION_Y + 5, chevron, chevron_col)
 	}
 
+	if mode == .Wifi {
+		for box in ([?]Login_Rect{wifi_layout_box, wifi_preview_box}) {
+			interface.draw_rectangle(table, box.x, box.y, box.width, box.height, graphics.Color(0x192638))
+			interface.draw_outline(table, box.x, box.y, box.width, box.height, 1, graphics.Color(0x4C7899))
+		}
+		at := interface.draw_text(table, wifi_layout_box.x + 10, wifi_layout_box.y + 6, "F2  ", graphics.colors.dim)
+		interface.draw_text(table, at, wifi_layout_box.y + 6, keyboard_layout.info_of(unlock_hints.keyboard_layout).label, graphics.colors.text)
+		preview := wifi_visible ? "F3  Hide password" : "F3  Show password"
+		interface.draw_text(table, wifi_preview_box.x + 10, wifi_preview_box.y + 6, preview, graphics.colors.text)
+	}
 	// Primary Sign In / submit button (y = 182..210).
 	BTN_Y :: 182
 	BTN_H :: 28
@@ -3140,6 +3175,12 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	// with the mode, and the items keep their places.
 	bar_result := interface.action_bar(&frame, {bar_left, bar_y, WIDTH - bar_left, interface.ACTION_BAR_ROW_HEIGHT}, items[:item_count], &bar, {alignment = .Right})
 	interface.window_frame_end(&drawing, &frame, window)
+	if mode == .Wifi && wifi_visible {
+		// The drawing cache retains text beyond the next frame's shorter prefix.
+		erase(([^]u8)(&text_words_now[0])[:size_of(text_words_now)])
+		erase(([^]u8)(&text_words_before[0])[:size_of(text_words_before)])
+		drawing.drawn = false
+	}
 	return bar_result
 }
 
@@ -3152,13 +3193,15 @@ enter :: proc "contextless" (window: ^display.Window) {
 		passphrase_try()
 	case .Wifi:
 		if typed_count != 0 && !wpa2.passphrase_valid(typed[:typed_count]) {
-			erase(typed[:])
-			typed_count = 0
 			message, message_failed = "Use 8 to 63 printable ASCII characters.", true
 			return
 		}
+		wifi_visible = false
+		mode = .Machine_Session
+		return
+	case .Machine_Session:
+		session_mode_send(window)
 		mode = .Done
-		// The submission after the event loop consumes and erases the bytes.
 		return
 	case .Machine_Unlock:
 		// Enter with nothing skips the machine passphrase: the machine runs,
@@ -3293,7 +3336,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 				mode = .Machine_Create_Again
 			case .Machine_Reseal_First:
 				mode = .Machine_Reseal_Again
-			case .Unlock, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_Again, .Machine_Recovery, .Machine_Reseal_Again, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
+			case .Unlock, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Session, .Machine_Create_Again, .Machine_Recovery, .Machine_Reseal_Again, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .New_Passphrase_Again, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
 				// A new passphrase after a recovery or in a change: the
 				// other first modes are above.
 				mode = .New_Passphrase_Again
@@ -3311,7 +3354,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 			first_mode = .New_Passphrase_First
 		case .Machine_Reseal_Again:
 			first_mode = .Machine_Reseal_First
-		case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
+		case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Session, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
 			// The creation of a named principal starts again at its first mode.
 		}
 		if string(first[:first_count]) != string(typed[:typed_count]) {
@@ -3336,7 +3379,7 @@ enter :: proc "contextless" (window: ^display.Window) {
 				} else {
 					principal_reseal()
 				}
-			case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
+			case .Unlock, .Create_First, .Create_Again, .Machine_Unlock, .Wifi, .Machine_Session, .Machine_Create_First, .Machine_Recovery, .Machine_Reseal_First, .Machine_Reseal_Result, .Recovery_Shown, .Principal_Recovery, .Principal_Recovery_Shown, .New_Passphrase_First, .Change_Current, .Change_Result, .Write_Result, .Write_Unknown, .Done:
 				// The second passphrase of the creation of a named principal.
 				create()
 			}
@@ -3849,6 +3892,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	unlock_window(ctx)
 }
 
+@(log_fact = "unlock: choose the desktop for principal 0")
+Machine_Session_Choice :: struct {}
+
+machine_session_begin :: proc "contextless" (window: ^display.Window) {
+	if typed_count != 0 do wifi_progress_window(window)
+	wifi_target = {}
+	sessions_load_default(&sessions)
+	session_picker_close(.Focused)
+	message, message_failed = "Left or Right: select a session.", false
+	session_mode_send(window)
+}
+
 unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 	title := "wifi" if mode == .Wifi else "unlock"
 	window, opened := display.open(ctx, WIDTH, HEIGHT, title)
@@ -3856,12 +3911,20 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	active_window = &window
-	if mode == .Wifi do system.log_fact(.Info, Wifi_Prompt{})
+	if mode == .Wifi {
+		unlock_hints.keyboard_layout = active_settings_layout()
+		unlock_hints_loaded = true
+		system.log_fact(.Info, Wifi_Prompt{})
+	}
 	if mode != .Wifi do session_mode_send(&window)
 	for mode != .Done {
+		choosing_desktop := mode == .Machine_Session && wifi_target.length != 0
+		if choosing_desktop do machine_session_begin(&window)
 		// A press on an item of the action bar runs its key, as the key
 		// does; the next turn draws what it changed.
-		if bar_result := draw(&window); bar_result.ran {
+		bar_result := draw(&window)
+		if choosing_desktop do system.log_fact(.Info, Machine_Session_Choice{})
+		if bar_result.ran {
 			key_run(&window, bar_result.run)
 			continue
 		}
@@ -3910,18 +3973,29 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 			case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Surface_Answer, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed, .Close_Asked:
 				// next_event never gives None, and this window does nothing for the other events.
 			}
-			if mode == .Done {
+			if mode == .Done || (mode == .Machine_Session && wifi_target.length != 0) {
 				break
 			}
 		}
 	}
-	if wifi_target.length != 0 && typed_count != 0 do wifi_submit()
 	system.stop(.Done)
 }
 
 // key_run runs one key: a typed key, or the key of an item of the action
 // bar that a press ran.
 key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Press) {
+	if mode == .Wifi {
+		switch {
+		case press.code == KEY_F2:
+			wifi_layout_next()
+			return
+		case press.code == KEY_F3:
+			wifi_visible = !wifi_visible
+			return
+		case press.code == display.KEY_ESCAPE:
+			wifi_visible = false
+		}
+	}
 	if session_picker_visible() && session_ui.state == .Open {
 		switch {
 		case press.code == display.KEY_UP:
@@ -3948,9 +4022,9 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 		session_picker_open()
 	case session_picker_visible() && session_ui.state == .Focused && press.code == display.KEY_DOWN:
 		session_picker_open()
-	case session_picker_visible() && session_ui.state == .Focused && press.code == display.KEY_LEFT:
+	case session_picker_visible() && (mode == .Machine_Session || session_ui.state == .Focused) && press.code == display.KEY_LEFT:
 		session_mode_cycle(window, -1)
-	case session_picker_visible() && session_ui.state == .Focused && press.code == display.KEY_RIGHT:
+	case session_picker_visible() && (mode == .Machine_Session || session_ui.state == .Focused) && press.code == display.KEY_RIGHT:
 		session_mode_cycle(window, 1)
 	case mode == .Unlock && discovered_count > 1 && (press.character == '\t' || press.code == display.KEY_UP || press.code == display.KEY_DOWN):
 		// Cycle between discovered named principals on the chooser, clearing
@@ -4001,8 +4075,12 @@ key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Pre
 			message, message_failed = "Type your recovery key.", false
 			system.log_fact(.Info, Principal_Recovery_Asked{principal = number, principal_name = principal_name_field()})
 		}
-	case text_encoding.character_in_text(press.character):
+	case mode != .Machine_Session && text_encoding.character_in_text(press.character):
 		session_picker_close(.Idle)
+		if mode == .Wifi && (press.character < 32 || press.character > 126) {
+			message, message_failed = "Use printable ASCII characters for Wi-Fi.", true
+			return
+		}
 		// A character whose bytes do not fit is not typed.
 		recovery := mode == .Machine_Recovery || mode == .Principal_Recovery
 		limit := recovery ? RECOVERY_TYPED_LIMIT : len(typed)

@@ -3721,7 +3721,7 @@ CONTEXT_VALUE_SETTINGS_PASS :: 17
 CONTEXT_VALUE_FIXED_RANGES_MAPPED :: 20
 // The value 21: the size in bytes of the debug image, which the starter
 // mapped at the fixed range Debug_Image (modus:contract/fixed_addresses) when its
-// bit of the value 20 is set. The value 23 has no role.
+// bit of the value 20 is set.
 //
 // A process that prints a stop report (the console) reads the names of the
 // procedures there; with no debug image, a report names offsets only.
@@ -3739,6 +3739,9 @@ CONTEXT_VALUE_DEBUG_IMAGE_SIZE :: 21
 // (`system.measure_run`). With 0 it runs its checks, which end after a
 // count of work, and writes no rate.
 CONTEXT_VALUE_MEASURE_RUN :: 22
+// The storage mode of the settings process. Image trees alone also give
+// this process a storage connection.
+CONTEXT_VALUE_SETTINGS_STORAGE :: 23
 // The handle 15: the budget that pays for the process, with the rights
 // **Give**, **Read** and **Spend**. Each page and each object that the
 // process makes is paid from it; `Memory_Create` and `Process_Create` name

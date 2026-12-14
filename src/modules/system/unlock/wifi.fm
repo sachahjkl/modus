@@ -6,7 +6,27 @@
 #import "modus:wifi_profile"
 #import "modus:wpa2"
 
+#import "driver:keyboard_layout"
+#import "modus:contract/settings"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/ring"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:display"
+
 wifi_target: wifi_profile.Selector
+
+KEY_F3 :: 0x3D // PS/2 set-1 scan code.
+wifi_visible: bool
+wifi_layout_box := Login_Rect{16, 138, 350, 30}
+wifi_preview_box := Login_Rect{376, 138, WIDTH - 392, 30}
+
+wifi_layout_next :: proc "contextless" () {
+	next := (int(unlock_hints.keyboard_layout) + 1) % len(keyboard_layout.layout_info)
+	unlock_hints.keyboard_layout = settings.Keyboard_Layout(next)
+	unlock_dead_key = {}
+}
 
 @(log_fact = "unlock: the local Wi-Fi passphrase window is open")
 Wifi_Prompt :: struct {}
@@ -23,18 +43,115 @@ wifi_requested :: proc "contextless" () -> bool {
 
 
 
-// The event loop has ended. Never derive a key while drawing a frame.
-wifi_submit :: proc "contextless" () {
-	pmk: [32]u8
-	ok := wpa2.derive_pmk(typed[:typed_count], wifi_target.ssid[:wifi_target.length], &pmk)
+wifi_progress_word: u32
+
+@(log_fact = "unlock: Wi-Fi connection state {state}")
+Wifi_Progress :: struct {state: u32}
+
+wifi_secret: [len(typed)]u8
+wifi_length: int
+
+@(rodata)
+wifi_messages := [wifi_profile.Status]string{
+	.Preparing = "Preparing the Wi-Fi key.",
+	.Starting = "Starting the Wi-Fi adapter.",
+	.Associating = "Connecting to the access point.",
+	.Address = "Wi-Fi connected. Waiting for an IPv4 address.",
+	.Connected = "Wi-Fi connected. IPv4 address assigned.",
+	.No_Adapter = "No supported Wi-Fi adapter was found.",
+	.Isolation = "The Wi-Fi adapter has no private DMA domain.",
+	.Startup = "The Wi-Fi adapter did not start.",
+	.Radio_Off = "The radio is off. Enable wireless on this computer.",
+	.Scan = "The adapter could not scan for the access point.",
+	.Association = "The access point did not accept the connection.",
+	.Exchange = "Wi-Fi key exchange did not finish. Check the password.",
+	.Install = "The adapter could not install the Wi-Fi keys.",
+	.Stopped = "The Wi-Fi adapter stopped.",
+	.Unavailable = "The Wi-Fi service did not answer.",
+	.Mapping = "The driver could not map Wi-Fi memory.",
+	.Firmware = "The Wi-Fi firmware did not start.",
+	.Calibration = "The Wi-Fi adapter could not calibrate.",
+}
+
+wifi_report :: proc "contextless" (progress: wifi_profile.Status) {
+	system.log_fact(.Info, Wifi_Progress{state = u32(progress)})
+	intrinsics.atomic_store_explicit(&wifi_progress_word, u32(progress), .Release)
+	system.word_wake(&wifi_progress_word)
+}
+
+wifi_worker :: proc "c" (_: rawptr) -> ! {
+	progress := wifi_submit()
+	previous := wifi_profile.Status.Preparing
+	for {
+		if previous != progress {
+			wifi_report(progress)
+			previous = progress
+		}
+		if progress != .Starting && progress != .Associating && progress != .Address do system.thread_stop()
+		// Four updates per second keep status traffic below the frame rate.
+		wait := system.wait_begin()
+		system.wait_end(&wait, system.time() + 250)
+		query := wifi_profile.STATUS_QUERY
+		answer, received := root_command(.Wifi_Profile, &query)
+		progress = wifi_reply(&answer, received)
+	}
+}
+
+wifi_reply :: proc "contextless" (answer: ^ring.Record, received: bool) -> wifi_profile.Status {
+	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Unavailable
+	progress := enum_word.member_of_word(wifi_profile.Status, answer.values[0]) or { return .Unavailable }
+	if progress == .Preparing do return .Unavailable
+	return progress
+}
+
+wifi_progress_window :: proc "contextless" (window: ^display.Window) {
+	wifi_report(.Preparing)
+	wifi_length = copy(wifi_secret[:], typed[:typed_count])
 	erase(typed[:])
 	typed_count = 0
-	if !ok do system.stop(.Failed)
+	if _, status := system.thread_start(wifi_worker, nil); status != .Succeeded {
+		erase(wifi_secret[:])
+		wifi_report(.Unavailable)
+	}
+	for {
+		word := intrinsics.atomic_load_explicit(&wifi_progress_word, .Acquire)
+		progress := wifi_profile.Status(word)
+		frame := interface.window_frame_begin(&drawing, window)
+		table := frame.table
+		interface.draw_rectangle(table, 0, 0, WIDTH, HEIGHT, graphics.Color(0x11161F))
+		interface.draw_outline(table, 0, 0, WIDTH, HEIGHT, 1, graphics.Color(0x285577))
+		interface.draw_text(table, 20, 32, string(wifi_target.ssid[:wifi_target.length]), graphics.colors.text)
+		interface.draw_text(table, 20, 104, wifi_messages[progress], graphics.colors.text)
+		box := Login_Rect{WIDTH - 224, HEIGHT - 60, 204, 34}
+		// The worker borrows the selector until root acknowledges the key.
+		if progress != .Preparing {
+			interface.draw_rectangle(table, box.x, box.y, box.width, box.height, graphics.Color(0x285577))
+			interface.draw_text(table, box.x + 14, box.y + 8, "Continue  Enter", graphics.COLOR_WHITE)
+		}
+		interface.window_frame_end(&drawing, &frame, window)
+		wait := system.wait_begin()
+		system.wait_word(&wait, &wifi_progress_word, word)
+		display.wait_events(&wait, window)
+		system.wait_end(&wait)
+		for event in interface.window_next_event(&drawing, window, .Every_Event) {
+			if progress == .Preparing do continue
+			if event.kind == .Key && event.pressed && (event.character == '\n' || event.code == display.KEY_ESCAPE) do return
+			if event.kind == .Pointer && event.buttons & display.BUTTON_LEFT != 0 && login_rect_contains(box, event.x, event.y) do return
+		}
+	}
+}
+
+wifi_submit :: proc "contextless" () -> wifi_profile.Status {
+	pmk: [32]u8
+	ok := wpa2.derive_pmk(wifi_secret[:wifi_length], wifi_target.ssid[:wifi_target.length], &pmk)
+	erase(wifi_secret[:])
+	if !ok do return .Unavailable
 	values := [7]u64{4 = 1}
 	copy(([^]u8)(&values)[:len(pmk)], pmk[:])
 	erase(pmk[:])
 	answer, received := root_command(.Wifi_Profile, &values)
 	erase(([^]u8)(&values)[:size_of(values)])
-	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do system.stop(.Failed)
+	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Unavailable
 	system.log_fact(.Info, Wifi_Ready{})
+	return wifi_reply(&answer, received)
 }
