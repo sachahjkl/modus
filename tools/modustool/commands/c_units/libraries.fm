@@ -1,14 +1,21 @@
 #module c_units
 
 #import "std:memory"
+#import "std:strings"
 
-Library :: enum { Stb_Dxt, Stb_Image, Stb_Image_Write }
+Library :: enum { Stb_Dxt, Stb_Image, Stb_Image_Write, Stb_Truetype, Stb_Vorbis, Miniaudio, Zstd, Lua, Sqlite }
 
 library_of :: proc(name: string) -> (Library, bool) {
 	switch name {
 	case "stb_dxt": return .Stb_Dxt, true
 	case "stb_image": return .Stb_Image, true
 	case "stb_image_write": return .Stb_Image_Write, true
+	case "stb_truetype": return .Stb_Truetype, true
+	case "stb_vorbis": return .Stb_Vorbis, true
+	case "miniaudio": return .Miniaudio, true
+	case "zstd": return .Zstd, true
+	case "lua": return .Lua, true
+	case "sqlite": return .Sqlite, true
 	}
 	return {}, false
 }
@@ -27,6 +34,7 @@ library_files :: proc(arena: ^memory.Arena, library: Library) -> ([]string, bool
 	switch library {
 	case .Stb_Dxt: runtime = byte_runtime[:]
 	case .Stb_Image, .Stb_Image_Write: runtime = image_runtime[:]
+	case .Stb_Truetype, .Stb_Vorbis, .Miniaudio, .Zstd, .Lua, .Sqlite: runtime = full_runtime[:]
 	}
 	names := memory.arena_allocate_slice(arena, string, len(runtime) + len(sources) + len(common_headers)) or { return nil, false }
 	copy(names, runtime)
@@ -40,6 +48,12 @@ library_sources :: proc(library: Library) -> []string {
 	case .Stb_Dxt: return dxt_files[:]
 	case .Stb_Image: return image_files[:]
 	case .Stb_Image_Write: return image_write_files[:]
+	case .Stb_Truetype: return stb_truetype_files[:]
+	case .Stb_Vorbis: return stb_vorbis_files[:]
+	case .Miniaudio: return miniaudio_files[:]
+	case .Zstd: return zstd_files[:]
+	case .Lua: return lua_files[:]
+	case .Sqlite: return sqlite_files[:]
 	}
 }
 
@@ -51,3 +65,58 @@ image_runtime :: [?]string{
 dxt_files :: [?]string{"stb_dxt_entry.c", "stb_dxt.h"}
 image_files :: [?]string{"stb_image_conf.h", "stb_image_entry.c", "stb_image.h"}
 image_write_files :: [?]string{"stb_image_write_conf.h", "stb_image_write_entry.c", "stb_image_write.h"}
+
+full_runtime :: [?]string{
+	"modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "modus_thin_libc_math.c",
+	"include/assert.h", "include/ctype.h", "include/errno.h", "include/float.h",
+	"include/limits.h", "include/locale.h", "include/setjmp.h", "include/signal.h",
+	// chibicc supplies its own variadic argument and target type headers.
+	"include/stdbool.h", "include/stdint.h",
+	"include/stdio.h", "include/stdlib.h", "include/string.h", "include/strings.h",
+	"include/time.h", "include/math.h",
+}
+
+stb_truetype_files :: [?]string{"stb_truetype_conf.h", "stb_truetype_entry.c"}
+stb_vorbis_files :: [?]string{"stb_vorbis_conf.h", "stb_vorbis_entry.c"}
+miniaudio_files :: [?]string{"miniaudio_conf.h", "miniaudio_entry.c"}
+zstd_files :: [?]string{"zstd_conf.h", "zstd_entry.c"}
+lua_files :: [?]string{"lua_conf.h", "lua_entry.c", "lua_output.c", "lua_output.h"}
+sqlite_files :: [?]string{"sqlite_entry.c", "sqlite_vfs.c", "sqlite_vfs.h"}
+
+// The list and the content digests share one pin. Only paths relative to
+// the package are allowed before the host opens a source file.
+source_paths :: proc(arena: ^memory.Arena, text: string) -> ([]string, bool) {
+	if len(text) == 0 || !strings.has_suffix(text, "\n") do return nil, false
+	paths, issue := strings.split(text[:len(text)-1], "\n", memory.arena_allocator(arena))
+	if issue != .None || len(paths) == 0 do return nil, false
+	for path, index in paths {
+		if len(path) == 0 || path[0] == '/' || strings.has_prefix(path, "./") || strings.contains(path, "/./") || strings.contains(path, "..") || strings.contains(path, "//") ||
+		   strings.contains(path, "\x00") || (index > 0 && paths[index-1] >= path) do return nil, false
+		if !strings.has_suffix(path, ".c") && !strings.has_suffix(path, ".h") do return nil, false
+	}
+	return paths, true
+}
+
+package_prefix :: proc(arena: ^memory.Arena, recipe: string) -> (string, bool) {
+	lines, issue := strings.split(recipe, "\n", memory.arena_allocator(arena))
+	if issue != .None do return "", false
+	text := strings.builder_make(0, memory.arena_allocator(arena))
+	// A freestanding unit cannot select Linux headers from chibicc's host defaults.
+	target :: "#undef __linux__\n#undef __linux\n#undef linux\n#undef __unix__\n#undef __unix\n#undef unix\n#define __asm__ asm\n#define __volatile__ volatile\n"
+	if _, err := strings.builder_write_string(&text, target); err != .None do return "", false
+	for line in lines {
+		if strings.has_prefix(line, "define: ") {
+			key, value, found := strings.cut(line[len("define: "):], "=")
+			if !found do return "", false
+			for part in ([5]string{"#define ", key, " ", value, "\n"}) {
+				if _, err := strings.builder_write_string(&text, part); err != .None do return "", false
+			}
+		}
+		if strings.has_prefix(line, "force_include: ") {
+			for part in ([3]string{"#include \"", line[len("force_include: "):], "\"\n"}) {
+				if _, err := strings.builder_write_string(&text, part); err != .None do return "", false
+			}
+		}
+	}
+	return strings.to_string(&text), true
+}

@@ -1,0 +1,54 @@
+#module recipe_probe
+
+#import "modus:system"
+#import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+module :: #import "modus:contract/module"
+
+Data_Answer :: struct { outcome: call_outcome.Call_Outcome, value: i64 }
+Lua_Status :: enum u8 { Ok = 0, Syntax_Error = 1, Runtime_Error = 2, Memory_Error = 3, Handler_Error = 4 }
+Lua_Summary :: struct {
+	status: Lua_Status,
+	output_cut, diagnostic_cut: u8,
+	reserved: [5]u8,
+	output_bytes, diagnostic_bytes, heap_bytes_after_close: u64,
+}
+Run_Lua :: #type proc "c" (script: ^string, output, diagnostic, arena, summary: ^module.Table_Place, error: ^errors.Error_Record) -> Data_Answer
+
+check_lua :: proc(file: []u8, base: uintptr) {
+	run := transmute(Run_Lua)library_export(file, base, "lua_run")
+	// The output fits exactly. Use the package test budget for diagnostics.
+	bytes: [3]u8
+	messages: [1024]u8
+	row: Lua_Summary
+	output := module.Table_Place{address = u64(uintptr(&bytes[0])), capacity = len(bytes)}
+	diagnostic := module.Table_Place{address = u64(uintptr(&messages[0])), capacity = len(messages)}
+	summary := module.Table_Place{address = u64(uintptr(&row)), capacity = 1}
+	arena: module.Table_Place
+	error: errors.Error_Record
+	script := ""
+	answer := run(&script, &output, &diagnostic, &arena, &summary, &error)
+	expected := errors.Error_Record{operation = 1, kind = i64(errors.Kind.Empty), unit = i64(errors.Unit.Bytes), argument = 1}
+	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || output.count != 0 || diagnostic.count != 0 || summary.count != 0 || row != (Lua_Summary{}) do fail("empty Lua script")
+	script = "local ="
+	answer = run(&script, &output, &diagnostic, &arena, &summary, &error)
+	expected = {operation = 1, kind = i64(errors.Kind.Full), unit = i64(errors.Unit.Bytes), argument = 4}
+	if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || output.count != 0 || diagnostic.count != 0 || summary.count != 0 || row != (Lua_Summary{}) do fail("empty Lua arena")
+
+	// Use the package test budget for the interpreter and its libraries.
+	arena_bytes :: 16 << 20
+	handle := system.memory_create(arena_bytes / system.PAGE_SIZE) or { fail("create Lua arena") }
+	defer system.close(handle)
+	address := system.memory_map(handle) or { fail("map Lua arena") }
+	defer system.memory_unmap(address)
+	arena = {address = u64(uintptr(address)), count = arena_bytes, capacity = arena_bytes}
+	answer = run(&script, &output, &diagnostic, &arena, &summary, &error)
+	if answer.outcome != .Succeeded || answer.value != 0 || output.count != 0 || summary.count != 1 || row.status != .Syntax_Error || row.heap_bytes_after_close != 0 do fail("Lua syntax status")
+	if diagnostic.count == 0 || diagnostic.count != row.diagnostic_bytes || row.diagnostic_cut != 0 || messages[0] == 0 do fail("Lua syntax diagnostic")
+
+	summary.count, diagnostic.count = 0, 0
+	script = "local n = 0 for _, v in ipairs({6, 12, 24}) do n = n + v end print(n)"
+	answer = run(&script, &output, &diagnostic, &arena, &summary, &error)
+	success := Lua_Summary{status = .Ok, output_bytes = len(bytes)}
+	if answer.outcome != .Succeeded || answer.value != len(bytes) || output.count != len(bytes) || string(bytes[:]) != "42\n" || diagnostic.count != 0 || summary.count != 1 || row != success do fail("Lua sum")
+}

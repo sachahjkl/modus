@@ -23,6 +23,7 @@
 #import "std:memory"
 #import "std:os"
 #import "std:testing"
+#import "std:strings"
 
 @(test)
 run_modustool_suite :: proc(t: ^testing.T) {
@@ -497,6 +498,20 @@ test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Aren
 	// Payload lives in cluster 5 (cluster 2=root, 3=EFI, 4=BOOT, 5=BOOTX64.EFI).
 	p_off := commands.volume_cluster_offset(layout, 5)
 	testing.expect(t, memory.bytes_equal(img[p_off : p_off + len(payload)], payload))
+}
+
+test_c_package_files :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	for bad in ([?]string{"", "\n", "unit.c", "/unit.h\n", "../unit.h\n", "a/../unit.h\n", "a/./unit.h\n",
+	                      "a//unit.h\n", "a\x00.c\n", "unit.o\n", "a.c\na.c\n", "b.c\na.c\n"}) {
+		_, accepted := c_units.source_paths(arena, bad)
+		testing.expect(t, !accepted)
+	}
+	names, ok := c_units.source_paths(arena, "common/debug.c\nzstd.h\n")
+	testing.expect(t, ok && len(names) == 2 && names[0] == "common/debug.c" && names[1] == "zstd.h")
+	_, accepted := c_units.package_prefix(arena, "define: OPTION\n")
+	testing.expect(t, !accepted)
+	prefix, valid := c_units.package_prefix(arena, "recipe: sample\ndefine: OPTION=3\nforce_include: sample.h\n")
+	testing.expect(t, valid && strings.has_suffix(prefix, "#define OPTION 3\n#include \"sample.h\"\n"))
 }
 
 test_c_manifests :: proc(t: ^testing.T, arena: ^memory.Arena) {
@@ -1036,6 +1051,7 @@ run_all :: proc() -> int {
 	run_one(&t, &arena, test_source_paths_checker)
 	run_one(&t, &arena, test_v9_module_validation)
 	run_one(&t, &arena, test_c_manifests)
+	run_one(&t, &arena, test_c_package_files)
 	run_one(&t, &arena, test_simd_vector_verifier)
 	run_one(&t, &arena, test_parallel_worker_pool)
 	run_one(&t, &arena, test_formula_stamp_roundtrip_and_refusals)

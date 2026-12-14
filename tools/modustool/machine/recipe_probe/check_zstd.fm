@@ -1,0 +1,50 @@
+#module recipe_probe
+
+#import "modus:system"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+
+Zstd_Compress :: #type proc "c" (content, frame: ^module.Table_Place, level: i64, arena: ^module.Table_Place, error: ^errors.Error_Record) -> Data_Answer
+Zstd_Decompress :: #type proc "c" (frame, content, arena: ^module.Table_Place, error: ^errors.Error_Record) -> Data_Answer
+
+check_zstd :: proc(file: []u8, base: uintptr) {
+	compress := transmute(Zstd_Compress)library_export(file, base, "zstd_compress")
+	decompress := transmute(Zstd_Decompress)library_export(file, base, "zstd_decompress")
+	// A repeated pattern must fit in less space than the original.
+	content: [256]u8
+	for &byte, index in content do byte = u8(index % 7)
+	encoded, decoded: [len(content)]u8
+	input := module.Table_Place{address = u64(uintptr(&content[0])), count = len(content), capacity = len(content)}
+	frame := module.Table_Place{address = u64(uintptr(&encoded[0])), capacity = len(encoded)-1}
+	output := module.Table_Place{address = u64(uintptr(&decoded[0])), capacity = len(decoded)}
+	arena: module.Table_Place
+	error: errors.Error_Record
+	before := encoded
+	// Zstandard 1.5.7 accepts compression levels through 22.
+	answer := compress(&input, &frame, 23, &arena, &error)
+	expected := errors.Error_Record{operation = 1, kind = i64(errors.Kind.Out_Of_Range), argument = 3, value = 23, limit = 22}
+	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || frame.count != 0 || encoded != before do fail("Zstandard level")
+	answer = decompress(&frame, &output, &arena, &error)
+	expected = {operation = 2, kind = i64(errors.Kind.Empty), unit = i64(errors.Unit.Bytes), argument = 1}
+	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || output.count != 0 || decoded != before do fail("empty Zstandard frame")
+
+	// A level-one context and its tables fit in the small codec test arena.
+	arena_bytes :: 8 << 20
+	handle := system.memory_create(arena_bytes / system.PAGE_SIZE) or { fail("create Zstandard arena") }
+	defer system.close(handle)
+	address := system.memory_map(handle) or { fail("map Zstandard arena") }
+	defer system.memory_unmap(address)
+	arena = {address = u64(uintptr(address)), count = arena_bytes, capacity = arena_bytes}
+	answer = compress(&input, &frame, 1, &arena, &error)
+	if answer.outcome != .Succeeded || answer.value != i64(frame.count) || frame.count == 0 || frame.count > frame.capacity do fail("Zstandard compression")
+	// The decoder can write scratch bytes before it checks the trailing checksum.
+	// Only the count publishes the result.
+	encoded[frame.count-1] = encoded[frame.count-1] ~ 1
+	answer = decompress(&frame, &output, &arena, &error)
+	expected = {operation = 2, kind = i64(errors.Kind.Damaged), unit = i64(errors.Unit.Bytes), argument = 1, found = 22}
+	if answer.outcome != .Data_Damaged || answer.value != 0 || error != expected || output.count != 0 do fail("Zstandard checksum")
+	encoded[frame.count-1] = encoded[frame.count-1] ~ 1
+	decoded = before
+	answer = decompress(&frame, &output, &arena, &error)
+	if answer.outcome != .Succeeded || answer.value != len(content) || output.count != len(content) || decoded != content do fail("Zstandard round trip")
+}

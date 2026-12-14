@@ -1,0 +1,80 @@
+#module recipe_probe
+
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+
+Sqlite_Options :: struct {
+	fresh, read_only: u8,
+	reserved: [2]u8,
+	page_size: u32,
+	random_seed, database_bytes: u64,
+	heap_bytes, reserved_2: u32,
+}
+Sqlite_Info :: struct {
+	version_number: i64,
+	database_bytes, dirty_pages: u64,
+	page_size: u32,
+	open, read_only: u8,
+	reserved: [2]u8,
+}
+Sqlite_Kind :: enum u8 { None = 0, Null = 1, Integer = 2, Real_Bits = 3, Text = 4, Blob = 5 }
+Sqlite_Column :: struct {
+	column_index: u32,
+	declared_kind: Sqlite_Kind,
+	name_length, name_truncated, reserved: u8,
+	name: [64]u8,
+}
+Sqlite_Cell :: struct {
+	row_index, column_index: u32,
+	value_kind: Sqlite_Kind,
+	reserved: [7]u8,
+	integer_or_bits: i64,
+	payload_offset, payload_length: u32,
+}
+Sqlite_Summary :: struct {
+	column_count, row_count: u32,
+	changes: i64,
+	dirty_pages, database_bytes: u64,
+	has_rows: u8,
+	reserved: [7]u8,
+}
+Sqlite_Open :: #type proc "c" (options: ^Sqlite_Options, database, info: ^module.Table_Place, error: ^errors.Error_Record) -> Data_Answer
+Sqlite_Execute :: #type proc "c" (sql: ^string, database, columns, cells, payload, diagnostic, summary: ^module.Table_Place, error: ^errors.Error_Record) -> Data_Answer
+Sqlite_Close :: #type proc "c" (database: ^module.Table_Place, error: ^errors.Error_Record) -> Data_Answer
+
+check_sqlite :: proc(file: []u8, base: uintptr) {
+	open := transmute(Sqlite_Open)library_export(file, base, "sqlite_session_open")
+	execute := transmute(Sqlite_Execute)library_export(file, base, "sqlite_session_execute")
+	close := transmute(Sqlite_Close)library_export(file, base, "sqlite_session_close")
+	// SQLite needs one page for the schema and one for the table.
+	bytes: [2*4096]u8
+	bytes[0] = 0xa5
+	database := module.Table_Place{address = u64(uintptr(&bytes[0])), count = len(bytes), capacity = len(bytes)}
+	session: Sqlite_Info
+	info := module.Table_Place{address = u64(uintptr(&session)), capacity = 1}
+	error: errors.Error_Record
+	options := Sqlite_Options{fresh = 1, read_only = 1}
+	answer := open(&options, &database, &info, &error)
+	expected := errors.Error_Record{operation = 1, kind = i64(errors.Kind.Bad_Value), argument = 1, value = 1}
+	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || info.count != 0 || bytes[0] != 0xa5 do fail("read-only SQLite creation")
+	answer = close(&database, &error)
+	expected = {operation = 7, kind = i64(errors.Kind.State)}
+	if answer.outcome != .Wrong_State || answer.value != 0 || error != expected || bytes[0] != 0xa5 do fail("close unopened SQLite session")
+
+	options.read_only = 0
+	answer = open(&options, &database, &info, &error)
+	if answer.outcome != .Succeeded || answer.value != 0 || info.count != 1 || session.open != 1 || session.read_only != 0 || session.page_size != 4096 do fail("open SQLite session")
+	column: Sqlite_Column
+	cell: Sqlite_Cell
+	result: Sqlite_Summary
+	columns := module.Table_Place{address = u64(uintptr(&column)), capacity = 1}
+	cells := module.Table_Place{address = u64(uintptr(&cell)), capacity = 1}
+	summary := module.Table_Place{address = u64(uintptr(&result)), capacity = 1}
+	payload, diagnostic: module.Table_Place
+	sql := "CREATE TABLE amounts(n INTEGER); INSERT INTO amounts VALUES (17),(25); SELECT sum(n) AS total FROM amounts;"
+	answer = execute(&sql, &database, &columns, &cells, &payload, &diagnostic, &summary, &error)
+	if answer.outcome != .Succeeded || answer.value != 1 || summary.count != 1 || result.row_count != 1 || result.column_count != 1 || result.has_rows != 1 || result.database_bytes != len(bytes) do fail("SQLite query")
+	if columns.count != 1 || column.name_length != 5 || string(column.name[:5]) != "total" || cells.count != 1 || cell.value_kind != .Integer || cell.integer_or_bits != 42 do fail("SQLite sum")
+	answer = close(&database, &error)
+	if answer.outcome != .Succeeded || answer.value != 0 do fail("close SQLite session")
+}

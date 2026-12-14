@@ -21,6 +21,18 @@ share the pinned source files of the runtime but have independent globals.
 Use the actual encoded lengths and a separate decode arena. Compare the
 dimensions, channels and every RGBA byte after a PNG, BMP and TGA round trip.
 A known file alone cannot check that the two native modules work together.
+
+For packages with several upstream files, pin the ordered path list and
+the digest of each file together. The host checks this set before boot.
+The signed image carries the same list to the guest. The guest applies
+the recipe's defines and forced includes to package units only. The thin
+libc must not inherit a library's configuration.
+
+An upstream C unit can also be a quoted include. Vorbis uses this to share
+its declarations with the adapter. Keep C units in the read-only file table.
+The compiler allocates linked chunks for one unit at a time and releases
+them after copying the assembly. This makes the peak depend on the largest
+unit, not a fixed reservation or the sum of all units.
 The host extracts both modules from separate stores and compares every byte.
 This proof does not publish a packaging receipt as evidence of compilation.
 

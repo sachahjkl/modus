@@ -15,11 +15,14 @@ Result :: struct {
 	rebases: []u64,
 	segments: []writer.Segment_Part,
 	offsets: []u64,
+	peak_unit_bytes: int,
+	assembly_bytes: int,
 }
 
 provide :: proc "c" (state: rawptr, size, alignment: u64) -> rawptr {
+	context = Context{}
 	if size > u64(max(int)) || alignment > u64(max(int)) do return nil
-	bytes := memory.arena_allocate_bytes((^memory.Arena)(state), int(size), int(alignment)) or { return nil }
+	bytes := memory.growing_arena_allocate_bytes((^memory.Growing_Arena)(state), int(size), int(alignment)) or { return nil }
 	return rawptr(raw_data(bytes))
 }
 
@@ -34,7 +37,8 @@ build :: proc(arena: ^memory.Arena, files: []File, entries: []string, invoke: In
 	headers := memory.arena_allocate_slice(arena, contract.Readable_File, len(files)) or { return {}, "", "cannot allocate header table" }
 	count := 0
 	for file in files {
-		if !strings.has_suffix(file.name, ".h") do continue
+		// Vorbis includes its C unit in declaration-only mode.
+		if strings.has_suffix(file.name, ".s") do continue
 		name := terminated(arena, file.name) or { return {}, file.name, "cannot copy header name" }
 		headers[count] = {name, raw_data(file.data), u64(len(file.data))}
 		count += 1
@@ -42,16 +46,16 @@ build :: proc(arena: ^memory.Arena, files: []File, entries: []string, invoke: In
 	// The compiler owns all allocations until the caller copies the assembly.
 	// Use a clean arena for each translation unit, as for a fresh call host.
 	text := strings.builder_make(0, memory.arena_allocator(arena))
+	peak_unit_bytes := 0
 	for file in files {
 		if strings.has_suffix(file.name, ".s") {
 			if _, err := strings.builder_write_string(&text, transmute(string)file.data); err != .None do return {}, file.name, "cannot append assembly"
 			continue
 		}
 		if !strings.has_suffix(file.name, ".c") do continue
-		// The compiler budget includes preprocessed tokens, syntax trees and assembly.
-		work := os.arena_reserve(256 << 20) or { return {}, file.name, "cannot reserve the compiler arena" }
-		defer os.arena_release(work)
-		name := terminated(&work, file.name) or { return {}, file.name, "cannot copy source name" }
+		work := memory.growing_arena_make(os.page_allocator())
+		defer memory.growing_arena_destroy(&work)
+		name := terminated(arena, file.name) or { return {}, file.name, "cannot copy source name" }
 		// Match the diagnostic window of the compiler service.
 		diagnostic: [4096]u8
 		// A non-null empty list leaves the C globals internal to the linked image.
@@ -62,7 +66,9 @@ build :: proc(arena: ^memory.Arena, files: []File, entries: []string, invoke: In
 			export_names = ([^]cstring)(&no_export), memory_provider = provide, memory_provider_context = &work,
 			diagnostic = &diagnostic[0], diagnostic_capacity = len(diagnostic),
 		}
-		if invoke(state, &call) != 0 {
+		status := invoke(state, &call)
+		peak_unit_bytes = max(peak_unit_bytes, work.total_allocated)
+		if status != 0 {
 			message := transmute(string)diagnostic[:min(call.diagnostic_size, u64(len(diagnostic)))]
 			copy_message := memory.arena_clone_string(arena, message) or { return {}, file.name, "cannot copy compiler diagnostic" }
 			return {}, file.name, copy_message if len(copy_message) > 0 else "compiler refused the source"
@@ -103,6 +109,6 @@ build :: proc(arena: ^memory.Arena, files: []File, entries: []string, invoke: In
 		}
 		segments := memory.arena_allocate_slice(arena, writer.Segment_Part, len(parts.segments)) or { return {}, "", "cannot store segment layout" }
 		copy(segments, parts.segments)
-		return {image, parts.rebases, segments, offsets}, "", ""
+		return {image, parts.rebases, segments, offsets, peak_unit_bytes, len(source)}, "", ""
 	}
 }

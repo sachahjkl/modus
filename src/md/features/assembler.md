@@ -18,6 +18,11 @@ A machine with no host makes a module, and calls it. The assembler is the smalle
 
 ## The chosen form
 
+The freestanding audio mixer needs two fixed AMD64 instructions. `mfence`
+orders memory accesses. `pause` gives a processor hint in a spin loop.
+Neither takes an operand. Keeping them in the instruction table lets the
+library use the same synchronization semantics as the host.
+
 ### Two parts
 
 - **The package** `internal:assemble/assembler` turns a text into a `Module_Parts` of the module file writer. It has no kernel operation call and no allocator: its workspace is a record of slices of memory that the caller gives (`workspace_make`), and their lengths are the bounds of a text. Its host tests run each encoding and each refusal.
@@ -78,6 +83,7 @@ A program of several C sources is one text of the assembler. The text of each so
 | the 16 conditional byte sets (`seto` … `setg` and standard aliases) | an 8-bit register or memory operand (`0F 90+cc /0`) |
 | `ret` | none |
 | `ud2` | none: the trap (`0F 0B`) of a C program that must not go on |
+| `mfence`, `pause` | none: a memory fence (`0F AE F0`) or a spin-loop hint (`F3 90`) |
 | `xchg` | the accumulator and a register of 16, 32 or 64 bits in the short form `90+r`; else a register with a register or memory (`86`, `87`) |
 | `cmpxchg`, `lock cmpxchg` | a register into memory or, with no `lock`, into a register (`0F B0`, `0F B1`; `lock` is `F0`) |
 | `movss`, `movsd`, `movaps`, `movapd` | `%xmm` or memory to `%xmm` (`F3`/`F2`/none/`66` `0F 10`, `0F 28`), `%xmm` to memory (`0F 11`, `0F 29`) |

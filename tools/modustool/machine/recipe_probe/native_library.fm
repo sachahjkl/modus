@@ -12,6 +12,7 @@ op :: #import "modus:contract/operation"
 writer :: #import "std:binary/modus"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 
 Block_Answer :: struct { outcome: call_outcome.Call_Outcome, value: i64 }
 Encode_Block :: #type proc "c" (pixels, encoded: ^module.Table_Place, error: ^errors.Error_Record) -> Block_Answer
@@ -62,15 +63,42 @@ compile_library :: proc(image, seed: []u8, name: string) -> []u8 {
 	entries := memory.arena_allocate_slice(&work, string, len(parts.exports)) or { fail("C export names") }
 	for item, index in parts.exports do entries[index] = item.name
 	names := c_units.library_files(&work, library) or { fail("C file names") }
+	prefix := ""
+	local_count := len(names)
+	payload := ""
+	if list := system.image_resource_find(image, "package_files"); list != nil {
+		data := system.image_resource_find(image, "package_data")
+		if data == nil do fail("missing package data")
+		payload = string(image[data.offset:][:data.size])
+		paths := c_units.source_paths(&work, string(image[list.offset:][:list.size])) or { fail("package paths") }
+		all := memory.arena_allocate_slice(&work, string, len(names)+len(paths)) or { fail("package names") }
+		copy(all, names)
+		copy(all[len(names):], paths)
+		names = all
+		recipe := system.image_resource_find(image, "package_recipe")
+		if recipe == nil do fail("missing package recipe")
+		prefix = c_units.package_prefix(&work, string(image[recipe.offset:][:recipe.size])) or { fail("package flags") }
+	}
 	files := memory.arena_allocate_slice(&work, c_units.File, len(names)) or { fail("C files") }
 	for &file, index in files {
 		file.name = names[index]
-		entry := system.image_resource_find(image, file.name)
-		if entry == nil do fail(file.name)
-		file.data = image[entry.offset:][:entry.size]
+		if index < local_count {
+			entry := system.image_resource_find(image, file.name)
+			if entry == nil do fail(file.name)
+			file.data = image[entry.offset:][:entry.size]
+		} else {
+			unit, tail, found := strings.cut(payload, "\x00")
+			if !found do fail(file.name)
+			file.data = transmute([]u8)unit
+			payload = tail
+		}
 		if file.name == "stb_dxt_entry.c" {
 			// chibicc has no clang intrinsic for the absolute value of a double.
-			prefix :: "static double __builtin_fabs(double x) { union { double d; unsigned long u; } v; v.d = x; v.u &= ~(1UL << 63); return v.d; }\n"
+			prefix = "static double __builtin_fabs(double x) { union { double d; unsigned long u; } v; v.d = x; v.u &= ~(1UL << 63); return v.d; }\n"
+		} else if !strings.has_suffix(file.name, ".c") || strings.has_prefix(file.name, "modus_thin_libc") {
+			continue
+		}
+		if len(prefix) > 0 {
 			source := memory.arena_allocate_bytes(&work, len(prefix)+len(file.data)) or { fail("C source") }
 			copy(source, transmute([]u8)string(prefix))
 			copy(source[len(prefix):], file.data)
@@ -78,14 +106,18 @@ compile_library :: proc(image, seed: []u8, name: string) -> []u8 {
 		}
 	}
 	space := system.Module_Space{next = op.MODULE_BASE}
+	if len(payload) != 0 do fail("extra package data")
 	compiler := c_units.C_Compiler{&space, seed}
 	system.log(.Info, "compiling ", name)
+	start := system.nanoseconds()
 	result, place, problem := c_units.build(&work, files, entries, c_units.invoke_unit, &compiler)
 	if len(problem) > 0 {
 		system.log_text(place)
 		fail(problem)
 	}
 	parts.segments = result.segments
+	system.log(.Info, "peak C unit bytes ", u64(result.peak_unit_bytes), " assembly bytes ", u64(result.assembly_bytes))
+	system.log(.Info, "C workspace bytes ", u64(work.used), " compile and assemble us ", (system.nanoseconds()-start)/1000)
 	parts.rebases = result.rebases
 	for &item, index in parts.exports do item.code_offset = result.offsets[index]
 	size, issue := writer.file_size_needed(parts)
@@ -117,6 +149,19 @@ native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> ! {
 	case .Stb_Image_Write: check_images(library_export(file, base, "stb_image_write_encode"))
 	case .Stb_Image:
 		check_round_trip(&space, file, base, writer_file)
+	case .Stb_Truetype, .Stb_Vorbis:
+		entry := system.image_resource_find(image, "library_fixture")
+		if entry == nil do fail("missing test file")
+		fixture := image[entry.offset:][:entry.size]
+		if library == .Stb_Truetype {
+			check_stb_truetype(file, base, fixture)
+		} else {
+			check_stb_vorbis(file, base, fixture)
+		}
+	case .Miniaudio: check_miniaudio(file, base)
+	case .Zstd: check_zstd(file, base)
+	case .Lua: check_lua(file, base)
+	case .Sqlite: check_sqlite(file, base)
 	}
 	_ = system.module_space_release(&space, index, &load)
 	system.log_text("native exports verified")

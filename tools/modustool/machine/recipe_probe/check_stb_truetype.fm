@@ -1,0 +1,35 @@
+#module recipe_probe
+
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+
+Font_Answer :: struct { outcome: call_outcome.Call_Outcome, value: i64 }
+Font_Metrics :: struct { ascent, descent, line_gap, units_per_em, glyph_count: i64 }
+Read_Font_Metrics :: #type proc "c" (font, metrics: ^module.Table_Place, error: ^errors.Error_Record) -> Font_Answer
+
+check_stb_truetype :: proc(file: []u8, base: uintptr, fixture: []u8) {
+	read_metrics := transmute(Read_Font_Metrics)library_export(file, base, "stb_truetype_read_metrics")
+	if len(fixture) < 12 do fail("missing TrueType header")
+	font := module.Table_Place{address = u64(uintptr(&fixture[0])), count = 11, capacity = u64(len(fixture))}
+	row := Font_Metrics{glyph_count = -1}
+	before := row
+	metrics := module.Table_Place{address = u64(uintptr(&row)), capacity = 1}
+	error: errors.Error_Record
+	// The sfnt offset table occupies 12 bytes before the first directory entry.
+	answer := read_metrics(&font, &metrics, &error)
+	expected := errors.Error_Record{kind = i64(errors.Kind.Damaged), unit = i64(errors.Unit.Bytes), operation = 1, argument = 1, found = 1}
+	if answer.outcome != .Data_Damaged || answer.value != 0 || error != expected || metrics.count != 0 || row != before do fail("short TrueType header")
+
+	font.count = font.capacity
+	metrics.capacity = 0
+	answer = read_metrics(&font, &metrics, &error)
+	expected = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Records), operation = 1, argument = 2, limit = 1}
+	if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || metrics.count != 0 || row != before do fail("short font metrics table")
+
+	metrics.capacity = 1
+	answer = read_metrics(&font, &metrics, &error)
+	// These values come from the hhea, head and maxp tables of DejaVu Sans 2.37.
+	reference := Font_Metrics{1901, -483, 0, 2048, 6253}
+	if answer.outcome != .Succeeded || answer.value != 1 || metrics.count != 1 || row != reference do fail("DejaVu Sans metrics")
+}

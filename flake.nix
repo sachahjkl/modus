@@ -264,6 +264,8 @@
       };
     cProgramSources = {
       LEXPKGS_SOURCE = "${sourcePins.lexpkgs}";
+      LEXPKGS_TEST_FONT = "${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSans.ttf";
+      LEXPKGS_TEST_SOUND = "${pkgs.sound-theme-freedesktop}/share/sounds/freedesktop/stereo/bell.oga";
       LEXPKGS_REV = sourcePins.lexpkgs.rev;
       SQLITE_SOURCE = "${cProgramRecipe "sqlite"}";
       LUA_SOURCE = "${cProgramRecipe "lua"}";

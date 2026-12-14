@@ -1029,6 +1029,14 @@ align_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 }
 
 @(test)
+synchronization_instructions_take_no_operands :: proc(t: ^testing.T) {
+	expect_refusal(t, "mfence %rax", .Operand_Count_Wrong, 1, 1)
+	expect_refusal(t, "pause $1", .Operand_Count_Wrong, 1, 1)
+	expect_code(t, "mfence", {0x0F, 0xAE, 0xF0})
+	expect_code(t, "pause", {0xF3, 0x90})
+}
+
+@(test)
 ud2_has_the_bytes_of_the_manual :: proc(t: ^testing.T) {
 	expect_code(t, "ud2", {0x0F, 0x0B})
 	record := expect_refusal(t, "ud2 %rax", .Operand_Count_Wrong, 1, 1)

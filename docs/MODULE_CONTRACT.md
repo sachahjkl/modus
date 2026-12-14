@@ -642,6 +642,7 @@ assemble(source: Bytes, file: Handle) -> Integer
 | `seto`, `setno`, `setb`, `setae`, `sete`, `setne`, `setbe`, `seta`, `sets`, `setns`, `setp`, `setnp`, `setl`, `setge`, `setle`, `setg` (and standard aliases) | an 8-bit register or memory operand |
 | `ret` | none |
 | `ud2` | none: the trap of a C program that must not go on |
+| `mfence`, `pause` | none: order memory accesses or give the processor a spin-loop hint |
 | `xchg` | register and register, or register and memory in either order; `lock cmpxchg` and `cmpxchg` a register into memory (`lock` with memory only), and `cmpxchg` into a register |
 | `movss`, `movsd`, `movaps`, `movapd` | `%xmm` or memory to `%xmm`, and `%xmm` to memory |
 | `movq` | a 64-bit register to `%xmm` and back, `%xmm` or memory to `%xmm`, and `%xmm` to memory |

@@ -5,7 +5,9 @@
 #import "std:collections"
 #import "std:memory"
 #import "std:os"
+#import "std:strings"
 #import "modus:contract/blake3"
+stream :: #import "std:hash/blake3"
 #import "sysmod:library_builder"
 
 native_library_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, folder, package_name: string, extra: ^collections.Array(Boot_Image_File)) -> bool {
@@ -17,8 +19,54 @@ native_library_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, folder, packa
 	return true
 }
 
+append_package_files :: proc(arena: ^memory.Arena, folder, catalog, name, pin: string, extra: ^collections.Array(Boot_Image_File)) -> bool {
+	path := fmt_arena(arena, "{}/{}.files", folder, name) or { return false }
+	list := read_file_bytes(arena, path) or { return false }
+	paths := c_units.source_paths(arena, transmute(string)list) or { err_fmt(arena, "modustool: check the paths and order in {}\n", path); return false }
+	state := stream.init()
+	stream.update(&state, list)
+	// Keep long upstream paths in the list, outside the boot resource name field.
+	payload := strings.builder_make(0, memory.arena_allocator(arena))
+	for relative in paths {
+		source := fmt_arena(arena, "{}/{}/{}", folder, name, relative) or { return false }
+		data := read_file_bytes(arena, source) or { err_fmt(arena, "modustool: cannot read {}\n", source); return false }
+		digest := blake3.hash(data)
+		stream.update(&state, digest[:])
+		if strings.contains(transmute(string)data, "\x00") do return false
+		if _, err := strings.builder_write_string(&payload, transmute(string)data); err != .None do return false
+		if _, err := strings.builder_write_string(&payload, "\x00"); err != .None do return false
+	}
+	actual := blake3_hex(arena, stream.final(&state)) or { return false }
+	if actual != pin {
+		err_fmt(arena, "modustool: {} sources differ from the native library pin: {}\n", name, actual)
+		return false
+	}
+	recipe_path := fmt_arena(arena, "{}/pkgs/{}/{}.recipe", catalog, name, name) or { return false }
+	recipe := read_file_bytes(arena, recipe_path) or { return false }
+	return collections.append(extra, Boot_Image_File{name = "package_files", data = list}) == .None &&
+	       collections.append(extra, Boot_Image_File{name = "package_data", data = transmute([]u8)strings.to_string(&payload)}) == .None &&
+	       collections.append(extra, Boot_Image_File{name = "package_recipe", data = recipe}) == .None
+}
+
 append_library_sources :: proc(arena: ^memory.Arena, folder, catalog, package_name: string, extra: ^collections.Array(Boot_Image_File)) -> bool {
 	library := c_units.library_of(package_name) or { return false }
+	pin_set := ""
+	switch library {
+	case .Stb_Dxt, .Stb_Image, .Stb_Image_Write:
+	case .Stb_Truetype: pin_set = "18054324c7fd436b689026d67f8d58778afe1a8f3de962e3af39357828304d55"
+	case .Stb_Vorbis: pin_set = "3a041f9a7e2bf8e1d8f2acacf81a83d787d66e8bb6752c1c7251551ed28cac8e"
+	case .Miniaudio: pin_set = "d4994d6105f08fb521ca98e96f1f6454f3762a4eeb4f8282e04f33e657b73c47"
+	case .Zstd: pin_set = "bac8b8f6b36fbb10018e93291194467649c8a6ddd6a8a2f15ee32ee8d27c01d4"
+	case .Lua: pin_set = "d62a6cb9141fb32c0eea3e3730330554ef5cb0336c2927651a82b9099b50c2d1"
+	case .Sqlite: pin_set = "05444af34a0a54af37d9e1982f1cd6f24b436c9a3c22815600bc101fb1ee6a28"
+	}
+	if pin_set != "" && !append_package_files(arena, folder, catalog, package_name, pin_set, extra) do return false
+	if library == .Stb_Truetype || library == .Stb_Vorbis {
+		key := "LEXPKGS_TEST_FONT" if library == .Stb_Truetype else "LEXPKGS_TEST_SOUND"
+		path := os.lookup_env(key, memory.arena_allocator(arena)) or { return false }
+		fixture := read_file_bytes(arena, path) or { return false }
+		if collections.append(extra, Boot_Image_File{name = "library_fixture", data = fixture}) != .None do return false
+	}
 	manifest := fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, package_name, package_name) or { return false }
 	description := read_file_bytes(arena, manifest) or { return false }
 	if collections.append(extra, Boot_Image_File{name = package_name, data = description}) != .None do return false
@@ -43,13 +91,20 @@ append_library_sources :: proc(arena: ^memory.Arena, folder, catalog, package_na
 		case "modus_module.h": pin = "a749e7e6cf5b52535b613ccfad7807f84abb7f7ba50ec7fcbda8df10683b72cc"
 		case "modus_errors.h": pin = "fc1b45301b1445c7aafcf03bc2d6123a663a4dbe03dc9c9dd24880d81d7a0ce6"
 		case "modus_call_outcome.h": pin = "502cc3833e50d4654b96eaabc039d69854417690670653f4aab7424f2adea311"
-		case "stb_dxt_entry.c", "stb_image_entry.c", "stb_image_conf.h", "stb_image_write_entry.c", "stb_image_write_conf.h":
+		case "stb_dxt_entry.c", "stb_image_entry.c", "stb_image_conf.h", "stb_image_write_entry.c", "stb_image_write_conf.h",
+		     "stb_truetype_conf.h", "stb_truetype_entry.c",
+		     "stb_vorbis_conf.h", "stb_vorbis_entry.c",
+		     "miniaudio_conf.h", "miniaudio_entry.c",
+		     "zstd_conf.h", "zstd_entry.c",
+		     "lua_conf.h", "lua_entry.c", "lua_output.c", "lua_output.h",
+		     "sqlite_entry.c", "sqlite_vfs.c", "sqlite_vfs.h":
 			root = fmt_arena(arena, "{}/pkgs/{}", catalog, package_name) or { return false }
 		case "lexpkgs_glue.h": root, relative = catalog, "glue/lexpkgs_glue.h"
-		case "modus_thin_libc.h", "modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "include/math.h": root = "src/outside/c_programs/thin_libc"
+		case "modus_thin_libc.h", "modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "modus_thin_libc_math.c": root = "src/outside/c_programs/thin_libc"
 		case "libc/include/limits.h": root, relative = "src/outside/c_programs/thin_libc", "include/limits.h"
 		case "bytes.c": root = "src/outside/chibicc/self_host"
-		case: root = "src/outside/chibicc"
+		case:
+			root = "src/outside/c_programs/thin_libc" if strings.has_prefix(name, "include/") else "src/outside/chibicc"
 		}
 		path := join_path(arena, root, relative) or { return false }
 		data := read_file_bytes(arena, path) or { return false }
@@ -69,7 +124,7 @@ native_library_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if len(opts.positional) != 3 || !opts.release || len(opts.signer_keys) != 0 do return EXIT_USAGE
 	package_name := opts.positional[2]
 	if _, known := c_units.library_of(package_name); !known {
-		err_str("modustool: select stb_dxt, stb_image or stb_image_write for native compilation\n")
+		err_fmt(arena, "modustool: no native C library named {}\n", package_name)
 		return EXIT_USAGE
 	}
 	tc := discover_toolchain(arena)
