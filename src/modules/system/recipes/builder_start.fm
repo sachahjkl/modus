@@ -288,6 +288,24 @@ boot_input_of_hash :: proc "contextless" (hash: blake3.Hash) -> (bytes: []u8, fo
 		if blake3.hash(data) != hash do return nil, false
 		return data, true
 	}
+	if list := system.image_resource_find(builder_image, "desktop_inputs"); list != nil && list.size % 32 == 0 &&
+	   list.offset <= u64(len(builder_image)) && list.size <= u64(len(builder_image))-list.offset {
+		hashes := builder_image[list.offset:][:list.size]
+		if blake3.hash(hashes) != list.hash do return nil, false
+		for len(hashes) > 0 {
+			allowed: blake3.Hash
+			copy(allowed[:], hashes[:32])
+			hashes = hashes[32:]
+			if allowed != hash do continue
+			for &entry in system.image_resources(builder_image) {
+				if entry.hash != hash || entry.offset > u64(len(builder_image)) || entry.size > u64(len(builder_image))-entry.offset do continue
+				data := builder_image[entry.offset:][:entry.size]
+				if blake3.hash(data) != hash do return nil, false
+				return data, true
+			}
+			return nil, false
+		}
+	}
 	return boot_image_module_of_hash(hash)
 }
 
@@ -306,43 +324,6 @@ boot_image_module_of_hash :: proc "contextless" (hash: blake3.Hash) -> (bytes: [
 		return nil, false
 	}
 	return nil, false
-}
-
-// write_place_large writes data into target_place under name in 32 KiB chunks,
-// committing every 1 MiB. Drops pending changes on any failure.
-@(private = "file")
-write_place_large :: proc "contextless" (client: ^storage.Client, target_place: storage.Place, name: string, data: []u8) -> bool {
-	error: errors.Error_Record
-	if len(data) <= storage_port.WRITE_PIECE_BYTES {
-		gen, status := storage.write(client, target_place, name, data, &error)
-		return status == .Ok && gen >= 0
-	}
-	committed := 0
-	for written := 0; written < len(data); {
-		part := data[written:min(written + storage_port.WRITE_PIECE_BYTES, len(data))]
-		if _, status := storage.write_range(client, target_place, name, u64(written), part, &error); status != .Ok {
-			_ = storage.drop_pending(client, target_place, name, &error)
-			return false
-		}
-		written += len(part)
-		if written - committed >= storage_port.COMMIT_STEP_BYTES {
-			if _, status := storage.commit(client, target_place, name, &error); status != .Ok {
-				_ = storage.drop_pending(client, target_place, name, &error)
-				return false
-			}
-			committed = written
-		}
-	}
-	if storage.set_size(client, target_place, name, u64(len(data)), &error) != .Ok {
-		_ = storage.drop_pending(client, target_place, name, &error)
-		return false
-	}
-	_, status := storage.commit(client, target_place, name, &error)
-	if status != .Ok {
-		_ = storage.drop_pending(client, target_place, name, &error)
-		return false
-	}
-	return true
 }
 
 // objects_take puts a clone of an object of the private store in the place of
@@ -364,7 +345,9 @@ objects_take :: proc "contextless" (hash: blake3.Hash, data: rawptr) -> pr.Recip
 	if outcome == .Nothing_Has_That_Name {
 		if places.image_sources do return .Input_Absent
 		if image_bytes, has_image_module := boot_input_of_hash(hash); has_image_module {
-			if !write_place_large(places.client, places.input, string(name[:]), image_bytes) {
+			generation, written := storage.write_whole(places.client, places.input, string(name[:]), image_bytes, &error)
+			if written != .Ok || generation < 0 {
+				_ = storage.drop_pending(places.client, places.input, string(name[:]), &error)
 				return .Store_Failed
 			}
 			return .None

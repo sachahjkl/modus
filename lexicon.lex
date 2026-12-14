@@ -72,6 +72,22 @@ let
     builder = if has(image, "builder") then image.builder else "",
     resources = image.resources,
   },
+  desktop_image_for = (catalog_modules, builder, inputs) =>
+  let image = images.desktop,
+      paths = map(inputs, (item) => item.path),
+      names = image.resources(paths),
+      ordered = assert(len(paths) = len(unique(paths)) && len(paths) = len(names), "Supply each desktop resource once.",
+        map(names, (path) => at(filter(inputs, (item) => item.path = path), 0))),
+  in recipe(catalog_modules.image_builder.module, from_entries(flat_map([
+    [
+      { name = "kernel", value = field(catalog_modules, image.kernel).module },
+      { name = "modules", value = image.modules ++ [image.builder] },
+      { name = "resources", value = map(ordered, (item) => [item.input, item.path]) },
+      { name = image.builder, value = builder },
+    ],
+    map(image.modules, (name) => { name = name, value = field(catalog_modules, name).module }),
+    map(ordered, (item) => { name = item.input, value = item.bytes }),
+  ], (list) => list))),
   boot_run_for = (catalog_modules) =>
   let image = images.boot_run in
   recipe(catalog_modules.image_builder.module, from_entries(flat_map([
@@ -117,6 +133,8 @@ lexicon {
       release_browser_console = image_for(images.browser_console, release_modules),
       boot_run = boot_run_for(modules),
       release_boot_run = boot_run_for(release_modules),
+      desktop_image = (builder, inputs) => desktop_image_for(modules, builder, inputs),
+      release_desktop_image = (builder, inputs) => desktop_image_for(release_modules, builder, inputs),
       modules = modules,
       release_modules = release_modules,
       mozilla = mozilla,

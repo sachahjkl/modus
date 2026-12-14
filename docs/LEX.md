@@ -371,6 +371,20 @@ The image contains `root` and `math` in the order from `images.lex`.
 The description covers those files and the kernel. The assembly recipe has no signing key.
 Use `modustool boot-run` to test the signed image.
 
+### Assemble the desktop offline
+
+Run `modustool machine development --release`.
+The development desktop calls `catalog.release_desktop_image(builder, inputs)`.
+The debug desktop calls `catalog.desktop_image(builder, inputs)`.
+Pass the Formula builder as a module reference.
+Each resource has an input identifier, an image path and a reference to its bytes.
+The recipe uses the identifier for the input and preserves the path in the image.
+For example, the path `freedoom/LICENSE` keeps its slash.
+
+The test checks the output tree and both files against the host selection.
+The assembly process receives no signing key.
+
+
 The serial console selections are `catalog.console` and `catalog.release_console`.
 The desktop selections are `catalog.desktop` and `catalog.release_desktop`.
 The browser uses `catalog.browser_desktop` and `catalog.browser_console`.

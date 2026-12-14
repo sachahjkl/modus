@@ -1,6 +1,9 @@
 #module commands
 
 #import "boot_image"
+#import "modus:contract/modus_source"
+#import "std:collections"
+#import "std:os"
 #import "modus:contract/tree_hash"
 #import "std:hash/blake3"
 
@@ -10,6 +13,10 @@
 Development_Image :: struct {
 	catalog: string,
 	boot_tree: string,
+	desktop_tree: string,
+	desktop_files: [2]Boot_Image_File,
+	desktop_declaration: string,
+	store_bytes: int,
 }
 
 development_boot_tree :: proc(arena: ^memory.Arena, kernel: []u8, installed: []Boot_Image_File, release: bool) -> (string, bool) {
@@ -25,6 +32,10 @@ development_boot_tree :: proc(arena: ^memory.Arena, kernel: []u8, installed: []B
 		if len(file.data) == 0 do return "", false
 	}
 	assembly := boot_image.assemble(arena, kernel, modules) or { return "", false }
+	return assembly_tree(arena, assembly)
+}
+
+assembly_tree :: proc(arena: ^memory.Arena, assembly: boot_image.Assembly) -> (string, bool) {
 	entries: [2]tree_hash.Tree_Entry
 	entries[0] = tree_hash.tree_entry_make(.Object, "boot.image", blake3.hash(assembly.image)) or { return "", false }
 	entries[1] = tree_hash.tree_entry_make(.Object, "system_description", blake3.hash(assembly.description)) or { return "", false }
@@ -32,6 +43,72 @@ development_boot_tree :: proc(arena: ^memory.Arena, kernel: []u8, installed: []B
 	_ = tree_hash.tree_encode(entries[:], node) or { return "", false }
 	hash := tree_hash.tree_hash(node) or { return "", false }
 	return blake3_hex(arena, hash)
+}
+
+desktop_recipe :: proc(source: ^Catalog_Source, root: [32]u8, release: bool, compiler: Boot_Image_File, resources: []Boot_Image_File) -> (string, bool) {
+	arena := source.arena
+	catalog := blake3_hex(arena, root) or { return "", false }
+	builder := blake3_hex(arena, blake3.hash(compiler.data)) or { return "", false }
+	field := "release_desktop_image" if release else "desktop_image"
+	text := strings.builder_make(0, memory.arena_allocator(arena))
+	if !sb_append_str(&text, "let catalog = declaration(blake3:") || !sb_append_str(&text, catalog) ||
+	   !sb_append_str(&text, ").catalog in lexicon { outputs = { default = catalog.") || !sb_append_str(&text, field) ||
+	   !sb_append_str(&text, "(module(blake3:") || !sb_append_str(&text, builder) || !sb_append_str(&text, "), [") do return "", false
+	for file, index in resources {
+		hash := blake3_hex(arena, blake3.hash(file.data)) or { return "", false }
+		key := fmt_arena(arena, "resource_{}", index) or { return "", false }
+		if !sb_append_str(&text, "{ input = ") || !append_quoted_literal(&text, key) ||
+		   !sb_append_str(&text, ", path = ") || !append_quoted_literal(&text, file.name) ||
+		   !sb_append_str(&text, ", bytes = module(blake3:") || !sb_append_str(&text, hash) ||
+		   !sb_append_str(&text, ") },") do return "", false
+	}
+	if !sb_append_str(&text, "]) } }") do return "", false
+	bytes := transmute([]u8)strings.to_string(&text)
+	digest := blake3.hash(bytes)
+	if collections.append(&source.objects, modus_source.Object_Entry{kind = .Blob, hash = digest, bytes = bytes}) != .None do return "", false
+	entry := tree_hash.tree_entry_make(.Object, "lexicon.lex", digest) or { return "", false }
+	entries := [1]tree_hash.Tree_Entry{entry}
+	tree := catalog_node(source, entries[:]) or { return "", false }
+	return blake3_hex(arena, tree)
+}
+
+desktop_reference :: proc(arena: ^memory.Arena, work_dir: string, development: ^Development_Image, kernel: []u8, modules, resources: []Boot_Image_File, compiler: Boot_Image_File) -> bool {
+	count := len(modules) + 1
+	files := memory.arena_allocate_slice(arena, Boot_Image_File, count + len(resources)) or { return false }
+	copy(files, modules)
+	files[len(modules)] = compiler
+	copy(files[count:], resources)
+	assembly: boot_image.Assembly
+	assembly.image = boot_image.boot_image_encode(arena, files, count) or { return false }
+	assembly.description = boot_image.system_description_encode(arena, kernel, files, count) or { return false }
+	development.desktop_tree = assembly_tree(arena, assembly) or { return false }
+	// The input share, output share and immutable copy can coexist with the development store.
+	development.store_bytes = ((64 << 20) + 3 * (len(kernel) + len(assembly.image) + len(assembly.description)) + 4095) & ~4095
+	development.desktop_files = {{name = "boot.image", data = assembly.image}, {name = "system_description", data = assembly.description}}
+	for file in development.desktop_files {
+		path := join_path(arena, work_dir, file.name) or { return false }
+		if os.write_entire_file(path, file.data) != .None do return false
+		hash := blake3_hex(arena, blake3.hash(file.data)) or { return false }
+		out_fmt(arena, "modustool: host {}: {} bytes, BLAKE3 {}\n", file.name, len(file.data), hash)
+	}
+	return true
+}
+
+desktop_outputs_match :: proc(arena: ^memory.Arena, work_dir: string, development: Development_Image) -> bool {
+	disk := join_path(arena, work_dir, "data_disk.img") or { return false }
+	for file in development.desktop_files {
+		hash := blake3_hex(arena, blake3.hash(file.data)) or { return false }
+		name := fmt_arena(arena, "guest.{}", file.name) or { return false }
+		path := join_path(arena, work_dir, name) or { return false }
+		if command_store_export(disk, "recipes", hash, path) != EXIT_OK do return false
+		exported := read_file_bytes(arena, path) or { return false }
+		if !memory.bytes_equal(file.data, exported) {
+			err_fmt(arena, "modustool: the guest desktop file {} differs from the host file\n", file.name)
+			return false
+		}
+		out_fmt(arena, "modustool: [PASS] desktop {}: all {} bytes agree\n", file.name, len(exported))
+	}
+	return true
 }
 
 development_child_ready :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, start: int, timeout_ms: i64) -> (int, bool) {
@@ -153,6 +230,13 @@ development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, development
 	expected := fmt_arena(arena, "[console]   output   {}\r", development.boot_tree) or { return false }
 	cursor = qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or { return false }
 	out_fmt(arena, "modustool: [PASS] guest boot image and description match the host tree {}\n", development.boot_tree)
+	desktop := fmt_arena(arena, "{}{}{}", `storage.write(0,"lexicon.lex","lexicon { outputs = { default = declaration(blake3:`, development.desktop_declaration, `).default } }")`) or { return false }
+	if !qmp_type_ascii_line(arena, sess, desktop) || !qmp_type_ascii_line(arena, sess, `recipes.build_lexicon("console","build_only")`) do return false
+	cursor = qemu_session_wait_for(arena, sess, "[builder] #00000000:6616b7 01\r", cursor, timeout_ms) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, "[console]   outcome  built", cursor, timeout_ms) or { return false }
+	expected = fmt_arena(arena, "[console]   output   {}\r", development.desktop_tree) or { return false }
+	cursor = qemu_session_wait_for(arena, sess, expected, cursor, timeout_ms) or { return false }
+	out_fmt(arena, "modustool: [PASS] guest desktop boot.image and system_description match host tree {}\n", development.desktop_tree)
 	// The image build replaced the loaded declaration.
 	if !qmp_type_ascii_line(arena, sess, store_declaration) || !qmp_type_ascii_line(arena, sess, `lexicons.load_store("console")`) do return false
 	cursor = qemu_session_wait_for(arena, sess, "[console] 1\r", cursor, timeout_ms) or { return false }

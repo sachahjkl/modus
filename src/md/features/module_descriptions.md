@@ -221,6 +221,21 @@ module_build({
   the selected bytes. Check the encoded image against the selected files
   before writing the boot volume. A declaration-only catalog resolves
   recipes but cannot prove the identity of compiled bytes.
+
+  The development machine also evaluates a second declaration by hash.
+  It pins the generated Formula builder and the encoded resources as
+  exact blob inputs. Its reference to the source catalog is one way:
+  adding the declaration cannot change the recipes it names. Only the
+  resource hashes in the signed desktop_inputs list are available to
+  Recipes. The kernel is a separate input. Never export arbitrary private
+  boot resources by hash.
+
+  Recipe field names are identifiers. A resource pair binds an input field
+  to a relative image path. Both orders and all paths enter the recipe.
+  The host assembles the ordinary desktop without test modules or grants.
+  The guest must return the tree of those exact two unsigned files.
+  The test disk covers simultaneous input, output and frozen copies in
+  addition to the development store. The signing key stays on the host.
   The unsigned assembly stage takes each file as a first-level recipe input. The order of modules and resources is a separate argument because recipe inputs sort by name. The kernel contributes to the description, never to the list of files in the image.
   Both builders use the same encoder over caller-owned memory. The outputs are the boot image without the two proof resources and its system description. The signing stage binds that description to the selected bytes. It rejects a mismatch before adding either proof resource. A private signing key never enters the assembly stage.
   The normal build and both compiler stages of the bootstrap proof use the same selection and signing path. A module filter adds compilation targets without changing the boot image. Desktop resources belong to desktop images.
@@ -297,4 +312,4 @@ Done: layer 1. The 185 files `module.lex` describe the 188 modules, and the 4 ou
 
 Done, layer 2 less the boot images: `subtree`, `entries` and `field`; `lexicon.lex` at the root with `module_recipe`, `modules` and the C tools, whose builder is the module build ("The module build before the toolchain seed"); the output entries of a recipe, which the service `recipes` realises from its local store or a cache before a build. Host tests: `tools/modustool/commands/build.fm` checks one recipe for each description that the tool reads, the refusal of an import of no module, of a cycle and of a name twice, the re-key of one module and its importer and no other, and that collatz forces the 4 module recipes of the C tools of all the catalog and realises those 4 and no other. The evaluation of the catalog reads the descriptions in about a second on the host, most of it the hash of the files of the repository.
 
-Left: the toolchain seed and the guest build of a module recipe; guest desktop assembly; the layers 3 and 4; the about sentences written by hand. The flake builds the system as one derivation.
+Left: the toolchain seed and the guest build of a module recipe; the layers 3 and 4; the about sentences written by hand. The flake builds the system as one derivation.

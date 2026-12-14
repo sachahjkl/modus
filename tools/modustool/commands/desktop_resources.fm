@@ -532,7 +532,7 @@ image_tree_is_reserved_boot_record :: proc(name: string) -> bool {
 	case "system_description", "system_description_signature",
 		"start_list", "rescue_list", "replacement_list",
 		"default_plan_values", "test_plan_values",
-		"browser_memory", "measure_run", "modus_source", "image_tree", source_trust.RESOURCE:
+		"desktop_inputs", "kernel.module", "browser_memory", "measure_run", "modus_source", "image_tree", source_trust.RESOURCE:
 		return true
 	}
 	return false

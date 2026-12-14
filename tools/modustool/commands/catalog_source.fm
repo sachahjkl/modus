@@ -84,7 +84,7 @@ catalog_node :: proc(source: ^Catalog_Source, entries: []tree_hash.Tree_Entry) -
 	return hash, true
 }
 
-catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain, modules: []Boot_Image_File = nil, release: bool = false) -> (Boot_Image_File, bool) {
+catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain, modules: []Boot_Image_File = nil, release: bool = false, desktop: ^Development_Image = nil, compiler: Boot_Image_File = {}, resources: []Boot_Image_File = nil) -> (Boot_Image_File, bool) {
 	alloc := memory.arena_allocator(arena)
 	roots := [?]string{"lexicon.lex", "images.lex", "pins.lex", "vendor/formula_compiler", "vendor/std", "src/library", "src/runtime", "tools/modustool", "src/modules", "src/modulus", "src/bootstrap/hex0", "src/outside"}
 	source := Catalog_Source{arena = arena, roots = roots[:], objects = collections.array_make(modus_source.Object_Entry, 0, alloc)}
@@ -104,6 +104,9 @@ catalog_source :: proc(arena: ^memory.Arena, tc: Toolchain, modules: []Boot_Imag
 	inputs[1] = tree_hash.tree_entry_make(.Tree, "source", units) or { return {}, false }
 	source.compiler_tree = catalog_node(&source, inputs[:]) or { return {}, false }
 	root := catalog_folder(&source, "") or { return {}, false }
+	if desktop != nil {
+		desktop.desktop_declaration = desktop_recipe(&source, root, release, compiler, resources) or { return {}, false }
+	}
 	return catalog_encode(&source, root, modules, release)
 }
 

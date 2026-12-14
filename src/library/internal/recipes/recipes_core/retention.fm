@@ -12,11 +12,6 @@ gb :: #import "modus:contract/guest_builder"
 pr :: #import "modus:contract/plans_recipes"
 #import "modus:contract/tree_hash"
 
-// Plan value: default output block limit for a builder whose recipe sets
-// output_block_limit = 0 (16 384 blocks of 4 KiB = 64 MiB, matching
-// OUTPUT_BYTES_MOST).
-DEFAULT_BUILDER_OUTPUT_BLOCK_LIMIT :: u64(16_384)
-
 // Plan value: minimum blocks kept in reserve for the parent recipes store when
 // computing a builder's output share limit (metadata, freeze_tree, realisations)
 // when the store limit exceeds 2 * BUILDER_STORE_RESERVE_MIN_BLOCKS.
@@ -42,8 +37,8 @@ builder_output_block_limit :: proc "contextless" (recipe_block_limit: u64, store
 		return 0
 	}
 	available := headroom - reserve
-	desired := recipe_block_limit > 0 ? recipe_block_limit : DEFAULT_BUILDER_OUTPUT_BLOCK_LIMIT
-	return min(desired, available)
+	if recipe_block_limit == 0 do return available
+	return min(recipe_block_limit, available)
 }
 
 // The hashes that one pass can mark: the objects that the realisations and

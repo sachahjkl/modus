@@ -39,7 +39,9 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	intrinsics.mem_copy_non_overlapping(&args[0], arguments.bytes, len(args))
 	indices, reserved := system.arena_take(&arena, int, len(rows)-1, error)
 	if reserved != .Succeeded do return reserved, 0
-	kernel_index, module_count, valid := boot_image_inputs.order(args, rows, indices)
+	names, names_reserved := system.arena_take(&arena, string, len(indices), error)
+	if names_reserved != .Succeeded do return names_reserved, 0
+	kernel_index, module_count, valid := boot_image_inputs.order(args, rows, indices, names)
 	if !valid do return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1)
 	files, ready := system.arena_take(&arena, encoding.File, len(indices), error)
 	if ready != .Succeeded do return ready, 0
@@ -62,7 +64,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 		if position == 0 {
 			kernel = data
 		} else {
-			files[position-1] = {name = system.name_of(row.name[:]), data = data}
+			files[position-1] = {name = names[position-1], data = data}
 		}
 	}
 	image_size := encoding.image_size(files, module_count) or { return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Objects, 1) }

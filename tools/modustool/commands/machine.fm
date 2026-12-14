@@ -190,6 +190,7 @@ qemu_session_start :: proc(
 	target_test: bool = false,
 	acpi_shutdown: bool = false,
 	ssh_port: u16 = 0,
+	store_bytes: int = 0,
 ) -> (sess: Qemu_Session, ok: bool) {
 	sess.com1_log = strings.builder_make(0, memory.arena_allocator(arena))
 	sess.com2_log = strings.builder_make(0, memory.arena_allocator(arena))
@@ -209,7 +210,7 @@ qemu_session_start :: proc(
 	scratch_disk, _ := join_path(arena, work_dir, "scratch_disk.img")
 	usb_input := disks == .Usb_Only || disks == .Usb_Hotplug
 	usb_boot := usb_input || disks == .Usb_With_Test_Disk
-	if disks != .Installed && ((!usb_input && disks != .Existing_Data && !create_zero_disk(data_disk, 64 << 20)) ||
+	if disks != .Installed && ((!usb_input && disks != .Existing_Data && !create_zero_disk(data_disk, max(store_bytes, 64 << 20))) ||
 	   (!usb_boot && len(guest_disk) == 0 && !create_zero_disk(scratch_disk, scratch_bytes))) {
 		sess.failure_reason = "cannot create virtual data/scratch disks"
 		return sess, false
@@ -1143,22 +1144,6 @@ build_desktop_scenario_volume :: proc(
 
 	extra_res := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	kbytes := read_file_bytes(arena, kres.module_path) or { return "", 0, false }
-	if development != nil {
-		installed := collections.to_slice(&bmods)
-		inputs := installed
-		if !mozilla {
-			development.boot_tree = development_boot_tree(arena, kbytes, installed, release) or { return "", 0, false }
-			inputs = memory.arena_allocate_slice(arena, Boot_Image_File, len(installed)+1) or { return "", 0, false }
-			copy(inputs, installed)
-			inputs[len(installed)] = {name = "kernel", data = kbytes}
-			if collections.append(&extra_res, Boot_Image_File{name = "kernel.module", data = kbytes}) != .None do return "", 0, false
-		}
-		catalog := catalog_source(arena, tc, inputs, release) or { return "", 0, false }
-		header := modus_source.header_read(catalog.data) or { return "", 0, false }
-		development.catalog = blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
-		out_fmt(arena, "modustool: development catalog hash: {}\n", development.catalog)
-		if collections.append(&extra_res, catalog) != .None do return "", 0, false
-	}
 	install_range: [2 * size_of(u64)]u8
 	if len(install_efi) != 0 {
 		offset := bytes.index(install_efi, install_image)
@@ -1227,6 +1212,32 @@ build_desktop_scenario_volume :: proc(
 
 	mod_slice := collections.to_slice(&bmods)
 	compiler := build_formula_builder(arena, tc, work_dir, release) or { return "", 0, false }
+	if development != nil {
+		installed := collections.to_slice(&bmods)
+		inputs := installed
+		reference: ^Development_Image
+		resources := collections.to_slice(&extra_res)
+		if !mozilla {
+			reference = development
+			if !desktop_reference(arena, work_dir, development, kbytes, installed[:len(desktop.modules)], resources, compiler) do return "", 0, false
+			hashes := memory.arena_allocate_bytes(arena, len(resources)*32) or { return "", 0, false }
+			for file, index in resources {
+				hash := blake3.hash(file.data)
+				copy(hashes[index*32:], hash[:])
+			}
+			if collections.append(&extra_res, Boot_Image_File{name = "desktop_inputs", data = hashes}) != .None do return "", 0, false
+			development.boot_tree = development_boot_tree(arena, kbytes, installed, release) or { return "", 0, false }
+			inputs = memory.arena_allocate_slice(arena, Boot_Image_File, len(installed)+1) or { return "", 0, false }
+			copy(inputs, installed)
+			inputs[len(installed)] = {name = "kernel", data = kbytes}
+			if collections.append(&extra_res, Boot_Image_File{name = "kernel.module", data = kbytes}) != .None do return "", 0, false
+		}
+		catalog := catalog_source(arena, tc, inputs, release, reference, compiler, resources) or { return "", 0, false }
+		header := modus_source.header_read(catalog.data) or { return "", 0, false }
+		development.catalog = blake3_hex(arena, header.source_tree_root) or { return "", 0, false }
+		out_fmt(arena, "modustool: development catalog hash: {}\n", development.catalog)
+		if collections.append(&extra_res, catalog) != .None do return "", 0, false
+	}
 	if collections.append(&bmods, compiler) != .None do return "", 0, false
 	mod_slice = collections.to_slice(&bmods)
 	if rebuild != nil {
@@ -2695,7 +2706,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if ssh == nil do return false
 		ssh_port = ssh.port
 	}
-	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, scratch_size, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "github_asset" || opts.subcommand == "git" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control", other_target, opts.subcommand == "target" || opts.subcommand == "install", ssh_port = ssh_port)
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port, memory_mib, scratch_size, guest_disk, disks, opts.subcommand == "response" || opts.subcommand == "link", timeout_ms, download_port, dns_peer, opts.subcommand == "github" || opts.subcommand == "github_asset" || opts.subcommand == "git" || opts.subcommand == "mozilla", opts.subcommand == "viewer_control", other_target, opts.subcommand == "target" || opts.subcommand == "install", ssh_port = ssh_port, store_bytes = development.store_bytes)
 	if !sok {
 		print_session_failure(arena, "desktop", &sess)
 		return false
@@ -2843,7 +2854,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		return true
 	}
 	if opts.subcommand == "development" {
-		if development_check(arena, &sess, development, opts.release, timeout_ms) do return true
+		bound_ms := timeout_ms if opts.timeout_seconds > 0 else foundation.HANG_BOUND / 1_000_000
+		if development_check(arena, &sess, development, opts.release, bound_ms) {
+			return desktop_outputs_match(arena, work_dir, development)
+		}
 		print_session_failure(arena, "development", &sess)
 		return false
 	}

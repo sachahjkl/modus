@@ -1,16 +1,13 @@
 #module boot_image_inputs
 
 de :: #import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_metadata"
 #import "modus:contract/object_cache"
 pr :: #import "modus:contract/plans_recipes"
 description :: #import "modus:contract/system_description"
 
 @(private = "file")
-list_count :: proc "contextless" (reader: ^de.Output_Reader, field: string) -> (count: int, ok: bool) {
-	name, name_refusal := de.output_read_string(reader)
-	if name_refusal != .None || name != field {
-		return 0, false
-	}
+list_count :: proc "contextless" (reader: ^de.Output_Reader) -> (count: int, ok: bool) {
 	tag, tag_refusal := de.output_read_tag(reader)
 	if tag_refusal != .None || tag != .List {
 		return 0, false
@@ -19,11 +16,19 @@ list_count :: proc "contextless" (reader: ^de.Output_Reader, field: string) -> (
 	return int(length), refusal == .None
 }
 
+@(private = "file")
+read_text :: proc "contextless" (reader: ^de.Output_Reader) -> (string, bool) {
+	tag, refusal := de.output_read_tag(reader)
+	if refusal != .None || tag != .Text do return "", false
+	text, text_refusal := de.output_read_string(reader)
+	return text, text_refusal == .None
+}
+
 // Compare the whole field so a hidden tail after a zero cannot alias a name.
 @(private = "file")
 find_input :: proc "contextless" (inputs: []pr.Recipe_Input_Row, name: string) -> (index: int, ok: bool) {
 	raw := transmute([]u8)name
-	if len(raw) >= description.NAME_SIZE || !pr.lex_field_name_valid(raw) {
+	if len(raw) > len(pr.Recipe_Input_Row{}.name) || !pr.lex_field_name_valid(raw) {
 		return 0, false
 	}
 	field: [len(pr.Recipe_Input_Row{}.name)]u8
@@ -36,10 +41,10 @@ find_input :: proc "contextless" (inputs: []pr.Recipe_Input_Row, name: string) -
 	return 0, false
 }
 
-// The caller supplies one scratch index per file. Only a complete permutation
-// is usable: recipe input order carries no boot order.
-order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, indices: []int) -> (kernel_index: int, module_count: int, ok: bool) {
-	if len(inputs) < 2 || len(indices) != len(inputs) - 1 {
+// Names borrow the argument bytes. Both scratch slices are usable only
+// after a complete permutation: recipe input order carries no boot order.
+order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, indices: []int, names: []string) -> (kernel_index: int, module_count: int, ok: bool) {
+	if len(inputs) < 2 || len(indices) != len(inputs) - 1 || len(names) != len(indices) {
 		return 0, 0, false
 	}
 	for &row in inputs {
@@ -63,7 +68,9 @@ order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, ind
 	}
 	written := 0
 	for field in ([?]string{"modules", "resources"}) {
-		count, list_ok := list_count(&reader, field)
+		key, key_refusal := de.output_read_string(&reader)
+		if key_refusal != .None || key != field do return 0, 0, false
+		count, list_ok := list_count(&reader)
 		if !list_ok || count > len(indices) - written {
 			return 0, 0, false
 		}
@@ -74,26 +81,38 @@ order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, ind
 			module_count = count
 		}
 		for _ in 0 ..< count {
-			item, item_refusal := de.output_read_tag(&reader)
-			if item_refusal != .None || item != .Text {
+			if field == "resources" {
+				size, pair := list_count(&reader)
+				if !pair || size != 2 do return 0, 0, false
+			}
+			identifier, identifier_ok := read_text(&reader)
+			if !identifier_ok || identifier == "modules" || identifier == "resources" ||
+			   identifier == description.RESOURCE_DESCRIPTION || identifier == description.RESOURCE_SIGNATURE {
 				return 0, 0, false
 			}
-			name, text_refusal := de.output_read_string(&reader)
-			if text_refusal != .None || (written == 0 && name != "root") ||
-			   name == description.RESOURCE_DESCRIPTION || name == description.RESOURCE_SIGNATURE ||
-			   name == "modules" || name == "resources" {
+			name := identifier
+			if field == "resources" {
+				path, path_ok := read_text(&reader)
+				if !path_ok || lexicon_metadata.relative_path_validate(path, "") != .None {
+					return 0, 0, false
+				}
+				name = path
+			}
+			if len(name) >= description.NAME_SIZE || (written == 0 && name != "root") ||
+			   name == description.KERNEL_ENTRY_NAME || name == description.RESOURCE_DESCRIPTION || name == description.RESOURCE_SIGNATURE {
 				return 0, 0, false
 			}
-			index, present := find_input(inputs, name)
+			index, present := find_input(inputs, identifier)
 			if !present || index == kernel {
 				return 0, 0, false
 			}
-			for previous in indices[:written] {
-				if previous == index {
+			for previous, position in indices[:written] {
+				if previous == index || names[position] == name {
 					return 0, 0, false
 				}
 			}
 			indices[written] = index
+			names[written] = name
 			written += 1
 		}
 	}
