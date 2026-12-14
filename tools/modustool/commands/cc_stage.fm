@@ -91,6 +91,7 @@ native_cc_sources :: proc(arena: ^memory.Arena, tc: Toolchain, upstream: []u8, r
 	   !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/bootstrap.M1", "m2_defs.M1", resources) ||
 	   !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/mes.M1", "mes_defs.M1", resources) ||
 	   !m2_preamble(arena, mes, "lib/m2/x86_64/x86_64_defs.M1", "src/bootstrap/M2/scheme.M1", "scheme_defs.M1", resources) ||
+	   !assembler_sources(arena, folder, mes, resources) ||
 	   !mes_translation_unit(arena, mes, resources) || !mes_sources(arena, mes, tc.nyacc_source, tc.tcc_source, resources) do return false
 	if collections.append(resources, Boot_Image_File{name = "stage_end.hex2", data = transmute([]u8)string("\n:MODULE_end\n")}) != .None do return false
 	return collections.append(resources, Boot_Image_File{name = "M2-0.c", data = input}) == .None
@@ -220,6 +221,34 @@ mes_translation_unit :: proc(arena: ^memory.Arena, folder: string, resources: ^c
 	ports := read_file_bytes(arena, "src/bootstrap/M2/files.c") or { return false }
 	if !sb_append_str(&source, "\n") || !sb_append_str(&source, string(ports)) do return false
 	return collections.append(resources, Boot_Image_File{name = "mes.c", data = transmute([]u8)strings.to_string(&source)}) == .None
+}
+
+// Both tools use the bootstrap libc. Only hex2 needs the preprocessor.
+@(private = "file")
+assembler_sources :: proc(arena: ^memory.Arena, folder, mes: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
+	if !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/assembler.M1", "assembler_defs.M1", resources) do return false
+	for tool in ([?]struct {name: string, parts: []string}{
+		{"macro.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/stringify.c", "mescc-tools/M1-macro.c"}},
+		{"linker.c", {"M2libc/amd64/linux/bootstrap.c", "M2libc/bootstrappable.c", "mescc-tools/hex2.h", "mescc-tools/hex2_linker.c", "mescc-tools/hex2_word.c", "mescc-tools/hex2.c"}},
+	}) {
+		name := tool.name
+		source := strings.builder_make(0, memory.arena_allocator(arena))
+		if name == "linker.c" {
+			ports := read_file_bytes(arena, "src/bootstrap/M2/ports.c") or { return false }
+			if !sb_append_str(&source, transmute(string)ports) do return false
+		}
+		for part in tool.parts {
+			path := join_path(arena, folder, part) or { return false }
+			file := read_file_bytes(arena, path) or { return false }
+			if !sb_append_str(&source, transmute(string)file) do return false
+		}
+		if collections.append(resources, Boot_Image_File{name = name, data = transmute([]u8)strings.to_string(&source)}) != .None do return false
+	}
+	path := join_path(arena, mes, "lib/x86_64-mes/x86_64.M1") or { return false }
+	instructions := read_file_bytes(arena, path) or { return false }
+	entry := read_file_bytes(arena, "src/bootstrap/M2/answer.hex2") or { return false }
+	return collections.append(resources, Boot_Image_File{name = "mescc_defs.M1", data = instructions}) == .None &&
+	       collections.append(resources, Boot_Image_File{name = "answer.hex2", data = entry}) == .None
 }
 
 // Keep the two upstream calling conventions separate. Both use the same

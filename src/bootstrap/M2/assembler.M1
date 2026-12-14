@@ -1,0 +1,51 @@
+# M1 and hex2 use one read-only file and unbuffered standard output.
+:M2_data
+'488D35' %GLOBAL___fputc_buffer
+ret
+
+:M2_arguments
+'4151' # Keep the initial cursor below the four work bounds.
+'6A00'
+'488D05' %M2_input
+'50'
+'488D05' %M2_file
+'50'
+'488D05' %M2_little
+'50'
+'488D05' %M2_arch
+'50'
+'488D05' %M2_select
+'50'
+'488D05' %M2_name
+'50'
+'4889E04889E56A06506A00'
+jmp %M2_main
+:M2_file
+"-f"
+:M2_input
+"input"
+:M2_little
+"--little-endian"
+
+:M2_dispatch
+'4883F802' '0F84' %M2_open_input
+'4883F803' '0F84' %M2_close_file
+'4885C0' '0F84' %M2_read_input
+'4883F801' '0F85' %M2_io
+'4883FF02' '0F85' %M2_write
+'4889D0C3' # Diagnostics are not part of the output.
+
+:M2_open_input
+'4885F6' '0F85' %M2_error
+'488D05' %M2_input
+'4839C7' '0F85' %M2_error
+'4D8B4BD8B803000000C3' # hex2 opens the same file for each pass.
+:M2_close_file
+'4883FF01' '0F84' %M2_closed
+'4883FF03' '0F85' %M2_error
+:M2_closed
+'31C0C3'
+:M2_read_input
+'4883FF03' '0F85' %M2_error
+'31FF'
+jmp %M2_read

@@ -157,6 +157,19 @@ path is `result.M1`, backed by the stage output. No path reaches the host.
 Compile the archive reader with Mes itself. This keeps file lengths,
 duplicate checks and port state in C rather than assembly.
 
+M0 cannot read the hexadecimal immediates that mescc writes. Build
+M1-macro and the C hex2 linker with the reproduced M2 compiler.
+Both use the unbuffered bootstrap libc. The linker needs preprocessing
+for its format constants, so give it the same compiler entry as Mes.
+One read-only input is enough. Each open rewinds it for the next pass.
+Only standard output contributes bytes. Standard error carries the
+linker's warning about base zero, which a position-independent module needs.
+
+Check the expansion against upstream M1 and the complete module against
+upstream hex2 before running it. A stage entry calls the mescc symbol
+and appends the whole return register. This checks execution, including
+the high bytes, independently of the Scheme interpreter.
+
 The compiler receives a NUL-terminated argument vector as a recipe
 input. The input selects the unit, include roots and target macros.
 The executable stays identical across units. The TinyCC AMD64 source
@@ -164,8 +177,10 @@ uses a separate declaration and assignment for the stack temporary.
 Check the entire translation against an independent Mes build before
 linking it.
 
-The signed image selects one workload by its content hash. Only a
-recipe reading that exact object receives the extra compilation time.
+The signed image selects compiler workloads by content hash. The fixed
+minute expired during both M2 self-compilation and the mescc probe on
+a busy host. Include M2, Mes and the Scheme sources as well as TinyCC.
+Use the largest matching input once. Repeating an input gives no extra time.
 The AMD64 generator and its headers took 28.39 seconds for 379,216
 bytes on the host and 344.46 seconds in modus. Budget one second
 per KiB of the signed workload
@@ -274,14 +289,16 @@ Each arrow is a recipe. Its builder is the stage before it, its inputs are the s
 | `hex1`, `hex2` | stage0-posix, ported | `hex2`: the linker of labels, with the module header as a hexadecimal template, as `ELF-amd64.hex2` of stage0 is for ELF | The same |
 | `M0`, `cc_amd64`, `M2`, `M1` | stage0-posix, ported | the macro assembler and the first C compilers | The same |
 | `M2-Planet` | stage0-posix, with `M2libc` for modus | a compiler of a subset of C that writes M1 text | An arena of its budget in place of `brk`, and a table of the input files in place of `open` |
+| `M1-macro` and `hex2` | stage0-posix, built by M2-Planet | AMD64 modules from the M1 text of `mescc` | Rewind the input for each linker pass |
 | `mes` and `mescc` | GNU Mes and nyacc, built by M2-Planet | a Scheme interpreter and a C compiler in Scheme that writes M1 text | The same, and the memory of a Scheme heap |
-| `chibicc` | the outside source of [c_compiler.md](c_compiler.md), built by `mescc` | assembly text of modus | The thin libc of `chibicc` |
+| `TinyCC` | the pinned C units built by `mescc` | AMD64 machine code | The Mes C library |
+| `chibicc` | the outside source of [c_compiler.md](c_compiler.md), built by `TinyCC` | assembly text of modus | The thin libc of `chibicc` |
 | Stage assembler | a C program of the system, built by `mescc` | module files from assembly text of modus | Lent memory |
 | Native compiler | a C program of the system, built by `chibicc` | assembly text of modus for each module of `src` | An arena, and the table of the source files of a module |
 | `assemble` | the module of [assembler.md](assembler.md), built by the native compiler | module files; it replaces the stage assembler | Lent memory |
 | The image of modus | `src`, built by the native compiler and `assemble` | the boot image | The recipes of the modules ([module_descriptions.md](module_descriptions.md)) |
 
-- **Why `mescc` and not a C compiler of our own after M2-Planet.** M2-Planet compiles a subset of C that `chibicc` does not fit: `chibicc` uses unions, compound literals and variadic functions. `mescc` compiled TinyCC in the reference runs, and TinyCC is larger than `chibicc`. The patches that `chibicc` needs under `mescc` are a measure of the second step. If `mescc` refuses `chibicc`, TinyCC built by `mescc` builds `chibicc`; TinyCC writes machine code, so that path needs a writer of the module format in TinyCC, which "TCC first" of [first_compiler.md](first_compiler.md) refuses as the first compiler.
+- **Why `mescc` and not a C compiler of our own after M2-Planet.** M2-Planet compiles a subset of C that `chibicc` does not fit: `chibicc` uses unions, compound literals and variadic functions. `mescc` compiles the ten TinyCC units but truncates floating constants. TinyCC must supply floating-point support before compiling `chibicc`.
 - **Why a stage assembler.** `assemble` is an Odin module, so the native compiler must exist before it. The C stage needs an assembler of the text of modus before that point. The stage assembler is that program, used for the stage that builds the native compiler and `assemble`. It is small: the assembler of the system is 3,424 lines of Odin, measured on 2026-11-30.
 - **Why the stage assembler is not a second writer.** [first_compiler.md](first_compiler.md) refuses a second writer of the module format because two writers drift apart. The stage assembler and the module template of `hex2` run only in the chain. The check of the chain gives each text of the C stage to both the stage assembler and `assemble`, and refuses a different byte. So a drift is a failed check, not two formats.
 - **The stages of stage0 keep their source.** The port of each stage changes its input and its output only, as the patches of `chibicc` do. Each change is a patch beside the upstream source, so a reader sees what the system changed.
@@ -334,7 +351,7 @@ The source of modus to compile is 606,617 lines of Odin in `src`, with no test f
 ### The checks
 
 - **A fixed point at each stage that builds itself.** `hex0`, `hex2`, `M1`, M2-Planet, `chibicc` and `assemble` each build their own source to the same bytes as the stage that built them.
-- **Diverse double compilation of `chibicc`.** `chibicc` built by clang (tier 1) and `chibicc` built by `mescc` (tier 2) each compile the 14 sources of `chibicc`. The texts are equal, so the stage 1 of both is one module.
+- **Diverse double compilation of `chibicc`.** `chibicc` built by clang (tier 1) and `chibicc` built by TinyCC (tier 2) each compile the 14 sources of `chibicc`. Require identical assembly and identical stage 1 modules.
 - **Diverse double compilation of the native compiler.** The native compiler built by clang and the native compiler built by the `chibicc` of the chain each build the whole image of modus. The two images are equal byte for byte.
 - **The fixed point of the whole system.** The image that the chain built runs the chain again; the native compiler and the image of the second run equal those of the first.
 - **The stage assembler and `assemble`.** Both assemble each text of the C stage, and the module files are equal.
@@ -391,11 +408,11 @@ no compiled copy of either test module.
 - **The boot program is a UEFI file, not a module.** The native compiler gives its code; the writer of its PE file is a step of the image recipe, built by the chain, or the boot program stays outside the fixed point of the whole system. Its form is an open question.
 - **The licenses of the chain.** stage0, Mes and nyacc are under licenses of the GNU family. The system does not ship them: they are inputs of recipes, fetched by hash, and only their outputs enter a module. The reuse list names a work that the system ships or copies ([infrastructure/reuse_list.md](../infrastructure/reuse_list.md)).
 - **The language of `src` is the language of the native compiler.** An upgrade of the Odin fork that adds a construct does not change the language of `src`: the native compiler gets the construct first, then `src` uses it.
-- **Unpatched TinyCC in the reference run uses the `x86` backend of `mescc`.** Unpatched GNU Mes `0.28` (`PORTING`) uses its `x86` `mescc` backend to bootstrap `tcc-0.9.26-1147-gee75a10c`, because its `x86_64` `mescc` backend does not lower the 42-byte struct initializer `SValue tmp = vtop[0]` in `x86_64-gen.c`. The native chain has no 32-bit target, so `mescc` builds `chibicc` with its `x86_64` backend, and that backend is a measure of the second step.
+- **Unpatched TinyCC in the reference run uses the `x86` backend of `mescc`.** Unpatched GNU Mes `0.28` (`PORTING`) uses its `x86` `mescc` backend to bootstrap `tcc-0.9.26-1147-gee75a10c`, because its `x86_64` `mescc` backend does not lower the 42-byte struct initializer `SValue tmp = vtop[0]` in `x86_64-gen.c`. On AMD64, separate the declaration from the assignment to copy the whole structure.
 
 ## Open questions
 
-- **The patches of `chibicc` under `mescc`**, or TinyCC between them.
+- **The transition to the AMD64 calling convention.** Which TinyCC generation can first use the standard variadic arguments and floating-point operations?
 - **The writer of the PE file of the boot program** in the image recipe.
 - **Where the native chain runs in the checks**: in the machine test part `bootstrap` of each full check, or in the release workflow only, decided by the measure of its time.
 

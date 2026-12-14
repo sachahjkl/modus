@@ -1294,7 +1294,7 @@ Do not use: first assembler, bootstrap assembler.
 
 Diverse double compilation is the check that the source of a compiler, built by two compilers of different origin, gives two compilers whose outputs are equal byte for byte.
 
-It is the method of David A. Wheeler against a compiler that plants code in its own successor. In modus, `chibicc` built by clang and `chibicc` built by `mescc` give the same stage 1, and the native compiler built by clang and the native compiler built by the `chibicc` of the chain give the same image of modus. A planted compiler then has to falsify two lineages that share no code, in the same way.
+It is the method of David A. Wheeler against a compiler that plants code in its own successor. The planned check in modus compares two builds of `chibicc`. One starts with clang. The other starts with `hex0` and reaches TinyCC through `mescc`. Both must produce the same next generation.
 
 The design: `src/md/features/bootstrap.md`, "The checks".
 

@@ -181,7 +181,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	}
 	sizes: [pr.MAX_RECIPE_INPUTS]u64
 	text_size := u64(0)
-	workload := system.image_resource_find(builder_image, builder.STAGE_WORKLOAD)
+
 	workload_bytes := u64(0)
 	for index in order[:order_count] {
 		if sizes[index], refusal = stage_object_size(sandbox.inputs[index].hash); refusal != .None {
@@ -191,7 +191,13 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 			return nil, .Input_Too_Large
 		}
 		text_size += sizes[index]
-		if workload != nil && workload.hash == sandbox.inputs[index].hash do workload_bytes = sizes[index]
+		for name in builder.STAGE_WORKLOADS {
+			workload := system.image_resource_find(builder_image, name)
+			if workload != nil && workload.hash == sandbox.inputs[index].hash {
+				workload_bytes = max(workload_bytes, sizes[index])
+				break
+			}
+		}
 	}
 	text_bytes: []u8
 	if stage_build.text_memory, text_bytes, refusal = stage_memory_make(text_size); refusal != .None {

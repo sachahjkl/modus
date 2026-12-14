@@ -423,6 +423,42 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if assembly != mescc_reference do wrong("mescc assembly differs from the AMD64 reference", output_size(assembly))
 	system.log(.Info, "mescc AMD64 assembly bytes ", output_size(assembly))
 
+	assembler_defs, _ := put("assembler_defs.M1")
+	macro_source, _ := put("macro.c")
+	linker_source, _ := put("linker.c")
+	macro_recipe := register(.Blob, {{"source", .Blob, macro_source}, {pr.STAGE_INPUT_NAME, .Blob, second}})
+	macro_text := built("M2 compiles M1-macro", macro_recipe, .Build_Only, .Built_Locally)
+	macro_reference := blake3.Hash{0xe2, 0x15, 0x7f, 0x31, 0x8d, 0x11, 0xe3, 0xe2, 0x43, 0x23, 0x62, 0x66, 0xfa, 0x66, 0xab, 0x5b, 0x84, 0xcc, 0x69, 0xd4, 0x23, 0x76, 0x94, 0x7a, 0xfa, 0x2b, 0xe3, 0x82, 0x90, 0x7e, 0xe5, 0x03}
+	if macro_text != macro_reference do wrong("M1-macro assembly differs from the reference", output_size(macro_text))
+	macro := m2_link(m0_mod, hex2_mod, module_header, stage_end, assembler_defs, macro_text, "M1-macro module bytes ")
+	linker_recipe := register(.Blob, {{"source", .Blob, linker_source}, {pr.STAGE_INPUT_NAME, .Blob, mes_compiler}})
+	linker_text := built("M2 compiles hex2", linker_recipe, .Build_Only, .Built_Locally)
+	linker_reference := blake3.Hash{0xa2, 0x45, 0xf6, 0x5a, 0xe8, 0x02, 0xe9, 0xa1, 0x99, 0x23, 0xc4, 0xb8, 0x49, 0x9f, 0x28, 0x2c, 0xed, 0xc1, 0x91, 0xbd, 0x4e, 0x54, 0x63, 0xd2, 0x53, 0xf7, 0x12, 0xe3, 0xe8, 0xbd, 0xa6, 0xf4}
+	if linker_text != linker_reference do wrong("hex2 assembly differs from the reference", output_size(linker_text))
+	linker := m2_link(m0_mod, hex2_mod, module_header, stage_end, assembler_defs, linker_text, "C hex2 module bytes ")
+	instructions, _ := put("mescc_defs.M1")
+	entry_code, _ := put("answer.hex2")
+	refused_as_asked("missing AMD64 definitions", register(.Blob, {{"text", .Blob, assembly}, {pr.STAGE_INPUT_NAME, .Blob, macro}}), .Builder_Failed)
+	refused_as_asked("unresolved answer symbol", register(.Blob, {{"entry", .Blob, entry_code}, {pr.STAGE_INPUT_NAME, .Blob, linker}}), .Builder_Failed)
+	expand_answer := register(.Blob, {{"00_definitions", .Blob, instructions}, {"01_text", .Blob, assembly}, {pr.STAGE_INPUT_NAME, .Blob, macro}})
+	expanded := built("M1 expands mescc assembly", expand_answer, .Build_Only, .Built_Locally)
+	expanded_reference := blake3.Hash{0x97, 0x00, 0x05, 0xae, 0x3c, 0x70, 0x1f, 0xf9, 0x4d, 0xe7, 0x75, 0x5b, 0xb9, 0xaf, 0x40, 0x58, 0xd6, 0xbc, 0x92, 0x30, 0xca, 0xd2, 0xae, 0xf3, 0xa6, 0x23, 0x62, 0xc0, 0xf7, 0x71, 0xae, 0x6a}
+	if expanded != expanded_reference do wrong("M1 expansion differs from the reference", output_size(expanded))
+	system.log(.Info, "mescc hex2 bytes ", output_size(expanded))
+	link_answer := register(.Blob, {{"00_header", .Blob, module_header}, {"01_entry", .Blob, entry_code}, {"02_body", .Blob, expanded}, {"03_end", .Blob, stage_end}, {pr.STAGE_INPUT_NAME, .Blob, linker}})
+	executable := built("hex2 links the mescc function", link_answer, .Build_Only, .Built_Locally)
+	module_reference := blake3.Hash{0xcf, 0x51, 0x20, 0xc0, 0x61, 0xd4, 0xfb, 0xa7, 0xd4, 0x9f, 0x0e, 0x9c, 0xb7, 0xa5, 0x41, 0x37, 0x9d, 0xc4, 0x36, 0x04, 0x03, 0x8c, 0x2c, 0x44, 0x64, 0xf7, 0x02, 0x11, 0x63, 0x6a, 0xdc, 0x81}
+	if executable != module_reference do wrong("mescc module differs from the reference", output_size(executable))
+	system.log(.Info, "mescc module bytes ", output_size(executable))
+	run_answer := register(.Blob, {{"source", .Blob, assembly}, {pr.STAGE_INPUT_NAME, .Blob, executable}})
+	returned := built("execute the mescc function", run_answer, .Build_Only, .Built_Locally)
+	word, present := chain_read_output(nil, returned, chain_actual_buffer[:])
+	if !present || len(word) != 8 do wrong("mescc result length", u64(len(word)))
+	value: u64
+	for byte, index in word do value |= u64(byte) << u32(8 * index)
+	if value != 42 do wrong("mescc function returned", value)
+	system.log(.Info, "mescc answer() = ", value)
+
 	tcc_input, _ := put(stage_contract.STAGE_WORKLOAD)
 	units := [?]struct {name: string, reference: blake3.Hash} {
 		{"tccelf.c", {0x8e, 0xde, 0x9d, 0x21, 0x1e, 0xaa, 0x1d, 0x22, 0x9a, 0x5f, 0x24, 0x05, 0x61, 0xda, 0xc8, 0xbc, 0xd6, 0x12, 0x84, 0x10, 0x03, 0xba, 0x68, 0xbf, 0xaa, 0x06, 0x29, 0xe1, 0x97, 0xc4, 0x70, 0xea}},
@@ -535,6 +571,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{mes_recipe, mes_text},
 		{scheme_recipe, answer},
 		{mescc_recipe, assembly},
+		{macro_recipe, macro_text},
+		{linker_recipe, linker_text},
+		{expand_answer, expanded_reference},
+		{link_answer, module_reference},
+		{run_answer, returned},
 		{unit_recipes[0], units[0].reference},
 		{unit_recipes[1], units[1].reference},
 		{unit_recipes[2], units[2].reference},
@@ -591,6 +632,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "mes_assembly", recipe_hash = mes_recipe, kind = .Equals_Hash, expected_hash = mes_reference},
 		{name = "mes_scheme", recipe_hash = scheme_recipe, kind = .Equals_Hash, expected_hash = blake3.hash(transmute([]u8)string("42"))},
 		{name = "mescc", recipe_hash = mescc_recipe, kind = .Equals_Hash, expected_hash = mescc_reference},
+		{name = "M1-macro", recipe_hash = macro_recipe, kind = .Equals_Hash, expected_hash = macro_reference},
+		{name = "C hex2", recipe_hash = linker_recipe, kind = .Equals_Hash, expected_hash = linker_reference},
+		{name = "mescc expansion", recipe_hash = expand_answer, kind = .Equals_Hash, expected_hash = expanded_reference},
+		{name = "mescc module", recipe_hash = link_answer, kind = .Equals_Hash, expected_hash = module_reference},
+		{name = "mescc execution", recipe_hash = run_answer, kind = .Equals_Hash, expected_hash = returned},
 		{name = units[0].name, recipe_hash = unit_recipes[0], kind = .Equals_Hash, expected_hash = units[0].reference},
 		{name = units[1].name, recipe_hash = unit_recipes[1], kind = .Equals_Hash, expected_hash = units[1].reference},
 		{name = units[2].name, recipe_hash = unit_recipes[2], kind = .Equals_Hash, expected_hash = units[2].reference},

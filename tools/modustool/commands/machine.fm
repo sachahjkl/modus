@@ -956,8 +956,11 @@ build_console_scenario_volume :: proc(
 	if scenario == .Stages {
 		seed_module := stage_inputs(arena, tc, &extra) or { return "", 0, false }
 		for file in collections.to_slice(&extra) {
-			if file.name == stage_contract.STAGE_WORKLOAD && stage_bound != nil {
-				stage_bound^ = i64(stage_contract.stage_time_bound(u64(len(file.data))))
+			if stage_bound == nil do continue
+			for name in stage_contract.STAGE_WORKLOADS {
+				if file.name == name {
+					stage_bound^ = max(stage_bound^, i64(stage_contract.stage_time_bound(u64(len(file.data)))))
+				}
 			}
 		}
 		if collections.append(&bmods, seed_module) != .None do return "", 0, false
@@ -1443,20 +1446,22 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		// Reset the stall bound at each compiler boundary.
 		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
 		offset := 0
-		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] TinyCC unit bytes", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
+		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] M1-macro module bytes", "[bootstrap_chain] C hex2 module bytes", "[bootstrap_chain] mescc hex2 bytes", "[bootstrap_chain] mescc module bytes", "[bootstrap_chain] mescc answer() = 42", "[bootstrap_chain] TinyCC unit bytes", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
 			wait := bound
 			repeat := 1
-			if marker == "[bootstrap_chain] TinyCC unit bytes" {
-				repeat = len(TINYCC_UNITS)
-				if opts.timeout_seconds == 0 do wait += stage_bound
-			}
+			if marker == "[bootstrap_chain] TinyCC unit bytes" do repeat = len(TINYCC_UNITS)
+			if opts.timeout_seconds == 0 do wait += stage_bound
 			for index in 0 ..< repeat {
 				offset = qemu_session_wait_for(arena, &sess, marker, offset, wait) or {
-					print_session_failure(arena, "stages", &sess)
+					print_session_failure(arena, opts.subcommand, &sess)
 					return false
 				}
 				name := marker
 				if repeat > 1 do name = TINYCC_UNITS[index]
+				if opts.subcommand == "mescc" && marker == "[bootstrap_chain] mescc answer() = 42" {
+					out_str("modustool: [PASS] native mescc, M1-macro and hex2: answer() = 42\n")
+					return true
+				}
 				formula_phase(arena, &since, name)
 			}
 		}
@@ -3686,7 +3691,8 @@ run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: C
 // ============================================================================
 
 run_machine_stages :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
-	folder :: WORK_MACHINE_DIR + "/stages"
+	folder := WORK_MACHINE_DIR + "/stages"
+	if opts.subcommand == "mescc" do folder = WORK_MACHINE_DIR + "/mescc"
 	// The seed proof must also work on a host without a C toolchain.
 	tools := tc
 	tools.clang_bin, tools.chibicc_bin, tools.lld_bin, tools.nasm_bin = "", "", "", ""
@@ -3758,6 +3764,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		out_str("  native_desktop   Build from hex0, rebuild on the first desktop and boot the identical second disk\n")
 		out_str("  desktop_from_driver   Recheck the stages disk and rebuild the desktop from its driver\n")
 		out_str("  stages           Build bootstrap from hex0 on modus and verify the Formula driver\n")
+		out_str("  mescc            Build from hex0 through mescc and run the linked C function\n")
 		out_str("  recipes          Build catalog modules with imports and verify cache reuse\n")
 		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
 		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
@@ -3818,7 +3825,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	switch scenario {
 	case "boot":
 		return EXIT_OK if run_machine_boot(arena, tc, opts) else EXIT_FAILURE
-	case "stages":
+	case "stages", "mescc":
 		return EXIT_OK if run_machine_stages(arena, tc, opts) else EXIT_FAILURE
 	case "recipes":
 		return EXIT_OK if run_machine_recipes(arena, tc, opts) else EXIT_FAILURE
@@ -3983,7 +3990,7 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		recipes_ok := run_machine_recipes(arena, tc, opts)
 		return EXIT_OK if (ok1 && ok2 && ok3 && ok4 && native_ok && stages_ok && recipes_ok) else EXIT_FAILURE
 	case:
-		err_fmt(arena, "modustool: unknown machine scenario `{}` (expected boot, formula, recipes, stages, console, desktop, bootstrap_chain, list, or all)\n", scenario)
+		err_fmt(arena, "modustool: unknown machine scenario `{}` (expected boot, formula, recipes, stages, mescc, console, desktop, bootstrap_chain, list, or all)\n", scenario)
 		return EXIT_USAGE
 	}
 }
