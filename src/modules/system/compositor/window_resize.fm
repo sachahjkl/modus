@@ -577,12 +577,13 @@ resize_edges_at :: proc "contextless" (x, y: int) -> (index: int, edges: bar.Res
 	clients_of_rows: [CLIENT_CAPACITY]int
 	count := 0
 	for position := order_count - 1; position >= 0; position -= 1 {
-		client := &clients[order[position]]
+		client_index := order[position]
+		client := &clients[client_index]
 		if !window_shown(client) {
 			continue
 		}
-		hits[count] = {outer = outer_rectangle_of(client), resizable = client.resizable && !client.resize_asked && client.resize_pictures == nil && !client.released}
-		clients_of_rows[count] = order[position]
+		hits[count] = {outer = outer_rectangle_of(client), resizable = client.resizable && !tiling_window_is_tiled(client_index) && !client_resize_busy(client)}
+		clients_of_rows[count] = client_index
 		count += 1
 	}
 	row, found := bar.resize_target(hits[:count], BORDER, x, y)
@@ -594,7 +595,8 @@ resize_edges_at :: proc "contextless" (x, y: int) -> (index: int, edges: bar.Res
 
 // outer_rectangle_of gives the frame of a window on the screen.
 outer_rectangle_of :: proc "contextless" (client: ^Client) -> bar.Outer_Rectangle {
-	return {client.x, client.y, client.width + 2 * BORDER, client.height + TITLE_HEIGHT + BORDER}
+	win_x, win_y, _, _, content_w, content_h, border, title_h := window_content_box(client)
+	return {win_x, win_y, content_w + 2 * border, content_h + title_h + border}
 }
 
 // client_resize_busy reports whether a window already has a resize request,
@@ -627,7 +629,8 @@ resize_begin :: proc "contextless" (index: int, edges: bar.Resize_Edges) {
 	client := &clients[index]
 	resizing = index
 	resize_start = {edges = edges, pointer_x = pointer_x, pointer_y = pointer_y, x = client.x, y = client.y, width = client.width, height = client.height}
-	resize_outline = {client.x, client.y, client.x + client.width + 2 * BORDER, client.y + client.height + TITLE_HEIGHT + BORDER}
+	outer := outer_rectangle_of(client)
+	resize_outline = {outer.x, outer.y, outer.x + outer.width, outer.y + outer.height}
 	bar.live_resize_begin(&client.live_resize, edges, client.x, client.y, client.width, client.height)
 }
 
@@ -653,9 +656,10 @@ window_unmaximize_on_resize :: proc "contextless" (client: ^Client) {
 // is sent immediately or queued until the in-flight surface lands.
 resize_pointer_moved :: proc "contextless" (held: bool) {
 	client := &clients[resizing]
-	x, y, width, height := bar.resize_drag(resize_start, pointer_x, pointer_y, size_range_of(client), 2 * BORDER, TITLE_HEIGHT + BORDER, desktop_width, desktop_height)
+	chrome_width, chrome_height := window_chrome_of(client)
+	x, y, width, height := bar.resize_drag(resize_start, pointer_x, pointer_y, size_range_of(client), chrome_width, chrome_height, desktop_width, desktop_height)
 	if held {
-		outline := Rectangle{x, y, x + width + 2 * BORDER, y + height + TITLE_HEIGHT + BORDER}
+		outline := Rectangle{x, y, x + width + chrome_width, y + height + chrome_height}
 		if outline != resize_outline {
 			resize_outline_damage()
 			resize_outline = outline
@@ -705,9 +709,8 @@ window_size_ask :: proc "contextless" (client: ^Client, width, height: int, edge
 }
 
 // window_chrome_of gives the columns and the lines of the frame of a window
-// around its surface: none for a window that draws its own frame, 2 px border
-// + 22 px i3 title strip for tiled windows, and 2 px border + 24 px title for
-// floating windows.
+// around its surface: none for a window that draws its own frame. A
+// system-drawn frame has side and bottom borders and can have a title.
 window_chrome_of :: proc "contextless" (client: ^Client) -> (chrome_width, chrome_height: int) {
 	if client.decoration == .Client {
 		return 0, 0

@@ -364,13 +364,16 @@ viewer_key_surface :: proc "contextless" () -> (surface: wide_grant_view.Surface
 // logical place (x, y), by the hit test of a press (window_position_at):
 // the surface of a window, never its frame, its title or its buttons.
 viewer_pointer_surface :: proc "contextless" (x, y: int) -> (surface: wide_grant_view.Surface, window_id: u64) {
+	in_bar := tiling_session_is_i3() ? tiling_i3bar_contains(x, y) : bar.inside_bar(bar_layout, x, y)
 	switch {
 	case trusted_dialog_open(), local_input_window_shows():
 		return .Trusted, 0
 	case overlay_takes_input():
 		return .Overlay, 0
-	case bar.inside_bar(bar_layout, x, y):
+	case in_bar:
 		return .Bar, 0
+	case tiling_chrome_window_at(x, y) != TILING_NO_WINDOW:
+		return .Overlay, 0
 	}
 	if index, edges := resize_edges_at(x, y); edges != {} && index >= 0 {
 		return .Overlay, 0

@@ -552,11 +552,14 @@ damage_window :: proc "contextless" (client: ^Client) {
 	}
 }
 
-// damage_focus records the window that has focus: its title changes color
-// when the focus changes.
+// The frame and its header change color when focus changes.
 damage_focus :: proc "contextless" () {
 	if order_count > 0 {
-		damage_window(&clients[order[order_count - 1]])
+		index := order[order_count - 1]
+		damage_window(&clients[index])
+		if tiling_session_is_i3() {
+			tiling_chrome_damage_window(index)
+		}
 	}
 }
 
@@ -2127,6 +2130,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		}
 		overlay_open := menu_open != .None || tray_state.open != .None || capture_viewer_popover.open
 		in_bar := i3_session ? tiling_i3bar_contains(pointer_x, pointer_y) : bar.inside_bar(bar_layout, pointer_x, pointer_y)
+		if i3_session && !overlay_open && !in_bar && tiling_chrome_press(pointer_x, pointer_y, open_menu = true) {
+			return
+		}
 		switch bar.right_click_decide(false, overlay_open, in_bar, position, on_window_surface) {
 		case .Open_Desktop_Menu:
 			desktop_context_menu_open(pointer_x, pointer_y)
@@ -2264,10 +2270,8 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		// An edge of a resizable floating window, before the window under the
 		// pointer: the band of an edge lies outside the frame.
 		if index, edges := resize_edges_under_pointer(); edges != {} {
-			if !tiling_window_is_tiled(index) {
-				resize_begin(index, edges) // window_resize.odin
-				return
-			}
+			resize_begin(index, edges) // window_resize.odin
+			return
 		}
 		if position := window_position_at(pointer_x, pointer_y); position >= 0 {
 			client := &clients[order[position]]
@@ -2275,7 +2279,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			client_index := order[position]
 			raise(position)
 			if !csd && !tiling_window_is_tiled(client_index) {
-				if pointer_y < client.y + TITLE_HEIGHT {
+				if pointer_y < client.y + window_title_height_of(client) {
 					if client.resizable || client.maximized {
 						title_double_press = last_title_press
 						if bar.double_press_take(&title_double_press, system.time(), pointer_x, pointer_y, client_index) {
@@ -2349,15 +2353,17 @@ title_button_at :: proc "contextless" (client: ^Client, px, py: int) -> bar.Titl
 	return bar.title_button_hit(buttons, client.y, TITLE_HEIGHT, CLOSE_SIZE, TITLE_CTRL_PITCH, px, py)
 }
 
-// window_title_height_of returns the title strip height for client:
-// 0 for client-decorated windows, TILING_TAB_HEIGHT (22 px) for tiled windows
-// or any window in an i3 session, and TITLE_HEIGHT (24 px) for Modus Desktop
-// floating windows.
+// A tab or stacked header replaces the title of its i3 tile.
 window_title_height_of :: proc "contextless" (client: ^Client) -> int {
 	if client == nil || client.decoration == .Client {
 		return 0
 	}
-	if tiling_window_is_tiled_client(client) || tiling_session_is_i3() {
+	tiled := tiling_window_is_tiled_client(client)
+	i3_session := tiling_session_is_i3()
+	if tiled && i3_session && tiling_workspace_has_headers(client.workspace_index) {
+		return 0
+	}
+	if tiled || i3_session {
 		return TILING_TAB_HEIGHT
 	}
 	return TITLE_HEIGHT
@@ -2712,7 +2718,7 @@ rectangles_of_areas :: proc "contextless" (areas: []Rectangle, rectangles: []int
 // line, the borders, the title, the close button (docs/DESIGN.md, section
 // 9). By hand the same frame of 800 x 600 took 8.5 us, as 9 records 8.9 us
 // (one measure run, docs/INTERFACE.md, section 12).
-frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y, content_w, content_h, title_h: int, focus, pointer_over: bool, tiled := false, focused_inactive := false) {
+frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Client, x, y, content_w, content_h, title_h: int, focus, pointer_over: bool, tiled, focused_inactive, outline_title: bool) {
 	outer_width := content_w + 2 * BORDER
 	start := graphics.Color(focus ? graphics.colors.title : graphics.colors.title_quiet)
 	end := graphics.Color(focus ? graphics.colors.title_end : graphics.colors.title_quiet_end)
@@ -2731,17 +2737,29 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 		// focused-inactive: #5f676a fill / #333333 border / #ffffff text;
 		// unfocused: #222222 fill / #333333 border / #888888 text.
 		theme := tiling_theme_colors()
-		fill_col := focus ? theme.focused_bg : (focused_inactive ? theme.inactive_bg : theme.unfocused_bg)
-		border_col := focus ? theme.focused_border : (focused_inactive ? theme.inactive_border : theme.unfocused_border)
+		title_border := focus ? theme.focused_border : (focused_inactive ? theme.inactive_border : theme.unfocused_border)
+		border_col := title_border
 		if live_high_contrast {
 			border_col = focus ? graphics.colors.text_strong : graphics.colors.dim
 		}
-		title_text_color = focus ? theme.focused_text : (focused_inactive ? theme.inactive_text : theme.unfocused_text)
-		interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
+		if title_h > 0 {
+			fill_col := focus ? theme.focused_bg : (focused_inactive ? theme.inactive_bg : theme.unfocused_bg)
+			interface.draw_rectangle(table, title_part.left, title_part.top, title_part.right - title_part.left, title_part.bottom - title_part.top, fill_col)
+		}
 		interface.draw_rectangle(table, bottom_part.left, bottom_part.top, bottom_part.right - bottom_part.left, bottom_part.bottom - bottom_part.top, border_col)
 		interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, border_col)
 		interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, border_col)
-		interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, border_col)
+		if title_h == 0 {
+			return
+		}
+		if outline_title {
+			// The fill overlaps the surface to cover the seam. The outline ends
+			// at the last row of the title so the surface cannot cover it.
+			interface.draw_outline(table, x, y, outer_width, title_h, 1, tiling_title_outline_color(theme, title_border, focus))
+		} else {
+			interface.draw_rectangle(table, x, y, outer_width, TILING_BORDER_WIDTH, border_col)
+		}
+		title_text_color = focus ? theme.focused_text : (focused_inactive ? theme.inactive_text : theme.unfocused_text)
 		title_room := max(0, outer_width - 2 * TILING_BORDER_WIDTH - 12)
 		title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), title_room)
 		interface.draw_text(table, x + TILING_BORDER_WIDTH + 6, y + max(0, (title_h - graphics.CELL_HEIGHT) / 2), title, title_text_color, interface.FONT_INTERFACE)
@@ -2939,8 +2957,8 @@ loop_copy :: proc "contextless" (to, from: [^]u8, count: int) {
 	}
 }
 
-// The draw table of the screen: for each window, from the back to the front,
-// its frame and its surface (a Picture record), then the bar and the menus.
+// The draw table of the screen: the i3 headers, then each window from back
+// to front, then the bar and the menus.
 // The compositor builds it once for each frame and draws it in each damage
 // area. The palette has its own table; the pointer is drawn after both.
 // The start menu draws an icon of up to nine rectangles on each of its
@@ -2975,9 +2993,8 @@ Screen_Part :: struct {
 	scaled_dst:     Rectangle,
 }
 
-// The parts of the screen: up to three for each window (its frame, its
-// surface, and its resize grip overlay), one for the outline of a resize,
-// one for tiling tab/stack headers, then one for the bar.
+// The parts of the screen: one for tiling headers, up to three for each
+// window, one for the outline of a resize, and one for the bar.
 screen_parts: [3 * CLIENT_CAPACITY + 3]Screen_Part
 screen_part_count: int
 // The list of one picture memory that the table has while it appends the
@@ -3130,6 +3147,15 @@ screen_picture_append :: proc "contextless" (x, y: int, picture: graphics.Canvas
 	screen_picture_memory[0] = nil
 }
 
+screen_tiling_headers_append :: proc "contextless" (table: ^interface.Draw_Table) {
+	first := table.record_count
+	tiling_chrome_records(table)
+	if table.record_count > first {
+		work := tiling_work_rect()
+		screen_part_end(first, nil, screen_rectangle_of(work.x, work.y, work.width, work.height), true, true)
+	}
+}
+
 // screen_build builds the draw table of the screen, in its parts.
 // interface_font: the interface font of the names, or nil for the font of
 // the cells (the measure of bar_measure compares the two).
@@ -3142,11 +3168,15 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	table := &screen_table
 	pointer_close := close_button_under_pointer()
 	unlock_active := unlock_window_active()
+	i3_session := tiling_session_is_i3()
 	if unlock_active {
+		tiling_tab_count = 0
 		// Full-screen dark Login Manager backdrop behind the centered unlock card.
 		backdrop_first := table.record_count
 		interface.draw_rectangle(table, 0, 0, desktop_width, desktop_height, graphics.Color(0x0B0F17))
 		screen_part_end(backdrop_first, nil, {0, 0, screen.width, screen.height}, true, true)
+	} else if i3_session {
+		screen_tiling_headers_append(table)
 	}
 	for position in 0 ..< order_count {
 		win_idx := order[position]
@@ -3179,7 +3209,10 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			interface.draw_rectangle(table, fill.x, fill.y, fill.width, fill.height, graphics.colors.background)
 		}
 		if client.decoration != .Client {
-			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive)
+			manager := &tiling_controller_state.manager
+			fullscreen := manager.workspaces[manager.active_workspace].fullscreen_window == win_idx
+			outline_title := tiling_session_is_i3() && !fullscreen && !is_unlock && !client.local_input_only && !client.exclude_from_capture
+			frame_records(table, client, win_x, win_y, content_w, content_h, title_h, focus, client == pointer_close, is_tiled, is_focused_inactive, outline_title)
 		}
 		screen_part_end(first, nil, outer, true, true)
 		eff_eighths := window_effective_eighths(client)
@@ -3279,13 +3312,8 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 			screen_part_end(first, nil, screen_rectangle_of(outline.left, outline.top, outline.right - outline.left, outline.bottom - outline.top), true, true)
 		}
 	}
-	if !unlock_active {
-		tiling_chrome_first := table.record_count
-		tiling_chrome_records(table)
-		if table.record_count > tiling_chrome_first {
-			work := tiling_work_rect()
-			screen_part_end(tiling_chrome_first, nil, screen_rectangle_of(work.x, work.y, work.width, work.height), true, true)
-		}
+	if !unlock_active && !i3_session {
+		screen_tiling_headers_append(table)
 	}
 	keyboard_first := table.record_count
 	if keyboard_box, keyboard_drawn := keyboard_window_records(table); keyboard_drawn { // keyboard_desktop.odin
@@ -3299,7 +3327,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	card_frame := interface.Frame{table = table}
 	if unlock_active {
 		// Nothing to draw for the desktop bar on the Login Manager screen.
-	} else if tiling_session_is_i3() {
+	} else if i3_session {
 		tiling_i3bar_draw(table, now)
 		capture_popover_records(&card_frame)
 		desktop_magnifier_bar_records(table)

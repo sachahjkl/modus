@@ -1177,7 +1177,8 @@ desktop_front_window_menu_open :: proc "contextless" () -> bool {
 		return false
 	}
 	client := &clients[index]
-	desktop_window_menu_open(index, max(client.x, 0), client.y + TITLE_HEIGHT)
+	win_x, _, _, content_y, _, _, _, _ := window_content_box(client)
+	desktop_window_menu_open(index, win_x, content_y)
 	system.log_fact(.Info, Window_Menu_Opened_By_Key{window = window_field(client.title[:])})
 	return true
 }

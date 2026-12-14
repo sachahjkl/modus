@@ -149,6 +149,15 @@ tiling_theme_colors :: proc "contextless" () -> Tiling_Theme_Colors {
 	}
 }
 
+tiling_title_outline_color :: proc "contextless" (theme: Tiling_Theme_Colors, border: graphics.Color, focused: bool) -> graphics.Color {
+	if live_high_contrast {
+		return focused ? theme.focused_text : graphics.colors.dim
+	}
+	// The focused fill and frame colors are nearly the same blue. Lighten
+	// the outline to keep the contrast of the single-pixel line close to i3.
+	return focused ? graphics.shade(border, 130) : border
+}
+
 // Super/Alt key chord tracking: a bare Super tap opens the palette; holding
 // the active tiling modifier (Alt in a VM by default, Super on bare metal, or
 // user-chosen via settings.Tiling_Modifier) with another key runs a tiling
@@ -422,6 +431,12 @@ tiling_notify_window_closed :: proc "contextless" (index: int) {
 	if is_unlock_client(&clients[index]) && !m.window_present[index] {
 		m.floating[index] = false
 		return
+	}
+	if tiling_session_is_i3() && tiling_window_is_tiled(index) && clients[index].workspace_index == m.active_workspace && tiling_tab_count > 0 {
+		// Removing a leaf changes the places of the other headers.
+		first := tiling_tabs[0].rect
+		last := tiling_tabs[tiling_tab_count - 1].rect
+		damage_add(first.x, first.y, last.x + last.width - first.x, last.y + last.height - first.y)
 	}
 	m.floating[index] = false
 	tiling_dispatch_event({
@@ -2067,19 +2082,24 @@ tiling_bar_press :: proc "contextless" (x, y: int) -> bool {
 	return false
 }
 
+tiling_workspace_has_headers :: proc "contextless" (workspace: int) -> bool {
+	if !tiling_shell_ready || !desktop_features_ready || !tiling_valid_workspace(workspace) {
+		return false
+	}
+	w := &tiling_controller_state.manager.workspaces[workspace]
+	return w.fullscreen_window == TILING_NO_WINDOW && (w.mode == .Tabbed || w.mode == .Stacked)
+}
+
 // tiling_chrome_records draws the horizontal tab strip (Tabbed mode) or
 // stacked title headers (Stacked mode) above the active tiled window.
 tiling_chrome_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	tiling_tab_count = 0
-	if !tiling_shell_ready || !desktop_features_ready {
-		return
-	}
 	m := &tiling_controller_state.manager
 	ws := m.active_workspace
-	w := &m.workspaces[ws]
-	if (w.mode != .Tabbed && w.mode != .Stacked) || w.fullscreen_window != TILING_NO_WINDOW {
+	if !tiling_workspace_has_headers(ws) {
 		return
 	}
+	w := &m.workspaces[ws]
 	leaves: [TILING_MAX_WINDOWS]int
 	leaf_count := tiling_collect_leaves(m, ws, leaves[:])
 	if leaf_count == 0 {
@@ -2109,6 +2129,9 @@ tiling_chrome_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		bg := is_focused ? theme.focused_bg : (is_active ? theme.inactive_bg : theme.unfocused_bg)
 		border := is_focused ? theme.focused_border : (is_active ? theme.inactive_border : theme.unfocused_border)
 		fg := is_focused ? theme.focused_text : (is_active ? theme.inactive_text : theme.unfocused_text)
+		if tiling_session_is_i3() {
+			border = tiling_title_outline_color(theme, border, is_focused)
+		}
 		interface.draw_rectangle(table, hx, hy, hw, TILING_TAB_HEIGHT, bg)
 		interface.draw_outline(table, hx, hy, hw, TILING_TAB_HEIGHT, 1, border)
 		name := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(clients[win].title[:]), max(0, hw - 2 * pad))
@@ -2120,22 +2143,46 @@ tiling_chrome_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	}
 }
 
-// tiling_chrome_press focuses the clicked window in Tabbed or Stacked header strips.
-tiling_chrome_press :: proc "contextless" (x, y: int) -> bool {
-	if !tiling_shell_ready || tiling_tab_count == 0 {
-		return false
-	}
+tiling_chrome_damage_window :: proc "contextless" (window: int) {
 	for i in 0 ..< tiling_tab_count {
-		if tiling_rect_contains(tiling_tabs[i].rect, x, y) {
-			win := tiling_tabs[i].window
-			if win >= 0 && win < CLIENT_CAPACITY && clients[win].created {
-				tiling_notify_focus_changed(win)
-				raise_client(win)
-			}
-			return true
+		tab := tiling_tabs[i]
+		if tab.window == window {
+			damage_add(tab.rect.x, tab.rect.y, tab.rect.width, tab.rect.height)
+			return
 		}
 	}
-	return false
+}
+
+tiling_chrome_window_at :: proc "contextless" (x, y: int) -> int {
+	workspace := tiling_controller_state.manager.active_workspace
+	if !tiling_workspace_has_headers(workspace) {
+		return TILING_NO_WINDOW
+	}
+	for i in 0 ..< tiling_tab_count {
+		tab := tiling_tabs[i]
+		if tiling_rect_contains(tab.rect, x, y) && tiling_window_is_tiled(tab.window) && clients[tab.window].created && clients[tab.window].workspace_index == workspace {
+			// In i3 a window can cover the header with either its frame or its surface.
+			if tiling_session_is_i3() && window_position_at(x, y) >= 0 {
+				return TILING_NO_WINDOW
+			}
+			return tab.window
+		}
+	}
+	return TILING_NO_WINDOW
+}
+
+// A header takes the place of the window title, including its menu.
+tiling_chrome_press :: proc "contextless" (x, y: int, open_menu := false) -> bool {
+	window := tiling_chrome_window_at(x, y)
+	if window == TILING_NO_WINDOW {
+		return false
+	}
+	tiling_notify_focus_changed(window)
+	raise_client(window)
+	if open_menu {
+		desktop_window_menu_open(window, x, y)
+	}
+	return true
 }
 
 // ============================================================================

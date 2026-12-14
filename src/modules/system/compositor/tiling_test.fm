@@ -265,17 +265,17 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	tiled_recs: [64]interface.Draw_Record
 	tiled_text: [256]u8
 	tiled_table := interface.Draw_Table{records = tiled_recs[:], text = tiled_text[:]}
-	frame_records(&tiled_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, true, false)
+	frame_records(&tiled_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, true, false, true)
 
 	i3_float_recs: [64]interface.Draw_Record
 	i3_float_text: [256]u8
 	i3_float_table := interface.Draw_Table{records = i3_float_recs[:], text = i3_float_text[:]}
-	frame_records(&i3_float_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, false, false)
+	frame_records(&i3_float_table, &client, 10, 40, client.width, client.height, TILING_TAB_HEIGHT, true, false, false, false, true)
 
-	// Pure i3 frame (tiled and floating): 5 rectangles (title fill + 4 borders) + 1 title text record = 6 records.
-	// Zero gradient records and only 1 text record (the title; no 'x' close button).
-	testing.expect_value(t, tiled_table.record_count, 6)
-	testing.expect_value(t, i3_float_table.record_count, 6)
+	// The i3 frame has a title fill, three client frame edges, four outline
+	// edges, and one text record. The outline replaces the thick top edge.
+	testing.expect_value(t, tiled_table.record_count, 9)
+	testing.expect_value(t, i3_float_table.record_count, 9)
 	tiled_rects := 0
 	tiled_texts := 0
 	for i in 0 ..< tiled_table.record_count {
@@ -288,8 +288,21 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 			testing.expect(t, false, "i3 frame must emit only rectangles and one title text record")
 		}
 	}
-	testing.expect_value(t, tiled_rects, 5)
+	testing.expect_value(t, tiled_rects, 8)
 	testing.expect_value(t, tiled_texts, 1)
+
+	right := 10 + client.width + 2 * BORDER
+	bottom := 40 + TILING_TAB_HEIGHT
+	edges := [?]interface.Rectangle{
+		{10, 40, right, 41},
+		{10, bottom - 1, right, bottom},
+		{10, 41, 11, bottom - 1},
+		{right - 1, 41, right, bottom - 1},
+	}
+	for edge, index in edges {
+		testing.expect_value(t, interface.record_rectangle(tiled_table.records[4 + index]), edge)
+		testing.expect_value(t, interface.record_rectangle(i3_float_table.records[4 + index]), edge)
+	}
 
 	// In Modus Desktop floating session, floating SSD windows show min/max/close buttons.
 	tiling_session_i3 = false
@@ -301,9 +314,8 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	float_recs: [64]interface.Draw_Record
 	float_text: [256]u8
 	float_table := interface.Draw_Table{records = float_recs[:], text = float_text[:]}
-	frame_records(&float_table, &client, 10, 40, client.width, client.height, TITLE_HEIGHT, true, false, false, false)
+	frame_records(&float_table, &client, 10, 40, client.width, client.height, TITLE_HEIGHT, true, false, false, false, false)
 
-	testing.expect(t, float_table.record_count > tiled_table.record_count)
 	float_texts := 0
 	for i in 0 ..< float_table.record_count {
 		if draw_record.Draw_Kind(float_table.records[i].kind) == .Text {
@@ -312,6 +324,39 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 	}
 	// Floating Modus Desktop frame emits both the title text and the close 'x' button glyph.
 	testing.expect(t, float_texts >= 2)
+}
+
+@(test)
+tiling_focused_title_outline_keeps_contrast :: proc(t: ^testing.T) {
+	saved_appearance := graphics.appearance
+	saved_contrast := graphics.contrast
+	saved_high_contrast := live_high_contrast
+	defer {
+		graphics.appearance_use(saved_appearance)
+		graphics.contrast_use(saved_contrast)
+		live_high_contrast = saved_high_contrast
+	}
+
+	appearances := [?]graphics.Appearance{.Dark, .Light}
+	for appearance in appearances {
+		graphics.appearance_use(appearance)
+		graphics.contrast_use(.Standard)
+		live_high_contrast = false
+		theme := tiling_theme_colors()
+		outline := tiling_title_outline_color(theme, theme.focused_border, true)
+		i3_contrast := graphics.contrast_ratio_x100(0x285577, 0x4c7899)
+		testing.expect(t, graphics.contrast_ratio_x100(theme.focused_bg, outline) >= i3_contrast)
+		testing.expect_value(t, tiling_title_outline_color(theme, theme.inactive_border, false), theme.inactive_border)
+		testing.expect_value(t, tiling_title_outline_color(theme, theme.unfocused_border, false), theme.unfocused_border)
+
+		graphics.contrast_use(.High)
+		live_high_contrast = true
+		theme = tiling_theme_colors()
+		outline = tiling_title_outline_color(theme, theme.focused_border, true)
+		testing.expect_value(t, outline, theme.focused_text)
+		testing.expect(t, graphics.contrast_ratio_x100(theme.focused_bg, outline) >= 300)
+		testing.expect_value(t, tiling_title_outline_color(theme, theme.unfocused_border, false), graphics.colors.dim)
+	}
 }
 
 @(test)
@@ -1832,6 +1877,7 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	saved_clients := clients
 	saved_order, saved_order_count := order, order_count
 	saved_screen := screen
+	saved_menu, saved_menu_window := desktop_context_menu, taskbar_menu_window
 	saved_w, saved_h := desktop_width, desktop_height
 	defer {
 		tiling_shell_ready = saved_ready
@@ -1845,6 +1891,7 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 		order = saved_order
 		order_count = saved_order_count
 		screen = saved_screen
+		desktop_context_menu, taskbar_menu_window = saved_menu, saved_menu_window
 		desktop_width, desktop_height = saved_w, saved_h
 		tiling_shell_reset()
 	}
@@ -1879,24 +1926,81 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	bsp1 := clients[1].tiling_rect
 	work := tiling_work_rect() // {0, 0, 1280, 696}
 
-	// 1. Tiling -> Tabbed: active tab (win 1) gets exact tabbed content rect, win 0 hidden, retries reset.
-	clients[0].tiling_decline_retries = 2
-	clients[1].tiling_decline_retries = 2
-	tiling_set_workspace_mode(0, .Tabbed)
-	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, Tiling_Mode.Tabbed)
-	testing.expect(t, clients[0].tiling_hidden)
-	testing.expect(t, !clients[1].tiling_hidden)
-	testing.expect_value(t, clients[0].tiling_decline_retries, 0)
-	testing.expect_value(t, clients[1].tiling_decline_retries, 0)
-	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{tiling_gap_outer, tiling_gap_outer + TILING_TAB_HEIGHT, work.width - 2 * tiling_gap_outer, work.height - 2 * tiling_gap_outer - TILING_TAB_HEIGHT})
+	testing.expect_value(t, window_title_height_of(&clients[1]), TILING_TAB_HEIGHT)
+	modes := [?]Tiling_Mode{.Tabbed, .Stacked}
+	for mode, index in modes {
+		clients[0].resize_asked = false
+		clients[1].resize_asked = false
+		clients[0].tiling_decline_retries = 2
+		clients[1].tiling_decline_retries = 2
+		tiling_set_workspace_mode(0, mode)
+		testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, mode)
+		testing.expect(t, clients[0].tiling_hidden)
+		client := &clients[1]
+		testing.expect(t, !client.tiling_hidden)
+		testing.expect_value(t, clients[0].tiling_decline_retries, 0)
+		testing.expect_value(t, client.tiling_decline_retries, 0)
 
-	// 2. Tabbed -> Stacked: active tab (win 1) gets exact stacked content rect (2 header rows).
-	clients[1].resize_asked = false
-	tiling_set_workspace_mode(0, .Stacked)
-	testing.expect_value(t, tiling_controller_state.manager.workspaces[0].mode, Tiling_Mode.Stacked)
-	testing.expect(t, clients[0].tiling_hidden)
-	testing.expect(t, !clients[1].tiling_hidden)
-	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{tiling_gap_outer, tiling_gap_outer + 2 * TILING_TAB_HEIGHT, work.width - 2 * tiling_gap_outer, work.height - 2 * tiling_gap_outer - 2 * TILING_TAB_HEIGHT})
+		header_height := (index + 1) * TILING_TAB_HEIGHT
+		tile := Tiling_Rect{tiling_gap_outer, tiling_gap_outer + header_height, work.width - 2 * tiling_gap_outer, work.height - 2 * tiling_gap_outer - header_height}
+		testing.expect_value(t, client.tiling_rect, tile)
+		_, _, content_x, content_y, width, height, border, title_height := window_content_box(client)
+		testing.expect_value(t, title_height, 0)
+		testing.expect_value(t, border, BORDER)
+		testing.expect_value(t, content_x, tile.x + BORDER)
+		testing.expect_value(t, content_y, tile.y)
+		testing.expect_value(t, width, tile.width - 2 * BORDER)
+		testing.expect_value(t, height, tile.height - BORDER)
+		testing.expect(t, client.resize_asked)
+		testing.expect_value(t, client.resize_asked_width, width)
+		testing.expect_value(t, client.resize_asked_height, height)
+		testing.expect_value(t, outer_rectangle_of(client), bar.Outer_Rectangle{tile.x, tile.y, tile.width, tile.height})
+		testing.expect_value(t, window_position_at(content_x, content_y - 1), -1)
+		testing.expect_value(t, window_position_at(content_x, content_y), 1)
+		surface_x, surface_y, on_surface := surface_point(client, content_x, content_y)
+		testing.expect(t, on_surface)
+		testing.expect_value(t, surface_x, 0)
+		testing.expect_value(t, surface_y, 0)
+		_, _, on_side := surface_point(client, content_x - 1, content_y)
+		testing.expect(t, !on_side)
+
+		records: [32]interface.Draw_Record
+		text: [256]u8
+		table := interface.Draw_Table{records = records[:], text = text[:]}
+		frame_records(&table, client, tile.x, tile.y, width, height, title_height, true, false, true, false, true)
+		testing.expect_value(t, table.record_count, 3)
+		right, bottom := tile.x + tile.width, tile.y + tile.height
+		edges := [?]interface.Rectangle{
+			{tile.x, bottom - BORDER - 1, right, bottom},
+			{tile.x, tile.y, content_x + 1, bottom - BORDER},
+			{right - BORDER - 1, tile.y, right, bottom - BORDER},
+		}
+		for edge, edge_index in edges {
+			testing.expect_value(t, draw_record.Draw_Kind(table.records[edge_index].kind), draw_record.Draw_Kind.Rectangle)
+			testing.expect_value(t, interface.record_rectangle(table.records[edge_index]), edge)
+		}
+
+		tiling_chrome_records(&table)
+		testing.expect_value(t, tiling_tab_count, 2)
+		last_header := tiling_tabs[1].rect
+		testing.expect_value(t, last_header.y + last_header.height, content_y)
+		testing.expect_value(t, tiling_chrome_window_at(last_header.x, last_header.y), 1)
+		testing.expect(t, !tiling_chrome_press(content_x, content_y))
+		testing.expect(t, tiling_chrome_press(last_header.x, last_header.y, open_menu = true))
+		testing.expect(t, desktop_context_menu.open)
+		testing.expect_value(t, taskbar_menu_window, 1)
+		desktop_context_menu.open = false
+
+		// A settled tile still has no ordinary floating resize edge.
+		client.resize_asked = false
+		_, edges_under_content := resize_edges_at(content_x, content_y)
+		testing.expect(t, edges_under_content == {})
+	}
+
+	testing.expect(t, tiling_toggle_fullscreen_window(1))
+	testing.expect_value(t, window_title_height_of(&clients[1]), TILING_TAB_HEIGHT)
+	testing.expect(t, tiling_toggle_fullscreen_window(1))
+	testing.expect_value(t, window_title_height_of(&clients[1]), 0)
 
 	// 3. Stacked -> Floating: clears tiling state and places windows cleanly centered/cascaded inside work.
 	clients[0].resize_asked = false
@@ -1906,6 +2010,7 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	testing.expect(t, !clients[0].tiling_hidden && !clients[1].tiling_hidden)
 	testing.expect_value(t, clients[0].tiling_rect, Tiling_Rect{})
 	testing.expect_value(t, clients[1].tiling_rect, Tiling_Rect{})
+	testing.expect_value(t, window_title_height_of(&clients[1]), TILING_TAB_HEIGHT)
 	testing.expect(t, !clients[0].tiling_refit_due && !clients[1].tiling_refit_due)
 	testing.expect_value(t, clients[0].tiling_decline_retries, 0)
 	testing.expect_value(t, clients[1].tiling_decline_retries, 0)
@@ -1944,6 +2049,88 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	testing.expect_value(t, clients[0].resize_pending_y, 110)
 	testing.expect_value(t, clients[0].resize_asked_width, 500)
 	testing.expect_value(t, clients[0].resize_asked_height, 320)
+}
+
+@(test)
+tiling_floating_window_covers_headers :: proc(t: ^testing.T) {
+	saved_clients, saved_order, saved_count := clients, order, order_count
+	saved_controller, saved_layout := tiling_controller_state, layout_controller
+	saved_ready, saved_features, saved_i3 := tiling_shell_ready, desktop_features_ready, tiling_session_i3
+	saved_workspace := desktop_workspace_index
+	saved_screen, saved_scale := screen, scale
+	saved_width, saved_height := desktop_width, desktop_height
+	saved_x, saved_y, saved_buttons := pointer_x, pointer_y, buttons
+	saved_dragging, saved_drag_x, saved_drag_y := dragging, drag_x, drag_y
+	saved_damage, saved_damage_count, saved_change := damage, damage_count, desktop_change_waits
+	defer {
+		clients, order, order_count = saved_clients, saved_order, saved_count
+		tiling_controller_state, layout_controller = saved_controller, saved_layout
+		tiling_shell_ready, desktop_features_ready, tiling_session_i3 = saved_ready, saved_features, saved_i3
+		desktop_workspace_index = saved_workspace
+		screen, scale = saved_screen, saved_scale
+		desktop_width, desktop_height = saved_width, saved_height
+		pointer_x, pointer_y, buttons = saved_x, saved_y, saved_buttons
+		dragging, drag_x, drag_y = saved_dragging, saved_drag_x, saved_drag_y
+		damage, damage_count, desktop_change_waits = saved_damage, saved_damage_count, saved_change
+		tiling_shell_reset()
+	}
+
+	desktop_width, desktop_height = 800, 600
+	screen = {width = desktop_width, height = desktop_height, stride = desktop_width}
+	scale = .Eight_Eighths
+	desktop_features_ready, tiling_session_i3 = true, true
+	desktop_workspace_index = 0
+	tiling_shell_reset()
+	tiling_shell_init()
+	clients, order = {}, {}
+	order_count = 2
+	for index in 0 ..< order_count {
+		order[index] = index
+		clients[index] = {created = true, width = 300, height = 220, wanted_width = 300, wanted_height = 220}
+		tiling_notify_window_opened(index)
+	}
+	dragging = -1
+	tiling_set_workspace_mode(0, .Stacked)
+	work := tiling_work_rect()
+	x, y := work.x + tiling_gap_outer, work.y + tiling_gap_outer
+	floating := &clients[1]
+	outer_width, outer_height := window_outer_size(floating)
+	floating.saved_float_rect = {x, y, outer_width, outer_height}
+	floating.has_saved_float_rect = true
+	testing.expect(t, tiling_toggle_window_floating(1))
+
+	modes := [?]Tiling_Mode{.Stacked, .Tabbed}
+	for mode in modes {
+		tiling_set_workspace_mode(0, mode)
+		screen_build(0, nil)
+		testing.expect_value(t, tiling_tab_count, 1)
+		header := tiling_tabs[0].rect
+		header_fill := interface.Rectangle{header.x, header.y, header.x + header.width, header.y + header.height}
+		testing.expect_value(t, interface.record_rectangle(screen_table.records[screen_parts[0].first]), header_fill)
+		testing.expect(t, !screen_parts[screen_part_count - 1].bounded)
+
+		// The floating title covers the left end of the header.
+		pointer_x, pointer_y = x + outer_width / 2, y + TILING_TAB_HEIGHT / 2
+		testing.expect_value(t, window_position_at(pointer_x, pointer_y), 1)
+		testing.expect(t, !tiling_chrome_press(pointer_x, pointer_y))
+		testing.expect(t, !tiling_chrome_press(pointer_x, pointer_y, open_menu = true))
+		testing.expect_value(t, pointer_shape_under(), .Move)
+		testing.expect_value(t, tiling_chrome_window_at(header.x + header.width - 1, pointer_y), 0)
+	}
+
+	damage_count = 0
+	dragging, drag_x, drag_y = 1, pointer_x - floating.x, pointer_y - floating.y
+	pointer_moved(0, TILING_TAB_HEIGHT, display.BUTTON_LEFT, 0)
+	dragging = -1
+	probe_x, probe_y := screen_pixel_of(pointer_x), screen_pixel_of(y)
+	exposed_damaged := false
+	for area in damage[:damage_count] {
+		exposed_damaged |= inside(probe_x, probe_y, area.left, area.top, area.right - area.left, area.bottom - area.top)
+	}
+	testing.expect(t, exposed_damaged)
+	screen_build(0, nil)
+	pointer_y = y
+	testing.expect_value(t, pointer_shape_under(), .Pointing_Hand)
 }
 
 // Live settings: window_gap, focus_policy, pointer_size, contrast_mode, motion_mode, audio.
@@ -2002,6 +2189,7 @@ run_tiling_test :: proc() -> int {
 	tiling_tabbed_stacked_floating_and_fullscreen(&state)
 	layout_controller_protocol_events_and_commands(&state)
 	tiling_chrome_has_zero_window_buttons(&state)
+	tiling_focused_title_outline_keeps_contrast(&state)
 	tiling_hides_stale_surface_during_pending_resize(&state)
 	tiling_i3_work_area_and_bottom_i3bar(&state)
 	tiling_mod_r_resize_mode_and_mod_right_drag(&state)
@@ -2021,6 +2209,7 @@ run_tiling_test :: proc() -> int {
 	tiling_directional_drag_edges_and_resize(&state)
 	tiling_workspace_switch_preserves_floating_and_bsp_geometry(&state)
 	tiling_layout_mode_transitions_preserve_and_restore_geometry(&state)
+	tiling_floating_window_covers_headers(&state)
 	live_settings_wire_all_compositor_fields(&state)
 	return state.failed
 }
