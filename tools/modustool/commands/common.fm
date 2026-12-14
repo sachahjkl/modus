@@ -950,8 +950,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 	}
 	if opts.installed_path != "" && (!opts.release ||
 	   !(opts.command == .Build && opts.subcommand == "desktop" ||
-	     opts.command == .Machine && (opts.subcommand == "recipes" || opts.subcommand == "desktop" || opts.subcommand == "install"))) {
-		opts.error_message = "--installed needs a release desktop, installer or recipes test"
+	     opts.command == .Machine && (opts.subcommand == "development" || opts.subcommand == "recipes" || opts.subcommand == "desktop" || opts.subcommand == "install"))) {
+		opts.error_message = "--installed needs a release desktop, installer, development or recipes test"
 	}
 	return opts
 }

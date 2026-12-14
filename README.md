@@ -336,7 +336,7 @@ modustool run
 | `build` | Build `kernel.module` (0-SIMD verified), all freestanding `src/modules/` in parallel with BLAKE3 caching, signed `build/boot.image`, `BOOTX64.EFI`, and UEFI FAT32 `build/boot_volume.img` purely with Formula (zero Odin) |
 | `boot-run` | Resolve the ordered modules in `images.lex`, sign the UEFI image and verify five boot milestones in headless QEMU. |
 | `machine console` | Resolve the serial console in `images.lex`, verify its signed files and run 12 commands in headless QEMU. |
-| `machine development` | Assemble the unsigned desktop in modus. Compare the image and system description byte for byte with the host files. |
+| `machine development` | Build and run two versions of a process offline on the ordinary desktop. Assemble its unsigned payload. Compare the image and system description byte for byte with the host files. |
 | `browser-machine boot --release` | Build the browser desktop from Lex and check its WebAssembly boot in Node. |
 | `browser-machine console-boot --release` | Build the browser console from Lex and check the answer on COM2. |
 | `build desktop --release` | Resolve the desktop module recipes and resources in `images.lex`. Verify the signed image before writing the UEFI volume. |

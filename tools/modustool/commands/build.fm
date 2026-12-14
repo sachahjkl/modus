@@ -1108,7 +1108,12 @@ build_boot_formula :: proc(
 
 	efi_mark := memory.arena_mark(arena)
 	efi_bytes, read_ok := read_file_bytes(arena, efi_path)
-	if !read_ok || len(efi_bytes) < 0x400 || efi_bytes[0] != 'M' || efi_bytes[1] != 'Z' {
+	if !read_ok {
+		memory.arena_reset(arena, efi_mark)
+		err_str("modustool: cannot read the compiled EFI program for verification\n")
+		return stats
+	}
+	if len(efi_bytes) < 0x400 || efi_bytes[0] != 'M' || efi_bytes[1] != 'Z' {
 		memory.arena_reset(arena, efi_mark)
 		err_str("modustool: generated BOOTX64.EFI is missing valid MZ/PE32+ header\n")
 		return stats

@@ -28,6 +28,12 @@ The installer test signs three resources: `install_target` is the exact 20-byte 
 
 The EFI check reads the source image one page at a time. The native producer already holds its inputs and EFI program. A second full copy can exhaust the build arena even when the embedded bytes match.
 
+The installer boots its own Lex profile. Its signed payload contains the
+ordinary desktop once. The installer needs neither a second source catalog
+nor the applications and assets that it installs. Size the ESP from the EFI
+program and three image copies. Grow the default disk by the same amount
+as the ESP so the store keeps its planned space.
+
 Root reserves the test scratch slot for the installer, excludes bridges and the data disk, and starts only the built-in block driver there. The identifier follows the grant into the driver. Before matching the identifier, capacity, whole-disk access, write access and flush support, the driver refuses data transfers. A physical installer needs independent evidence of boot device identity. A signed virtual test target cannot establish that fact on an arbitrary computer.
 
 The worker publishes the target list once. Selection plans an EFI partition and a store. Each review starts unchecked. Only a separate erase action submits the layout. The worker checks the same disk again, including its capacity, and requires every block of the disposable disk to be zero. The window defers close until the result arrives.
@@ -77,7 +83,7 @@ immediately. The caller owns disk access, synchronization and verification.
 
 ### Host disk installer (`tools/modustool/commands/install.fm`)
 
-- **CLI interface.** `modustool install --out=<path> [--size-mib=768] [--boot-image=<path>] [--efi=<path>] [--linux-rootfs=<path>]`.
+- **CLI interface.** `modustool install --out=<path> [--size-mib=N] [--boot-image=<path>] [--efi=<path>] [--linux-rootfs=<path>]`.
 - **Default inputs.** When `--efi` or `--boot-image` are omitted, the installer locates the built `BOOTX64.EFI` and `boot.image` artifacts under `build/`.
 - **FAT32 ESP with VFAT long file names.** Partition 1 is formatted as FAT32 sized to the exact ESP partition sector count with `HiddenSectors = 2048`. Pure 8.3 paths (`EFI/BOOT/BOOTX64.EFI`) use standard 32-byte directory entries. Long filenames (`boot.image`, `boot_a.image`, `boot_b.image`, `boot_slot.txt`) emit standard VFAT LFN entries paired with unique 8.3 short aliases and valid LFN checksums.
 - **Direct file writes.** The installer creates or opens the target file, sets its size, writes the head and tail GPT regions, writes the FAT32 ESP at byte offset `esp.first_lba * 512`, leaves Partition 2 zeroed, streams `--linux-rootfs` into Partition 3 when given, and re-reads the head and tail regions through `gpt_validate_regions` before returning success.

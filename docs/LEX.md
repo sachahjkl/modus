@@ -335,7 +335,9 @@ On an image with the matching Formula builder, catalog inputs, declaration evalu
 
 ### Build and run a process offline
 
-Boot the desktop image from `modustool machine development` with a fresh data disk.
+Run `modustool build desktop`. Boot the resulting desktop with a fresh data disk.
+The desktop contains the compiler, source catalog and development tools.
+For the full desktop assembly test, `modustool machine development` boots the same volume with a larger data disk.
 The image pairs the recipe of each installed module with its file hash. Use `catalog.modules` for debug images and `catalog.release_modules` for release images. The two sets of recipes have different hashes.
 Replace `HASH` with the catalog hash that the command prints.
 In the desktop console, enter each line separately:
@@ -357,7 +359,7 @@ Check that the output hash changes and the log shows `[counter] count two`.
 
 ### Build the minimal boot image offline
 
-In the debug development desktop, replace `HASH` with the catalog hash from `modustool machine development`.
+In a debug desktop, replace `HASH` with the catalog hash from `modustool build desktop`.
 For a release desktop, select `release_boot_run` instead of `boot_run`.
 
 ```lex
@@ -374,7 +376,7 @@ Use `modustool boot-run` to test the signed image.
 ### Assemble the desktop offline
 
 Run `modustool machine development --release`.
-The development desktop calls `catalog.release_desktop_image(builder, inputs)`.
+The release desktop calls `catalog.release_desktop_image(builder, inputs)`.
 The debug desktop calls `catalog.desktop_image(builder, inputs)`.
 Pass the Formula builder as a module reference.
 Each resource has an input identifier, an image path and a reference to its bytes.
@@ -382,11 +384,14 @@ The recipe uses the identifier for the input and preserves the path in the image
 For example, the path `freedoom/LICENSE` keeps its slash.
 
 The test checks the output tree and both files against the host selection.
+The unsigned payload excludes the source catalog that contains its recipe.
+The host adds the catalog, input hashes and kernel file before signing.
 The assembly process receives no signing key.
 
 
 The serial console selections are `catalog.console` and `catalog.release_console`.
 The desktop selections are `catalog.desktop` and `catalog.release_desktop`.
+The installer uses `catalog.installer` or `catalog.release_installer` to boot and write the desktop.
 The browser uses `catalog.browser_desktop` and `catalog.browser_console`.
 For release builds, it uses `catalog.release_browser_desktop` and `catalog.release_browser_console`.
 Each selection resolves the kernel and the ordered module names to the
@@ -397,7 +402,7 @@ See [Build the desktop image](TOOLS.md#build-the-desktop-image).
 
 ### Open a development console
 
-In a debug development image, replace `HASH` with the catalog hash printed by `modustool machine development`.
+In a debug desktop, replace `HASH` with the catalog hash printed by `modustool build desktop`.
 For a release image, use `catalog.release_modules` instead of `catalog.modules`.
 
 ```lex

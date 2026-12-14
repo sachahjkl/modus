@@ -19,13 +19,19 @@
 #import "std:strings"
 #import "std:sys/linux"
 
-INSTALL_DEFAULT_SIZE_MIB   :: 768
+// Plan value: keep the original half-disk allowance for GPT and the store.
+INSTALL_STORE_AND_GPT_MIB  :: 384
 INSTALL_DEFAULT_ESP_MIB    :: 384
 INSTALL_MIN_ESP_MIB        :: 64
 INSTALL_MIN_DISK_MIB       :: 80
 INSTALL_MIN_BLOCK_DISK_MIB :: 448
 INSTALL_SECTORS_PER_MIB    :: u64(2048)
 INSTALL_STREAM_CHUNK_BYTES :: 4 * 1024 * 1024
+
+install_sizes :: proc(efi_bytes, image_bytes: int) -> (minimum_esp, default_disk: int) {
+	least, _ := install_esp.aligned_sizes(u64(efi_bytes), u64(image_bytes))
+	return int(least), max(int(least), INSTALL_DEFAULT_ESP_MIB) + INSTALL_STORE_AND_GPT_MIB
+}
 
 // Linux x86-64 ioctl request code to query block device size in bytes (`u64`).
 @(private = "file")
@@ -394,12 +400,9 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 	}
 
 	size_mib := cfg.size_mib
-	if !is_block_device {
-		if size_mib <= 0 do size_mib = INSTALL_DEFAULT_SIZE_MIB
-		if size_mib < INSTALL_MIN_DISK_MIB {
-			res.error_message = "disk size must be at least 80 MiB"
-			return res, false
-		}
+	if !is_block_device && size_mib > 0 && size_mib < INSTALL_MIN_DISK_MIB {
+		res.error_message = "disk size must be at least 80 MiB"
+		return res, false
 	}
 
 	efi_bytes, efi_ok := read_file_bytes(arena, cfg.efi_path)
@@ -449,7 +452,8 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 
 	total_sectors: u64
 	disk_bytes: u64
-	esp_mib: int
+	minimum_esp, default_disk := install_sizes(len(efi_bytes), len(boot_bytes))
+	esp_mib := max(INSTALL_DEFAULT_ESP_MIB, minimum_esp)
 
 	if is_block_device {
 		// Open block device without O_CREAT or O_TRUNC and query exact byte size via BLKGETSIZE64.
@@ -473,15 +477,14 @@ install_disk_image :: proc(arena: ^memory.Arena, cfg: Install_Config) -> (res: I
 		}
 		min_block_bytes := u64(INSTALL_MIN_BLOCK_DISK_MIB) * 1024 * 1024
 		if blk_bytes < min_block_bytes {
-			res.error_message = "block device is smaller than 320 MiB minimum"
+			res.error_message = "block device is smaller than 448 MiB minimum"
 			return res, false
 		}
 		total_sectors = blk_bytes / gpt_disk.GPT_SECTOR_SIZE
 		disk_bytes = total_sectors * gpt_disk.GPT_SECTOR_SIZE
-		esp_mib = INSTALL_DEFAULT_ESP_MIB
 	} else {
-		// Size ESP: 256 MiB for standard disks (>= 320 MiB), 64 MiB for compact test disks.
-		esp_mib = INSTALL_DEFAULT_ESP_MIB if size_mib >= INSTALL_MIN_BLOCK_DISK_MIB else INSTALL_MIN_ESP_MIB
+		if size_mib <= 0 do size_mib = default_disk + int((linux_size + (1 << 20) - 1) >> 20)
+		if size_mib < INSTALL_MIN_BLOCK_DISK_MIB do esp_mib = max(INSTALL_MIN_ESP_MIB, minimum_esp)
 		total_sectors = u64(size_mib) * INSTALL_SECTORS_PER_MIB
 		disk_bytes = total_sectors * gpt_disk.GPT_SECTOR_SIZE
 	}
@@ -678,12 +681,9 @@ cmd_install :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_FAILURE
 	}
 
-	size_mib := opts.size_mib
-	if size_mib <= 0 do size_mib = INSTALL_DEFAULT_SIZE_MIB
-
 	cfg := Install_Config{
 		out_path          = opts.out_path,
-		size_mib          = size_mib,
+		size_mib          = opts.size_mib,
 		efi_path          = efi_path,
 		boot_image_path   = boot_path,
 		linux_rootfs_path = opts.linux_rootfs_path,

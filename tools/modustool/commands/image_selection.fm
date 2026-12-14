@@ -127,7 +127,7 @@ image_has_module :: proc(files: []Boot_Image_File, name: string) -> bool {
 	return false
 }
 
-Image_Profile :: enum { Console, Desktop, Browser_Desktop, Browser_Console }
+Image_Profile :: enum { Console, Desktop, Installer, Browser_Desktop, Browser_Console }
 
 image_selection :: proc(arena: ^memory.Arena, release: bool, profile: Image_Profile, base: []Boot_Image_File = nil) -> (selection: Image_Selection, ok: bool) {
 	tree := image_catalog(arena) or_return
@@ -135,6 +135,7 @@ image_selection :: proc(arena: ^memory.Arena, release: bool, profile: Image_Prof
 	switch profile {
 	case .Console: name = "console"
 	case .Desktop: name, builder = "desktop", "formula_builder"
+	case .Installer: name = "installer"
 	case .Browser_Desktop: name = "browser_desktop"
 	case .Browser_Console: name = "browser_console"
 	}

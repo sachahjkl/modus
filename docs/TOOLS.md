@@ -106,7 +106,10 @@ Run `nix develop -c modustool machine native_desktop --debug` to rebuild from `h
 ## Build an installation disk image
 
 Run `modustool install --out=build/installed.img` after building the EFI program and boot image.
-The default disk image holds 768 MiB. Use `--size-mib` to select another size.
+The default disk reserves 384 MiB for the store and GPT.
+The EFI partition starts at 384 MiB and grows to fit the files.
+An optional Linux partition adds its size to the default disk.
+Use `--size-mib` to specify the total size.
 The tool checks that the EFI program and three copies of the boot image fit before it replaces the output file.
 The EFI program starts its embedded image. A successful boot alone does not verify the copies on disk.
 
@@ -1492,8 +1495,8 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine unlock` | Create two accounts. Check account selection and reject the other account's passphrase. Write different text under the same name in each store. Return to the first account and read its original text. |
 | `machine store_growth` | Write two objects, remove one and write another. Check the occupied blocks on 64 MiB and 128 MiB disks. |
 | `machine target` | Check two disposable VirtIO disks. Reject the wrong identifier without a write. Verify partial blocks after a flush and compare every byte on the host. |
-| `machine install` | Refuse a different disk. Install from the desktop, check both boot slots and boot twice from the installed disk alone. Verify that the store survives the restart. |
-| `machine development` | Check local module resolution, nested consoles, consent for write access, omitted stores, parent isolation and revocation. Build and run two versions of a process offline. Check the minimal image and desktop output trees. After shutdown, export the unsigned desktop files from the Recipes store. Compare `guest.boot.image` and `guest.system_description` byte for byte with `boot.image` and `system_description` in the same folder. Keep the desktop image in `build/tool/work/machine/development/boot_desktop_volume.img`. Print the catalog hash for [the console example](LEX.md#build-and-run-a-process-offline). |
+| `machine install` | Refuse a different disk. Install the desktop from the installer profile, check both boot slots and boot twice from the installed disk alone. Verify that the store survives the restart. |
+| `machine development` | Boot the ordinary desktop without a network adapter. Check local module resolution, nested consoles, consent for write access, omitted stores, parent isolation and revocation. Build and run two versions of a process offline. Check the minimal image and desktop output trees. After shutdown, export the unsigned desktop files from the Recipes store. Compare `guest.boot.image` and `guest.system_description` byte for byte with `boot.image` and `system_description` in the same folder. Keep the desktop image in `build/tool/work/machine/development/boot_desktop_volume.img`. Print the catalog hash for [the console example](LEX.md#build-and-run-a-process-offline). |
 | `machine remote_window` | Open `remote` in a short tile on a headless desktop. Toggle full screen and restore the tile. Switch keyboard focus to the console and back. Check that Page Down moves the view and Page Up returns to the top. Close the window with Alt+Shift+Q and check the reply and process stop. The network adapter connects only to the local test peer. Run this check separately from `machine all`. |
 | `machine session` | Repeat the opening, resizing and closing of 16 windows ten times in one VM. Skip the single-pass interactions. After a warmup pass, compare each sample with the second pass. Stop on any change in process, handle, memory object or budget page counts. |
 | `machine link` | Wait for DHCP on an isolated network. Open Sound and Network from the bar. Cut the link during a 128 KiB download. Restore the link and verify the stored file by hash. Check both changes in the network service and in `settings`. |

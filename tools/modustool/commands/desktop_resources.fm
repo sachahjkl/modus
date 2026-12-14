@@ -489,9 +489,10 @@ select_image_resources :: proc(arena: ^memory.Arena, names: []string, base: []Bo
 	return false
 }
 
-append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File), roots: []u8 = nil) -> bool {
+append_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^collections.Array(Boot_Image_File), roots: []u8 = nil, installer: bool = false) -> bool {
 	if !append_required_desktop_resources(arena, extra_res, roots) do return false
 	if !append_pointer_themes(arena, extra_res) do return false
+	if installer do return true
 
 	// The WAD is optional: without it `doom` finds no `freedoom` tree and reports it.
 	wad_path, has_wad := os.lookup_env(FREEDOOM_WAD_ENV, memory.arena_allocator(arena))

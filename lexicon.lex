@@ -133,6 +133,8 @@ lexicon {
       release_console = image_for(images.console, release_modules),
       desktop = image_for(images.desktop, modules),
       release_desktop = image_for(images.desktop, release_modules),
+      installer = image_for(images.installer, modules),
+      release_installer = image_for(images.installer, release_modules),
       browser_desktop = image_for(images.browser_desktop, modules),
       release_browser_desktop = image_for(images.browser_desktop, release_modules),
       browser_console = image_for(images.browser_console, modules),

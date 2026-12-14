@@ -203,7 +203,7 @@ module_build({
 
 - **A boot image is a recipe over module recipes**: the kernel of its volume, the module of each description whose placement and `boot_image` select it, and the resources. The release boot image takes no description of the group `tests` and no `boot_image`, as `release_test_module_problem` refuses today.
 - **The description of the boot volumes moves** from `boot_volumes.odin` to `images.lex`, which `lexicon.lex` reads, and the tool reads it through the evaluator, as it reads `module.lex`.
-  For the minimal boot test, placement determines eligibility. An ordered list in `images.lex` selects the files. A catalog entry resolves each selected name in the requested mode. This keeps the minimal image independent of old files in the build directory. The kernel is separate from the module list. The minimal test has no resources. The development desktop assembles the unsigned pair offline. The host checks both files against its selected inputs before signing the minimal image.
+  For the minimal boot test, placement determines eligibility. An ordered list in `images.lex` selects the files. A catalog entry resolves each selected name in the requested mode. This keeps the minimal image independent of old files in the build directory. The kernel is separate from the module list. The minimal test has no resources. The ordinary desktop assembles the unsigned pair offline. The host checks both files against its selected inputs before signing the minimal image.
 
   The serial console and its cache consumer use one selection. An import
   belongs in the list even when a test process imports it too. Otherwise
@@ -226,7 +226,21 @@ module_build({
   before writing the boot volume. A declaration-only catalog resolves
   recipes but cannot prove the identity of compiled bytes.
 
-  The development machine also evaluates a second declaration by hash.
+  The ordinary desktop carries its source catalog and development modules.
+  The offline test boots that same volume. Only the host keeps the reference
+  files and the expected hashes. The guest builds the unsigned desktop
+  payload before the host adds the catalog and its signed input list.
+  Including the catalog in its own recipe creates a hash cycle.
+  The native producer runs the same probe that the target contains.
+  Carry the bytes before and after that module instead of embedding it
+  twice. Reinsert the running module before comparing the complete image.
+  The second generation boots with the ordinary desktop working budget.
+  Account separately for the loaded EFI program and the image it hands
+  to the kernel. Their size follows the volume, including the probe.
+  On the host, read the reference disk only after the producer exits.
+  Test fixtures and private resources never enter the input list.
+
+  The desktop also carries a second declaration addressed by hash.
   It pins the generated Formula builder and the encoded resources as
   exact blob inputs. Its reference to the source catalog is one way:
   adding the declaration cannot change the recipes it names. Only the

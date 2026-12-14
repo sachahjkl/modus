@@ -141,21 +141,33 @@ build_system :: proc(ctx: ^system.Context) -> string {
 	// Each output is bounded by the matching reference in the comparison.
 	plan := Build{disk = ctx.handles[block.GRANT_RING]}
 	capacity := (128 << 20) + 4 * efi_size + volume_size
+	prefix, suffix: []u8
 	if rebuild_desktop {
 		address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
 		if status != .Succeeded do return "cannot map the running image"
 		running := ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
 		plan.self = system.image_find(running, "formula_probe")
 		if len(plan.self) == 0 do return "cannot find the running build process"
-		plan.target = resource_bytes(running, "desktop_reference")
-		if len(plan.target) == 0 {
+		prefix = resource_bytes(running, "desktop_prefix")
+		suffix = resource_bytes(running, "desktop_suffix")
+		if (len(prefix) == 0) != (len(suffix) == 0) do return "incomplete desktop reference"
+		if len(prefix) == 0 {
 			plan.target = running
 			system.log_text("rebuilding from the running desktop")
+			capacity = (128 << 20) + 5 * len(running)
+		} else {
+			// The first generation also holds the reconstructed reference.
+			capacity = (128 << 20) + 6 * (len(prefix) + len(plan.self) + len(suffix))
 		}
-		capacity = (128 << 20) + 5 * len(plan.target)
 	}
 	plan.arena = os.arena_reserve(capacity) or { return "cannot reserve the system outputs" }
 	defer os.arena_release(plan.arena)
+	if len(prefix) != 0 {
+		plan.target = memory.arena_allocate_bytes(&plan.arena, len(prefix) + len(plan.self) + len(suffix), 8) or { return "cannot reserve the desktop reference" }
+		copy(plan.target, prefix)
+		copy(plan.target[len(prefix):], plan.self)
+		copy(plan.target[len(prefix)+len(plan.self):], suffix)
+	}
 	plan.compiler_index = -1
 	defer {
 		error: module.Load_Error

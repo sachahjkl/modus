@@ -282,7 +282,7 @@ development_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, development
 		started := qemu_session_wait_for(arena, sess, "[root] #00000000:8b37e5 ", end, timeout_ms, max(int)) or { return false }
 		name := qemu_session_wait_for(arena, sess, "636f756e746572\r", started, timeout_ms, max(int)) or { return false }
 		digest := strings.to_string(&sess.com1_log)[started:name-len("636f756e746572\r")]
-		if name > stop || digest == "" || digest == previous_module {
+		if name > stop || digest == "" || strings.contains(digest, "\n") || digest == previous_module {
 			sess.failure_reason = "the second start did not load a new module"
 			return false
 		}
