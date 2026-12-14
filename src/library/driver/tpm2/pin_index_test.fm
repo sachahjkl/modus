@@ -95,7 +95,7 @@ the_pin_commands_have_their_bytes :: proc(t: ^testing.T) {
 		policy[index] = u8(0xC0 + index)
 	}
 	count := pin_define_command(buffer[:], MACHINE_KEY_PIN_INDEX, &policy, PIN_SIZE)
-	expected_define_head := [?]u8 {
+	expected_define_head := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x4D, 0x00, 0x00, 0x01, 0x2A,
 		0x40, 0x00, 0x00, 0x01, // The owner hierarchy.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -104,7 +104,7 @@ the_pin_commands_have_their_bytes :: proc(t: ^testing.T) {
 		0x01, 0x80, 0x6E, 0x00, 0x00, 0x0B, // The index, SHA-256.
 		0x02, 0x04, 0x00, 0x08, // POLICYWRITE, an ordinary index, AUTHREAD, NO_DA.
 		0x00, 0x20, // The policy: 32 bytes.
-	}
+	]
 	testing.expect_value(t, count, len(expected_define_head) + DIGEST_SIZE + 2)
 	testing.expect(t, string(buffer[:len(expected_define_head)]) == string(expected_define_head[:]))
 	testing.expect(t, string(buffer[len(expected_define_head):][:DIGEST_SIZE]) == string(policy[:]))
@@ -121,12 +121,12 @@ the_pin_commands_have_their_bytes :: proc(t: ^testing.T) {
 		payload[index] = u8(index)
 	}
 	count = pin_write_command(buffer[:], MACHINE_KEY_PIN_INDEX, 0x0300_0001, payload[:])
-	expected_write_head := [?]u8 {
+	expected_write_head := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x97, 0x00, 0x00, 0x01, 0x37, // 151 bytes.
 		0x01, 0x80, 0x6E, 0x00, 0x01, 0x80, 0x6E, 0x00, // The index authorizes its own write.
 		0x00, 0x00, 0x00, 0x09, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00, 0x00, // The policy session: no nonce, continue, an empty HMAC.
 		0x00, 0x74, // 116 bytes of payload.
-	}
+	]
 	testing.expect_value(t, count, len(expected_write_head) + PIN_SIZE + 2)
 	testing.expect(t, string(buffer[:len(expected_write_head)]) == string(expected_write_head[:]))
 	testing.expect(t, string(buffer[len(expected_write_head):][:PIN_SIZE]) == string(payload[:]))
@@ -139,12 +139,12 @@ the_pin_commands_have_their_bytes :: proc(t: ^testing.T) {
 
 	index, _ := pin_index_of(.Principal_File, 1)
 	count = pin_read_command(buffer[:], index, 120)
-	expected_read := [?]u8 {
+	expected_read := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x01, 0x4E,
 		0x01, 0x80, 0x6E, 0x01, 0x01, 0x80, 0x6E, 0x01, // The index authorizes its own read.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, // The empty password.
 		0x00, 0x78, 0x00, 0x00, // 120 bytes from the first.
-	}
+	]
 	testing.expect_value(t, count, len(expected_read))
 	testing.expect(t, string(buffer[:count]) == string(expected_read[:]))
 	testing.expect_value(t, pin_read_command(buffer[:], index, 0), 0)
@@ -165,13 +165,13 @@ each_finding_of_a_pin_has_its_state_and_its_step :: proc(t: ^testing.T) {
 	public: Nv_Public
 	index := MACHINE_KEY_PIN_INDEX
 
-	absent := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x8B}
+	absent := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x8B]
 	_, code, problem := nv_public_answer(absent[:])
 	state, read := pin_state_of_public(problem, code, &public, index, PIN_SIZE, &policy)
 	testing.expect(t, read && state == .Absent)
 	// A failure of the TPM that names no handle, and a malformed answer,
 	// decide nothing.
-	failed := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x01}
+	failed := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x01]
 	_, code, problem = nv_public_answer(failed[:])
 	_, read = pin_state_of_public(problem, code, &public, index, PIN_SIZE, &policy)
 	testing.expect(t, !read)
@@ -185,7 +185,7 @@ each_finding_of_a_pin_has_its_state_and_its_step :: proc(t: ^testing.T) {
 		policy_size:    int,
 		data_size:      u16,
 	}
-	foreign_cases := [?]Foreign_Case {
+	foreign_cases := Foreign_Case .[
 		{index + 1, ALGORITHM_SHA256, PIN_ATTRIBUTES | NV_WRITTEN, DIGEST_SIZE, PIN_SIZE}, // Another index.
 		{index, 0x0004, PIN_ATTRIBUTES | NV_WRITTEN, DIGEST_SIZE, PIN_SIZE}, // SHA-1.
 		{index, ALGORITHM_SHA256, FLOOR_ATTRIBUTES | NV_WRITTEN, DIGEST_SIZE, PIN_SIZE}, // The type of a floor.
@@ -195,7 +195,7 @@ each_finding_of_a_pin_has_its_state_and_its_step :: proc(t: ^testing.T) {
 		{index, ALGORITHM_SHA256, PIN_ATTRIBUTES | NV_WRITTEN, DIGEST_SIZE, PIN_SIZE + 1}, // One byte long.
 		{index, ALGORITHM_SHA256, PIN_ATTRIBUTES | NV_WRITTEN, 20, PIN_SIZE}, // A policy of SHA-1.
 		{index, ALGORITHM_SHA256, PIN_ATTRIBUTES | NV_WRITTEN, 0, PIN_SIZE}, // No policy.
-	}
+	]
 	for other in foreign_cases {
 		public, code, problem = nv_public_answer(pin_public_answer_write(buffer[:], other.index, other.name_algorithm, other.attributes, policy[:other.policy_size], other.data_size))
 		testing.expect_value(t, problem, Answer_Problem.None)
@@ -246,7 +246,7 @@ a_hostile_answer_of_a_pin_read_gives_nothing :: proc(t: ^testing.T) {
 		testing.expect(t, problem != .None && count == 0, "an answer cut at %d was taken")
 	}
 	// A refusal of the TPM gives its code and no byte.
-	refused := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x49}
+	refused := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x49]
 	code: u32
 	count, code, problem = pin_read_answer(refused[:], PIN_SIZE, out[:])
 	testing.expect(t, problem == .Refused && code == RESPONSE_NV_AUTHORIZATION && count == 0)
@@ -276,7 +276,7 @@ the_parameters_of_a_pin_read_are_bounded :: proc(t: ^testing.T) {
 	}
 	// The size of the parameters is at bytes 10 to 13; the size of the
 	// buffer at 14 and 15.
-	changes := [?]Change {
+	changes := Change .[
 		{13, u8(2 + PIN_SIZE + 6)}, // Past the answer.
 		{13, u8(2 + PIN_SIZE + 1)}, // One byte of the session area in the parameters.
 		{13, u8(2 + PIN_SIZE - 1)}, // The buffer reaches past the parameters.
@@ -284,7 +284,7 @@ the_parameters_of_a_pin_read_are_bounded :: proc(t: ^testing.T) {
 		{15, u8(PIN_SIZE + 3)}, // The buffer reaches into the session area.
 		{15, u8(PIN_SIZE - 1)}, // A byte left in the parameters.
 		{1, 0x01}, // The tag of no session.
-	}
+	]
 	for change in changes {
 		changed: [256]u8
 		copy(changed[:], whole)
@@ -315,7 +315,7 @@ a_pin_that_goes_back_has_no_step :: proc(t: ^testing.T) {
 	forward: [tpm_attestation.MACHINE_KEY_PIN_RECORD_SIZE]u8
 	_, _ = tpm_attestation.machine_key_pin_encode({form = .MachineT, epoch = 10, record_digest = digest}, forward[:])
 	request := tpm_service.Pin_Request{kind = .Machine_Key, bytes = len(stored)}
-	for state in ([?]tpm_service.Pin_State{.Held, .Held_Other_Policy}) {
+	for state in (tpm_service.Pin_State.[.Held, .Held_Other_Policy]) {
 		_, refusal := pin_write_plan(request, state, stored[:], older[:])
 		testing.expect(t, refusal == .Epoch_Rollback, "an older pin over %v gave %v")
 	}

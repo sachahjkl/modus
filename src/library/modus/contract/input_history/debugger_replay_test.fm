@@ -167,13 +167,13 @@ watch_back_plan_validates_watchpoints_and_finds_last_prior_write :: proc(t: ^tes
 	// Step 2: observed hits in [20..25) include hits to ignore (different address,
 	// hit AT search_end, hit before window) AND two overlapping hits; must pick
 	// the LATEST overlapping write strictly before (25, 9).
-	hits := [?]Watch_Hit {
+	hits := Watch_Hit .[
 		{position = {19, 99}, write_address = 0x2000, write_length = 8, instruction_address = 0x40_0010}, // before window
 		{position = {21, 3}, write_address = 0x2000, write_length = 4, instruction_address = 0x40_0020},  // overlap low half
 		{position = {23, 7}, write_address = 0x2007, write_length = 1, instruction_address = 0x40_0030},  // overlap last byte -> winner!
 		{position = {24, 5}, write_address = 0x2008, write_length = 8, instruction_address = 0x40_0040},  // adjacent, no overlap
 		{position = {25, 9}, write_address = 0x2000, write_length = 8, instruction_address = 0x40_0050},  // AT search_end (not strictly before)
-	}
+	]
 	found_plan := watch_back_plan(&ring, 0x2000, 8, {25, 9}, hits[:])
 	testing.expect_value(t, found_plan.status, Watch_Back_Status.Replay_To_Hit)
 	testing.expect_value(t, found_plan.checkpoint.id, u64(3))

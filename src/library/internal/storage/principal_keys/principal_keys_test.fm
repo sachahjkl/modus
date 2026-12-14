@@ -29,7 +29,7 @@ the_keys_of_a_principal_cross_their_border :: proc(t: ^testing.T) {
 	table: Table
 	outcome, _ := take_checked(t, &table, .Principal_Storage_Key, words_of(100))
 	testing.expect_value(t, outcome, Outcome.Refused)
-	for slot in ([?]u64{principals.MACHINE, principals.PRINCIPAL_CAPACITY, max(u64)}) {
+	for slot in (u64.[principals.MACHINE, principals.PRINCIPAL_CAPACITY, max(u64)]) {
 		values := words_of(7)
 		values[4] = slot
 		outcome, _ = take_checked(t, &table, .Principal_Identity, values)
@@ -123,7 +123,7 @@ a_cell_opens_its_own_store_block_only :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	// One flipped bit of each field.
 	for field in 0 ..< 4 {
-		for at in ([?]int{0, 31}) {
+		for at in (int.[0, 31]) {
 			changed := owner
 			bytes: ^[format.OWNER_FIELD_SIZE]u8
 			switch field {
@@ -160,13 +160,13 @@ reclaim_identifier_check_refuses_bad_and_unlocked_targets :: proc(t: ^testing.T)
 	table: Table
 	id_words := [4]u64{0x11, 0x22, 0x33, 0x44}
 	// Slot 0, past capacity, non-zero values[5..6], and zero identifier refused.
-	for bad in ([?][7]u64{
+	for bad in (([7]u64).[
 		{id_words[0], id_words[1], id_words[2], id_words[3], 0, 0, 0},
 		{id_words[0], id_words[1], id_words[2], id_words[3], principals.PRINCIPAL_CAPACITY, 0, 0},
 		{id_words[0], id_words[1], id_words[2], id_words[3], 1, 1, 0},
 		{id_words[0], id_words[1], id_words[2], id_words[3], 1, 0, 1},
 		{0, 0, 0, 0, 1, 0, 0},
-	}) {
+	]) {
 		_, ok := reclaim_identifier_check(&table, bad)
 		testing.expect(t, !ok, "hostile reclaim command must be refused")
 	}

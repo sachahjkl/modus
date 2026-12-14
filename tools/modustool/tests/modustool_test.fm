@@ -98,11 +98,11 @@ test_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 }
 
 test_procedure_table :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	for damaged in ([?]string{
+	for damaged in (string.[
 		"", "1\n", "2\n0 4 start\n", "1\n0 4 start", "1\n0 4 start\n4 1 extra\n",
 		"1\n-1 4 start\n", "1\n0 0 start\n", "1\n0 4 \n",
 		"1\n4294967296 1 start\n", "1\n0 4294967296 start\n",
-	}) do testing.expect_value(t, len(commands.parse_procs_txt(arena, damaged)), 0)
+	]) do testing.expect_value(t, len(commands.parse_procs_txt(arena, damaged)), 0)
 	rows := commands.parse_procs_txt(arena, "2\n0 4 start\n4 1 (literal)\n")
 	testing.expect_value(t, len(rows), 2)
 	if len(rows) == 2 do testing.expect_value(t, rows[1].name, "(literal)")
@@ -512,8 +512,8 @@ test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Aren
 }
 
 test_c_package_files :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	for bad in ([?]string{"", "\n", "unit.c", "/unit.h\n", "../unit.h\n", "a/../unit.h\n", "a/./unit.h\n",
-	                      "a//unit.h\n", "a\x00.c\n", "unit.o\n", "a.c\na.c\n", "b.c\na.c\n"}) {
+	for bad in (string.["", "\n", "unit.c", "/unit.h\n", "../unit.h\n", "a/../unit.h\n", "a/./unit.h\n",
+	                      "a//unit.h\n", "a\x00.c\n", "unit.o\n", "a.c\na.c\n", "b.c\na.c\n"]) {
 		_, accepted := c_units.source_paths(arena, bad)
 		testing.expect(t, !accepted)
 	}
@@ -529,7 +529,7 @@ test_c_manifests :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	header :: "module: sample\nabout: Test.\nlibrary: no\n"
 	entry :: "export encode\n  about: Encode.\n"
 	result :: "  result: integer\n"
-	for body in ([?]string{
+	for body in (string.[
 		"record Row size=7\n  field value offset=0 type=i64\n" + entry + result,
 		"record Row size=8\n  field value offset=0 type=i64\n  field tail offset=7 type=u8\n" + entry + result,
 		"enum Format u8\n  member png = 256\n" + entry + result,
@@ -538,7 +538,7 @@ test_c_manifests :: proc(t: ^testing.T, arena: ^memory.Arena) {
 		entry + "  param output: bytes(write)\n" + result,
 		entry + result + "  error_record: Missing\n",
 		entry + result + entry + result,
-	}) {
+	]) {
 		text := commands.fmt_arena(arena, "{}{}", header, body) or { testing.expect(t, false); return }
 		_, accepted := c_units.manifest_parts(arena, "sample", text)
 		testing.expect(t, !accepted)
@@ -546,7 +546,7 @@ test_c_manifests :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	catalog, found := os.lookup_env("LEXPKGS_SOURCE", memory.arena_allocator(arena))
 	testing.expect(t, found)
 	if !found do return
-	for name in ([?]string{"lua", "miniaudio", "sqlite", "stb_dxt", "stb_image", "stb_image_write", "stb_truetype", "stb_vorbis", "zstd"}) {
+	for name in (string.["lua", "miniaudio", "sqlite", "stb_dxt", "stb_image", "stb_image_write", "stb_truetype", "stb_vorbis", "zstd"]) {
 		path := commands.fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, name, name) or { testing.expect(t, false); return }
 		file := commands.read_file_bytes(arena, path) or { testing.expect(t, false); return }
 		text := transmute(string)file

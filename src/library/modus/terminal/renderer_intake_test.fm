@@ -18,7 +18,7 @@ TEST_REGION_SIZE :: 16
 renderer_intake_refuses_a_word_that_names_no_record :: proc(t: ^testing.T) {
 	region: [TEST_REGION_SIZE]u8
 	intake := renderer_intake_make(region[:])
-	for word in ([?]u32{u32(Kind.None), u32(max(Kind)) + 1, max(u32)}) {
+	for word in (u32.[u32(Kind.None), u32(max(Kind)) + 1, max(u32)]) {
 		event := renderer_intake_take(&intake, {kind = word, tag = 8})
 		testing.expect_value(t, event.step, Renderer_Step.None)
 	}

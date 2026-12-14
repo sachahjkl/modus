@@ -37,7 +37,7 @@ op :: #import "modus:contract/operation"
 // The built-in commands that destroy something: the palette asks for a
 // second Enter before it sends one of them.
 @(rodata)
-palette_destroying_commands := [?]string{"shutdown", "stop", "revoke", "lock", "history_clear", "unload", "replace"}
+palette_destroying_commands := string.["shutdown", "stop", "revoke", "lock", "history_clear", "unload", "replace"]
 
 #assert(u8(console_results.Part.Operation) == u8(palette_table.Run_Part.Operation))
 #assert(u8(console_results.Part.Size) == u8(palette_table.Run_Part.Size) && u8(console_results.Part.Time) == u8(palette_table.Run_Part.Time))
@@ -1625,7 +1625,7 @@ palette_commands_add :: proc "contextless" () {
 		command: string,
 		names:   [2]string,
 	}
-	named := [?]Named {
+	named := Named .[
 		{"start", {"name", ""}},
 		{"start_from_disk", {"name", "hash"}},
 		{"start_policy_choose", {"nickname", "hash"}},
@@ -1647,7 +1647,7 @@ palette_commands_add :: proc "contextless" () {
 		{"debug_memory", {"place", "count"}},
 		{"wait_stop", {"milliseconds", ""}},
 		{"stop_report", {"process", ""}},
-	}
+	]
 	for item in named {
 		if found := palette_command_named(item.command); found != nil && found.run != nil {
 			for name, index in item.names {

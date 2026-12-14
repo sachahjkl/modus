@@ -80,7 +80,7 @@ hardware_group :: proc(arena: ^memory.Arena, group, folder: string, fields: []st
 
 cmd_hardware :: proc(arena: ^memory.Arena) -> int {
 	out_str("[firmware]\n")
-	for field in ([?]string{"sys_vendor", "product_name", "bios_vendor", "bios_version"}) {
+	for field in (string.["sys_vendor", "product_name", "bios_vendor", "bios_version"]) {
 		value := hardware_attribute(arena, "/sys/class/dmi/id", field)
 		if len(value) > 0 do out_fmt(arena, "{}={}\n", field, value)
 	}

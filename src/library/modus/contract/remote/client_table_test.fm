@@ -118,7 +118,7 @@ client_restore_and_lookup_key_by_principal_and_key :: proc(t: ^testing.T) {
 // and for no use when its word is refused.
 @(test)
 client_uses_refuse_each_word_that_names_no_set :: proc(t: ^testing.T) {
-	refused := [?]u64{0, 1 << 3, 1 << 63, max(u64), client_uses_word({.Input}), client_uses_word({.Calls, .Input})}
+	refused := u64.[0, 1 << 3, 1 << 63, max(u64), client_uses_word({.Input}), client_uses_word({.Calls, .Input})]
 	for word in refused {
 		_, ok := client_uses_of_word(word)
 		testing.expect(t, !ok, "invalid uses word accepted")
@@ -132,7 +132,7 @@ client_uses_refuse_each_word_that_names_no_set :: proc(t: ^testing.T) {
 	clients[0].uses = 0
 	testing.expect(t, !client_grant_holds(&clients, 0, 3, .View), "a row with no use holds nothing")
 	// The sets that hold come last.
-	accepted := [?]Client_Uses{{.Calls}, {.View}, {.View, .Input}, {.Calls, .View, .Input}}
+	accepted := Client_Uses.[{.Calls}, {.View}, {.View, .Input}, {.Calls, .View, .Input}]
 	for uses in accepted {
 		taken, ok := client_uses_of_word(client_uses_word(uses))
 		testing.expect(t, ok && taken == uses, "valid uses set refused")
@@ -186,7 +186,7 @@ client_table_holds_many_clients_and_refuses_one_past_the_last_row :: proc(t: ^te
 		clients[place] = {key = key, principal = 0, serial = u64(index + 1), uses = client_uses_word({.Calls})}
 		testing.expect(t, client_grant_holds(&clients, place, u64(index + 1), .Calls), "key holds no grant")
 	}
-	for edge in ([?]int{8, 32, CLIENT_CAPACITY - 1}) {
+	for edge in (int.[8, 32, CLIENT_CAPACITY - 1]) {
 		testing.expect_value(t, client_find_for_principal(&clients, 0, clients[edge].key), edge)
 	}
 	action, place := client_restore_decision(&clients, [32]u8{0 = 0x60}, 0)

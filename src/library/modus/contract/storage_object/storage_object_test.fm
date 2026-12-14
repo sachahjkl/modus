@@ -24,7 +24,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		got, ok := wire_kind_of_word(u64(member))
 		testing.expect(t, ok && got == member)
 	}
-	for bad in ([?]u64{0, 7, 255, max(u64)}) {
+	for bad in (u64.[0, 7, 255, max(u64)]) {
 		_, ok := wire_kind_of_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -35,7 +35,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		outcome, kind := map_object_result_outcome(member)
 		testing.expect(t, kind in call_outcome.KINDS_OF[outcome])
 	}
-	for bad in ([?]u64{8, 99, max(u64)}) {
+	for bad in (u64.[8, 99, max(u64)]) {
 		_, ok := map_object_result_of_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -140,7 +140,7 @@ map_object_request_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, ep, Wire_Problem.Invalid_State)
 
 	// Invalid paths and ambiguity_capacity past bound refused on encode.
-	for bad_path in ([?]string{"", "/a", "a/", "a//b", "../etc", "a/./b"}) {
+	for bad_path in (string.["", "/a", "a/", "a//b", "../etc", "a/./b"]) {
 		_, bp := map_object_request_encode({path = bad_path}, buf[:])
 		testing.expect_value(t, bp, Wire_Problem.Invalid_Path)
 	}
@@ -224,10 +224,10 @@ map_object_answer_roundtrip_and_refusals :: proc(t: ^testing.T) {
 // records without mutating out.
 @(test)
 ambiguity_table_roundtrip_and_refusals :: proc(t: ^testing.T) {
-	entries := [?]Ambiguity_Entry {
+	entries := Ambiguity_Entry .[
 		{grant_index = 0, tree_name = "system_themes", path = "default", size = 4096, hash = sample_hash(10)},
 		{grant_index = 2, tree_name = "principal_themes", path = "default", size = 8192, hash = sample_hash(11)},
-	}
+	]
 	buf: [512]u8
 	n, p := ambiguity_table_encode(3, entries[:], buf[:])
 	testing.expect_value(t, p, Wire_Problem.None)
@@ -319,10 +319,10 @@ pin_and_list_pins_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, mp, Wire_Problem.Trailing_Bytes)
 
 	// List_Pins_Answer round-trip and refusals.
-	records := [?]Pin_Record {
+	records := Pin_Record .[
 		{principal_id = 1, store_index = 4, pin_count = 3, hash = sample_hash(30)},
 		{principal_id = 2, store_index = 9, pin_count = 1, hash = sample_hash(31)},
-	}
+	]
 	lbuf: [256]u8
 	ln, lp := list_pins_answer_encode(5, records[:], lbuf[:])
 	testing.expect_value(t, lp, Wire_Problem.None)

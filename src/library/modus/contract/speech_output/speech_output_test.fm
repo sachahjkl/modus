@@ -65,13 +65,13 @@ speech_toggle_and_voice_parameter_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, q.count, u32(1))
 
 	// Rate edges: 0, 49, 401, max(u16) refused; 50 and 400 accepted.
-	for bad_rate in ([?]u16{0, SPEECH_RATE_MIN - 1, SPEECH_RATE_MAX + 1, max(u16)}) {
+	for bad_rate in (u16.[0, SPEECH_RATE_MIN - 1, SPEECH_RATE_MAX + 1, max(u16)]) {
 		r := speech_queue_set_voice_parameters(&q, bad_rate, 100)
 		testing.expect_value(t, r, Speech_Refusal.Rate_Out_Of_Range)
 		testing.expect_value(t, q.rate_percent, SPEECH_RATE_DEFAULT)
 	}
 	// Pitch edges: 0, 49, 201, max(u16) refused; 50 and 200 accepted.
-	for bad_pitch in ([?]u16{0, SPEECH_PITCH_MIN - 1, SPEECH_PITCH_MAX + 1, max(u16)}) {
+	for bad_pitch in (u16.[0, SPEECH_PITCH_MIN - 1, SPEECH_PITCH_MAX + 1, max(u16)]) {
 		r := speech_queue_set_voice_parameters(&q, 100, bad_pitch)
 		testing.expect_value(t, r, Speech_Refusal.Pitch_Out_Of_Range)
 		testing.expect_value(t, q.pitch_percent, SPEECH_PITCH_DEFAULT)

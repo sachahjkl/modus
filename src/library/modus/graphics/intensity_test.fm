@@ -13,7 +13,7 @@ intensity_steps_at_their_edges :: proc(t: ^testing.T) {
 		percent:  u64,
 		expected: Intensity,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{0, .Normal},
 		{1, .Normal},
 		{INTENSITY_HIGH_PERCENT - 1, .Normal},
@@ -25,7 +25,7 @@ intensity_steps_at_their_edges :: proc(t: ^testing.T) {
 		{100, .Very_High},
 		{101, .Very_High},
 		{max(u64), .Very_High},
-	}
+	]
 	for test_case in cases {
 		testing.expect(t, intensity_of(test_case.percent) == test_case.expected, "intensity step mismatch")
 	}

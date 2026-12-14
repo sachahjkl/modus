@@ -39,13 +39,13 @@ Level :: struct {
 }
 
 @(rodata)
-levels := [?]Level{{" info    ", .Good}, {" info    ", .Good}, {" debug   ", .Dim}, {" info    ", .Good}, {" warning ", .Warning}, {" debug   ", .Dim}, {" info    ", .Good}, {" error   ", .Bad}}
+levels := Level.[{" info    ", .Good}, {" info    ", .Good}, {" debug   ", .Dim}, {" info    ", .Good}, {" warning ", .Warning}, {" debug   ", .Dim}, {" info    ", .Good}, {" error   ", .Bad}]
 
 @(rodata)
-names := [?]string{"scheduler ", "memory    ", "ring      ", "compositor", "storage   ", "network   ", "loader    ", "terminal  "}
+names := string.["scheduler ", "memory    ", "ring      ", "compositor", "storage   ", "network   ", "loader    ", "terminal  "]
 
 @(rodata)
-texts := [?]string {
+texts := string .[
 	"  the thread 4 took the processor 2 after a wait of 12 microseconds",
 	"  a memory object of 64 pages returned to its budget",
 	"  one wake for 2048 records: the reader continued",
@@ -57,7 +57,7 @@ texts := [?]string {
 	"  a process gave a handle with the right Read",
 	"  the page table of the process has no page that is write and execute",
 	"  the queue was full: the writer waited for the reader",
-}
+]
 
 // entry opens the terminal, writes `flood: ok`, then writes numbered lines
 // with no end. Each 256 lines it reads the keys: Space pauses, and

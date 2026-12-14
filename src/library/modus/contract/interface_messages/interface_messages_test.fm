@@ -182,7 +182,7 @@ mf2_parser_refusals_and_bounds :: proc(t: ^testing.T) {
 		source:   string,
 		expected: Message_Status,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// Unterminated expressions and patterns.
 		{"Hello {$name", .Unterminated_Expression},
 		{"{", .Unterminated_Expression},
@@ -261,7 +261,7 @@ mf2_parser_refusals_and_bounds :: proc(t: ^testing.T) {
 		{"Surrogate\xed\xa0\x80utf8", .Invalid_Utf8},
 		{"Hidden\u202ebidi", .Invalid_Utf8},
 		{"Zero\u200bwidth", .Invalid_Utf8},
-	}
+	]
 
 	for item in cases {
 		_, status, _ := message_parse(item.source)
@@ -508,16 +508,16 @@ mf2_multilanguage_cldr_plurals :: proc(t: ^testing.T) {
 one {{{$count} file}}
 *   {{{$count} files}}`
 
-	en_cases := [?]struct {
+	en_cases := (struct {
 		count:    i64,
 		expected: string,
-	}{
+	}).[
 		{0, "0 files"},
 		{1, "1 file"},
 		{2, "2 files"},
 		{-1, "-1 file"},
 		{1000, "1,000 files"},
-	}
+	]
 	for item in en_cases {
 		written, status := message_format(en_files, "en", []Message_Argument{{name = "count", value = Integer(item.count)}}, buffer[:])
 		testing.expect_value(t, status, Message_Status.Ok)
@@ -542,15 +542,15 @@ one {{The disk has {$free} free block.}}
 one  {{{$count} fichier}}
 many {{{$count} de fichiers}}
 *    {{{$count} fichiers}}`
-	fr_cases := [?]struct {
+	fr_cases := (struct {
 		count:    i64,
 		expected: string,
-	}{
+	}).[
 		{0, "0 fichier"},
 		{1, "1 fichier"},
 		{2, "2 fichiers"},
 		{1_000_000, "1\u202f000\u202f000 de fichiers"},
-	}
+	]
 	for item in fr_cases {
 		written, status := message_format(fr_files, "fr-CA", []Message_Argument{{name = "count", value = Integer(item.count)}}, buffer[:])
 		testing.expect_value(t, status, Message_Status.Ok)
@@ -565,10 +565,10 @@ one  {{{$count} файл}}
 few  {{{$count} файла}}
 many {{{$count} файлов}}
 *    {{{$count} файлов}}`
-	ru_cases := [?]struct {
+	ru_cases := (struct {
 		count:    i64,
 		expected: string,
-	}{
+	}).[
 		{0, "0 файлов"},
 		{1, "1 файл"},
 		{2, "2 файла"},
@@ -580,7 +580,7 @@ many {{{$count} файлов}}
 		{21, "21 файл"},
 		{22, "22 файла"},
 		{25, "25 файлов"},
-	}
+	]
 	for item in ru_cases {
 		written, status := message_format(ru_files, "ru", []Message_Argument{{name = "count", value = Integer(item.count)}}, buffer[:])
 		testing.expect_value(t, status, Message_Status.Ok)
@@ -607,10 +607,10 @@ two  {{two:{$count}}}
 few  {{few:{$count}}}
 many {{many:{$count}}}
 *    {{other:{$count}}}`
-	ar_cases := [?]struct {
+	ar_cases := (struct {
 		count:    u64,
 		expected: string,
-	}{
+	}).[
 		{0, "zero:0"},
 		{1, "one:1"},
 		{2, "two:2"},
@@ -623,7 +623,7 @@ many {{many:{$count}}}
 		{102, "other:102"},
 		{103, "few:103"},
 		{111, "many:111"},
-	}
+	]
 	for item in ar_cases {
 		written, status := message_format(ar_msg, "ar", []Message_Argument{{name = "count", value = Unsigned(item.count)}}, buffer[:])
 		testing.expect_value(t, status, Message_Status.Ok)
@@ -681,13 +681,13 @@ binary_pack_encode_validate_lookup_and_format :: proc(t: ^testing.T) {
 	testing.expect_value(t, pattern, "Bonjour, {$name} !")
 
 	// Multi-entry pack encoded from arbitrary order is sorted and looked up in O(log N).
-	entries := [?]Pack_Entry_Input {
+	entries := Pack_Entry_Input .[
 		{message_id = "settings.title", message_pattern = "Paramètres"},
 		{message_id = "storage.files", message_pattern = ".input {$count :integer}\n.match $count\none {{{$count} fichier}}\n* {{{$count} fichiers}}"},
 		{message_id = "system.greeting", message_pattern = "Bienvenue, {$user}."},
 		{message_id = "network.status", message_pattern = "Connecté"},
 		{message_id = "console.prompt", message_pattern = "Prêt"},
-	}
+	]
 	exact_size, size_status := pack_encoded_size(entries[:])
 	testing.expect_value(t, size_status, Pack_Status.Ok)
 

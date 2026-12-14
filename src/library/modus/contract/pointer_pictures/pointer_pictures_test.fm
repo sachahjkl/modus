@@ -19,14 +19,14 @@ sample_file :: proc(form_count: u32 = 1) -> []u8 {
 		{shape = u32(Pointer_Shape.Arrow), first_picture = 5, size_count = 1, frame_count = 1},
 		{shape = u32(Pointer_Shape.Wait), first_picture = 2, size_count = 1, frame_count = 3},
 	}
-	pictures := [?]Picture_Entry {
+	pictures := Picture_Entry .[
 		{nominal_size = 4, width = 4, height = 4, hot_spot_x = 1, hot_spot_y = 2, pixel_offset = 0},
 		{nominal_size = 8, width = 8, height = 6, hot_spot_x = 7, hot_spot_y = 5, pixel_offset = 64},
 		{nominal_size = 4, width = 4, height = 4, delay_milliseconds = 100, pixel_offset = 0},
 		{nominal_size = 4, width = 4, height = 4, delay_milliseconds = 100, pixel_offset = 0},
 		{nominal_size = 4, width = 4, height = 4, delay_milliseconds = 100, pixel_offset = 0},
 		{nominal_size = 4, width = 4, height = 4, hot_spot_x = 3, hot_spot_y = 3, pixel_offset = 0},
-	}
+	]
 	entry_count := int(form_count) * shape_count
 	pixel_size := u64(16 * 4 + 48 * 4)
 	offset := pixel_offset_for(u64(entry_count), len(pictures))
@@ -168,7 +168,7 @@ picture_at :: proc(file: []u8, index: int) -> ^Picture_Entry {
 // and the field.
 @(test)
 each_damaged_field_is_found :: proc(t: ^testing.T) {
-	damages := [?]Damage {
+	damages := Damage .[
 		{"magic", proc(file: []u8) {head_of(file).format.magic[0] += 1}, .Wrong_Magic, .Magic},
 		{"magic last byte", proc(file: []u8) {head_of(file).format.magic[7] += 1}, .Wrong_Magic, .Magic},
 		{"version", proc(file: []u8) {head_of(file).format.version += 1}, .Wrong_Version, .Version},
@@ -217,7 +217,7 @@ each_damaged_field_is_found :: proc(t: ^testing.T) {
 		{"pixels far past the end", proc(file: []u8) {picture_at(file, 1).pixel_offset = 0xFFFF_FFFF_FFFF_FFF0}, .Out_Of_Range, .Picture_Pixels},
 		{"a picture larger than the pixels", proc(file: []u8) {picture_at(file, 1).height = 7}, .Out_Of_Range, .Picture_Pixels},
 		{"a pixel not premultiplied", proc(file: []u8) {head := head_of(file); ([^]u32)(raw_data(file[head.pixel_offset:]))[5] = 0x10_20_00_00}, .Not_Premultiplied, .Pixel},
-	}
+	]
 	buffer: [256]u8
 	for damage in damages {
 		file := sample_file()

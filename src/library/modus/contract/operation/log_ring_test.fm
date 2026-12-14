@@ -232,7 +232,7 @@ the_line_of_a_fact :: proc(t: ^testing.T) {
 		text:  string,
 	}
 	ZERO_HEAD :: "#00000000:000000"
-	for item in ([?]Run_Case{{1, " 01g02"}, {2, " 01h02"}, {LOG_FACT_LINE_ZERO_RUN_MOST, " 01z02"}, {LOG_FACT_LINE_ZERO_RUN_MOST + 1, " 01zg02"}, {2 * LOG_FACT_LINE_ZERO_RUN_MOST, " 01zz02"}}) {
+	for item in (Run_Case.[{1, " 01g02"}, {2, " 01h02"}, {LOG_FACT_LINE_ZERO_RUN_MOST, " 01z02"}, {LOG_FACT_LINE_ZERO_RUN_MOST + 1, " 01zg02"}, {2 * LOG_FACT_LINE_ZERO_RUN_MOST, " 01zz02"}]) {
 		runs := Log_Fact{value_count = LOG_FACT_VALUE_CAPACITY}
 		runs.values[0], runs.values[item.zeros + 1] = 0x01, 0x02
 		count = log_fact_line(&runs, &line)

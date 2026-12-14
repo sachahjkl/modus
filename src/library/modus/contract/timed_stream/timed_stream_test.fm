@@ -18,7 +18,7 @@ good_record :: proc() -> [7]u64 {
 // None comes back from its word.
 @(test)
 a_ring_word_that_names_no_command_is_refused :: proc(t: ^testing.T) {
-	refused := [?]u32{u32(Command.None), u32(max(Command)) + 1, max(u32)}
+	refused := u32.[u32(Command.None), u32(max(Command)) + 1, max(u32)]
 	for word in refused {
 		read, ok := command_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no command, and it is taken")
@@ -55,7 +55,7 @@ a_completion_word_that_names_no_status_is_refused :: proc(t: ^testing.T) {
 // the word.
 @(test)
 an_unknown_format_is_refused :: proc(t: ^testing.T) {
-	refused := [?]u64{u64(Format.None), u64(max(Format)) + 1, max(u64)}
+	refused := u64.[u64(Format.None), u64(max(Format)) + 1, max(u64)]
 	for word in refused {
 		values := good_record()
 		values[1] = word
@@ -174,13 +174,13 @@ a_damaged_attach_or_start_is_refused :: proc(t: ^testing.T) {
 @(test)
 the_frames_of_a_record_stay_in_the_region :: proc(t: ^testing.T) {
 	region_size: u64 = 16 * FRAME_BYTES
-	out := [?]Play{
+	out := Play.[
 		{frame_count = 17},
 		{place = 15 * FRAME_BYTES, frame_count = 2},
 		{place = 17 * FRAME_BYTES, frame_count = 1},
 		{place = max(u64) - 3, frame_count = 1},
 		{place = 0, frame_count = FRAME_COUNT_LIMIT},
-	}
+	]
 	for play in out {
 		testing.expect(t, !play_in_region(play, region_size), "the record %v passes the region, and it is in")
 	}
@@ -217,14 +217,14 @@ the_map_refuses_what_is_before_the_anchor :: proc(t: ^testing.T) {
 @(test)
 the_map_of_the_clocks_is_exact :: proc(t: ^testing.T) {
 	anchor := Anchor{frame = 7, time = 3_000_000}
-	times := [?]u64{0, 1, 10_416, 10_417, 20_833, 20_834, NANOSECONDS_IN_A_SECOND, 86_400 * NANOSECONDS_IN_A_SECOND, max(u64) - anchor.time}
+	times := u64.[0, 1, 10_416, 10_417, 20_833, 20_834, NANOSECONDS_IN_A_SECOND, 86_400 * NANOSECONDS_IN_A_SECOND, max(u64) - anchor.time]
 	for passed in times {
 		frame, ok := frame_of_time(anchor, anchor.time + passed)
 		testing.expect(t, ok)
 		reference := (u128(passed) * FRAME_RATE + NANOSECONDS_IN_A_SECOND / 2) / NANOSECONDS_IN_A_SECOND
 		testing.expect(t, u128(frame - anchor.frame) == reference, "%d ns after the anchor: frame %d, the reference %d")
 	}
-	frames := [?]u64{0, 1, 5, 6, 7, FRAME_RATE, 86_400 * FRAME_RATE}
+	frames := u64.[0, 1, 5, 6, 7, FRAME_RATE, 86_400 * FRAME_RATE]
 	for passed in frames {
 		time, ok := time_of_frame(anchor, anchor.frame + passed)
 		testing.expect(t, ok)

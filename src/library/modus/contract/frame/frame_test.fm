@@ -11,7 +11,7 @@ _ft :: #import "std:testing"
 // give no command. Then each command but None comes back from its word.
 @(test)
 command_of_ring_word_refuses_a_word_that_names_no_command :: proc(t: ^testing.T) {
-	refused := [?]u32{u32(Command.None), u32(max(Command)) + 1, max(u32)}
+	refused := u32.[u32(Command.None), u32(max(Command)) + 1, max(u32)]
 	for word in refused {
 		read, ok := command_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no command, and it is taken")
@@ -34,14 +34,14 @@ command_of_ring_word_refuses_a_word_that_names_no_command :: proc(t: ^testing.T)
 // names itself.
 @(test)
 a_command_that_names_no_member_has_no_name :: proc(t: ^testing.T) {
-	refused := [?]i64{-1, i64(max(Command)) + 1, max(i64), min(i64)}
+	refused := i64.[-1, i64(max(Command)) + 1, max(i64), min(i64)]
 	for word in refused {
 		_, ok := command_of_word(word)
 		testing.expect(t, !ok, "the word %d names no command, and it is taken")
 		testing.expect_value(t, command_name(word), "an unknown command")
 		testing.expect_value(t, argument_name(word, 1), "")
 	}
-	arguments := [?]i64{0, -1, i64(len(ARGUMENT_NAMES[.Send])) + 1, 8, max(i64)}
+	arguments := i64.[0, -1, i64(len(ARGUMENT_NAMES[.Send])) + 1, 8, max(i64)]
 	for argument in arguments {
 		testing.expect_value(t, argument_name(i64(Command.Send), argument), "")
 	}

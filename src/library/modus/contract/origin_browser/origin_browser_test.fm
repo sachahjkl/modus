@@ -237,7 +237,7 @@ zero_init_history_and_corrupt_count_refusal :: proc(t: ^testing.T) {
 
 @(test)
 ipv6_rfc4291_refusals_and_rfc5952_canonical_equivalence :: proc(t: ^testing.T) {
-	bad_ipv6_urls := [?]string{
+	bad_ipv6_urls := string.[
 		"https://[::::]/",
 		"https://[:::]/",
 		"https://[...]/",
@@ -250,7 +250,7 @@ ipv6_rfc4291_refusals_and_rfc5952_canonical_equivalence :: proc(t: ^testing.T) {
 		"https://[:1]/",
 		"https://[1:]/",
 		"https://[::g]/",
-	}
+	]
 	for u in bad_ipv6_urls {
 		_, ref := origin_parse_url(u)
 		testing.expect_value(t, ref, Origin_Browser_Refusal.Bad_Host_Byte)

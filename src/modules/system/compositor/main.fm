@@ -133,7 +133,7 @@ GLYPH_CACHE_PAGES :: 354
 #assert(GLYPH_CACHE_PAGES == display.TEXT_MEMORY_PAGES)
 // The virtual GPU scanout framebuffer, present list, and two private glyph
 // caches allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{GPU_SCANOUT_PAGES, GLYPH_CACHE_PAGES, GLYPH_CACHE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[GPU_SCANOUT_PAGES, GLYPH_CACHE_PAGES, GLYPH_CACHE_PAGES]
 
 // The frame and the background are two screen pictures (screen_pictures),
 // which the root service pays at the size of the screen of the machine.
@@ -2882,7 +2882,7 @@ memory_measure :: proc "contextless" () {
 	// The last one: 3 MiB less the offsets of the measure, past the caches of
 	// the processor. It stays this size, smaller than a frame of the
 	// reference screen, so that its line keeps one series over the releases.
-	SIZES :: [?]int{8, 64, 512, 4096, 65536, 3 << 20 - 128}
+	SIZES :: int.[8, 64, 512, 4096, 65536, 3 << 20 - 128]
 	to := ([^]u8)(frame.pixels)
 	from := ([^]u8)(background.pixels)
 	limit := min(frame.width * frame.height, background.width * background.height) * size_of(graphics.Color)

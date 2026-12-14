@@ -73,7 +73,7 @@ valid_spec :: proc() -> (spec: Guest_Build_Spec) {
 @(test)
 enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 	// Guest_Build_State: 1..6 valid.
-	for bad in ([?]u64{0, 7, 255, max(u64)}) {
+	for bad in (u64.[0, 7, 255, max(u64)]) {
 		_, ok := guest_build_state_of_word(bad)
 		testing.expect(t, !ok, "Guest_Build_State must refuse bad word")
 	}
@@ -83,7 +83,7 @@ enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 	}
 
 	// Guest_Disk_Role: 1..3 valid.
-	for bad in ([?]u64{0, 4, 255, max(u64)}) {
+	for bad in (u64.[0, 4, 255, max(u64)]) {
 		_, ok := guest_disk_role_of_word(bad)
 		testing.expect(t, !ok, "Guest_Disk_Role must refuse bad word")
 	}
@@ -93,7 +93,7 @@ enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 	}
 
 	// Guest_Builder_Refusal: 0..22 valid.
-	for bad in ([?]u64{23, 24, 255, max(u64)}) {
+	for bad in (u64.[23, 24, 255, max(u64)]) {
 		_, ok := guest_builder_refusal_of_word(bad)
 		testing.expect(t, !ok, "Guest_Builder_Refusal must refuse bad word")
 	}
@@ -103,7 +103,7 @@ enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 	}
 
 	// Guest_Block_Operation: 1..3 valid.
-	for bad in ([?]u64{0, 4, 255, max(u64)}) {
+	for bad in (u64.[0, 4, 255, max(u64)]) {
 		_, ok := guest_block_operation_of_word(bad)
 		testing.expect(t, !ok, "Guest_Block_Operation must refuse bad word")
 	}
@@ -113,7 +113,7 @@ enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 	}
 
 	// Guest_Io_Port and Guest_Rtc_Register borders.
-	for bad in ([?]u64{0, 1, 0x80, 0xFFFF, max(u64)}) {
+	for bad in (u64.[0, 1, 0x80, 0xFFFF, max(u64)]) {
 		_, ok := guest_io_port_of_word(bad)
 		testing.expect(t, !ok, "Guest_Io_Port must refuse bad word")
 	}
@@ -121,7 +121,7 @@ enum_word_borders_refuse_unknown_values :: proc(t: ^testing.T) {
 		got, ok := guest_io_port_of_word(u64(member))
 		testing.expect(t, ok && got == member)
 	}
-	for bad in ([?]u64{1, 3, 5, 0x33, 0xFF, max(u64)}) {
+	for bad in (u64.[1, 3, 5, 0x33, 0xFF, max(u64)]) {
 		_, ok := guest_rtc_register_of_word(bad)
 		testing.expect(t, !ok, "Guest_Rtc_Register must refuse bad word")
 	}
@@ -139,7 +139,7 @@ relative_path_validation_refuses_traversal_and_malformed_paths :: proc(t: ^testi
 	long_mount_buf: [MAX_MOUNT_PATH_BYTES + 1]u8
 	long_seg_buf: [tree_hash.ENTRY_NAME_CAPACITY + 1]u8
 	max_mount_buf: [MAX_MOUNT_PATH_BYTES]u8
-	bad_paths := [?]string{
+	bad_paths := string.[
 		"",
 		".",
 		"..",
@@ -157,21 +157,21 @@ relative_path_validation_refuses_traversal_and_malformed_paths :: proc(t: ^testi
 		repeat_byte(long_mount_buf[:], 'a', MAX_MOUNT_PATH_BYTES + 1),
 		repeat_byte(long_seg_buf[:], 's', tree_hash.ENTRY_NAME_CAPACITY + 1),
 		"d1/d2/d3/d4/d5/d6/d7/d8/d9", // Depth 9 > MAX_PATH_DEPTH (8).
-	}
+	]
 	for candidate in bad_paths {
 		testing.expect(t, !validate_relative_path(transmute([]u8)candidate), "must refuse bad path")
 	}
 	bad_utf8_bytes := [4]u8{'b', 'a', 'd', 0xFF}
 	testing.expect(t, !validate_relative_path(bad_utf8_bytes[:]))
 
-	good_paths := [?]string{
+	good_paths := string.[
 		"a",
 		"bin/tool",
 		"d1/d2/d3/d4/d5/d6/d7/d8", // Exact depth bound 8.
 		// A whole path of the disk image of a guest holds MAX_MOUNT_PATH_BYTES,
 		// fewer than the bytes of a name of a tree: one segment of that length.
 		repeat_byte(max_mount_buf[:], 'x', MAX_MOUNT_PATH_BYTES),
-	}
+	]
 	#assert(MAX_MOUNT_PATH_BYTES <= tree_hash.ENTRY_NAME_CAPACITY)
 	for candidate in good_paths {
 		testing.expect(t, validate_relative_path(transmute([]u8)candidate), "must accept valid path")
@@ -255,21 +255,21 @@ every_refusal_member_is_triggered :: proc(t: ^testing.T) {
 	record(t, &seen, validate_build_spec(&s), .Writable_Input_Forbidden)
 
 	// 12: Memory_Too_Small (edges 0, 1, MIN-1)
-	for pages in ([?]u64{0, 1, MIN_GUEST_MEMORY_PAGES - 1}) {
+	for pages in (u64.[0, 1, MIN_GUEST_MEMORY_PAGES - 1]) {
 		s = valid_spec()
 		s.memory_pages = pages
 		record(t, &seen, validate_build_spec(&s), .Memory_Too_Small)
 	}
 
 	// 13: Memory_Past_Bound (edges MAX+1, max(u64))
-	for pages in ([?]u64{MAX_GUEST_MEMORY_PAGES + 1, max(u64)}) {
+	for pages in (u64.[MAX_GUEST_MEMORY_PAGES + 1, max(u64)]) {
 		s = valid_spec()
 		s.memory_pages = pages
 		record(t, &seen, validate_build_spec(&s), .Memory_Past_Bound)
 	}
 
 	// 14: Output_Too_Large (0, MAX+1, max(u64))
-	for bound in ([?]u64{0, MAX_OUTPUT_DISK_BYTES + 1, max(u64)}) {
+	for bound in (u64.[0, MAX_OUTPUT_DISK_BYTES + 1, max(u64)]) {
 		s = valid_spec()
 		s.output_size_bound = bound
 		record(t, &seen, validate_build_spec(&s), .Output_Too_Large)
@@ -302,9 +302,9 @@ every_refusal_member_is_triggered :: proc(t: ^testing.T) {
 
 	// 17: Output_Extraction_Failed (valid output disk, caller tree buffer too small)
 	valid_out: [4096]u8
-	files := [?]Disk_File_Input{
+	files := Disk_File_Input.[
 		{path = "result.bin", content = transmute([]u8)string("hello")},
-	}
+	]
 	_, pack_ref := pack_disk_image(.Output_Writable, files[:], 0, valid_out[:])
 	testing.expect_value(t, pack_ref, Guest_Builder_Refusal.None)
 	tiny_tree_out := [8]u8{0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA}
@@ -320,7 +320,7 @@ every_refusal_member_is_triggered :: proc(t: ^testing.T) {
 	// 18: Initial_Archive_Too_Large (past the bound, at the memory of the
 	// guest, and max(u64))
 	archive := [6]u8{'0', '7', '0', '7', '0', '1'}
-	for size in ([?]u64{MAX_INITIAL_ARCHIVE_BYTES + 1, MIN_GUEST_MEMORY_PAGES * GUEST_PAGE_BYTES, max(u64)}) {
+	for size in (u64.[MAX_INITIAL_ARCHIVE_BYTES + 1, MIN_GUEST_MEMORY_PAGES * GUEST_PAGE_BYTES, max(u64)]) {
 		s = valid_spec()
 		_ = build_spec_set_initial_archive(&s, archive[:])
 		s.initial_archive_size = size
@@ -360,7 +360,7 @@ every_refusal_member_is_triggered :: proc(t: ^testing.T) {
 
 	// 21: Time_Bound_Past_Most (one past the most, and the largest word);
 	// the most is taken, and its wire keeps it.
-	for seconds in ([?]u32{MAX_BUILD_TIME_BOUND_SECONDS + 1, max(u32)}) {
+	for seconds in (u32.[MAX_BUILD_TIME_BOUND_SECONDS + 1, max(u32)]) {
 		s = valid_spec()
 		s.time_bound_seconds = seconds
 		record(t, &seen, validate_build_spec(&s), .Time_Bound_Past_Most)
@@ -419,12 +419,12 @@ disk_image_refuses_corruption_traversal_and_prefix_conflicts :: proc(t: ^testing
 		b = 0xCC
 	}
 
-	list0 := [?]Disk_File_Input{{path = "b.txt", content = nil}, {path = "a.txt", content = nil}}
-	list1 := [?]Disk_File_Input{{path = "a.txt", content = nil}, {path = "a.txt", content = nil}}
-	list2 := [?]Disk_File_Input{{path = "../escape", content = nil}}
-	list3 := [?]Disk_File_Input{{path = "dir", content = nil}, {path = "dir/file", content = nil}}
-	list4 := [?]Disk_File_Input{{path = "a", content = nil}, {path = "a-b", content = nil}, {path = "a/file", content = nil}}
-	bad_file_lists := [?][]Disk_File_Input{list0[:], list1[:], list2[:], list3[:], list4[:]}
+	list0 := Disk_File_Input.[{path = "b.txt", content = nil}, {path = "a.txt", content = nil}]
+	list1 := Disk_File_Input.[{path = "a.txt", content = nil}, {path = "a.txt", content = nil}]
+	list2 := Disk_File_Input.[{path = "../escape", content = nil}]
+	list3 := Disk_File_Input.[{path = "dir", content = nil}, {path = "dir/file", content = nil}]
+	list4 := Disk_File_Input.[{path = "a", content = nil}, {path = "a-b", content = nil}, {path = "a/file", content = nil}]
+	bad_file_lists := ([]Disk_File_Input).[list0[:], list1[:], list2[:], list3[:], list4[:]]
 	for list in bad_file_lists {
 		buf := sentinel
 		written, ref := pack_input_disk(list, 0, buf[:])
@@ -433,10 +433,10 @@ disk_image_refuses_corruption_traversal_and_prefix_conflicts :: proc(t: ^testing
 	}
 
 	// Build a valid output disk image to mutate byte-by-byte in adversarial checks.
-	good_files := [?]Disk_File_Input{
+	good_files := Disk_File_Input.[
 		{path = "alpha.bin", content = transmute([]u8)string("first payload")},
 		{path = "beta.bin", content = transmute([]u8)string("second payload")},
-	}
+	]
 	good_disk: [4096]u8
 	good_len, good_ref := pack_disk_image(.Output_Writable, good_files[:], 12345, good_disk[:])
 	testing.expect_value(t, good_ref, Guest_Builder_Refusal.None)
@@ -460,7 +460,7 @@ disk_image_refuses_corruption_traversal_and_prefix_conflicts :: proc(t: ^testing
 	expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "corrupt magic")
 
 	// 2. Bad version: 0, the version before, the next one, the largest u32.
-	for version in ([?]u32{0, format_header.identity(.Guest_Builder_Disk).version - 1, format_header.identity(.Guest_Builder_Disk).version + 1, max(u32)}) {
+	for version in (u32.[0, format_header.identity(.Guest_Builder_Disk).version - 1, format_header.identity(.Guest_Builder_Disk).version + 1, max(u32)]) {
 		mut = good_disk
 		byte_order.write_u32_little_endian(mut[:], format_header.VERSION_OFFSET, version)
 		expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "bad version")
@@ -540,7 +540,7 @@ a_disk_image_holds_a_path_of_one_whole_store_name :: proc(t: ^testing.T) {
 	// of one entry with that name.
 	longest_buf: [MAX_DISK_PATH_BYTES]u8
 	longest := repeat_byte(longest_buf[:], 'n', MAX_DISK_PATH_BYTES)
-	files := [?]Disk_File_Input{{path = longest, content = content}}
+	files := Disk_File_Input.[{path = longest, content = content}]
 	written, refusal := pack_disk_image(.Output_Writable, files[:], 0, disk[:])
 	testing.expect_value(t, refusal, Guest_Builder_Refusal.None)
 	testing.expect_value(t, written, DISK_HEADER_SIZE + DISK_ENTRY_SIZE + len(content))
@@ -561,7 +561,7 @@ a_disk_image_holds_a_path_of_one_whole_store_name :: proc(t: ^testing.T) {
 		value = 0xA5
 	}
 	too_long_buf: [MAX_DISK_PATH_BYTES + 1]u8
-	too_long := [?]Disk_File_Input{{path = repeat_byte(too_long_buf[:], 'n', MAX_DISK_PATH_BYTES + 1), content = content}}
+	too_long := Disk_File_Input.[{path = repeat_byte(too_long_buf[:], 'n', MAX_DISK_PATH_BYTES + 1), content = content}]
 	buffer := sentinel
 	refused_written, too_long_refusal := pack_disk_image(.Output_Writable, too_long[:], 0, buffer[:])
 	testing.expect_value(t, too_long_refusal, Guest_Builder_Refusal.Invalid_Mount_Path)
@@ -604,13 +604,13 @@ nested_output_disk_matches_canonical_tree_hash :: proc(t: ^testing.T) {
 	p_ax := transmute([]u8)string("child-x")
 	p_ay := transmute([]u8)string("child-y")
 	p_a0 := transmute([]u8)string("zero-suffix")
-	files := [?]Disk_File_Input{
+	files := Disk_File_Input.[
 		{path = "a-b", content = p_ab},
 		{path = "a.txt", content = p_atxt},
 		{path = "a/x", content = p_ax},
 		{path = "a/y", content = p_ay},
 		{path = "a0", content = p_a0},
-	}
+	]
 	_, pack_ref := pack_disk_image(.Output_Writable, files[:], 0, out_disk[:])
 	testing.expect_value(t, pack_ref, Guest_Builder_Refusal.None)
 
@@ -657,9 +657,9 @@ read_only_disk_writes_are_refused_and_recorded :: proc(t: ^testing.T) {
 	}
 	root_snapshot := root_disk
 
-	input_files := [?]Disk_File_Input{
+	input_files := Disk_File_Input.[
 		{path = "src/main.rs", content = transmute([]u8)string("fn main() {}")},
-	}
+	]
 	input_disk: [2048]u8
 	_, pack_ref := pack_input_disk(input_files[:], 0, input_disk[:])
 	testing.expect_value(t, pack_ref, Guest_Builder_Refusal.None)
@@ -690,7 +690,7 @@ read_only_disk_writes_are_refused_and_recorded :: proc(t: ^testing.T) {
 
 	// Even if the guest writes a valid output disk and exits 0, the recorded
 	// sandbox violation causes runner_finish to refuse output with zero hash.
-	out_files := [?]Disk_File_Input{{path = "out.bin", content = transmute([]u8)string("ok")}}
+	out_files := Disk_File_Input.[{path = "out.bin", content = transmute([]u8)string("ok")}]
 	packed_out: [1024]u8
 	packed_len, _ := pack_disk_image(.Output_Writable, out_files[:], 0, packed_out[:])
 	testing.expect_value(t, runner_handle_block_request(runner, .Output_Writable, .Write, 0, packed_out[:packed_len]), Guest_Block_Status.Ok)
@@ -887,10 +887,10 @@ two_independent_runs_produce_identical_output_tree_hash :: proc(t: ^testing.T) {
 		spec.frozen_epoch_seconds = 1_700_000_000
 
 		// Pack read-only input disk from immutable source files.
-		input_files := [?]Disk_File_Input{
+		input_files := Disk_File_Input.[
 			{path = "src/lib.odin", content = transmute([]u8)string("package demo")},
 			{path = "src/main.odin", content = transmute([]u8)string("main :: proc() {}")},
-		}
+		]
 		input_disk: [4096]u8
 		_, in_ref := pack_input_disk(input_files[:], spec.frozen_epoch_seconds, input_disk[:])
 		testing.expect_value(t, in_ref, Guest_Builder_Refusal.None)
@@ -922,10 +922,10 @@ two_independent_runs_produce_identical_output_tree_hash :: proc(t: ^testing.T) {
 		byte_order.write_u32_little_endian(artifact_bytes[:], 32, clock_low)
 		byte_order.write_u32_little_endian(artifact_bytes[:], 36, u32(regs.rbx))
 
-		out_files := [?]Disk_File_Input{
+		out_files := Disk_File_Input.[
 			{path = "bin/output.module", content = artifact_bytes[:]},
 			{path = "manifest.txt", content = transmute([]u8)string("deterministic")},
-		}
+		]
 		guest_image: [4096]u8
 		guest_len, out_pack_ref := pack_disk_image(.Output_Writable, out_files[:], spec.frozen_epoch_seconds, guest_image[:])
 		testing.expect_value(t, out_pack_ref, Guest_Builder_Refusal.None)
@@ -1008,7 +1008,7 @@ build_spec_wire_round_trip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, trail_ref, Guest_Builder_Refusal.Malformed_Disk_Image)
 
 	// Other versions and a changed magic are refused.
-	for version in ([?]u32{0, format_header.identity(.Guest_Builder_Specification).version - 1, format_header.identity(.Guest_Builder_Specification).version + 1, max(u32)}) {
+	for version in (u32.[0, format_header.identity(.Guest_Builder_Specification).version - 1, format_header.identity(.Guest_Builder_Specification).version + 1, max(u32)]) {
 		bad_wire = wire
 		byte_order.write_u32_little_endian(bad_wire[:], format_header.VERSION_OFFSET, version)
 		_, version_ref := decode_build_spec(bad_wire[:written])

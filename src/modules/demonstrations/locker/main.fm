@@ -348,4 +348,4 @@ FAULT_PAGES :: 256
 OWN_PAGE :: 1
 // The page-fault benchmark object and private page allocated before ready;
 // the tool counts the module, its load and its thread.
-MODULE_START_OBJECTS :: [?]system.Start_Object{FAULT_PAGES, OWN_PAGE}
+MODULE_START_OBJECTS :: system.Start_Object.[FAULT_PAGES, OWN_PAGE]

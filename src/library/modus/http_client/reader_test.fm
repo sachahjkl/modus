@@ -27,21 +27,21 @@ read_body :: proc(t: ^testing.T) {
 	length :: "Content-Length: 5\r\n"
 	chunks :: "2\r\nhe\r\n3;id=x\r\nllo\r\n0\r\nX-End: yes\r\n\r\n"
 	memory: [2 * system.PAGE_SIZE]u8
-	for wire in ([?]string{
+	for wire in (string.[
 		status + "\r\nhello", status + length + chunked + "\r\n" + chunks,
 		status + length + length + "\r\nhello", status + chunked + chunked + "\r\n" + chunks,
 		status + "Transfer-Encoding: gzip, chunked\r\n\r\n" + chunks,
 		status + length + "Content-Encoding: gzip\r\n\r\nhello",
 		status + chunked + "\r\nG\r\n", status + chunked + "\r\n" + chunks + "x",
 		status + length + "\r\nhello!", status + length + "\r\nwrong",
-	}) {
+	]) {
 		arena := system.Arena{base = raw_data(memory[:]), reserved_pages = 2, committed_pages = 2}
 		left := "hello"
 		reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left}
 		testing.expect(t, !response_receive(&reader, transmute([]u8)wire) && reader.refused)
 		testing.expect(t, !response_receive(&reader, nil))
 	}
-	for wire in ([?]string{status + chunked + "\r\n" + chunks, status + length + "\r\nhello"}) {
+	for wire in (string.[status + chunked + "\r\n" + chunks, status + length + "\r\nhello"]) {
 		bytes := transmute([]u8)wire
 		for cut in 0 ..< len(bytes) {
 			arena := system.Arena{base = raw_data(memory[:]), reserved_pages = 2, committed_pages = 2}
@@ -65,28 +65,28 @@ read_redirect :: proc(t: ^testing.T) {
 	default_reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left}
 	wire_default := start + length + "\r\nabc"
 	testing.expect(t, !response_receive(&default_reader, transmute([]u8)wire_default) && default_reader.refused && left == "abc")
-	for wire in ([?]string{
+	for wire in (string.[
 		"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\n\r\n",
 		"HTTP/1.1 404 Not Found\r\n" + length + "\r\nabc",
 		start + "\r\nabc", start + length + chunked + "\r\n" + chunks,
 		start + chunked + "\r\nG\r\n", start + chunked + "\r\n1\r\na!!",
 		start + length + "\r\nabc!", start + chunked + "\r\n" + chunks + "!",
-	}) {
+	]) {
 		arena.used_bytes = 0
 		reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left, allow_redirects = true}
 		testing.expect(t, !response_receive(&reader, transmute([]u8)wire) && reader.refused && left == "abc")
 		testing.expect(t, !response_receive(&reader, nil))
 	}
-	hosts := [?]string{"site.test"}
+	hosts := string.["site.test"]
 	previous := Request{host = "site.test", target = "/"}
 	buffer: [6]u8
-	for wire in ([?]string{
+	for wire in (string.[
 		wire_default, start + chunked + "\r\n" + chunks,
 		"HTTP/1.1 301 Moved\r\nLocation: /asset\r\n" + length + "\r\nabc",
 		"HTTP/1.1 303 Other\r\nLocation: /asset\r\nContent-Length: 0\r\n\r\n",
 		"HTTP/1.1 307 Temporary\r\nLocation: /asset\r\n" + length + "\r\nabc",
 		"HTTP/1.1 308 Permanent\r\nLocation: /asset\r\n" + chunked + "\r\n" + chunks,
-	}) {
+	]) {
 		arena.used_bytes = 0
 		reader := Response_Reader{scratch = &arena, sink = accept_piece, user = &left, allow_redirects = true}
 		bytes := transmute([]u8)wire

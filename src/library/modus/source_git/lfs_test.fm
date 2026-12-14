@@ -20,20 +20,20 @@ check_lfs_pointer :: proc(t: ^testing.T) {
 	for length in 0 ..< len(pointer) {
 		testing.expect(t, !lfs_pointer(transmute([]u8)pointer[:length]))
 	}
-	for wrong in ([?]string{
+	for wrong in (string.[
 		"version https://hawser.github.com/spec/v1\n" + body,
 		version + "size 12345\noid" + value,
 		version + "oid sha1:" + hash + "\nsize 1\n",
 		version + "oid sha256:abcd\nsize 1\n",
 		version + "oid " + value + "size 1\n",
 		pointer + "\n", pointer + "extra line\n",
-	}) {
+	]) {
 		testing.expect(t, !lfs_pointer(transmute([]u8)wrong))
 	}
 	size :: version + "oid" + value + "size "
 	first :: "ext-0-a" + value
 	last :: "ext-9-filter.v2" + value
-	for data in ([?]string{
+	for data in (string.[
 		size + "\n", size + "-1\n", size + "+1\n", size + "00\n", size + "01\n",
 		size + " 1\n", size + "1 \n", size + "1\r\n", size + "1_2\n", size + "9223372036854775808\n",
 		version + "ext-0-" + value + body,
@@ -42,7 +42,7 @@ check_lfs_pointer :: proc(t: ^testing.T) {
 		version + "ext-1-a sha256:bad\n" + body,
 		version + first + "ext-0-b" + value + body,
 		version + last + first + body,
-	}) {
+	]) {
 		testing.expect(t, !lfs_pointer(transmute([]u8)data))
 	}
 	buffer: [1024]u8

@@ -17,7 +17,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, kind)
 	}
-	for bad in ([?]u64{u64(max(History_Record_Kind)) + 1, 255, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[u64(max(History_Record_Kind)) + 1, 255, u64(max(u32)), max(u64)]) {
 		_, ok := history_record_kind_of_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -27,7 +27,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, reason)
 	}
-	for bad in ([?]u64{u64(max(History_End_Reason)) + 1, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[u64(max(History_End_Reason)) + 1, u64(max(u32)), max(u64)]) {
 		_, ok := history_end_reason_of_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -37,7 +37,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, mode)
 	}
-	for bad in ([?]u64{u64(max(Record_Mode)) + 1, 255, max(u64)}) {
+	for bad in (u64.[u64(max(Record_Mode)) + 1, 255, max(u64)]) {
 		_, ok := record_mode_of_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -47,7 +47,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, parsed, div)
 	}
-	for bad in ([?]u64{u64(max(Divergence_Kind)) + 1, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[u64(max(Divergence_Kind)) + 1, u64(max(u32)), max(u64)]) {
 		_, ok := divergence_kind_of_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -86,7 +86,7 @@ reader_refuses_corrupt_headers :: proc(t: ^testing.T) {
 		return buf
 	}
 
-	bad_cases := [?]proc(h: ^History_Header) {
+	bad_cases := (proc(h: ^History_Header) ).[
 		proc(h: ^History_Header) { h.format.magic = {} },
 		proc(h: ^History_Header) { h.format.magic[0] ~= 1 },
 		proc(h: ^History_Header) { h.format.magic[7] ~= 1 },
@@ -107,7 +107,7 @@ reader_refuses_corrupt_headers :: proc(t: ^testing.T) {
 		proc(h: ^History_Header) { h.end_reason = u32(History_End_Reason.None); h.divergence_kind = u32(Divergence_Kind.Missing_Record) },
 		proc(h: ^History_Header) { h.reserved[0] = 1 },
 		proc(h: ^History_Header) { h.reserved[len(h.reserved) - 1] = 0x80 },
-	}
+	]
 	// A header cut to 11 bytes, with the header cases of the version above.
 	_, cut_opened := history_reader_open(base[:format_header.HEADER_SIZE - 1])
 	testing.expect(t, !cut_opened)
@@ -130,7 +130,7 @@ reader_refuses_corrupt_and_truncated_records :: proc(t: ^testing.T) {
 	valid_written := writer.write_offset
 
 	// Truncated record header (1 byte, 31 bytes).
-	for truncated_len in ([?]u64{1, size_of(History_Record_Header) - 1}) {
+	for truncated_len in (u64.[1, size_of(History_Record_Header) - 1]) {
 		copy_buf := buf
 		(^History_Header)(raw_data(copy_buf[:])).written_bytes = truncated_len
 		reader, open_ok := history_reader_open(copy_buf[:])
@@ -152,7 +152,7 @@ reader_refuses_corrupt_and_truncated_records :: proc(t: ^testing.T) {
 	}
 
 	// Unknown record kinds: 0 (None), max+1, max(u32).
-	for bad_kind in ([?]u32{0, u32(max(History_Record_Kind)) + 1, max(u32)}) {
+	for bad_kind in (u32.[0, u32(max(History_Record_Kind)) + 1, max(u32)]) {
 		copy_buf := buf
 		rec := (^History_Record_Header)(raw_data(copy_buf[size_of(History_Header):]))
 		rec.kind = bad_kind
@@ -164,7 +164,7 @@ reader_refuses_corrupt_and_truncated_records :: proc(t: ^testing.T) {
 	}
 
 	// Payload length past MAX_RECORD_PAYLOAD_BYTES and max(u32).
-	for bad_len in ([?]u32{MAX_RECORD_PAYLOAD_BYTES + 1, max(u32)}) {
+	for bad_len in (u32.[MAX_RECORD_PAYLOAD_BYTES + 1, max(u32)]) {
 		copy_buf := buf
 		rec := (^History_Record_Header)(raw_data(copy_buf[size_of(History_Header):]))
 		rec.payload_bytes = bad_len
@@ -224,7 +224,7 @@ page_delta_adversarial_refusals_and_round_trip :: proc(t: ^testing.T) {
 	scratch: [PAGE_DELTA_MAX_BYTES]u8
 
 	// Unaligned and out-of-user-range virtual addresses are refused.
-	for bad_addr in ([?]u64{1, 4095, op.USER_END, op.USER_END + 4096, max(u64)}) {
+	for bad_addr in (u64.[1, 4095, op.USER_END, op.USER_END + 4096, max(u64)]) {
 		_, _, ok := page_delta_encode(bad_addr, &before, &after, scratch[:])
 		testing.expect(t, !ok)
 	}
@@ -483,7 +483,7 @@ multi_event_history_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, history_writer_append_cpuid(&writer, 0x40_0130, 0x7FFF_E000, {leaf = 1, subleaf = 0, eax = 0x11, ebx = 0x22, ecx = 0x33, edx = 0x44}))
 
 	// 4. Kernel_Completion with copied bytes
-	copied := [?]u8{0xDE, 0xAD, 0xBE, 0xEF, 0x01}
+	copied := u8.[0xDE, 0xAD, 0xBE, 0xEF, 0x01]
 	kc := Kernel_Completion_Payload {
 		command_kind             = u32(op.Operation.Process_State),
 		command_tag              = 42,
@@ -581,7 +581,7 @@ single_fetch_snapshot_reader_and_null_copy_address_refusal :: proc(t: ^testing.T
 	testing.expect(t, ok)
 
 	// Writer refuses non-zero copied bytes targeting virtual address 0.
-	bytes := [?]u8{1, 2, 3, 4}
+	bytes := u8.[1, 2, 3, 4]
 	bad_kc := Kernel_Completion_Payload {
 		command_kind        = u32(op.Operation.Process_State),
 		completion_status   = u32(call_outcome.Call_Outcome.Succeeded),
@@ -731,18 +731,18 @@ replay_reached_recording_end_classifies_every_end_reason :: proc(t: ^testing.T) 
 	testing.expect(t, !reached && r == .None)
 
 	// Normal_Stop and Divergence must NOT count as clean early recording end.
-	for non_clean in ([?]History_End_Payload{
+	for non_clean in (History_End_Payload.[
 		{reason = u32(History_End_Reason.None)},
 		{reason = u32(History_End_Reason.Normal_Stop)},
 		{reason = u32(History_End_Reason.Divergence), divergence_kind = u32(Divergence_Kind.Unexpected_Arguments)},
-	}) {
+	]) {
 		p := non_clean
 		r, reached = replay_reached_recording_end(true, true, .History_End, ([^]u8)(&p)[:size_of(p)])
 		testing.expect(t, !reached && r == .None, "reason %d must not finish replay cleanly")
 	}
 
 	// Recording stops while alive at the end of the stream count as clean completion.
-	for clean in ([?]History_End_Reason{.Recorder_Stopped, .Stint_Bound_Reached, .Buffer_Full, .Revocation}) {
+	for clean in (History_End_Reason.[.Recorder_Stopped, .Stint_Bound_Reached, .Buffer_Full, .Revocation]) {
 		p := History_End_Payload{reason = u32(clean)}
 		r, reached = replay_reached_recording_end(true, true, .History_End, ([^]u8)(&p)[:size_of(p)])
 		testing.expect(t, reached)

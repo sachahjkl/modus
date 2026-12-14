@@ -31,14 +31,14 @@ root_tables_start :: proc "contextless" () {
 	}
 	places := int(machine_process_slots) - 1
 	words := root_ring.root_wait_words(places)
-	sizes := [?]u64{
+	sizes := u64.[
 		u64(places) * size_of(Started),
 		u64(places) * size_of(bool),
 		u64(places) * size_of(rd.Pci_Discovered_Device),
 		u64(places) * size_of(bool),
 		u64(words) * size_of(op.Word),
 		u64(words) * size_of(system.Wait_Part),
-	}
+	]
 	status: call_outcome.Call_Outcome
 	root_tables, status = system.arena_create(system.arena_take_pages(sizes[:]))
 	if status != .Succeeded {

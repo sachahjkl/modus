@@ -122,11 +122,11 @@ draw_table_to_venus_writes_the_frame :: proc(t: ^testing.T) {
 	testing.expect(t, written > 0)
 	types: [64]venus_vulkan.Command_Type
 	count := command_types(t, venus[:written], types[:])
-	expected := [?]venus_vulkan.Command_Type {
+	expected := venus_vulkan.Command_Type .[
 		.Begin_Command_Buffer, .Cmd_Pipeline_Barrier, .Cmd_Set_Viewport, .Cmd_Push_Constants, .Cmd_Begin_Render_Pass,
 		.Cmd_End_Render_Pass, .Cmd_Pipeline_Barrier, .Cmd_Copy_Image_To_Buffer, .Cmd_Pipeline_Barrier,
 		.End_Command_Buffer, .Queue_Submit,
-	}
+	]
 	testing.expect_value(t, count, len(expected))
 	for want, index in expected {
 		testing.expect_value(t, types[index], want)
@@ -134,12 +134,12 @@ draw_table_to_venus_writes_the_frame :: proc(t: ^testing.T) {
 
 	// Two rectangles, one with alpha, and a clip: the vertices are uploaded
 	// and each clip draws under its scissor.
-	records := [?]draw_record.Draw_Record {
+	records := draw_record.Draw_Record .[
 		pixel_rectangle(0xFF10_2030, 0, 0, 64, 48),
 		draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, draw_record.units_of_pixels(8), draw_record.units_of_pixels(8), draw_record.units_of_pixels(24), draw_record.units_of_pixels(24)),
 		pixel_rectangle(0x80FF_0000, 0, 0, 64, 48),
 		draw_record.record_of(draw_record.Draw_Clip_Pop{}, 0, 0, 0, 0, 0),
-	}
+	]
 	written, refused, outcome = call({records = records[:], scratch = scratch[:], venus = venus[:], target = TARGET})
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, refused.kind, i64(errors.Kind.None))
@@ -185,7 +185,7 @@ draw_table_to_venus_refuses_each_wrong_target_word :: proc(t: ^testing.T) {
 		expect_refused(t, arguments, .Bad_Value, .None, ARGUMENT_TARGET, word, loc = loc)
 	}
 	target := TARGET
-	for word in ([?]i64{0, -1, i64(max(u32)) + 1}) {
+	for word in (i64.[0, -1, i64(max(u32)) + 1]) {
 		target = TARGET
 		target.width = word
 		refused_word(t, base, target, word)
@@ -193,17 +193,17 @@ draw_table_to_venus_refuses_each_wrong_target_word :: proc(t: ^testing.T) {
 		target.height = word
 		refused_word(t, base, target, word)
 	}
-	for word in ([?]i64{0, -37, 36, 45, 50, 1000001002}) {
+	for word in (i64.[0, -37, 36, 45, 50, 1000001002]) {
 		target = TARGET
 		target.format = word
 		refused_word(t, base, target, word)
 	}
-	for word in ([?]i64{-1, 2, max(i64)}) {
+	for word in (i64.[-1, 2, max(i64)]) {
 		target = TARGET
 		target.start = word
 		refused_word(t, base, target, word)
 	}
-	for word in ([?]i64{-1, i64(max(u32)) + 1}) {
+	for word in (i64.[-1, i64(max(u32)) + 1]) {
 		target = TARGET
 		target.clear_color = word
 		refused_word(t, base, target, word)

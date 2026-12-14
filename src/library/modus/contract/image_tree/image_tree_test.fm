@@ -27,7 +27,7 @@ make_image_entry :: proc(name: string, size: u64, hash: blake3.Hash) -> (entry: 
 // Enum borders refuse unknown transport words and round-trip every member.
 @(test)
 enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, 3, 255, max(u64)}) {
+	for word in (u64.[0, 3, 255, max(u64)]) {
 		_, ok := entry_kind_of_word(word)
 		testing.expect(t, !ok)
 	}
@@ -36,7 +36,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
-	for word in ([?]u64{u64(max(Problem)) + 1, 255, max(u64)}) {
+	for word in (u64.[u64(max(Problem)) + 1, 255, max(u64)]) {
 		_, ok := problem_of_word(word)
 		testing.expect(t, !ok)
 	}
@@ -45,7 +45,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
-	for word in ([?]u64{u64(max(Lookup_Problem)) + 1, 255, max(u64)}) {
+	for word in (u64.[u64(max(Lookup_Problem)) + 1, 255, max(u64)]) {
 		_, ok := lookup_problem_of_word(word)
 		testing.expect(t, !ok)
 	}
@@ -63,12 +63,12 @@ corrupt_headers_truncation_and_trailing_bytes_refused :: proc(t: ^testing.T) {
 	nodes_scratch: [4]Draft_Node
 	entries_scratch: [4]Draft_Entry
 	buf: [512]u8
-	specs := [?]Object_Spec{{path = "a", image_entry_index = 0, size = 10, hash = sample_hash(1)}}
+	specs := Object_Spec.[{path = "a", image_entry_index = 0, size = 10, hash = sample_hash(1)}]
 	written, enc_prob := encode_from_objects(specs[:], nodes_scratch[:], entries_scratch[:], buf[:])
 	testing.expect_value(t, enc_prob, Problem.None)
 
 	// Truncated inputs: 0, 1, HEADER_SIZE - 1, HEADER_SIZE, written - 1.
-	for length in ([?]int{0, 1, HEADER_SIZE - 1, HEADER_SIZE, written - 1}) {
+	for length in (int.[0, 1, HEADER_SIZE - 1, HEADER_SIZE, written - 1]) {
 		_, prob := validate(buf[:length])
 		testing.expect_value(t, prob, Problem.Truncated)
 	}
@@ -86,7 +86,7 @@ corrupt_headers_truncation_and_trailing_bytes_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, magic_prob, Problem.Bad_Magic)
 
 	// Corrupt version: 0, 2, max(u32).
-	for bad_ver in ([?]u32{0, format_header.identity(.Image_Tree).version + 1, max(u32)}) {
+	for bad_ver in (u32.[0, format_header.identity(.Image_Tree).version + 1, max(u32)]) {
 		bad_buf := buf
 		(^Header)(raw_data(bad_buf[:])).format.version = bad_ver
 		_, ver_prob := validate(bad_buf[:written])
@@ -207,7 +207,7 @@ structural_corruption_cycles_and_ordering_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, valid_prob, Problem.None)
 
 	// Wire unknown entry kind (0 and 3).
-	for bad_kind in ([?]u8{0, 3, 255}) {
+	for bad_kind in (u8.[0, 3, 255]) {
 		mut := out
 		mut[HEADER_SIZE + NODE_RECORD_SIZE] = bad_kind
 		_, kp := validate(mut[:valid_len])
@@ -322,7 +322,7 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	testing.expect_value(t, m0, 0)
 
 	// 2. Invalid paths and path conflicts refused by encode_from_objects.
-	for bad_path in ([?]string{"", "/a", "a/", "a//b", "a/../b", "a/./b"}) {
+	for bad_path in (string.["", "/a", "a/", "a//b", "a/../b", "a/./b"]) {
 		bad_specs := [1]Object_Spec{{path = bad_path, image_entry_index = 0, size = 1, hash = sample_hash(1)}}
 		_, bp := encode_from_objects(bad_specs[:], nodes_scratch[:], entries_scratch[:], out_a[:])
 		testing.expect_value(t, bp, Problem.Invalid_Path)
@@ -350,7 +350,7 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	h_shared_b := sample_hash(21)
 	h_shared_c := sample_hash(22)
 
-	specs_order_1 := [?]Object_Spec {
+	specs_order_1 := Object_Spec .[
 		{path = "pointer_themes/posy", image_entry_index = 0, size = 4096, hash = h_posy},
 		{path = "pointer_themes/system", image_entry_index = 1, size = 2048, hash = h_sys},
 		{path = "fonts/noto_sans_hebrew", image_entry_index = 2, size = 35508, hash = h_hebrew},
@@ -358,8 +358,8 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 		{path = "tree_a/common", image_entry_index = 4, size = 16, hash = h_shared_a},
 		{path = "tree_b/common", image_entry_index = 5, size = 32, hash = h_shared_b},
 		{path = "tree_c/common", image_entry_index = 6, size = 64, hash = h_shared_c},
-	}
-	specs_order_2 := [?]Object_Spec {
+	]
+	specs_order_2 := Object_Spec .[
 		specs_order_1[6],
 		specs_order_1[3],
 		specs_order_1[1],
@@ -367,7 +367,7 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 		specs_order_1[0],
 		specs_order_1[4],
 		specs_order_1[2],
-	}
+	]
 
 	len_a, pa := encode_from_objects(specs_order_1[:], nodes_scratch[:], entries_scratch[:], out_a[:])
 	len_b, pb := encode_from_objects(specs_order_2[:], nodes_scratch[:], entries_scratch[:], out_b[:])
@@ -531,7 +531,7 @@ the_image_tree_refuses_each_header_case :: proc(t: ^testing.T) {
 	nodes_scratch: [4]Draft_Node
 	entries_scratch: [4]Draft_Entry
 	buffer: [512]u8
-	specs := [?]Object_Spec{{path = "a", image_entry_index = 0, size = 10, hash = sample_hash(1)}}
+	specs := Object_Spec.[{path = "a", image_entry_index = 0, size = 10, hash = sample_hash(1)}]
 	written, encode_problem := encode_from_objects(specs[:], nodes_scratch[:], entries_scratch[:], buffer[:])
 	testing.expect_value(t, encode_problem, Problem.None)
 	for header_case in format_header.Header_Case {

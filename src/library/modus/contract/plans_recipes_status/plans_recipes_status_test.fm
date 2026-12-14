@@ -8,27 +8,27 @@ _ft :: #import "std:testing"
 
 @(test)
 status_word_borders_refuse_zero_and_out_of_range :: proc(t: ^testing.T) {
-	for bad in ([?]u64{0, u64(max(Generation_Standing)) + 1, max(u64)}) {
+	for bad in (u64.[0, u64(max(Generation_Standing)) + 1, max(u64)]) {
 		_, ok := generation_standing_of_word(bad)
 		testing.expect(t, !ok, "generation_standing_of_word must refuse %d")
 	}
-	for bad in ([?]u64{0, u64(max(Plan_Consent)) + 1, max(u64)}) {
+	for bad in (u64.[0, u64(max(Plan_Consent)) + 1, max(u64)]) {
 		_, ok := plan_consent_of_word(bad)
 		testing.expect(t, !ok, "plan_consent_of_word must refuse %d")
 	}
-	for bad in ([?]u64{0, u64(max(Recipe_Object_Kind)) + 1, max(u64)}) {
+	for bad in (u64.[0, u64(max(Recipe_Object_Kind)) + 1, max(u64)]) {
 		_, ok := recipe_object_kind_of_word(bad)
 		testing.expect(t, !ok, "recipe_object_kind_of_word must refuse %d")
 	}
-	for bad in ([?]u64{0, u64(max(Recipe_Build_Outcome)) + 1, max(u64)}) {
+	for bad in (u64.[0, u64(max(Recipe_Build_Outcome)) + 1, max(u64)]) {
 		_, ok := recipe_build_outcome_of_word(bad)
 		testing.expect(t, !ok, "recipe_build_outcome_of_word must refuse %d")
 	}
-	for bad in ([?]u64{0, u64(max(Provenance_Origin)) + 1, max(u64)}) {
+	for bad in (u64.[0, u64(max(Provenance_Origin)) + 1, max(u64)]) {
 		_, ok := provenance_origin_of_word(bad)
 		testing.expect(t, !ok, "provenance_origin_of_word must refuse %d")
 	}
-	for bad in ([?]u64{0, u64(max(Recipe_Refusal)) + 1, max(u64)}) {
+	for bad in (u64.[0, u64(max(Recipe_Refusal)) + 1, max(u64)]) {
 		_, ok := recipe_refusal_of_word(bad)
 		testing.expect(t, !ok, "recipe_refusal_of_word must refuse %d")
 	}

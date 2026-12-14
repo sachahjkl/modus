@@ -45,7 +45,7 @@ a_drag_never_grows_a_window_past_the_work_area :: proc(t: ^testing.T) {
 	WORK_HEIGHT :: SCREEN_HEIGHT_OF_TEST - HEIGHT - FRAME_HEIGHT_OF_TEST
 	start := start_of({.Right}, 0, 100)
 	start.x = -400
-	for pointer in ([?]int{WORK_WIDTH - 816 + 1, max(int) / 4}) {
+	for pointer in (int.[WORK_WIDTH - 816 + 1, max(int) / 4]) {
 		_, _, width, _ := drag(start, pointer, 100)
 		testing.expect(t, width == WORK_WIDTH, "the right edge at %d gives %d")
 	}
@@ -75,7 +75,7 @@ resize_edges_at_refuses_each_place_that_is_no_edge :: proc(t: ^testing.T) {
 	outer := OUTER_OF_TEST
 	right, bottom := outer.x + outer.width, outer.y + outer.height
 	middle_x, middle_y := outer.x + outer.width / 2, outer.y + outer.height / 2
-	no_edge := [?][2]int{
+	no_edge := ([2]int).[
 		{outer.x - RESIZE_REACH - 1, middle_y},
 		{right + RESIZE_REACH, middle_y},
 		{middle_x, outer.y - RESIZE_REACH - 1},
@@ -94,7 +94,7 @@ resize_edges_at_refuses_each_place_that_is_no_edge :: proc(t: ^testing.T) {
 		{outer.x + BORDER_OF_TEST, bottom - BORDER_OF_TEST - 1}, // Its pixel nearest to the corner inside the frame.
 		{right - CORNER_REACH, outer.y + CORNER_REACH - 1}, // The top corners have no square: the buttons of the title.
 		{outer.x + CORNER_REACH - 1, outer.y + BORDER_OF_TEST}, // First row of the title bar below the top border.
-	}
+	]
 	for place in no_edge {
 		edges := resize_edges_at(outer, BORDER_OF_TEST, place[0], place[1])
 		testing.expect(t, edges == {}, "the place %v gives the edges %v")
@@ -107,10 +107,10 @@ resize_edges_at_each_edge_and_corner :: proc(t: ^testing.T) {
 	outer := OUTER_OF_TEST
 	right, bottom := outer.x + outer.width, outer.y + outer.height
 	middle_x, middle_y := outer.x + outer.width / 2, outer.y + outer.height / 2
-	cases := [?]struct {
+	cases := (struct {
 		x, y:  int,
 		edges: Resize_Edges,
-	}{
+	}).[
 		{outer.x, middle_y, {.Left}},
 		{outer.x - RESIZE_REACH, middle_y, {.Left}},
 		{right - 1, middle_y, {.Right}},
@@ -148,7 +148,7 @@ resize_edges_at_each_edge_and_corner :: proc(t: ^testing.T) {
 		{right - BORDER_OF_TEST - GRIP_SIZE, bottom - BORDER_OF_TEST - GRIP_SIZE, {.Right, .Bottom}},
 		{right - BORDER_OF_TEST - 1, bottom - BORDER_OF_TEST - 1, {.Right, .Bottom}},
 		{right - CORNER_REACH, bottom - CORNER_REACH, {.Right, .Bottom}},
-	}
+	]
 	for each in cases {
 		edges := resize_edges_at(outer, BORDER_OF_TEST, each.x, each.y)
 		testing.expect(t, edges == each.edges, "the place %d,%d gives the edges %v, not %v")
@@ -158,7 +158,7 @@ resize_edges_at_each_edge_and_corner :: proc(t: ^testing.T) {
 // No edge held: the drag changes nothing, wherever the pointer goes.
 @(test)
 resize_drag_with_no_edge_changes_nothing :: proc(t: ^testing.T) {
-	pointers := [?][2]int{{0, 0}, {SCREEN_WIDTH_OF_TEST - 1, SCREEN_HEIGHT_OF_TEST - 1}, {-5000, -5000}, {5000, 5000}}
+	pointers := ([2]int).[{0, 0}, {SCREEN_WIDTH_OF_TEST - 1, SCREEN_HEIGHT_OF_TEST - 1}, {-5000, -5000}, {5000, 5000}]
 	for pointer in pointers {
 		x, y, width, height := drag(start_of({}, 400, 300), pointer[0], pointer[1])
 		testing.expect_value(t, x, OUTER_OF_TEST.x)
@@ -173,13 +173,13 @@ resize_drag_with_no_edge_changes_nothing :: proc(t: ^testing.T) {
 @(test)
 resize_drag_stops_at_the_least_size :: proc(t: ^testing.T) {
 	press_x, press_y := OUTER_OF_TEST.x + OUTER_OF_TEST.width - 1, OUTER_OF_TEST.y + OUTER_OF_TEST.height - 1
-	targets := [?][2]int{
+	targets := ([2]int).[
 		{press_x - 816, press_y - 336}, // A size of 0.
 		{press_x - 2000, press_y - 2000}, // A negative size.
 		{min(int) / 2, min(int) / 2},
 		{press_x - 8, press_y - 8}, // A gap below the least size.
 		{press_x - 1, press_y - 1}, // One pixel below the least size.
-	}
+	]
 	for target in targets {
 		_, _, width, height := drag(start_of({.Right, .Bottom}, press_x, press_y), target[0], target[1])
 		testing.expect_value(t, width, SIZES_OF_TEST.least_width)
@@ -284,12 +284,12 @@ BEHIND_OF_TEST :: Outer_Rectangle{880, 100, 200, 200}
 resize_target_refuses_a_place_that_another_window_holds :: proc(t: ^testing.T) {
 	front_first := [2]Window_Hit{{outer = OUTER_OF_TEST, resizable = true}, {outer = BEHIND_OF_TEST, resizable = false}}
 	right := OUTER_OF_TEST.x + OUTER_OF_TEST.width
-	no_edge := [?][2]int{
+	no_edge := ([2]int).[
 		{right + 2, 200}, // The band of the front window, over the window behind.
 		{OUTER_OF_TEST.x + 100, OUTER_OF_TEST.y + 100}, // The surface of the front window.
 		{2000, 2000}, // Far from each window.
 		{max(int), min(int)},
-	}
+	]
 	for place in no_edge {
 		found, edges := resize_target(front_first[:], BORDER_OF_TEST, place[0], place[1])
 		testing.expect(t, found == -1 && edges == {}, "the place %v gives the window %d and the edges %v")
@@ -298,10 +298,10 @@ resize_target_refuses_a_place_that_another_window_holds :: proc(t: ^testing.T) {
 	// resizable. It covers the right border of the other window, and its own
 	// band at its left lies over the frame of the other window.
 	other_order := [2]Window_Hit{{outer = BEHIND_OF_TEST, resizable = true}, {outer = OUTER_OF_TEST, resizable = true}}
-	covered := [?][2]int{
+	covered := ([2]int).[
 		{right - 1, 200}, // The right border of the window behind, under the front one.
 		{BEHIND_OF_TEST.x - 3, 200}, // The band of the front window, over the frame of the other one.
-	}
+	]
 	for place in covered {
 		found, edges := resize_target(other_order[:], BORDER_OF_TEST, place[0], place[1])
 		testing.expect(t, found == -1 && edges == {}, "the place %v gives the window %d and the edges %v")
@@ -440,7 +440,7 @@ surface_resize_refusal_refuses_each_broken_rule :: proc(t: ^testing.T) {
 @(test)
 resized_window_place_is_kept_on_screen :: proc(t: ^testing.T) {
 	frame := Window_Frame{outer_width = 1216 + FRAME_WIDTH_OF_TEST, border = BORDER_OF_TEST, close_size = 24, title_height = 24}
-	places := [?][2]int{{-2000, -2000}, {-1216, 0}, {0, HEIGHT - 1}, {SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST}}
+	places := ([2]int).[{-2000, -2000}, {-1216, 0}, {0, HEIGHT - 1}, {SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST}]
 	for place in places {
 		x, y := window_place_kept(place[0], place[1], frame, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 		title_end := x + frame.outer_width - frame.border - frame.close_size

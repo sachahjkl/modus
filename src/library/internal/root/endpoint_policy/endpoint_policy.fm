@@ -27,7 +27,7 @@ download_trust :: proc "contextless" (defaults: []u8) -> (Trust, bool) {
 lookup :: proc "contextless" (defaults, test: []u8, principal: u64, name: string, trust: ^Trust = nil) -> (grant: datagram.Name_Grant, ok: bool) {
 	if trust != nil do trust^ = {}
 	if principal != 0 do return {}, true
-	layers := [?][]u8{test, defaults}
+	layers := ([]u8).[test, defaults]
 	for layer in layers {
 		if len(layer) == 0 do continue
 		values, found := plan_values.owner_values_of(layer, name)

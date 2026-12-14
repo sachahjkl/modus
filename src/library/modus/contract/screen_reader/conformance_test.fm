@@ -249,11 +249,11 @@ conformance_magnifier_follows_the_focus_box :: proc(t: ^testing.T) {
 	defer _rt.heap_free(now)
 	events: [32]accessibility.Semantic_Event
 
-	for factor in ([?]u16{12, 16, 64}) {
+	for factor in (u16.[12, 16, 64]) {
 		magnifier: Magnifier_State
 		testing.expect(t, magnifier_init(&magnifier, 800, 600, factor), "magnifier")
 		testing.expect(t, scripted_frame(b, before, 1, "", "", "a"), "frame 1")
-		for focus in ([?]u32{2, 3, 1, 2}) {
+		for focus in (u32.[2, 3, 1, 2]) {
 			testing.expect(t, scripted_frame(b, now, focus, "", "", "a"), "frame")
 			written, _ := accessibility.semantic_tree_diff(before, now, events[:])
 			testing.expect(t, magnifier_follow_events(&magnifier, now, events[:written]), "a focus move moves the view")

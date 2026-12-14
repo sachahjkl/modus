@@ -141,7 +141,7 @@
 DERIVATION_MEMORY_PAGES :: 4864
 #assert(DERIVATION_MEMORY_PAGES == principals.DERIVATION_MEMORY_PAGES)
 // The Argon2id work buffer allocated before the first present.
-MODULE_START_OBJECTS :: [?]system.Start_Object{DERIVATION_MEMORY_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[DERIVATION_MEMORY_PAGES]
 
 // The tool counts the module, its stack, its window at the largest scale and
 // the Argon2id work buffer in MODULE_START_OBJECTS.
@@ -3112,7 +3112,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	}
 
 	if mode == .Wifi {
-		for box in ([?]Login_Rect{wifi_layout_box, wifi_preview_box}) {
+		for box in (Login_Rect.[wifi_layout_box, wifi_preview_box]) {
 			interface.draw_rectangle(table, box.x, box.y, box.width, box.height, graphics.Color(0x192638))
 			interface.draw_outline(table, box.x, box.y, box.width, box.height, 1, graphics.Color(0x4C7899))
 		}

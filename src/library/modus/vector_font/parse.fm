@@ -217,7 +217,7 @@ font_open :: proc "contextless" (bytes: []u8, directory: int = 0) -> (font: Font
 			font.cff.version = 2
 		}
 	}
-	for table in ([?]Table{font.head, font.hhea, font.maxp, font.hmtx, font.character_map}) {
+	for table in (Table.[font.head, font.hhea, font.maxp, font.hmtx, font.character_map]) {
 		if table.length == 0 {
 			return font, .Missing_Table
 		}

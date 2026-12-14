@@ -90,7 +90,7 @@ the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
 		version:        int,
 		glyphs_to_read: int,
 	}
-	cases := [?]Case{{"noto_sans_symbols_2", 0x25A0, 1, max(int)}, {"noto_sans_cjk", 0x4E00, 2, max(int)}}
+	cases := Case.[{"noto_sans_symbols_2", 0x25A0, 1, max(int)}, {"noto_sans_cjk", 0x4E00, 2, max(int)}]
 	line_buf: [256]u8
 	for each in cases {
 		bytes := script_font_bytes(t, each.name)
@@ -166,23 +166,23 @@ the_character_map_of_format_12 :: proc(t: ^testing.T) {
 		return
 	}
 	testing.expect(t, font.long_map.length > 0 && font.map_groups > 0)
-	for character in ([?]rune{0x1F600, 0x1F44D, 0x2764}) {
+	for character in (rune.[0x1F600, 0x1F44D, 0x2764]) {
 		glyph, problem := glyph_of(&font, character)
 		testing.expect(t, problem == .None && glyph > 0, "emoji character has a glyph")
 	}
-	for character in ([?]rune{0x10FFFF, rune(-1), 0x110000}) {
+	for character in (rune.[0x10FFFF, rune(-1), 0x110000]) {
 		_, problem := glyph_of(&font, character)
 		testing.expect(t, problem == .No_Glyph, "out-of-range character has no glyph")
 	}
 	// A subtable of two groups out of order, and one whose last passes
 	// U+10FFFF: each is refused.
-	table := [?]u8{0, 12, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0x50, 0, 0, 0, 0x60, 0, 0, 0, 1, 0, 0, 0, 0x40, 0, 0, 0, 0x45, 0, 0, 0, 2}
+	table := u8.[0, 12, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0x50, 0, 0, 0, 0x60, 0, 0, 0, 1, 0, 0, 0, 0x40, 0, 0, 0, 0x45, 0, 0, 0, 2]
 	_, problem := long_map_groups_check(table[:])
 	testing.expect_value(t, problem, Font_Problem.Unknown_Format)
-	past := [?]u8{0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x50, 0, 0x11, 0, 0, 0, 0, 0, 1}
+	past := u8.[0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x50, 0, 0x11, 0, 0, 0, 0, 0, 1]
 	_, problem = long_map_groups_check(past[:])
 	testing.expect_value(t, problem, Font_Problem.Unknown_Format)
-	short := [?]u8{0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 9}
+	short := u8.[0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 9]
 	_, problem = long_map_groups_check(short[:])
 	testing.expect_value(t, problem, Font_Problem.Too_Short)
 }

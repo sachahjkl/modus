@@ -34,11 +34,11 @@ modus_source_refuses_corrupt_and_invalid_inputs_then_round_trips :: proc(t: ^tes
 	if hash_compare(r_low.recipe_hash, r_high.recipe_hash) > 0 {
 		r_low, r_high = r_high, r_low
 	}
-	reals := [?]Realisation_Entry{r_low, r_high}
-	objs := [?]Object_Entry{
+	reals := Realisation_Entry.[r_low, r_high]
+	objs := Object_Entry.[
 		{kind = .Tree_Node, hash = node_hash, bytes = node_bytes},
 		{kind = .Blob, hash = blob_hash, bytes = blob_bytes},
-	}
+	]
 
 	need, ok := encoded_size(reals[:], objs[:])
 	testing.expect(t, ok && need > HEADER_BYTES)
@@ -53,19 +53,19 @@ modus_source_refuses_corrupt_and_invalid_inputs_then_round_trips :: proc(t: ^tes
 	_, ref = encode(buf[:need - 1], node_hash, reals[:], objs[:])
 	testing.expect_value(t, ref, Refusal.Buffer_Too_Small)
 
-	unsorted_reals := [?]Realisation_Entry{r_high, r_low}
+	unsorted_reals := Realisation_Entry.[r_high, r_low]
 	_, ref = encode(buf, node_hash, unsorted_reals[:], objs[:])
 	testing.expect_value(t, ref, Refusal.Unsorted_Entries)
 
-	dup_reals := [?]Realisation_Entry{r_low, r_low}
+	dup_reals := Realisation_Entry.[r_low, r_low]
 	_, ref = encode(buf, node_hash, dup_reals[:], objs[:])
 	testing.expect_value(t, ref, Refusal.Duplicate_Entry)
 
-	bad_obj := [?]Object_Entry{{kind = .Blob, hash = node_hash, bytes = blob_bytes}}
+	bad_obj := Object_Entry.[{kind = .Blob, hash = node_hash, bytes = blob_bytes}]
 	_, ref = encode(buf, node_hash, reals[:], bad_obj[:])
 	testing.expect_value(t, ref, Refusal.Bad_Object_Hash)
 
-	bad_kind := [?]Object_Entry{{kind = Object_Kind(99), hash = blob_hash, bytes = blob_bytes}}
+	bad_kind := Object_Entry.[{kind = Object_Kind(99), hash = blob_hash, bytes = blob_bytes}]
 	_, ref = encode(buf, node_hash, reals[:], bad_kind[:])
 	testing.expect_value(t, ref, Refusal.Unknown_Object_Kind)
 

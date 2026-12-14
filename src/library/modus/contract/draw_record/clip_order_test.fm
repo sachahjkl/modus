@@ -49,7 +49,7 @@ read_refuses_the_word_of_the_clip_that_replaced_the_cut :: proc(t: ^testing.T) {
 // the problem of the earlier check.
 @(test)
 read_refuses_a_pop_whose_box_is_not_zero :: proc(t: ^testing.T) {
-	values := [?]i32{1, UNITS_PER_PIXEL, COORDINATE_UNIT_LIMIT}
+	values := i32.[1, UNITS_PER_PIXEL, COORDINATE_UNIT_LIMIT]
 	for value in values {
 		for side in 0 ..< 4 {
 			record := pop_record()

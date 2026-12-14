@@ -73,7 +73,7 @@ test_enum_border_parsers_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	}
 
 	// Wide_Authorities bitmask parser: refuses 0, bit 0, bit 6, high bits, max(u64)
-	bad_masks := [?]u64{0, 1, 1 << 6, 1 << 63, WIDE_AUTHORITY_KNOWN_MASK | 1, WIDE_AUTHORITY_KNOWN_MASK | (1 << 6), max(u64)}
+	bad_masks := u64.[0, 1, 1 << 6, 1 << 63, WIDE_AUTHORITY_KNOWN_MASK | 1, WIDE_AUTHORITY_KNOWN_MASK | (1 << 6), max(u64)]
 	for mask in bad_masks {
 		if _, ok := wide_authorities_from_word(mask); ok {
 			testing.fail_now(t, "wide_authorities_from_word accepted invalid mask")
@@ -434,11 +434,11 @@ test_authority_key_and_new_enums_at_the_border :: proc(t: ^testing.T) {
 	testing.expect_value(t, key[0], u8(1))
 	testing.expect_value(t, key[31], u8(0xFF))
 
-	for word in ([?]u64{0, 4, 99, max(u64)}) {
+	for word in (u64.[0, 4, 99, max(u64)]) {
 		_, origin_ok := proof_origin_from_word(word)
 		testing.expect(t, !origin_ok, "proof origin word %d accepted")
 	}
-	for word in ([?]u64{0, u64(max(Revocation_Reason)) + 1, 99, max(u64)}) {
+	for word in (u64.[0, u64(max(Revocation_Reason)) + 1, 99, max(u64)]) {
 		_, reason_ok := revocation_reason_from_word(word)
 		testing.expect(t, !reason_ok, "revocation reason word %d accepted")
 	}

@@ -118,7 +118,7 @@ build_compliant_display_module :: proc(t: ^testing.T, include_extra_export: bool
 @(test)
 border_conversions_refuse_unknown_and_zero_words :: proc(t: ^testing.T) {
 	// Zero, one past the last enum value, and max(u64) are refused.
-	bad_roles := [?]u64{0, u64(max(Role)) + 1, u64(max(Role)) + 100, 0xFFFF_FFFF, max(u64)}
+	bad_roles := u64.[0, u64(max(Role)) + 1, u64(max(Role)) + 100, 0xFFFF_FFFF, max(u64)]
 	for bad_role in bad_roles {
 		role, ok := role_from_word(bad_role)
 		testing.expect(t, !ok && role == .None, "word must be refused")
@@ -133,7 +133,7 @@ border_conversions_refuse_unknown_and_zero_words :: proc(t: ^testing.T) {
 	}
 
 	// Scope border edges.
-	bad_scopes := [?]u64{0, u64(Role_Scope.Device) + 1, 255, max(u64)}
+	bad_scopes := u64.[0, u64(Role_Scope.Device) + 1, 255, max(u64)]
 	for bad_scope in bad_scopes {
 		scope, ok := role_scope_from_word(bad_scope)
 		testing.expect(t, !ok && scope == .None, "scope word must be refused")
@@ -147,14 +147,14 @@ border_conversions_refuse_unknown_and_zero_words :: proc(t: ^testing.T) {
 	}
 
 	// Trust path class border edges.
-	bad_classes := [?]u64{0, u64(Trust_Path_Class.Trusted_Path) + 1, 255, max(u64)}
+	bad_classes := u64.[0, u64(Trust_Path_Class.Trusted_Path) + 1, 255, max(u64)]
 	for bad_class in bad_classes {
 		class, ok := trust_path_class_from_word(bad_class)
 		testing.expect(t, !ok && class == .None, "trust class word must be refused")
 	}
 
 	// Face kind border edges.
-	bad_faces := [?]u64{0, u64(Face_Kind.Record_Stream) + 1, 99, 255, max(u64)}
+	bad_faces := u64.[0, u64(Face_Kind.Record_Stream) + 1, 99, 255, max(u64)]
 	for bad_face in bad_faces {
 		kind, ok := face_kind_from_word(bad_face)
 		testing.expect(t, !ok && kind == .None, "face kind word must be refused")
@@ -169,7 +169,7 @@ role_properties_enforce_scopes_trusted_path_and_multiplicity :: proc(t: ^testing
 
 	trusted_count := 0
 	multi_holder_count := 0
-	non_machine_principals := [?]u64{1, 2, 7, max(u64)}
+	non_machine_principals := u64.[1, 2, 7, max(u64)]
 	for role in Role {
 		if role == .None {
 			continue
@@ -489,12 +489,12 @@ display_contract_accepts_compliant_module_and_refuses_bad_ring_faces :: proc(t: 
 		difference: module.Difference,
 		parameter:  u32,
 	}
-	fault_cases := [?]Fault_Case{
+	fault_cases := Fault_Case.[
 		{.Enum_Of_Another_Name, .Parameter_Detail, 1},
 		{.Set_Not_Optional, .Parameter_Detail, 2},
 		{.Range_Of_Another_Number, .Parameter_Range, 3},
 		{.No_Range, .Parameter_Range, 4},
-	}
+	]
 	for item in fault_cases {
 		faulty := build_compliant_display_module(t, fault = item.fault)
 		faulty_result := module_fills_contract(faulty, {contract_hashes = hashes[:], ring_faces = display_ring_faces()}, contract)

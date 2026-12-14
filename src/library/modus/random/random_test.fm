@@ -200,7 +200,7 @@ a_seed_strength_that_names_no_member_is_refused :: proc(t: ^testing.T) {
 	seed := seed_of(3)
 	starter: Generator
 	testing.expect(t, generator_seed(&starter, &seed, .Weak))
-	refused := [?]u64{u64(max(Seed_Strength)) + 1, 0x100, max(u64)}
+	refused := u64.[u64(max(Seed_Strength)) + 1, 0x100, max(u64)]
 	for word in refused {
 		ctx: system.Context
 		ctx.values = values_with_seed(&starter, {})
@@ -254,7 +254,7 @@ a_key_asks_for_a_least_seed_strength :: proc(t: ^testing.T) {
 		asked:    Seed_Strength,
 		accepted: bool,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{.Weak, .Weak, true},
 		{.Weak, .Processor, false},
 		{.Weak, .Entropy, false},
@@ -263,7 +263,7 @@ a_key_asks_for_a_least_seed_strength :: proc(t: ^testing.T) {
 		{.Processor, .Entropy, false},
 		{.Entropy, .Processor, true},
 		{.Entropy, .Entropy, true},
-	}
+	]
 	for item in cases {
 		seed := seed_of(9)
 		generator: Generator
@@ -384,7 +384,7 @@ the_report_goes_through_the_context_values :: proc(t: ^testing.T) {
 	// A strength that names no member is refused first: one past the last,
 	// and the largest value of its byte.
 	report_values_write(&sent, &values)
-	refused_words := [?]u64{u64(max(Seed_Strength)) + 1, 0xFF}
+	refused_words := u64.[u64(max(Seed_Strength)) + 1, 0xFF]
 	for word in refused_words {
 		values[0] = values[0] &~ 0xFF | word
 		_, refused_ok := report_values_read(&values)

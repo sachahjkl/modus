@@ -30,7 +30,7 @@ reference_input :: proc() -> (input: [1000]u8) {
 }
 
 @(private = "file")
-REFERENCE_VECTORS :: [?]Reference_Vector {
+REFERENCE_VECTORS :: Reference_Vector .[
 	{length = 0, seed = 0x0000000000000000, hash = 0x0338DC4BE2CECDAE},
 	{length = 1, seed = 0x0000000000000000, hash = 0xC6939E8FB00709FF},
 	{length = 2, seed = 0x0000000000000000, hash = 0xAD801A47DF89B990},
@@ -136,7 +136,7 @@ REFERENCE_VECTORS :: [?]Reference_Vector {
 	{length = 240, seed = 0xFFFFFFFFFFFFFFFF, hash = 0x26562BAE6B20E4C5},
 	{length = 300, seed = 0xFFFFFFFFFFFFFFFF, hash = 0xFAFA4C09ADC7E230},
 	{length = 1000, seed = 0xFFFFFFFFFFFFFFFF, hash = 0xA99EE2860365DA2A},
-}
+]
 
 @(test)
 hash_gives_each_vector_of_the_reference :: proc(t: ^testing.T) {
@@ -174,8 +174,8 @@ hash_reads_only_its_bytes :: proc(t: ^testing.T) {
 // of a seed.
 @(test)
 hash_of_a_word_is_the_hash_of_its_bytes :: proc(t: ^testing.T) {
-	words := [?]u64{0, 1, 0x80, 0xFF, 0x7FFF_FFFF_FFFF_FFFF, 0x8000_0000_0000_0000, 0xFFFF_FFFF_FFFF_FFFE, 0xFFFF_FFFF_FFFF_FFFF, 0x0123_4567_89AB_CDEF}
-	seeds := [?]u64{0, 1, 0xFFFF_FFFF_FFFF_FFFF, 0x0123_4567_89AB_CDEF}
+	words := u64.[0, 1, 0x80, 0xFF, 0x7FFF_FFFF_FFFF_FFFF, 0x8000_0000_0000_0000, 0xFFFF_FFFF_FFFF_FFFE, 0xFFFF_FFFF_FFFF_FFFF, 0x0123_4567_89AB_CDEF]
+	seeds := u64.[0, 1, 0xFFFF_FFFF_FFFF_FFFF, 0x0123_4567_89AB_CDEF]
 	for word in words {
 		for seed in seeds {
 			bytes := transmute([8]u8)u64le(word)
@@ -195,7 +195,7 @@ MEASURE :: #config(MEASURE, false)
 @(test)
 hash_of_nil_slice :: proc(t: ^testing.T) {
 	empty: [0]u8
-	seeds := [?]u64{0, 1, 0x0123_4567_89AB_CDEF, max(u64)}
+	seeds := u64.[0, 1, 0x0123_4567_89AB_CDEF, max(u64)]
 	for seed in seeds {
 		testing.expect_value(t, hash_bytes(nil, seed), hash_bytes(empty[:], seed))
 	}
@@ -228,7 +228,7 @@ hash_cost_of_short_keys :: proc(t: ^testing.T) {
 	}
 	BATCH :: 100_000
 	input := reference_input()
-	lengths := [?]int{8, 16, 32, 64}
+	lengths := int.[8, 16, 32, 64]
 	for length in lengths {
 		least := max(i64)
 		sum: u64

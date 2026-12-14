@@ -39,7 +39,7 @@ edges_and_zero_state_always_restore :: proc(t: ^testing.T) {
 // processor skips the restore, including at processor 0 and max(u32) - 1.
 @(private = "file")
 same_cpu_and_same_thread_skips_restore :: proc(t: ^testing.T) {
-	for cpu_index in ([?]u32{0, 1, 63, max(u32) - 1}) {
+	for cpu_index in (u32.[0, 1, 63, max(u32) - 1]) {
 		cache: Processor_Cache
 		thread: Thread_State
 		thread_initialize(&thread)

@@ -138,7 +138,7 @@ a_record_stream_place_outside_writable_data_is_refused :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	refused := [?]u64{4, 64, PAGE_SIZE - RECORD_STREAM_PLACE_SIZE, PAGE_SIZE + 1, PAGE_SIZE + 2, 2 * PAGE_SIZE - 2, 2 * PAGE_SIZE, max(u64) - RECORD_STREAM_PLACE_SIZE + 1, max(u64)}
+	refused := u64.[4, 64, PAGE_SIZE - RECORD_STREAM_PLACE_SIZE, PAGE_SIZE + 1, PAGE_SIZE + 2, 2 * PAGE_SIZE - 2, 2 * PAGE_SIZE, max(u64) - RECORD_STREAM_PLACE_SIZE + 1, max(u64)]
 	for place in refused {
 		mark := memory.arena_mark(&arena)
 		as_output := places_file(&arena, {FIRST_OUTPUT_PLACE, place}, INPUT_PLACE)
@@ -167,7 +167,7 @@ a_record_stream_place_that_another_write_meets_is_refused :: proc(t: ^testing.T)
 	arena := memory.arena_make(backing)
 
 	places := [2]u64{FIRST_OUTPUT_PLACE, SECOND_OUTPUT_PLACE}
-	refused := [?]Loader_Writes {
+	refused := Loader_Writes .[
 		{hash_place = SECOND_OUTPUT_PLACE + RECORD_STREAM_PLACE_SIZE - 1},
 		{hash_place = SECOND_OUTPUT_PLACE - HASH_SIZE + 1},
 		// A rebase word with its low bit set is a bitmap, so a location is
@@ -186,14 +186,14 @@ a_record_stream_place_that_another_write_meets_is_refused :: proc(t: ^testing.T)
 		{rebases = {SECOND_OUTPUT_PLACE - REBASE_WORD_SIZE - REBASE_WORD_SIZE * (REBASE_BITMAP_LOCATIONS - 1), 1 << 63 | 1, 0, 0}, rebase_count = 2},
 		{import_slots = {{memory_offset = FIRST_OUTPUT_PLACE - REBASE_WORD_SIZE + 1, import_index = 1, export_index = 1}, {}}, import_slot_count = 1},
 		{data_flags = {.Read, .Write, .Read_Only_After_Load}},
-	}
+	]
 	for writes in refused {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, writes)
 		testing.expect(t, validate(file) == .Bad_Record_Stream_Place, "overlapping loader write accepted")
 		memory.arena_reset(&arena, mark)
 	}
-	taken := [?]Loader_Writes {
+	taken := Loader_Writes .[
 		{hash_place = SECOND_OUTPUT_PLACE + RECORD_STREAM_PLACE_SIZE},
 		{hash_place = SECOND_OUTPUT_PLACE - HASH_SIZE},
 		{rebases = {SECOND_OUTPUT_PLACE - REBASE_WORD_SIZE, 0, 0, 0}, rebase_count = 1},
@@ -203,7 +203,7 @@ a_record_stream_place_that_another_write_meets_is_refused :: proc(t: ^testing.T)
 		{rebases = {INPUT_PLACE - 2 * REBASE_WORD_SIZE - REBASE_WORD_SIZE * REBASE_BITMAP_LOCATIONS, 1, 1 << 1 | 1, 0}, rebase_count = 3},
 		{rebases = {SECOND_OUTPUT_PLACE - REBASE_WORD_SIZE - REBASE_WORD_SIZE * (REBASE_BITMAP_LOCATIONS - 1), 1 << 62 | 1, 0, 0}, rebase_count = 2},
 		{import_slots = {{memory_offset = FIRST_OUTPUT_PLACE + RECORD_STREAM_PLACE_SIZE, import_index = 1, export_index = 1}, {}}, import_slot_count = 1},
-	}
+	]
 	for writes in taken {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, writes)
@@ -261,7 +261,7 @@ the_places_of_full_tables_are_each_checked :: proc(t: ^testing.T) {
 	// Two outputs and one input of the file, then their rows to the bound.
 	extra := [2]int{RECORD_STREAM_INDEX_MOST - 2, RECORD_STREAM_INDEX_MOST - 1}
 	last := EXTRA_PLACES_FIRST + RECORD_STREAM_PLACE_SIZE * u64(extra[0] + extra[1] - 1)
-	for rebase in ([?]u64{last, FIRST_OUTPUT_PLACE}) {
+	for rebase in (u64.[last, FIRST_OUTPUT_PLACE]) {
 		mark := memory.arena_mark(&arena)
 		file := places_file(&arena, places, INPUT_PLACE, {extra_rows = extra, extra_places_apart = true, rebases = {rebase, 0, 0, 0}, rebase_count = 1})
 		testing.expect(t, validate(file) == .Bad_Record_Stream_Place, "rebase on full table place accepted")

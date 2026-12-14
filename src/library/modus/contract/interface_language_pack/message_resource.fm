@@ -563,7 +563,7 @@ english_system_messages_encode :: proc "contextless" (out: []u8) -> (written: in
 	// 31..37  "grant "      (6)
 	// 37..45  " refused"    (8)
 	pool := " block blocks process processesgrant  refused"
-	parts := [?]Compiled_Message_Part{
+	parts := Compiled_Message_Part.[
 		// Disk_Blocks_Free one: {$0} " block"
 		{part_kind_word = u32(Message_Part_Kind.Variable), var_kind_word = u32(Message_Var_Kind.Unsigned), offset_or_var = 0},
 		{part_kind_word = u32(Message_Part_Kind.Literal), offset_or_var = 0, length = 6},
@@ -580,19 +580,19 @@ english_system_messages_encode :: proc "contextless" (out: []u8) -> (written: in
 		{part_kind_word = u32(Message_Part_Kind.Literal), offset_or_var = 31, length = 6},
 		{part_kind_word = u32(Message_Part_Kind.Variable), var_kind_word = u32(Message_Var_Kind.Text), offset_or_var = 0},
 		{part_kind_word = u32(Message_Part_Kind.Literal), offset_or_var = 37, length = 8},
-	}
-	variants := [?]Compiled_Message_Variant{
+	]
+	variants := Compiled_Message_Variant.[
 		{match_kind_word = u32(Variant_Match_Kind.Plural_Category), first_part = 0, part_count = 2, match_value = u64(Plural_Category.One)},
 		{match_kind_word = u32(Variant_Match_Kind.Default), first_part = 2, part_count = 2},
 		{match_kind_word = u32(Variant_Match_Kind.Plural_Category), first_part = 4, part_count = 2, match_value = u64(Plural_Category.One)},
 		{match_kind_word = u32(Variant_Match_Kind.Default), first_part = 6, part_count = 2},
 		{match_kind_word = u32(Variant_Match_Kind.Default), first_part = 8, part_count = 3},
-	}
-	entries := [?]Compiled_Message_Entry{
+	]
+	entries := Compiled_Message_Entry.[
 		{message_id = u32(English_Message_Id.Disk_Blocks_Free), selector_var = 0, first_variant = 0, variant_count = 2},
 		{message_id = u32(English_Message_Id.Processes_Running), selector_var = 0, first_variant = 2, variant_count = 2},
 		{message_id = u32(English_Message_Id.Grant_Refused), selector_var = MESSAGE_NO_SELECTOR, first_variant = 4, variant_count = 1},
-	}
+	]
 	return message_table_encode({
 		entries  = entries[:],
 		variants = variants[:],

@@ -10,7 +10,7 @@ _ft :: #import "std:testing"
 @(test)
 composite_mouse_selects_its_own_endpoint :: proc(t: ^testing.T) {
 	// SteelSeries Kinzu V3: vendor HID on EP1, boot mouse on EP2.
-	raw := [?]u8{
+	raw := u8.[
 		9, 2, 59, 0, 2, 1, 0, 0xa0, 50,
 		9, 4, 0, 0, 1, 3, 0, 0, 0,
 		9, 0x21, 0x11, 1, 0, 1, 0x22, 37, 0,
@@ -18,7 +18,7 @@ composite_mouse_selects_its_own_endpoint :: proc(t: ^testing.T) {
 		9, 4, 1, 0, 1, 3, 1, 2, 0,
 		9, 0x21, 0x11, 1, 0, 1, 0x22, 58, 0,
 		7, 5, 0x82, 3, 6, 0, 1,
-	}
+	]
 	endpoints: [usb.MAX_ENDPOINTS_PER_DEVICE]usb.Endpoint_Descriptor
 	_, _, _, _, truncated := usb.parse_configuration_tree(raw[:52], &endpoints, boot_input)
 	testing.expect(t, truncated == .Bad_Descriptor)
@@ -38,7 +38,7 @@ composite_mouse_selects_its_own_endpoint :: proc(t: ^testing.T) {
 @(test)
 hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 	// Refusal cases first: wrong class, wrong subclass, unknown or none protocol.
-	for bad in ([?][3]u8{
+	for bad in (([3]u8).[
 		{0x00, 0x00, 0x00},
 		{0x08, 0x06, 0x50}, // Mass storage
 		{HID_INTERFACE_CLASS, 0x00, 0x01}, // Non-boot HID subclass
@@ -46,7 +46,7 @@ hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 		{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0x00}, // Protocol None
 		{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0x03}, // Unknown protocol
 		{HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, 0xFF},
-	}) {
+	]) {
 		kind, ok := classify_interface_codes(bad[0], bad[1], bad[2])
 		testing.expect(t, !ok && kind == .None)
 	}
@@ -70,12 +70,12 @@ hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 	testing.expect_value(t, boot_report_length(.None), u16(0))
 
 	// Full Configuration Descriptor tree for a QEMU USB HID Boot Mouse.
-	mouse_cfg := [?]u8{
+	mouse_cfg := u8.[
 		9, u8(usb.Descriptor_Type.Configuration), 34, 0, 1, 1, 0, 0xA0, 50,
 		9, u8(usb.Descriptor_Type.Interface), 0, 0, 1, HID_INTERFACE_CLASS, HID_BOOT_SUBCLASS, u8(Boot_Protocol_Code.Mouse), 0,
 		9, HID_CLASS_DESCRIPTOR_TYPE, 0x11, 0x01, 0x00, 1, 0x22, 52, 0,
 		7, u8(usb.Descriptor_Type.Endpoint), 0x81, u8(usb.Transfer_Type.Interrupt), 4, 0, 10,
-	}
+	]
 	match, ref := find_boot_hid_interface(mouse_cfg[:])
 	testing.expect_value(t, ref, Hid_Refusal.None)
 	testing.expect_value(t, match.kind, Hid_Device_Kind.Boot_Mouse)
@@ -87,7 +87,7 @@ hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 	testing.expect_value(t, match.interrupt_in.interval, u8(10))
 
 	// Composite device: interface 0 is Mass Storage, interface 1 is Boot Keyboard on EP2 IN (DCI 5).
-	composite_cfg := [?]u8{
+	composite_cfg := u8.[
 		9, u8(usb.Descriptor_Type.Configuration), 57, 0, 2, 1, 0, 0x80, 50,
 		9, u8(usb.Descriptor_Type.Interface), 0, 0, 1, 0x08, 0x06, 0x50, 0,
 		7, u8(usb.Descriptor_Type.Endpoint), 0x81, u8(usb.Transfer_Type.Bulk), 64, 0, 0,
@@ -96,7 +96,7 @@ hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 		7, u8(usb.Descriptor_Type.Endpoint), 0x82, u8(usb.Transfer_Type.Interrupt), 8, 0, 8,
 		// Trailing OUT endpoint on same interface must not overwrite Interrupt-IN match.
 		7, u8(usb.Descriptor_Type.Endpoint), 0x02, u8(usb.Transfer_Type.Interrupt), 8, 0, 8,
-	}
+	]
 	comp_match, comp_ref := find_boot_hid_interface(composite_cfg[:])
 	testing.expect_value(t, comp_ref, Hid_Refusal.None)
 	testing.expect_value(t, comp_match.kind, Hid_Device_Kind.Boot_Keyboard)
@@ -112,10 +112,10 @@ hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 	_, bad_len_ref := find_boot_hid_interface(bad_len[:])
 	testing.expect_value(t, bad_len_ref, Hid_Refusal.Bad_Descriptor)
 
-	non_hid_cfg := [?]u8{
+	non_hid_cfg := u8.[
 		9, u8(usb.Descriptor_Type.Configuration), 18, 0, 1, 1, 0, 0x80, 50,
 		9, u8(usb.Descriptor_Type.Interface), 0, 0, 0, 0x08, 0x06, 0x50, 0,
-	}
+	]
 	_, non_hid_ref := find_boot_hid_interface(non_hid_cfg[:])
 	testing.expect_value(t, non_hid_ref, Hid_Refusal.Not_Hid_Boot_Device)
 
@@ -316,11 +316,11 @@ boot_mouse_parser_edges_buttons_motion_and_wheel :: proc(t: ^testing.T) {
 
 @(test)
 keyboard_positions :: proc(t: ^testing.T) {
-	for usage in ([?]u64{0, 1, 2, 3, 255, 256, 260, max(u64)}) {
+	for usage in (u64.[0, 1, 2, 3, 255, 256, 260, max(u64)]) {
 		position, ok := keyboard_position(usage)
 		testing.expect(t, !ok && position == 0)
 	}
-	for pair in ([?][2]u32{{4, 0x1e}, {40, 0x1c}, {82, 0x148}, {88, 0x11c}, {100, 0x56}, {225, 0x2a}, {230, 0x138}}) {
+	for pair in (([2]u32).[{4, 0x1e}, {40, 0x1c}, {82, 0x148}, {88, 0x11c}, {100, 0x56}, {225, 0x2a}, {230, 0x138}]) {
 		position, ok := keyboard_position(u64(pair[0]))
 		testing.expect(t, ok && position == pair[1])
 	}

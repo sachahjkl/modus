@@ -164,7 +164,7 @@ Follow_Row_Field :: struct {
 }
 
 @(private = "file", rodata)
-follow_row_fields := [?]Follow_Row_Field {
+follow_row_fields := Follow_Row_Field .[
 	{"number", u32(offset_of(Follow_Row_Wire, number)), .Integer, 0, false, .Plain, .None},
 	{"time", u32(offset_of(Follow_Row_Wire, time)), .Integer, 0, false, .Plain, .None},
 	{"slot", u32(offset_of(Follow_Row_Wire, slot)), .Integer, 0, false, .Plain, .None},
@@ -175,7 +175,7 @@ follow_row_fields := [?]Follow_Row_Field {
 	{"runs", u32(offset_of(Follow_Row_Wire, runs)), .Integer, 1, true, .Plain, .None},
 	{"text_count", u32(offset_of(Follow_Row_Wire, text_count)), .Integer, 4, true, .Plain, .None},
 	{"text", u32(offset_of(Follow_Row_Wire, text)), .Text, op.LOG_TEXT_CAPACITY, false, .Plain, .None},
-}
+]
 
 FOLLOW_ROW_RECORD_NAME :: "Follow_Row"
 

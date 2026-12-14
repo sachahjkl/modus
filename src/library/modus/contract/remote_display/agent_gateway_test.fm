@@ -334,7 +334,7 @@ display_token_verify_renew_and_revocation_edges :: proc(t: ^testing.T) {
 // encode failure.
 @(test)
 gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
-	payload := [?]u8{0x01, 0x02, 0x03, 0x04, 0x05, 0xAA, 0xBB}
+	payload := u8.[0x01, 0x02, 0x03, 0x04, 0x05, 0xAA, 0xBB]
 	buf_wt: [64]u8
 	buf_ws: [64]u8
 

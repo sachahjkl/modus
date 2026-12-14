@@ -285,7 +285,7 @@ Integer_Unit_Type :: struct {
 // Each type of an Integer parameter with a unit: the one table that names
 // them for the tool. A test checks that it has one row for each unit.
 @(rodata)
-INTEGER_UNIT_TYPES := [?]Integer_Unit_Type {
+INTEGER_UNIT_TYPES := Integer_Unit_Type .[
 	{"Size_In_Bytes", {kind = .Size, unit = u8(Size_Unit.Bytes)}},
 	{"Size_In_Kibibytes", {kind = .Size, unit = u8(Size_Unit.Kibibytes)}},
 	{"Size_In_Mebibytes", {kind = .Size, unit = u8(Size_Unit.Mebibytes)}},
@@ -295,7 +295,7 @@ INTEGER_UNIT_TYPES := [?]Integer_Unit_Type {
 	{"Time_In_Microseconds", {kind = .Time, unit = u8(Duration_Unit.Microseconds)}},
 	{"Time_In_Milliseconds", {kind = .Time, unit = u8(Duration_Unit.Milliseconds)}},
 	{"Time_In_Seconds", {kind = .Time, unit = u8(Duration_Unit.Seconds)}},
-}
+]
 
 // integer_unit_of_type_name gives the integer unit of the name of a type of
 // INTEGER_UNIT_TYPES. ok is false for another name.
@@ -673,7 +673,7 @@ Field_Kind_Type :: struct {
 // Each type of a field with a field kind: the one table that names them
 // for the tool. A test checks each size and each sign against the type.
 @(rodata)
-FIELD_KIND_TYPES := [?]Field_Kind_Type {
+FIELD_KIND_TYPES := Field_Kind_Type .[
 	{"Hexadecimal_8", .Hexadecimal, 1, true},
 	{"Hexadecimal_16", .Hexadecimal, 2, true},
 	{"Hexadecimal_32", .Hexadecimal, 4, true},
@@ -691,7 +691,7 @@ FIELD_KIND_TYPES := [?]Field_Kind_Type {
 	{"Time_Of_Day", .Time_Of_Day, 8, true},
 	{"Text_View", .Text_View, TEXT_VIEW_BYTES, false},
 	{"Log_Body_Field", .Log_Body, LOG_BODY_FIELD_BYTES, false},
-}
+]
 
 // field_kind_of_type_name gives the row of FIELD_KIND_TYPES of the name of
 // a type. ok is false for another name.

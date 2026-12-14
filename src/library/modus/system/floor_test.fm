@@ -19,7 +19,7 @@ op :: #import "modus:contract/operation"
 @(test)
 the_floors_of_a_start_list_come_before_any_size :: proc(t: ^testing.T) {
 	machine := u64(module.TEST_MACHINE_ROOT_PAGES)
-	floors := [?]u64{40_000, 30_000, 20_000, 10_000, 5_000, 1_000, 1}
+	floors := u64.[40_000, 30_000, 20_000, 10_000, 5_000, 1_000, 1]
 	floor_sum: u64
 	list: [len(floors)]Start_Size
 	for floor, index in floors {
@@ -160,7 +160,7 @@ the_largest_budget_is_a_share_of_the_machine :: proc(t: ^testing.T) {
 // and a share of 1 gives one process the whole machine.
 @(test)
 the_share_of_a_plan_passes_its_border :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, module.LARGEST_BUDGET_SHARE_MOST + 1, max(u64)}) {
+	for word in (u64.[0, module.LARGEST_BUDGET_SHARE_MOST + 1, max(u64)]) {
 		_, ok := module.budget_share_of_word(word)
 		testing.expect(t, !ok, "the share %d is taken")
 	}

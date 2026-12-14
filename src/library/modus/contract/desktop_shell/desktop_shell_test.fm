@@ -10,13 +10,13 @@ _ft :: #import "std:testing"
 bar_positions_grouping_csd_and_system_tray :: proc(t: ^testing.T) {
 	// The words of no edge: 0, one past the last member, a word past a
 	// byte that would wrap onto a member, and the largest word.
-	for word in ([?]u64{0, 5, 99, 256 + 1, 256 + 3, max(u64)}) {
+	for word in (u64.[0, 5, 99, 256 + 1, 256 + 3, max(u64)]) {
 		_, bad_p := bar_position_of_word(word)
 		testing.expect(t, !bad_p)
 	}
 	// Each edge, the last member last.
 	expected := [4]Bar_Position{.Top, .Bottom, .Left, .Right}
-	for word, index in ([?]u64{1, 2, 3, 4}) {
+	for word, index in (u64.[1, 2, 3, 4]) {
 		position, position_ok := bar_position_of_word(word)
 		testing.expect(t, position_ok)
 		testing.expect_value(t, position, expected[index])

@@ -412,7 +412,7 @@ the_call_at_the_caret :: proc(t: ^testing.T) {
 
 // Real names of this system: the exports of monitor, storage, manual,
 // compositor, settings and date, as the console names them.
-system_names := [?]string {
+system_names := string .[
 	"monitor.processes", "monitor.counts", "monitor.count", "monitor.counts_named", "monitor.served",
 	"storage.write", "storage.read", "storage.size", "storage.remove", "storage.objects", "storage.stores",
 	"storage.versions", "storage.version", "storage.restore", "storage.clone", "storage.compare",
@@ -420,7 +420,7 @@ system_names := [?]string {
 	"manual.described", "manual.handles", "manual.import_slots", "manual.segments", "manual.running",
 	"manual.replacements", "manual.problem", "manual.overview", "manual.show", "manual.about", "manual.signature",
 	"compositor.pointer", "compositor.windows", "settings.set", "settings.font", "date.now",
-}
+]
 
 expect_order :: proc(t: ^testing.T, query: string, expected: []string) {
 	candidates: [64]Candidate
@@ -536,7 +536,7 @@ ten_thousand_candidates :: proc(t: ^testing.T) {
 		testing.expect(t, item.candidate < CANDIDATE_SCAN_LIMIT)
 	}
 	// A small table keeps the best ones.
-	small_candidates := [?]Candidate{{name = "xa"}, {name = "abc"}, {name = "ab"}, {name = "b"}}
+	small_candidates := Candidate.[{name = "xa"}, {name = "abc"}, {name = "ab"}, {name = "b"}]
 	small: [2]Ranked
 	kept, matched = rank_candidates("a", small_candidates[:], small[:])
 	testing.expect_value(t, kept, 2)
@@ -579,10 +579,10 @@ long_names_of_one_length :: proc(t: ^testing.T) {
 
 @(test)
 empty_query_order :: proc(t: ^testing.T) {
-	names := [?]Candidate{{name = "stop"}, {name = "help"}, {name = "hash"}, {name = "load"}, {name = "modules"}, {name = "time"}}
+	names := Candidate.[{name = "stop"}, {name = "help"}, {name = "hash"}, {name = "load"}, {name = "modules"}, {name = "time"}]
 	ranked: [8]Ranked
 	kept, _ := rank_candidates("", names[:], ranked[:])
-	expected := [?]string{"hash", "help", "load", "stop", "time", "modules"}
+	expected := string.["hash", "help", "load", "stop", "time", "modules"]
 	testing.expect_value(t, kept, len(expected))
 	for item, index in ranked[:kept] {
 		testing.expect_value(t, names[item.candidate].name, expected[index])

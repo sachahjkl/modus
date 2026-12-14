@@ -51,7 +51,7 @@ RESOURCE_OF_THE_OWNER :: "pointers_posy" // The theme of the owner.
 RESOURCE_OF_THE_SYSTEM :: "pointers_system" // The theme of the system.
 // The order in which the compositor looks for a theme.
 @(rodata)
-RESOURCE_PREFERENCE := [?]string{RESOURCE_OF_THE_OWNER, RESOURCE_OF_THE_SYSTEM}
+RESOURCE_PREFERENCE := string.[RESOURCE_OF_THE_OWNER, RESOURCE_OF_THE_SYSTEM]
 
 // The pointer shapes of the system. Zero is the arrow: a zero record asks
 // for the default. A new shape is a new number at the end.

@@ -619,7 +619,7 @@ a_write_of_a_principal_reaches_the_rings_of_that_principal_only :: proc(t: ^test
 	stream_ends[1].reader_principal = 0
 	testing.expect_value(t, output_write_principal(&stream, 1, record, wait = false), output.Stream_Status.No_Reader)
 	stream_ends[1].reader_principal = 1 + 1
-	for backing in ([?]^Host_Output_Ring{&ring_machine, &ring_named, &ring_unknown}) {
+	for backing in ((^Host_Output_Ring).[&ring_machine, &ring_named, &ring_unknown]) {
 		_, _, _, has := host_pop_record(t, backing, size_of(Gap_Test_Record))
 		testing.expect(t, !has, "a refused write reached a ring")
 	}

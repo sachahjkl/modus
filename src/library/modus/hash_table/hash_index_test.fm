@@ -70,7 +70,7 @@ index_refuses_a_slot_that_holds_no_reference :: proc(t: ^testing.T) {
 	before := snapshot_bytes(&records.index)
 	defer _rt.heap_free(raw_data(before))
 	slot_count := len(records.index.controls)
-	bad_slots := [?]int{-1, slot_count, slot_count + 1, max(int), min(int), slot == 0 ? 1 : 0}
+	bad_slots := int.[-1, slot_count, slot_count + 1, max(int), min(int), slot == 0 ? 1 : 0]
 	for refused in bad_slots {
 		testing.expect(t, !index_remove_slot(&records.index, refused), "slot without reference was removed")
 	}
@@ -256,7 +256,7 @@ slice_index_refuses_nil_callback_bad_slot_and_capacity :: proc(t: ^testing.T) {
 	testing.expect_value(t, idx.count, 14)
 
 	// Refuse out-of-range slots and double removal.
-	bad_slots := [?]int{-1, GROUP_WIDTH, GROUP_WIDTH + 1, max(int), min(int)}
+	bad_slots := int.[-1, GROUP_WIDTH, GROUP_WIDTH + 1, max(int), min(int)]
 	for bad in bad_slots {
 		testing.expect(t, !slice_index_remove_slot(&idx, bad))
 	}

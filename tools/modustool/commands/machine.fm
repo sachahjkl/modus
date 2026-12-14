@@ -135,7 +135,7 @@ Qemu_Session :: struct {
 }
 
 @(private = "file")
-MACHINE_FATAL_MARKERS :: [?]string{
+MACHINE_FATAL_MARKERS :: string.[
 	"kernel: process formula_probe stopped:",
 	"formula_probe: comparison failed",
 	"recipe_probe: failed",
@@ -143,7 +143,7 @@ MACHINE_FATAL_MARKERS :: [?]string{
 	"boot program: stop",
 	"kernel: cannot start the root service",
 	"kernel: panic",
-}
+]
 
 @(private = "file")
 cstr_dup :: proc(arena: ^memory.Arena, s: string) -> (ptr: [^]u8, ok: bool) {
@@ -848,14 +848,14 @@ stage_archive :: proc(arena: ^memory.Arena, root: string, dirs: []string) -> ([]
 }
 
 stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collections.Array(Boot_Image_File)) -> (Boot_Image_File, bool) {
-	paths := [?]string{
+	paths := string.[
 		"src/bootstrap/hex0/hex0.hex0", "src/bootstrap/hex1/hex1.hex0",
 		"src/bootstrap/hex2/hex2.hex1", "src/bootstrap/hex2/module-amd64.hex2",
 		"src/bootstrap/M0/M0.hex2", "src/bootstrap/proto/proto.M1",
 		"src/bootstrap/bridge/bridge.hex2", "src/bootstrap/bridge/stage.fm0",
 		"src/bootstrap/seed/seed.hex2", "src/bootstrap/seed/stage.fm1",
 		"src/bootstrap/seed/module.fm1", "src/bootstrap/bootstrap/bootstrap.hex2",
-	}
+	]
 	seed: []u8
 	for path in paths {
 		bytes := read_file_bytes(arena, path) or { return {}, false }
@@ -871,7 +871,7 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 	driver := stage_archive(arena, "", {"vendor/formula_compiler", "vendor/std"}) or { return {}, false }
 	if collections.append(resources, Boot_Image_File{name = "driver_sources", data = driver}) != .None do return {}, false
 	stage := strings.builder_make(0, memory.arena_allocator(arena))
-	for item in ([?][2]string{{"stage/main.fm", "src/bootstrap/bootstrap/main.fm2"}, {"stage/memory.fm2", "src/bootstrap/bootstrap/memory.fm2"}}) {
+	for item in (([2]string).[{"stage/main.fm", "src/bootstrap/bootstrap/main.fm2"}, {"stage/memory.fm2", "src/bootstrap/bootstrap/memory.fm2"}]) {
 		bytes := read_file_bytes(arena, item[1]) or { return {}, false }
 		header: [16]u8
 		write_u64_le(header[:], 0, u64(len(item[0])))
@@ -881,14 +881,14 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 	if collections.append(resources, Boot_Image_File{name = "bootstrap_stage", data = transmute([]u8)strings.to_string(&stage)}) != .None do return {}, false
 	if collections.append(resources, Boot_Image_File{name = "bootstrap_sources", data = archive}) != .None do return {}, false
 	bridge := join_path(arena, tc.formula_source, "bootstrap/bridge") or { return {}, false }
-	for name in ([?]string{"os_linux.fm", "core.fm"}) {
+	for name in (string.["os_linux.fm", "core.fm"]) {
 		path := join_path(arena, bridge, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
 		if collections.append(resources, Boot_Image_File{name = "bridge_linux.fm" if name == "os_linux.fm" else name, data = bytes}) != .None do return {}, false
 	}
 	if collections.append(resources, Boot_Image_File{name = "stage_target", data = transmute([]u8)string("#stage\n")}) != .None do return {}, false
 	seed_folder := join_path(arena, tc.formula_source, "bootstrap/seed") or { return {}, false }
-	for name in ([?]string{"os_linux.fm", "ast.fm", "lexer.fm", "parser.fm", "loader.fm", "checker.fm", "checker_body.fm", "x64.fm", "codegen.fm", "codegen_expr.fm", "output.fm", "main.fm"}) {
+	for name in (string.["os_linux.fm", "ast.fm", "lexer.fm", "parser.fm", "loader.fm", "checker.fm", "checker_body.fm", "x64.fm", "codegen.fm", "codegen_expr.fm", "output.fm", "main.fm"]) {
 		path := join_path(arena, seed_folder, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
 		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
@@ -897,7 +897,7 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 	if collections.append(resources, Boot_Image_File{name = "bad.c", data = transmute([]u8)string("int main() { return undeclared; }\n")}) != .None do return {}, false
 	if len(tc.stage0_posix_source) == 0 do return {}, false
 	folder := join_path(arena, tc.stage0_posix_source, "AMD64") or { return {}, false }
-	for name in ([?]string{"ELF-amd64.hex2", "M0_AMD64.hex2", "hex1_AMD64.hex0", "cc_amd64.M1"}) {
+	for name in (string.["ELF-amd64.hex2", "M0_AMD64.hex2", "hex1_AMD64.hex0", "cc_amd64.M1"]) {
 		path := join_path(arena, folder, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
 		if name == "cc_amd64.M1" && !native_cc_sources(arena, tc, bytes, resources) do return {}, false
@@ -1455,7 +1455,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		// Reset the stall bound at each compiler boundary.
 		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
 		offset := 0
-		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] M1-macro module bytes", "[bootstrap_chain] C hex2 module bytes", "[bootstrap_chain] mescc hex2 bytes", "[bootstrap_chain] mescc module bytes", "[bootstrap_chain] mescc answer() = 42", "[bootstrap_chain] TinyCC link adapter bytes", "[bootstrap_chain] TinyCC runtime bytes", "[bootstrap_chain] TinyCC unit bytes", "[bootstrap_chain] TinyCC hex2 bytes", "[bootstrap_chain] TinyCC module bytes", "[bootstrap_chain] TinyCC answer() = 42", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
+		for marker in (string.["[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] M1-macro module bytes", "[bootstrap_chain] C hex2 module bytes", "[bootstrap_chain] mescc hex2 bytes", "[bootstrap_chain] mescc module bytes", "[bootstrap_chain] mescc answer() = 42", "[bootstrap_chain] TinyCC link adapter bytes", "[bootstrap_chain] TinyCC runtime bytes", "[bootstrap_chain] TinyCC unit bytes", "[bootstrap_chain] TinyCC hex2 bytes", "[bootstrap_chain] TinyCC module bytes", "[bootstrap_chain] TinyCC answer() = 42", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"]) {
 			wait := bound
 			repeat := 1
 			if marker == "[bootstrap_chain] TinyCC unit bytes" do repeat = len(TINYCC_UNITS)
@@ -1679,7 +1679,7 @@ machine_viewer_capture :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: 
 		return false
 	}
 	address := fmt_arena(arena, "127.0.0.1:{}", port) or { return false }
-	args := [?]string{"viewer", opts.positional[1], address, key}
+	args := string.["viewer", opts.positional[1], address, key]
 	check := opts
 	check.positional = args[:]
 	return remote_session_viewer(arena, check, sess) == EXIT_OK
@@ -2086,7 +2086,7 @@ check_kino :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, st
 check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string, start: int, timeout_ms: i64) -> bool {
 	// The first presentation can belong to the startup wipe.
 	cursor := qemu_session_wait_for(arena, sess, "[doom] Ready for input", start, timeout_ms) or { return false }
-	for key in ([?]string{"esc", "ret", "ret", "ret"}) {
+	for key in (string.["esc", "ret", "ret", "ret"]) {
 		if !qmp_send_key_name(arena, sess, key, false) do return false
 	}
 	cursor = qemu_session_wait_for(arena, sess, "[doom] #00000000:8aa449 7363656e65203132383078383030", cursor, timeout_ms) or {
@@ -2097,7 +2097,7 @@ check_gameplay :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, folder: string
 	// Every measurement follows a completed presentation. Use progress
 	// markers instead of assuming a frame rate on the host.
 	frame :: "[doom] #00000000:926465 "
-	for name, index in ([?]string{"level", "up", "down", "center"}) {
+	for name, index in (string.["level", "up", "down", "center"]) {
 		if index == 1 {
 			if !qmp_input(arena, sess, `{"type":"rel","data":{"axis":"x","value":160}}`) do return false
 			if !qmp_input(arena, sess, `{"type":"btn","data":{"button":"left","down":true}}`) do return false
@@ -2184,7 +2184,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 	}
 	if graphical {
 		if chromium {
-			for command, index in ([?]string{
+			for command, index in (string.[
 				"cd /tmp",
 				"echo '<body bgcolor=222222 text=white' > keys.html",
 				"echo 'onmousedown=document.bgColor=234567' >> keys.html",
@@ -2194,7 +2194,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 				"echo '<h2>Keyboard test</h2>' >> keys.html",
 				"echo '<input autofocus onfocus=document.bgColor=153647' >> keys.html",
 				"echo 'oninput=if(this.value===\"1234\")document.bgColor=123456>' >> keys.html",
-			}) {
+			]) {
 				text := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
 				marker := fmt_arena(arena, "[linux] #00000000:8bd899 646f6e653{}\r", index) or { return false }
 				if !qmp_type_ascii_line(arena, sess, text) do return false
@@ -2205,7 +2205,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 			}
 			if !qmp_type_ascii_line(arena, sess, "modus-browser file:///tmp/keys.html; echo cage-exit=$?") do return false
 		} else {
-			for command, index in ([?]string{
+			for command, index in (string.[
 				`echo 'stty -echo; printf "\033[?1002h\033[?1006h"' > /tmp/seat`,
 				`echo 'echo Wayland on modus' >> /tmp/seat`,
 				`echo 'read -r line; echo "$line" > /dev/hvc0' >> /tmp/seat`,
@@ -2213,7 +2213,7 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 				`echo 'if test "$c" = M -o "$c" = m; then' >> /tmp/seat`,
 				`echo 'echo "$c${report:2}" > /dev/hvc0; report=' >> /tmp/seat`,
 				`echo 'else report="$report$c"; fi; done' >> /tmp/seat`,
-			}) {
+			]) {
 				text := fmt_arena(arena, "{} && echo done{}", command, index) or { return false }
 				marker := fmt_arena(arena, "[linux] #00000000:8bd899 646f6e653{}\r", index) or { return false }
 				if !qmp_type_ascii_line(arena, sess, text) do return false
@@ -2231,18 +2231,18 @@ run_linux_shell :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i
 			return false
 		}
 		folder := screenshot_folder(arena) or { return false }
-		names := [?]string{"linux", "input", "press", "drag", "release", "wheel"}
-		for background, stage in ([?][3]u8{
+		names := string.["linux", "input", "press", "drag", "release", "wheel"]
+		for background, stage in (([3]u8).[
 			{0x15, 0x36, 0x47}, {0x12, 0x34, 0x56}, {0x23, 0x45, 0x67},
 			{0x34, 0x56, 0x78}, {0x45, 0x67, 0x89}, {0x56, 0x78, 0x90},
-		}) {
+		]) {
 			if stage == 1 {
 				if !chromium do break
-				for key in ([?]string{"1", "2", "3", "4"}) {
+				for key in (string.["1", "2", "3", "4"]) {
 					if !qmp_send_key_name(arena, sess, key, false) do return false
 				}
 			}
-			actions := [?]Linux_Pointer_Action{.Press, .Drag, .Release, .Wheel}
+			actions := Linux_Pointer_Action.[.Press, .Drag, .Release, .Wheel]
 			if stage >= 2 && !linux_pointer_action(arena, sess, actions[stage - 2]) do return false
 			deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
 			for {
@@ -2506,14 +2506,14 @@ window_actions :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, name: string, 
 
 window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64, folder: string, sample: ^string) -> bool {
 	Window_Case :: struct {name, title: string}
-	cases := [?]Window_Case{
+	cases := Window_Case.[
 		{name = "clock"}, {name = "notes"}, {name = "files"}, {name = "code"},
 		{name = "assistant"}, {name = "edit"}, {name = "grants"}, {name = "manual"},
 		{name = "settings"}, {name = "browser"}, {name = "installer"},
 		{name = "gears", title = "3D Gears"}, {name = "kino", title = "Kino"},
 		{name = "trame_demo", title = "Trame on Modus"},
 		{name = "inspect"}, {name = "monitor"},
-	}
+	]
 	cursor := len(strings.to_string(&sess.com1_log))
 	for item in cases {
 		title := item.title if item.title != "" else item.name
@@ -2538,7 +2538,7 @@ window_cycle :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64,
 		cursor = max(cursor, shown)
 		if item.name == "inspect" {
 			if !qmp_tap_keys(arena, sess, []string{"tab", "tab", "spc"}) do return false
-			for fact in ([?]string{"cf4a7b", "a46b02 636f6e736f6c65", "99e7fe 6c697665"}) {
+			for fact in (string.["cf4a7b", "a46b02 636f6e736f6c65", "99e7fe 6c697665"]) {
 				marker := fmt_arena(arena, "[inspect] #00000000:{}", fact) or { return false }
 				cursor = qemu_session_wait_for(arena, sess, marker, cursor, timeout_ms) or { return false }
 			}
@@ -3444,7 +3444,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		refocus_back: bool,
 	}
 	trame_presented :: "[trame_demo] display: Trame on Modus: the first picture of "
-	app_steps := [?]App_Check{
+	app_steps := App_Check.[
 		{picture = "clock", cmd = "start(\"clock\")", expect = "[compositor] #00000000:087d70 636c6f636b", refocus_back = true},
 		{picture = "trame", cmd = "start(\"trame_demo\")", expect = trame_presented, refocus_back = true},
 		{picture = "trame_wide", cmd = "stop(\"clock\")", expect = "[root] #00000000:87cf9d 02i636c6f636b"},
@@ -3456,7 +3456,7 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		// Running is emitted only after the engine presents its first frame.
 		{picture = "doom", cmd = "start(\"doom\")", expect = "[doom] #00000000:632fd6", refocus_back = true},
 		{cmd = "stop(\"doom\")", expect = "[root] #00000000:87cf9d 02i646f6f6d"},
-	}
+	]
 	cursor := len(strings.to_string(&sess.com1_log))
 	// Seven paired samples give a median without a timing assertion.
 	steps := app_steps[:]
@@ -3468,10 +3468,10 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			}
 		}
 	}
-	kino_steps := [?]App_Check{
+	kino_steps := App_Check.[
 		{picture = "kino", cmd = "start(\"kino\")", expect = "[kino] Kino view E1M1", refocus_back = true},
 		{cmd = "stop(\"kino\")", expect = "[root] #00000000:87cf9d 02i6b696e6f"},
-	}
+	]
 	if opts.subcommand == "kino" do steps = kino_steps[:]
 	if opts.subcommand == "trame_resize" do steps = steps[:4]
 	for index in 0 ..< len(steps) * (7 if opts.subcommand == "trame_resize" else 1) {
@@ -3730,7 +3730,7 @@ pack_linux_disk :: proc(arena: ^memory.Arena, folder, path: string) -> bool {
 	offset := i64(len(header))
 	// Stream large files without retaining a second image in memory.
 	buffer: [64 * 1024]u8
-	for name, index in ([?]string{"bzImage", "initrd", "cmdline", "rootfs.img"}) {
+	for name, index in (string.["bzImage", "initrd", "cmdline", "rootfs.img"]) {
 		source := fmt_arena(arena, "{}/{}", folder, name) or { return false }
 		file := os.open(source, {.Read}) or { return false }
 		defer _ = os.close(file)
@@ -3959,21 +3959,21 @@ cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		if !dns_peer_new_relay(&peer) do return EXIT_FAILURE
 		return EXIT_OK if boot_desktop_volume(arena, tc, opts, folder, volume, count, start, dns_peer = &peer) else EXIT_FAILURE
 	case "origin":
-		for scenario in ([?]Https_Case{.Redirect, .File, .Valid}) {
+		for scenario in (Https_Case.[.Redirect, .File, .Valid]) {
 			mark := memory.arena_mark(arena)
 			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
 			memory.arena_reset(arena, mark)
 		}
 		return EXIT_OK
 	case "https_refusals":
-		for scenario in ([?]Https_Case{.Wrong_San, .Expired, .Wrong_Store, .Missing_Close, .Foreign_Redirect, .Redirect_Without_Close}) {
+		for scenario in (Https_Case.[.Wrong_San, .Expired, .Wrong_Store, .Missing_Close, .Foreign_Redirect, .Redirect_Without_Close]) {
 			mark := memory.arena_mark(arena)
 			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
 			memory.arena_reset(arena, mark)
 		}
 		return EXIT_OK
 	case "fetch_file":
-		for scenario in ([?]Https_Case{.Wrong_File, .Empty_File, .File}) {
+		for scenario in (Https_Case.[.Wrong_File, .Empty_File, .File]) {
 			mark := memory.arena_mark(arena)
 			if !run_machine_desktop(arena, tc, opts, scenario) do return EXIT_FAILURE
 			memory.arena_reset(arena, mark)

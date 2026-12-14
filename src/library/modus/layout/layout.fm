@@ -435,11 +435,11 @@ description_check :: proc "contextless" (description: ^Box_Description) -> Box_S
 			return .Size_Refused
 		}
 	}
-	lengths := [?]i32{
+	lengths := i32.[
 		description.padding[.X], description.padding[.Y], description.gap, description.text_width, description.text_height,
 		description.minimum[.X], description.minimum[.Y], description.maximum[.X], description.maximum[.Y],
 		description.scroll[.X], description.scroll[.Y],
-	}
+	]
 	for length in lengths {
 		if length < 0 || length > LENGTH_LIMIT {
 			return .Length_Refused

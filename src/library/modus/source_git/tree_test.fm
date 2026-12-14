@@ -37,7 +37,7 @@ check_git_tree :: proc(t: ^testing.T) {
 		hash, issue := tree_hash(pack[:length], commit, space[:])
 		testing.expect(t, hash == zero && issue == .Pack)
 	}
-	for wrong in ([?]string{"", "f7a636f75a8ca4ab9860dcf4312ddf1e2b65582b", "3adb83c9da1b9751776e0922d6a00ceb1f4702ad"}) {
+	for wrong in (string.["", "f7a636f75a8ca4ab9860dcf4312ddf1e2b65582b", "3adb83c9da1b9751776e0922d6a00ceb1f4702ad"]) {
 		hash, issue := tree_hash(pack, wrong, space[:])
 		testing.expect(t, hash == zero && issue == .Commit)
 	}
@@ -94,18 +94,18 @@ check_git_objects :: proc(t: ^testing.T) {
 	root, child: [64]u8
 	count := test_entry(root[:], "40000 a", 3)
 	count += test_entry(root[count:], "40000 b", 3)
-	objects := [?]git_pack.Object{
+	objects := git_pack.Object.[
 		commit,
 		{kind = .Tree, id = {2}, data = root[:count]},
 		{kind = .Tree, id = {3}},
 		{kind = .Blob, id = {4}, data = payload},
 		{kind = .Blob, id = {4}},
-	}
+	]
 	zero: blake3.Hash
 	arena := memory.arena_make(space)
 	duplicate, repeated := walk(objects[:], commit.id, &arena)
 	testing.expect(t, repeated == .Duplicate && duplicate == zero)
-	for header in ([?]string{"120000 x", "100644 x"}) {
+	for header in (string.["120000 x", "100644 x"]) {
 		length := test_entry(child[:], header, 4)
 		objects[2].data = child[:length]
 		arena = memory.arena_make(space)
@@ -123,9 +123,9 @@ check_git_objects :: proc(t: ^testing.T) {
 	length += test_entry(child[length:], "100755 y", 4)
 	objects[2].data = child[:length]
 	digest := standard.hash(payload)
-	files := [?]tree.Entry{{kind = .Object, name = "x", digest = digest}, {kind = .Object, name = "y", digest = digest}}
+	files := tree.Entry.[{kind = .Object, name = "x", digest = digest}, {kind = .Object, name = "y", digest = digest}]
 	folder, _ := tree.hash_entries(files[:])
-	folders := [?]tree.Entry{{kind = .Tree, name = "a", digest = folder}, {kind = .Tree, name = "b", digest = folder}}
+	folders := tree.Entry.[{kind = .Tree, name = "a", digest = folder}, {kind = .Tree, name = "b", digest = folder}]
 	expected, _ := tree.hash_entries(folders[:])
 	arena = memory.arena_make(space)
 	actual, issue := walk(objects[:4], commit.id, &arena)

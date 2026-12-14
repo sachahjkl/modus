@@ -62,12 +62,12 @@ Site_Column :: struct {
 // The columns of the table of the measured numbers: the sentence, the line
 // of the log as it is quoted, where it comes from, and when the log was
 // written.
-site_numbers_columns := [?]Site_Column {
+site_numbers_columns := Site_Column .[
 	{"What", .Prose},
 	{"The line of the log", .Line},
 	{"Log, line, machine", .Prose},
 	{"Written", .Date},
-}
+]
 
 // A table that is being written: where it starts in the builder, and the
 // kind of each column.

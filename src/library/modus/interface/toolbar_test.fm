@@ -175,7 +175,7 @@ status_bar_drops_lower_priorities_and_never_collides :: proc(t: ^testing.T) {
 	testing.expect(t, !l_tight.items[1].visible && !l_tight.items[2].visible && !l_tight.items[3].visible)
 
 	// Verify zero overlap and zero clipping across a sweep of widths, including tiny.
-	widths := [?]int{640, 320, 240, 190, 140, 80, 40}
+	widths := int.[640, 320, 240, 190, 140, 80, 40]
 	for w in widths {
 		area := Area{10, 50, w, 24}
 		layout := status_bar_layout_compute(nil, area, SAMPLE_STATUS[:])

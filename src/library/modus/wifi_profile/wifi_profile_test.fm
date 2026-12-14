@@ -35,7 +35,7 @@ selector_refusals_and_wire_format :: proc(t: ^testing.T) {
 	oversized := buffer
 	copy(oversized[:], expected[:])
 	testing.expect(t, !wifi_profile.selector_decode(oversized[:], &result))
-	for value in ([?]u8{0, 31, 127, 128, 255}) {
+	for value in (u8.[0, 31, 127, 128, 255]) {
 		bad := source
 		bad.ssid[0] = value
 		testing.expect(t, !wifi_profile.selector_encode(&bad, record))
@@ -43,7 +43,7 @@ selector_refusals_and_wire_format :: proc(t: ^testing.T) {
 		damaged[0] = value
 		testing.expect(t, !wifi_profile.selector_decode(damaged[:], &result))
 	}
-	for change in ([?][2]u8{{1, 65}, {32, 0}, {32, 33}, {32, 255}, {33, 0}, {33, 3}, {39, 14}, {40, 1}}) {
+	for change in (([2]u8).[{1, 65}, {32, 0}, {32, 33}, {32, 255}, {33, 0}, {33, 3}, {39, 14}, {40, 1}]) {
 		damaged := expected
 		damaged[change[0]] = change[1]
 		testing.expect(t, !wifi_profile.selector_decode(damaged[:], &result))
@@ -77,12 +77,12 @@ profile_refusals_and_round_trip :: proc(t: ^testing.T) {
 	buffer: [SEALED_BYTES + 1]u8
 	record := buffer[:SEALED_BYTES]
 	original := buffer
-	for channel in ([?]u16{0, 14, 15, 35, 37, 68, 96, 101, 145, 148, 150, 166, max(u16)}) {
+	for channel in (u16.[0, 14, 15, 35, 37, 68, 96, 101, 145, 148, 150, 166, max(u16)]) {
 		bad := source
 		bad.channel = channel
 		testing.expect(t, !seal(&machine, nonce, &bad, record))
 	}
-	for length in ([?]u8{0, 33, 255}) {
+	for length in (u8.[0, 33, 255]) {
 		bad := source
 		bad.length = length
 		testing.expect(t, !seal(&machine, nonce, &bad, record))

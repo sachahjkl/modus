@@ -117,7 +117,7 @@ restart_backoff_bounds_saturation_and_reset :: proc(t: ^testing.T) {
 	state: Restart_Backoff
 	testing.expect(t, restart_backoff_can_start(&state, 0))
 
-	expected_delays := [?]u64{250, 500, 1000, 2000}
+	expected_delays := u64.[250, 500, 1000, 2000]
 	now := u64(1000)
 	for expected, idx in expected_delays {
 		d, ex := restart_backoff_record_failure(&state, now)

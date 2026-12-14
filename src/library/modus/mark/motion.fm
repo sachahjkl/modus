@@ -129,7 +129,7 @@ Form_Correction :: struct {
 // The corrections. A frame that repeats a pose with no change of its own
 // (the steps of the run of the dash) takes the corrections of that pose.
 @(rodata)
-form_corrections := [?]Form_Correction {
+form_corrections := Form_Correction .[
 	// Crouch: the two repeated columns of the body widen the gap between
 	// the tip of the tail and the body in the last row of the body. One
 	// cell of body closes it to the two cells of the still heron.
@@ -149,7 +149,7 @@ form_corrections := [?]Form_Correction {
 	// cell again, under its leg toward the other.
 	{.Run, .Dash, 3, 17, 18, '.'},
 	{.Run, .Dash, 3, 18, 18, '.'},
-}
+]
 
 // How a form was drawn.
 Form_Origin :: enum u8 {
@@ -416,7 +416,7 @@ Move_Key :: struct {
 // comes in at one speed, to 3 cells past its place. There it brakes for
 // 100 ms, slides back in 120 ms, rebounds on its legs, and stands.
 @(rodata)
-move_keys := [?]Move_Key {
+move_keys := Move_Key .[
 	{.Dash, 0, .Natural, 0, 0, .None, .Step},
 	{.Dash, 90, .Gather, 0, 0, .None, .Step},
 	{.Dash, 180, .Crouch, 0, 0, .None, .Step},
@@ -462,7 +462,7 @@ move_keys := [?]Move_Key {
 	{.Flap, 800, .Rebound, 0, 0, .None, .Step},
 	{.Flap, 900, .Natural, 0, 0, .None, .Step},
 	{.Flap, 1000, .Natural, 0, 0, .None, .Step},
-}
+]
 
 // animation_moves tells whether an animation has keys of a move.
 animation_moves :: proc "contextless" (animation: Animation) -> bool {

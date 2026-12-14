@@ -15,7 +15,7 @@ verify_gameplay :: proc(arena: ^memory.Arena, folder: string) -> bool {
 	defer memory.arena_reset(arena, mark)
 	width, height := 0, 0
 	reference: []u8
-	for name, index in ([?]string{"level", "up", "down", "center"}) {
+	for name, index in (string.["level", "up", "down", "center"]) {
 		path := fmt_arena(arena, "{}/{}.png", folder, name) or { return false }
 		data := read_file_bytes(arena, path) or { return false }
 		img, issue := png.decode(data, memory.arena_allocator(arena))

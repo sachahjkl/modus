@@ -399,7 +399,7 @@ test_cpu_factorial_loop :: proc(t: ^testing.T) {
 	//   15: 48 83 F9 01            cmp rcx, 1
 	//   19: 7F F3                  jg loop (-13 -> 0E)
 	//   1B: 0F 05                  syscall
-	code := [?]u8 {
+	code := u8 .[
 		0x48, 0xC7, 0xC0, 0x01, 0x00, 0x00, 0x00,
 		0x48, 0xC7, 0xC1, 0x0A, 0x00, 0x00, 0x00,
 		0x48, 0x0F, 0xAF, 0xC1,
@@ -407,7 +407,7 @@ test_cpu_factorial_loop :: proc(t: ^testing.T) {
 		0x48, 0x83, 0xF9, 0x01,
 		0x7F, 0xF3,
 		0x0F, 0x05,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -434,7 +434,7 @@ test_cpu_recursive_fibonacci_and_indirect_call :: proc(t: ^testing.T) {
 	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
 	test_map_4k_page(&m, stack_va, stack_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
 
-	code := [?]u8 {
+	code := u8 .[
 		0xBF, 0x0A, 0x00, 0x00, 0x00,
 		0x48, 0x8D, 0x05, 0x04, 0x00, 0x00, 0x00,
 		0xFF, 0xD0,
@@ -462,7 +462,7 @@ test_cpu_recursive_fibonacci_and_indirect_call :: proc(t: ^testing.T) {
 		0x5B,
 		0xC9,
 		0xC3,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -494,13 +494,13 @@ test_cpu_gs_base_thread_record_and_rip_relative_immediate :: proc(t: ^testing.T)
 	// Store a constant qword 0x42 at code_va + 0x40 for RIP-relative cmp with imm8.
 	byte_order.write_u64_little_endian(m.ram, int(code_frame) + 0x40, 0x42)
 
-	code := [?]u8 {
+	code := u8 .[
 		0x65, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00,
 		0x65, 0x48, 0x8B, 0x1C, 0x25, 0x10, 0x00, 0x00, 0x00,
 		0x48, 0x83, 0x3D, 0x26, 0x00, 0x00, 0x00, 0x42,
 		0x0F, 0x94, 0xC1,
 		0x0F, 0x05,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -522,13 +522,13 @@ test_cpu_syscall_trap_and_resume :: proc(t: ^testing.T) {
 	code_va := u64(0x0000_0000_0040_0000)
 	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
 
-	code := [?]u8 {
+	code := u8 .[
 		0xB8, 0x07, 0x00, 0x00, 0x00,
 		0xBF, 0x2A, 0x00, 0x00, 0x00,
 		0x0F, 0x05,
 		0x48, 0x83, 0xC0, 0x01,
 		0xCC,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -563,7 +563,7 @@ test_cpu_rep_stosb_movsb_and_step_budget :: proc(t: ^testing.T) {
 	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
 	test_map_4k_page(&m, buf_va, buf_frame, PAGE_PRESENT | PAGE_WRITE | PAGE_USER | PAGE_NO_EXECUTE)
 
-	code := [?]u8 {
+	code := u8 .[
 		0xFC,
 		0xB0, 0x5A,
 		0xBF, 0x00, 0x00, 0x60, 0x00,
@@ -574,7 +574,7 @@ test_cpu_rep_stosb_movsb_and_step_budget :: proc(t: ^testing.T) {
 		0xB9, 0x20, 0x00, 0x00, 0x00,
 		0xF3, 0xA4,
 		0x0F, 0x05,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -589,7 +589,7 @@ test_cpu_rep_stosb_movsb_and_step_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.ram[int(buf_frame) + 0x40 + 32], u8(0x00))
 
 	// Adversarial REP STOSB with huge RCX must be bounded strictly by max_steps.
-	rep_code := [?]u8{0xF3, 0xAA}
+	rep_code := u8.[0xF3, 0xAA]
 	test_load_code(&m, code_frame, rep_code[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	cpu.registers[int(General_Register.Rax)] = 0x77
@@ -624,7 +624,7 @@ test_cpu_sse2_pcmpeqb_pmovmskb_and_alignment :: proc(t: ^testing.T) {
 		m.ram[int(data_frame) + 16 + i] = vec_b[i]
 	}
 
-	code := [?]u8 {
+	code := u8 .[
 		0xF3, 0x0F, 0x6F, 0x07,
 		0x66, 0x0F, 0x6F, 0x4F, 0x10,
 		0x66, 0x0F, 0xEF, 0xD2,
@@ -632,7 +632,7 @@ test_cpu_sse2_pcmpeqb_pmovmskb_and_alignment :: proc(t: ^testing.T) {
 		0x66, 0x0F, 0xD7, 0xC0,
 		0xF3, 0x0F, 0x7F, 0x47, 0x20,
 		0x0F, 0x05,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -654,7 +654,7 @@ test_cpu_sse2_pcmpeqb_pmovmskb_and_alignment :: proc(t: ^testing.T) {
 	testing.expect_value(t, m.ram[int(data_frame) + 32 + 15], u8(0xFF))
 
 	// Unaligned movdqa must raise General_Protection without advancing RIP.
-	unaligned_code := [?]u8{0x66, 0x0F, 0x6F, 0x07} // movdqa xmm0, [rdi]
+	unaligned_code := u8.[0x66, 0x0F, 0x6F, 0x07] // movdqa xmm0, [rdi]
 	test_load_code(&m, code_frame, unaligned_code[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	cpu.registers[int(General_Register.Rdi)] = data_va + 1
@@ -672,7 +672,7 @@ test_cpu_arithmetic_shifts_div_cmov_and_partial_regs :: proc(t: ^testing.T) {
 	code_va := u64(0x0000_0000_0040_0000)
 	test_map_4k_page(&m, code_va, code_frame, PAGE_PRESENT | PAGE_USER)
 
-	code := [?]u8 {
+	code := u8 .[
 		0x48, 0xC7, 0xC0, 0x9C, 0xFF, 0xFF, 0xFF,
 		0x48, 0x99,
 		0x48, 0xC7, 0xC3, 0x07, 0x00, 0x00, 0x00,
@@ -691,7 +691,7 @@ test_cpu_arithmetic_shifts_div_cmov_and_partial_regs :: proc(t: ^testing.T) {
 		0x48, 0x0F, 0xBE, 0xD1,
 		0x4C, 0x0F, 0xB6, 0xD1,
 		0x0F, 0x05,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -707,7 +707,7 @@ test_cpu_arithmetic_shifts_div_cmov_and_partial_regs :: proc(t: ^testing.T) {
 	testing.expect_value(t, cpu.registers[int(General_Register.R10)], u64(128))
 
 	// Divide by zero must raise Divide_Error without advancing RIP.
-	div_zero := [?]u8{0x48, 0xF7, 0xF3} // div rbx
+	div_zero := u8.[0x48, 0xF7, 0xF3] // div rbx
 	test_load_code(&m, code_frame, div_zero[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	cpu.registers[int(General_Register.Rax)] = 10
@@ -743,7 +743,7 @@ test_cpu_hostile_isolation_faults_and_budget :: proc(t: ^testing.T) {
 	cpu: Processor_State
 
 	// 1. Hostile jump to NX page -> exact Page_Fault (P | U | I) at nx_va.
-	jump_nx := [?]u8{0xFF, 0xE0} // jmp rax
+	jump_nx := u8.[0xFF, 0xE0] // jmp rax
 	test_load_code(&m, code_frame, jump_nx[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	cpu.registers[int(General_Register.Rax)] = nx_va
@@ -754,7 +754,7 @@ test_cpu_hostile_isolation_faults_and_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, cpu.fault_error_code, PAGE_FAULT_PRESENT | PAGE_FAULT_USER | PAGE_FAULT_INSTRUCTION)
 
 	// 2. Hostile write to read-only page -> Page_Fault (P | W | U), RIP and RO page unchanged.
-	write_ro := [?]u8{0x48, 0x89, 0x07} // mov [rdi], rax
+	write_ro := u8.[0x48, 0x89, 0x07] // mov [rdi], rax
 	test_load_code(&m, code_frame, write_ro[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	cpu.registers[int(General_Register.Rdi)] = ro_va
@@ -767,7 +767,7 @@ test_cpu_hostile_isolation_faults_and_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, byte_order.read_u64_little_endian(m.ram, int(ro_frame)), u64(0xDEAD_BEEF_CAFE_BABE))
 
 	// 3. Unprivileged read of supervisor page -> Page_Fault (P | U), secret never loaded.
-	read_kernel := [?]u8{0x48, 0x8B, 0x07} // mov rax, [rdi]
+	read_kernel := u8.[0x48, 0x8B, 0x07] // mov rax, [rdi]
 	test_load_code(&m, code_frame, read_kernel[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	cpu.registers[int(General_Register.Rdi)] = kernel_va
@@ -778,7 +778,7 @@ test_cpu_hostile_isolation_faults_and_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, cpu.registers[int(General_Register.Rax)], u64(0))
 
 	// 4. Hostile push onto read-only stack -> Page_Fault, RSP unchanged.
-	push_rax := [?]u8{0x50}
+	push_rax := u8.[0x50]
 	test_load_code(&m, code_frame, push_rax[:])
 	processor_init(&cpu, m.cr3, code_va, ro_va + 16)
 	o_push := processor_step(&cpu, m.ram)
@@ -791,7 +791,7 @@ test_cpu_hostile_isolation_faults_and_budget :: proc(t: ^testing.T) {
 	b1 := [1]u8{0xFA}
 	b2 := [1]u8{0x6C}
 	b3 := [2]u8{0x0F, 0x0B}
-	for bad_insn in ([?][]u8{b0[:], b1[:], b2[:], b3[:]}) {
+	for bad_insn in (([]u8).[b0[:], b1[:], b2[:], b3[:]]) {
 		test_load_code(&m, code_frame, bad_insn)
 		processor_init(&cpu, m.cr3, code_va, 0)
 		testing.expect_value(t, processor_step(&cpu, m.ram), Step_Outcome.Invalid_Opcode)
@@ -799,7 +799,7 @@ test_cpu_hostile_isolation_faults_and_budget :: proc(t: ^testing.T) {
 	}
 
 	// 6. Infinite loop (`EB FE`) bounded by max_steps; max_steps == 0 runs zero steps.
-	inf_loop := [?]u8{0xEB, 0xFE}
+	inf_loop := u8.[0xEB, 0xFE]
 	test_load_code(&m, code_frame, inf_loop[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	testing.expect_value(t, processor_run(&cpu, m.ram, 0), Step_Outcome.Step_Budget_Exhausted)
@@ -904,7 +904,7 @@ test_browser_machine_config_border :: proc(t: ^testing.T) {
 	_, st_insec_http := validate_browser_machine_config(cfg_relay)
 	testing.expect_value(t, st_insec_http, Config_Validation_Status.Insecure_Relay_Scheme)
 
-	for bad_url in ([?]string{"javascript:alert(1)", "https://user:pass@relay.example.org", "https://", "https://relay.example.org:0", "https://relay.example.org:99999", "https://relay.example.org/a b"}) {
+	for bad_url in (string.["javascript:alert(1)", "https://user:pass@relay.example.org", "https://", "https://relay.example.org:0", "https://relay.example.org:99999", "https://relay.example.org/a b"]) {
 		testing.expect(t, browser_machine_config_set_relay_url(&cfg_relay, bad_url))
 		_, st_bad := validate_browser_machine_config(cfg_relay)
 		testing.expect_value(t, st_bad, Config_Validation_Status.Invalid_Relay_Url)
@@ -917,13 +917,13 @@ test_browser_machine_config_border :: proc(t: ^testing.T) {
 	testing.expect_value(t, st_long, Config_Validation_Status.Relay_Url_Too_Long)
 
 	// Memory size edges: 0, below min, unaligned, >= 4 GiB, max(u64) refused; exact min/max accepted.
-	for bad_mem in ([?]u64{0, MIN_BROWSER_MEMORY_BYTES - PAGE_SIZE, MIN_BROWSER_MEMORY_BYTES + 1, u64(4) << 30, max(u64)}) {
+	for bad_mem in (u64.[0, MIN_BROWSER_MEMORY_BYTES - PAGE_SIZE, MIN_BROWSER_MEMORY_BYTES + 1, u64(4) << 30, max(u64)]) {
 		cfg_mem := cfg
 		cfg_mem.memory_bytes = bad_mem
 		_, st_mem := validate_browser_machine_config(cfg_mem)
 		testing.expect_value(t, st_mem, Config_Validation_Status.Invalid_Memory_Size)
 	}
-	for good_mem in ([?]u64{MIN_BROWSER_MEMORY_BYTES, MAX_BROWSER_MEMORY_BYTES}) {
+	for good_mem in (u64.[MIN_BROWSER_MEMORY_BYTES, MAX_BROWSER_MEMORY_BYTES]) {
 		cfg_mem := cfg
 		cfg_mem.memory_bytes = good_mem
 		_, st_mem := validate_browser_machine_config(cfg_mem)
@@ -953,7 +953,7 @@ test_cpu_sib_partial_regs_inc_cf_and_cmov32_zero_extend :: proc(t: ^testing.T) {
 	// Place u32 value -5 (0xFFFF_FFFB) at data_va + 3*4 + 8 = data_va + 20.
 	byte_order.write_u32_little_endian(m.ram, int(data_frame) + 20, 0xFFFF_FFFB)
 
-	code := [?]u8 {
+	code := u8 .[
 		0x48, 0x63, 0x44, 0x9F, 0x08,
 		0x48, 0xC7, 0xC1, 0x01, 0x00, 0x00, 0x00,
 		0x48, 0x83, 0xE9, 0x02,
@@ -964,7 +964,7 @@ test_cpu_sib_partial_regs_inc_cf_and_cmov32_zero_extend :: proc(t: ^testing.T) {
 		0x40, 0xB7, 0x34,
 		0x48, 0x87, 0xC8,
 		0xCC,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -1005,7 +1005,7 @@ test_cpu_straddling_sse2_atomic_store_fault :: proc(t: ^testing.T) {
 	}
 
 	// F3 0F 7F 07: movdqu [rdi], xmm0
-	code := [?]u8{0xF3, 0x0F, 0x7F, 0x07}
+	code := u8.[0xF3, 0x0F, 0x7F, 0x07]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -1043,17 +1043,17 @@ test_cpu_read_modify_write_fault_keeps_registers_and_flags :: proc(t: ^testing.T
 		m.ram[int(ro_frame) + i] = 0x81
 	}
 
-	f0 := [?]u8{0x00, 0x08}
-	f1 := [?]u8{0x48, 0x01, 0x08}
-	f2 := [?]u8{0x48, 0x83, 0x00, 0x01}
-	f3 := [?]u8{0x48, 0xD1, 0x20}
-	f4 := [?]u8{0x48, 0xF7, 0x18}
-	f5 := [?]u8{0x48, 0xFF, 0x00}
-	f6 := [?]u8{0xFE, 0x08}
-	f7 := [?]u8{0x48, 0x0F, 0xC1, 0x08}
-	f8 := [?]u8{0x48, 0x0F, 0xB1, 0x08}
-	f9 := [?]u8{0x48, 0x87, 0x08}
-	forms := [?][]u8{f0[:], f1[:], f2[:], f3[:], f4[:], f5[:], f6[:], f7[:], f8[:], f9[:]}
+	f0 := u8.[0x00, 0x08]
+	f1 := u8.[0x48, 0x01, 0x08]
+	f2 := u8.[0x48, 0x83, 0x00, 0x01]
+	f3 := u8.[0x48, 0xD1, 0x20]
+	f4 := u8.[0x48, 0xF7, 0x18]
+	f5 := u8.[0x48, 0xFF, 0x00]
+	f6 := u8.[0xFE, 0x08]
+	f7 := u8.[0x48, 0x0F, 0xC1, 0x08]
+	f8 := u8.[0x48, 0x0F, 0xB1, 0x08]
+	f9 := u8.[0x48, 0x87, 0x08]
+	forms := ([]u8).[f0[:], f1[:], f2[:], f3[:], f4[:], f5[:], f6[:], f7[:], f8[:], f9[:]]
 	flags_before := RFLAGS_RESERVED_ONE | RFLAGS_IF | RFLAGS_ZF | RFLAGS_PF
 	for form in forms {
 		test_load_code(&m, code_frame, form)
@@ -1117,9 +1117,9 @@ test_run_against_steps :: proc(t: ^testing.T, m: ^Test_Machine, start: Processor
 
 // The code of the tests of the repeated string forms: the form, then int3.
 @(private = "file")
-REP_MOVSB_CODE :: [?]u8{0xF3, 0xA4, 0xCC}
+REP_MOVSB_CODE :: u8.[0xF3, 0xA4, 0xCC]
 @(private = "file")
-REP_STOSB_CODE :: [?]u8{0xF3, 0xAA, 0xCC}
+REP_STOSB_CODE :: u8.[0xF3, 0xAA, 0xCC]
 
 // rep movsb that crosses a page of its destination, then faults on the
 // third page, which is not present: the run stops at the exact iteration,
@@ -1414,8 +1414,8 @@ test_cpu_fetch_page_is_flushed_by_invlpg_and_cr3 :: proc(t: ^testing.T) {
 	code_frames := [2]u64{test_alloc_frame(&m), test_alloc_frame(&m)}
 	code_va := u64(0x40_0000)
 	test_map_4k_page(&m, code_va, code_frames[0], PAGE_PRESENT | PAGE_USER)
-	first := [?]u8{0xB8, 0x01, 0x00, 0x00, 0x00, 0xCC}
-	second := [?]u8{0xB8, 0x02, 0x00, 0x00, 0x00, 0xCC}
+	first := u8.[0xB8, 0x01, 0x00, 0x00, 0x00, 0xCC]
+	second := u8.[0xB8, 0x02, 0x00, 0x00, 0x00, 0xCC]
 	test_load_code(&m, code_frames[0], first[:])
 	test_load_code(&m, code_frames[1], second[:])
 
@@ -1512,7 +1512,7 @@ test_cpu_fs_base_linux_tls_and_segment_precedence :: proc(t: ^testing.T) {
 	byte_order.write_u64_little_endian(m.ram, int(fs_frame) + 0x28, canary)
 	byte_order.write_u64_little_endian(m.ram, int(gs_frame) + 0x00, gs_sentinel)
 
-	code := [?]u8 {
+	code := u8 .[
 		0x64, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, // mov rax, qword ptr fs:[0x0]
 		0x64, 0x48, 0x8B, 0x1C, 0x25, 0x28, 0x00, 0x00, 0x00, // mov rbx, qword ptr fs:[0x28]
 		0x64, 0x48, 0x89, 0x0C, 0x25, 0x30, 0x00, 0x00, 0x00, // mov qword ptr fs:[0x30], rcx
@@ -1520,7 +1520,7 @@ test_cpu_fs_base_linux_tls_and_segment_precedence :: proc(t: ^testing.T) {
 		0x64, 0x65, 0x48, 0x8B, 0x34, 0x25, 0x00, 0x00, 0x00, 0x00, // fs: gs: mov rsi, [0x0] (GS wins)
 		0x64, 0x48, 0x8D, 0x3C, 0x25, 0x28, 0x00, 0x00, 0x00, // fs: lea rdi, [0x28] (segment ignored)
 		0x0F, 0x05, // syscall
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -1554,7 +1554,7 @@ test_cpu_real_world_gcc_instructions_endbr_popcnt_movbe_flags :: proc(t: ^testin
 
 	byte_order.write_u64_little_endian(m.ram, int(data_frame), 0x0123_4567_89AB_CDEF)
 
-	code := [?]u8 {
+	code := u8 .[
 		0xF3, 0x0F, 0x1E, 0xFA, // endbr64
 		0xF3, 0x48, 0x0F, 0xB8, 0xC3, // popcnt rax, rbx
 		0xF3, 0x0F, 0xB8, 0xD2, // popcnt edx, edx (0 -> ZF=1)
@@ -1569,7 +1569,7 @@ test_cpu_real_world_gcc_instructions_endbr_popcnt_movbe_flags :: proc(t: ^testin
 		0xE3, 0x02, // jrcxz +2 (taken since rcx == 0)
 		0x0F, 0x0B, // ud2 (skipped)
 		0x0F, 0x05, // syscall
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cpu: Processor_State
@@ -1587,12 +1587,12 @@ test_cpu_real_world_gcc_instructions_endbr_popcnt_movbe_flags :: proc(t: ^testin
 	testing.expect(t, (cpu.rflags & RFLAGS_ZF) != 0, "POPCNT 0 must set ZF=1")
 
 	// POPCNT without F3 prefix and MOVBE with register operand must fault Invalid_Opcode.
-	bad_popcnt := [?]u8{0x48, 0x0F, 0xB8, 0xC3}
+	bad_popcnt := u8.[0x48, 0x0F, 0xB8, 0xC3]
 	test_load_code(&m, code_frame, bad_popcnt[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	testing.expect_value(t, processor_step(&cpu, m.ram), Step_Outcome.Invalid_Opcode)
 
-	bad_movbe := [?]u8{0x48, 0x0F, 0x38, 0xF0, 0xC3}
+	bad_movbe := u8.[0x48, 0x0F, 0x38, 0xF0, 0xC3]
 	test_load_code(&m, code_frame, bad_movbe[:])
 	processor_init(&cpu, m.cr3, code_va, 0)
 	testing.expect_value(t, processor_step(&cpu, m.ram), Step_Outcome.Invalid_Opcode)
@@ -1622,7 +1622,7 @@ test_cpu_string_scas_cmps_lods_and_rep_qword_chunks :: proc(t: ^testing.T) {
 	for i in 0 ..< len(str) {
 		m.ram[int(data_frame) + i] = str[i]
 	}
-	scas_code := [?]u8{0xF2, 0xAE, 0xCC} // repne scasb; int3
+	scas_code := u8.[0xF2, 0xAE, 0xCC] // repne scasb; int3
 	test_load_code(&m, code_frame, scas_code[:])
 	cpu: Processor_State
 	processor_init(&cpu, m.cr3, code_va, 0)
@@ -1635,7 +1635,7 @@ test_cpu_string_scas_cmps_lods_and_rep_qword_chunks :: proc(t: ^testing.T) {
 	testing.expect(t, (cpu.rflags & RFLAGS_ZF) != 0, "REPNE SCASB stops with ZF=1 on NUL")
 
 	// 2. REP STOSQ + REP MOVSQ + REPE CMPSQ + LODSQ match single-step execution.
-	qword_code := [?]u8 {
+	qword_code := u8 .[
 		0xF3, 0x48, 0xAB, // rep stosq
 		0x48, 0xB9, 16, 0, 0, 0, 0, 0, 0, 0, // mov rcx, 16
 		0xF3, 0x48, 0xA5, // rep movsq
@@ -1646,7 +1646,7 @@ test_cpu_string_scas_cmps_lods_and_rep_qword_chunks :: proc(t: ^testing.T) {
 		0x48, 0x8D, 0x76, 0xF8, // lea rsi, [rsi - 8] (preserves ZF)
 		0x48, 0xAD, // lodsq
 		0x0F, 0x05, // syscall
-	}
+	]
 	test_load_code(&m, code_frame, qword_code[:])
 	start: Processor_State
 	processor_init(&start, m.cr3, code_va, 0)
@@ -1682,7 +1682,7 @@ test_cpu_block_cache_throughput_and_determinism :: proc(t: ^testing.T) {
 	//   dec rcx                   (48 FF C9)
 	//   jnz loop                  (75 F2)
 	//   syscall                   (0F 05)
-	code := [?]u8 {
+	code := u8 .[
 		0x31, 0xC0,
 		0x48, 0x01, 0xC8,
 		0x48, 0x89, 0x07,
@@ -1690,7 +1690,7 @@ test_cpu_block_cache_throughput_and_determinism :: proc(t: ^testing.T) {
 		0x48, 0xFF, 0xC9,
 		0x75, 0xF2,
 		0x0F, 0x05,
-	}
+	]
 	test_load_code(&m, code_frame, code[:])
 
 	cache := (^Block_Cache)(_rt.heap_alloc(size_of(Block_Cache)))
@@ -1749,7 +1749,7 @@ test_cpu_fast_decoded_extended_ops_parity :: proc(t: ^testing.T) {
 
 	// Loop runs 4 iterations so iteration 0 records the block and iterations 1..3
 	// run every newly added Fast_Decoded_Op through block_run / block_run_extended.
-	code := [?]u8{
+	code := u8.[
 		// Loop head:
 		0x48, 0xFF, 0xC0,             // inc rax
 		0xFF, 0xC3,                   // inc ebx
@@ -1804,7 +1804,7 @@ test_cpu_fast_decoded_extended_ops_parity :: proc(t: ^testing.T) {
 		0x48, 0xFF, 0xC9,             // dec rcx
 		0x0F, 0x85, 0x5E, 0xFF, 0xFF, 0xFF, // jne loop_head (rel32 = -162)
 		0x0F, 0x05,                   // syscall
-	}
+	]
 	// Patch exact rel32 back to offset 0 (instruction starts at len(code)-8, next_rip at len(code)-2).
 	jne_next := len(code) - 2
 	rel := i32(0 - jne_next)
@@ -1848,10 +1848,10 @@ test_cpu_fast_decoded_extended_ops_parity :: proc(t: ^testing.T) {
 
 	// Verify fault atomicity on read-only page for Alu_MR32 (`add [rdi], eax`) in cached block.
 	fault_va := code_va + 0x400
-	fault_code := [?]u8{
+	fault_code := u8.[
 		0x90,       // nop (so block records at least 1 instruction before faulting)
 		0x01, 0x07, // add dword ptr [rdi], eax
-	}
+	]
 	copy(m.ram[int(code_pa) + 0x400:], fault_code[:])
 	// First run against writable data_va so the block is recorded with Alu_MR32 fast op.
 	processor_init(&cached_cpu, m.cr3, fault_va, 0)

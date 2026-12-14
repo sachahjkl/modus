@@ -293,12 +293,12 @@ tiling_chrome_has_zero_window_buttons :: proc(t: ^testing.T) {
 
 	right := 10 + client.width + 2 * BORDER
 	bottom := 40 + TILING_TAB_HEIGHT
-	edges := [?]interface.Rectangle{
+	edges := interface.Rectangle.[
 		{10, 40, right, 41},
 		{10, bottom - 1, right, bottom},
 		{10, 41, 11, bottom - 1},
 		{right - 1, 41, right, bottom - 1},
-	}
+	]
 	for edge, index in edges {
 		testing.expect_value(t, interface.record_rectangle(tiled_table.records[4 + index]), edge)
 		testing.expect_value(t, interface.record_rectangle(i3_float_table.records[4 + index]), edge)
@@ -337,7 +337,7 @@ tiling_focused_title_outline_keeps_contrast :: proc(t: ^testing.T) {
 		live_high_contrast = saved_high_contrast
 	}
 
-	appearances := [?]graphics.Appearance{.Dark, .Light}
+	appearances := graphics.Appearance.[.Dark, .Light]
 	for appearance in appearances {
 		graphics.appearance_use(appearance)
 		graphics.contrast_use(.Standard)
@@ -608,10 +608,10 @@ protected_wifi_card_follows_primary_screen :: proc(t: ^testing.T) {
 	card.tiling_rect = {1440, 0, 480, 540}
 	card.window_serial = 103
 	card.x, card.y = 90, 110
-	requests := [?]wmp.Layout_Tx_Command{
+	requests := wmp.Layout_Tx_Command.[
 		{op = .Set_Geometry, surface_id = card.window_serial, x = 771, y = 6, width = 750, height = 800},
 		{op = .Set_Visibility, surface_id = card.window_serial, visible = false},
-	}
+	]
 	ipc_planes_apply_wm_commands(requests[:])
 	testing.expect(t, !card.tiling_hidden && card.x == 90 && card.y == 110)
 	tiling_notify_window_opened(0)
@@ -1110,11 +1110,11 @@ palette_dual_mode_apps_launcher_and_metadata :: proc(t: ^testing.T) {
 	}
 
 	// Verify metadata lookup covers all key desktop modules.
-	required_modules := [?]string{
+	required_modules := string.[
 		"console", "files", "monitor", "notes", "settings",
 		"clock", "calendar", "agenda", "code", "edit",
 		"linux", "manual", "grants", "debugger_window",
-	}
+	]
 	for name in required_modules {
 		meta, ok := palette_app_metadata(name)
 		testing.expect(t, ok)
@@ -1564,13 +1564,13 @@ tiling_alt_workspaces_and_ipc_no_pingpong :: proc(t: ^testing.T) {
 	//    Set_Visibility(false) for workspace-0 window must NOT yank workspace
 	//    back to 0 and must NOT add screen damage.
 	damage_count = 0
-	stale_batch := [?]wmp.Layout_Tx_Command{
+	stale_batch := wmp.Layout_Tx_Command.[
 		{op = .Begin_Tx, tx_id = 1, workspace = 0},
 		{op = .Set_Decoration, tx_id = 1, surface_id = 42, decoration = .Server, workspace = 0},
 		{op = .Set_Visibility, tx_id = 1, surface_id = 42, visible = false, workspace = 0},
 		{op = .Set_Focus, tx_id = 1, surface_id = 42, visible = true, workspace = 0},
 		{op = .Commit_Tx, tx_id = 1, workspace = 0},
-	}
+	]
 	ipc_planes_apply_wm_commands(stale_batch[:])
 	testing.expect_value(t, desktop_workspace_index, 1)
 	testing.expect_value(t, damage_count, 0)
@@ -1581,12 +1581,12 @@ tiling_alt_workspaces_and_ipc_no_pingpong :: proc(t: ^testing.T) {
 	testing.expect(t, tiling_shortcut_key(0x02, '1', true, display.MODIFIER_ALT))
 	testing.expect_value(t, desktop_workspace_index, 0)
 	damage_count = 0
-	idle_batch := [?]wmp.Layout_Tx_Command{
+	idle_batch := wmp.Layout_Tx_Command.[
 		{op = .Begin_Tx, tx_id = 2, workspace = 0},
 		{op = .Set_Decoration, tx_id = 2, surface_id = 42, decoration = .Server, workspace = 0},
 		{op = .Set_Focus, tx_id = 2, surface_id = 42, visible = true, workspace = 0},
 		{op = .Commit_Tx, tx_id = 2, workspace = 0},
-	}
+	]
 	ipc_planes_apply_wm_commands(idle_batch[:])
 	testing.expect_value(t, damage_count, 0)
 }
@@ -1837,13 +1837,13 @@ tiling_workspace_switch_preserves_floating_and_bsp_geometry :: proc(t: ^testing.
 
 	// External WM attempts to clobber tracked floating window 2 and tiled window 0:
 	// compositor's tiling_controller_state is single authority, so both are ignored.
-	clobber_batch := [?]wmp.Layout_Tx_Command{
+	clobber_batch := wmp.Layout_Tx_Command.[
 		{op = .Begin_Tx, tx_id = 10, workspace = 0},
 		{op = .Set_Geometry, tx_id = 10, surface_id = 103, x = 50, y = 50, width = 800, height = 600, workspace = 0},
 		{op = .Set_Visibility, tx_id = 10, surface_id = 103, visible = false, workspace = 0},
 		{op = .Set_Geometry, tx_id = 10, surface_id = 101, x = 0, y = 0, width = 300, height = 300, workspace = 0},
 		{op = .Commit_Tx, tx_id = 10, workspace = 0},
-	}
+	]
 	ipc_planes_apply_wm_commands(clobber_batch[:])
 	testing.expect_value(t, clients[2].x, -120)
 	testing.expect_value(t, clients[2].y, 140)
@@ -1927,7 +1927,7 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 	work := tiling_work_rect() // {0, 0, 1280, 696}
 
 	testing.expect_value(t, window_title_height_of(&clients[1]), TILING_TAB_HEIGHT)
-	modes := [?]Tiling_Mode{.Tabbed, .Stacked}
+	modes := Tiling_Mode.[.Tabbed, .Stacked]
 	for mode, index in modes {
 		clients[0].resize_asked = false
 		clients[1].resize_asked = false
@@ -1970,11 +1970,11 @@ tiling_layout_mode_transitions_preserve_and_restore_geometry :: proc(t: ^testing
 		frame_records(&table, client, tile.x, tile.y, width, height, title_height, true, false, true, false, true)
 		testing.expect_value(t, table.record_count, 3)
 		right, bottom := tile.x + tile.width, tile.y + tile.height
-		edges := [?]interface.Rectangle{
+		edges := interface.Rectangle.[
 			{tile.x, bottom - BORDER - 1, right, bottom},
 			{tile.x, tile.y, content_x + 1, bottom - BORDER},
 			{right - BORDER - 1, tile.y, right, bottom - BORDER},
-		}
+		]
 		for edge, edge_index in edges {
 			testing.expect_value(t, draw_record.Draw_Kind(table.records[edge_index].kind), draw_record.Draw_Kind.Rectangle)
 			testing.expect_value(t, interface.record_rectangle(table.records[edge_index]), edge)
@@ -2099,7 +2099,7 @@ tiling_floating_window_covers_headers :: proc(t: ^testing.T) {
 	floating.has_saved_float_rect = true
 	testing.expect(t, tiling_toggle_window_floating(1))
 
-	modes := [?]Tiling_Mode{.Stacked, .Tabbed}
+	modes := Tiling_Mode.[.Stacked, .Tabbed]
 	for mode in modes {
 		tiling_set_workspace_mode(0, mode)
 		screen_build(0, nil)

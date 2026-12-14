@@ -28,7 +28,7 @@ Test_File :: struct {
 // this test was written (77 modules, 9 resources), in the order of the
 // image.
 @(private = "file", rodata)
-image_of_today := [?]Test_File {
+image_of_today := Test_File .[
 	{"root", 249856, .Entry},
 	{"input", 20480, .Entry},
 	{"compositor", 166219, .Entry},
@@ -111,7 +111,7 @@ image_of_today := [?]Test_File {
 	{"font_outlines", 194912, .Resource},
 	{"system_description", 6816, .Resource},
 	{"system_description_signature", 64, .Resource},
-}
+]
 
 @(private = "file")
 layout_of :: proc(layout: ^Layout, files: []Test_File, failed_name: string, strip_width, names_width: int) {
@@ -197,17 +197,17 @@ names_check :: proc(t: ^testing.T, layout: ^Layout, width: int, case_name: strin
 the_strip_fills_the_width :: proc(t: ^testing.T) {
 	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
 	defer _rt.heap_free(layout)
-	one_large := [?]Test_File{{"large", 1_000_000, .Entry}, {"a", 10, .Entry}, {"b", 10, .No_Entry}, {"c", 10, .Resource}}
-	all_empty := [?]Test_File{{"a", 0, .Entry}, {"b", 0, .Entry}, {"c", 0, .Resource}}
-	alone := [?]Test_File{{"alone", 12345, .No_Entry}}
-	equal := [?]Test_File{{"a", 7, .Resource}, {"b", 7, .Resource}, {"c", 7, .Resource}}
+	one_large := Test_File.[{"large", 1_000_000, .Entry}, {"a", 10, .Entry}, {"b", 10, .No_Entry}, {"c", 10, .Resource}]
+	all_empty := Test_File.[{"a", 0, .Entry}, {"b", 0, .Entry}, {"c", 0, .Resource}]
+	alone := Test_File.[{"alone", 12345, .No_Entry}]
+	equal := Test_File.[{"a", 7, .Resource}, {"b", 7, .Resource}, {"c", 7, .Resource}]
 	many: [300]Test_File
 	for &file, index in many {
 		file = {"many", u64(index * 7919 % 1000), File_Kind(index % 3)}
 	}
-	cases := [?][]Test_File{one_large[:], all_empty[:], alone[:], equal[:], many[:], image_of_today[:]}
+	cases := ([]Test_File).[one_large[:], all_empty[:], alone[:], equal[:], many[:], image_of_today[:]]
 	for files, case_index in cases {
-		for width in ([?]int{CARD_WIDTH, 100, 37, 1}) {
+		for width in (int.[CARD_WIDTH, 100, 37, 1]) {
 			layout_of(layout, files, "", width, NAMES_WIDTH)
 			case_name := "a list of sizes"
 			if case_index == len(cases) - 1 {
@@ -258,9 +258,9 @@ the_smallest_files_leave_a_narrow_strip :: proc(t: ^testing.T) {
 the_order_is_stable :: proc(t: ^testing.T) {
 	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
 	defer _rt.heap_free(layout)
-	files := [?]Test_File{{"resource", 50, .Resource}, {"first", 10, .Entry}, {"no_entry", 90, .No_Entry}, {"second", 10, .Entry}, {"large", 20, .Entry}, {"third", 10, .Entry}}
+	files := Test_File.[{"resource", 50, .Resource}, {"first", 10, .Entry}, {"no_entry", 90, .No_Entry}, {"second", 10, .Entry}, {"large", 20, .Entry}, {"third", 10, .Entry}]
 	layout_of(layout, files[:], "", CARD_WIDTH, NAMES_WIDTH)
-	expected := [?]string{"large", "first", "second", "third", "no_entry", "resource"}
+	expected := string.["large", "first", "second", "third", "no_entry", "resource"]
 	testing.expect_value(t, layout.file_count, len(expected))
 	for name, index in expected {
 		testing.expect(t, layout.files[index].name == name, "place %d: %s, not %s")
@@ -275,8 +275,8 @@ the_order_is_stable :: proc(t: ^testing.T) {
 names_are_whole_or_absent :: proc(t: ^testing.T) {
 	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
 	defer _rt.heap_free(layout)
-	long_names := [?]Test_File{{"a_name_much_wider_than_the_names_of_the_card", 900, .Entry}, {"short", 800, .Entry}, {"b", 1, .Resource}}
-	for width in ([?]int{NAMES_WIDTH, 200, 64, 8}) {
+	long_names := Test_File.[{"a_name_much_wider_than_the_names_of_the_card", 900, .Entry}, {"short", 800, .Entry}, {"b", 1, .Resource}]
+	for width in (int.[NAMES_WIDTH, 200, 64, 8]) {
 		layout_of(layout, image_of_today[:], "", CARD_WIDTH, width)
 		names_check(t, layout, width, "the image of today")
 		layout_of(layout, long_names[:], "", CARD_WIDTH, width)
@@ -300,7 +300,7 @@ the_image_of_today_names_twelve_files :: proc(t: ^testing.T) {
 	testing.expect_value(t, layout.kinds[.No_Entry].count, 10)
 	testing.expect_value(t, layout.kinds[.Resource].count, 5)
 	// The largest module with an entry, module with no entry and resource each have a tile.
-	for name in ([?]string{"console", "cryptography", "pointers_posy"}) {
+	for name in (string.["console", "cryptography", "pointers_posy"]) {
 		found := false
 		for &tile in layout.tiles[:layout.tile_count] {
 			if layout.files[tile.file].name == name {
@@ -315,7 +315,7 @@ the_image_of_today_names_twelve_files :: proc(t: ^testing.T) {
 the_failed_file_is_marked :: proc(t: ^testing.T) {
 	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
 	defer _rt.heap_free(layout)
-	for failed_name in ([?]string{"console", "lonely", "system_description_signature"}) {
+	for failed_name in (string.["console", "lonely", "system_description_signature"]) {
 		layout_of(layout, image_of_today[:], failed_name, CARD_WIDTH, NAMES_WIDTH)
 		strip_check(t, layout, CARD_WIDTH, failed_name)
 		marked := 0

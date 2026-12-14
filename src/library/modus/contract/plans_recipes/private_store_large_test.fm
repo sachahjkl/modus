@@ -16,7 +16,7 @@ private_store_list_pages_in_order :: proc(t: ^testing.T) {
 	store := (^Memory_Private_Store)(_rt.heap_alloc(size_of(Memory_Private_Store)))
 	defer _rt.heap_free(store)
 	port := memory_private_store_port(store)
-	for name in ([?]string{"c", "a", "b", "d"}) {
+	for name in (string.["c", "a", "b", "d"]) {
 		testing.expect_value(t, private_store_write(&port, name, []u8{1}), Private_Store_Status.Ok)
 	}
 	testing.expect_value(t, private_store_remove(&port, "b"), Private_Store_Status.Ok)

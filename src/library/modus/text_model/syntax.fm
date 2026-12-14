@@ -171,55 +171,55 @@ word_in_list :: proc "contextless" (slice: []u8, words: []string) -> bool {
 }
 
 @(private = "file")
-c_keywords := [?]string {
+c_keywords := string .[
 	"auto", "break", "case", "const", "continue", "default", "do", "else",
 	"enum", "extern", "for", "goto", "if", "inline", "register", "restrict",
 	"return", "sizeof", "static", "struct", "switch", "typedef", "union",
 	"volatile", "while", "_Static_assert", "_Alignof", "_Alignas",
-}
+]
 
 @(private = "file")
-c_types := [?]string {
+c_types := string .[
 	"void", "char", "short", "int", "long", "float", "double", "signed",
 	"unsigned", "bool", "_Bool", "size_t", "ssize_t", "ptrdiff_t",
 	"intptr_t", "uintptr_t", "int8_t", "int16_t", "int32_t", "int64_t",
 	"uint8_t", "uint16_t", "uint32_t", "uint64_t",
-}
+]
 
 @(private = "file")
-c_literals := [?]string{"NULL", "true", "false"}
+c_literals := string.["NULL", "true", "false"]
 
 @(private = "file")
-lex_keywords := [?]string {
+lex_keywords := string .[
 	"let", "in", "with", "if", "then", "else", "and", "or", "not",
 	"lexicon", "plan", "recipe", "module", "store", "here", "catalog",
 	"where", "columns", "sort", "filter", "map", "first", "count",
-}
+]
 
 @(private = "file")
-lex_literals := [?]string{"true", "false", "B", "KiB", "MiB", "GiB", "ns", "us", "ms", "s"}
+lex_literals := string.["true", "false", "B", "KiB", "MiB", "GiB", "ns", "us", "ms", "s"]
 
 @(private = "file")
-odin_keywords := [?]string {
+odin_keywords := string .[
 	"package", "import", "proc", "struct", "enum", "union", "bit_set",
 	"map", "distinct", "if", "else", "when", "for", "in", "not_in",
 	"switch", "case", "return", "defer", "break", "continue", "fallthrough",
 	"or_return", "or_else", "or_break", "or_continue", "cast", "transmute",
 	"auto_cast", "context", "using", "foreign", "where", "do", "dynamic",
 	"matrix", "bit_field", "asm",
-}
+]
 
 @(private = "file")
-odin_types := [?]string {
+odin_types := string .[
 	"bool", "b8", "b16", "b32", "b64",
 	"i8", "i16", "i32", "i64", "i128", "int",
 	"u8", "u16", "u32", "u64", "u128", "uint", "uintptr",
 	"f16", "f32", "f64", "rune", "byte", "string", "cstring",
 	"rawptr", "any", "typeid",
-}
+]
 
 @(private = "file")
-odin_literals := [?]string{"nil", "true", "false"}
+odin_literals := string.["nil", "true", "false"]
 
 @(private = "file")
 classify_identifier :: proc "contextless" (lang: Syntax_Language, word: []u8, next_non_space: u8) -> graphics.Code_Class {

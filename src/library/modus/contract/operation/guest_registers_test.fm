@@ -31,7 +31,7 @@ LONG_MODE_REGISTERS :: Guest_Registers {
 guest_registers_with_a_reserved_flag_are_refused :: proc(t: ^testing.T) {
 	// The reserved bits of the flags register, from the manual of the
 	// processor: 3, 5, 15, then 22 to 63.
-	reserved_bits := [?]u64{3, 5, 15, 22, 31, 32, 63}
+	reserved_bits := u64.[3, 5, 15, 22, 31, 32, 63]
 	for bit in reserved_bits {
 		alone := Guest_Registers{rflags = u64(1) << bit}
 		testing.expect(t, refusal_of(alone) == .Flags, "the reserved bit %v is refused")
@@ -78,14 +78,14 @@ guest_registers_with_a_reserved_flag_are_refused :: proc(t: ^testing.T) {
 // bits that no processor accepts, are refused before the entry.
 @(test)
 guest_control_registers_with_a_reserved_bit_are_refused :: proc(t: ^testing.T) {
-	for bit in ([?]u64{32, 33, 62, 63}) {
+	for bit in (u64.[32, 33, 62, 63]) {
 		testing.expect(t, refusal_of({cr0 = u64(1) << bit}) == .Control_0, "cr0 bit %v")
 	}
 	testing.expect_value(t, refusal_of({cr0 = max(u64)}), Guest_Registers_Refusal.Control_0)
 	// NW without CD, and PG without PE.
 	testing.expect_value(t, refusal_of({cr0 = GUEST_CONTROL_0_NOT_WRITE_THROUGH}), Guest_Registers_Refusal.Control_0)
 	testing.expect_value(t, refusal_of({cr0 = GUEST_CONTROL_0_PAGING}), Guest_Registers_Refusal.Control_0)
-	for bit in ([?]u64{52, 53, 63}) {
+	for bit in (u64.[52, 53, 63]) {
 		testing.expect(t, refusal_of({cr3 = u64(1) << bit}) == .Control_3, "cr3 bit %v")
 	}
 	testing.expect_value(t, refusal_of({cr3 = max(u64)}), Guest_Registers_Refusal.Control_3)
@@ -141,12 +141,12 @@ guest_long_mode_needs_each_of_its_bits :: proc(t: ^testing.T) {
 
 	// The addresses at the edges of the canonical halves, with 48 bits and
 	// with 57.
-	for address in ([?]u64{0x0000_8000_0000_0000, 0xFFFF_7FFF_FFFF_FFFF, 0x0001_0000_0000_0000, max(u64) &~ (u64(1) << 63)}) {
+	for address in (u64.[0x0000_8000_0000_0000, 0xFFFF_7FFF_FFFF_FFFF, 0x0001_0000_0000_0000, max(u64) &~ (u64(1) << 63)]) {
 		non_canonical := registers
 		non_canonical.rip = address
 		testing.expect(t, refusal_of(non_canonical) == .Instruction_Address, "rip %x is not canonical")
 	}
-	for address in ([?]u64{0, 0x0000_7FFF_FFFF_FFFF, 0xFFFF_8000_0000_0000, max(u64)}) {
+	for address in (u64.[0, 0x0000_7FFF_FFFF_FFFF, 0xFFFF_8000_0000_0000, max(u64)]) {
 		canonical := registers
 		canonical.rip = address
 		testing.expect(t, refusal_of(canonical) == .None, "rip %x is canonical")
@@ -167,7 +167,7 @@ guest_long_mode_needs_each_of_its_bits :: proc(t: ^testing.T) {
 // each mode needs the control registers of that mode.
 @(test)
 guest_mode_load_border_and_modes :: proc(t: ^testing.T) {
-	for word in ([?]u8{4, 5, 128, max(u8)}) {
+	for word in (u8.[4, 5, 128, max(u8)]) {
 		testing.expect(t, refusal_of({mode_load = word}) == .Mode_Load, "mode word %v")
 	}
 	protected := Guest_Registers{cr0 = GUEST_CONTROL_0_PROTECTION}
@@ -203,10 +203,10 @@ guest_mode_load_border_and_modes :: proc(t: ^testing.T) {
 // refused.
 @(test)
 guest_event_border_vectors_and_error_codes :: proc(t: ^testing.T) {
-	for word in ([?]u8{5, 6, 128, max(u8)}) {
+	for word in (u8.[5, 6, 128, max(u8)]) {
 		testing.expect(t, refusal_of({inject_kind = word}) == .Inject_Kind, "kind word %v")
 	}
-	for valid in ([?]u8{2, 3, max(u8)}) {
+	for valid in (u8.[2, 3, max(u8)]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Exception), inject_vector = 13, inject_error_code_valid = valid}) == .Inject_Kind, "error code valid %v")
 	}
 	// None takes nothing.
@@ -216,21 +216,21 @@ guest_event_border_vectors_and_error_codes :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal_of({inject_error_code = 1}), Guest_Registers_Refusal.Inject_Error_Code)
 	testing.expect_value(t, refusal_of({inject_error_code = max(u32)}), Guest_Registers_Refusal.Inject_Error_Code)
 	// The non-maskable interrupt is the vector 2 only.
-	for vector in ([?]u8{0, 1, 3, 32, max(u8)}) {
+	for vector in (u8.[0, 1, 3, 32, max(u8)]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Non_Maskable_Interrupt), inject_vector = vector}) == .Inject_Vector, "non-maskable vector %v")
 	}
 	testing.expect_value(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Non_Maskable_Interrupt), inject_vector = 2, inject_error_code_valid = 1}), Guest_Registers_Refusal.Inject_Error_Code)
 	// An exception is a vector below 32, not 2, 15, 18, 22 to 27 or 31.
-	for vector in ([?]u8{2, 15, 18, 22, 27, 31, 32, 33, max(u8)}) {
+	for vector in (u8.[2, 15, 18, 22, 27, 31, 32, 33, max(u8)]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Exception), inject_vector = vector}) == .Inject_Vector, "exception vector %v")
 	}
 	// An error code only for the exceptions that push one.
-	for vector in ([?]u8{0, 1, 3, 6, 7, 9, 16, 19, 20, 28}) {
+	for vector in (u8.[0, 1, 3, 6, 7, 9, 16, 19, 20, 28]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Exception), inject_vector = vector, inject_error_code_valid = 1}) == .Inject_Error_Code, "exception %v pushes no error code")
 	}
 	// An external interrupt is a vector from 32: below, the guest would take
 	// it for an exception.
-	for vector in ([?]u8{0, 1, 2, 8, 14, 18, 31}) {
+	for vector in (u8.[0, 1, 2, 8, 14, 18, 31]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.External_Interrupt), inject_vector = vector}) == .Inject_Vector, "external vector %v")
 	}
 	testing.expect_value(t, GUEST_VECTOR_FIRST_EXTERNAL, 32)
@@ -242,14 +242,14 @@ guest_event_border_vectors_and_error_codes :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal_of({reserved = {0, 0x80}}), Guest_Registers_Refusal.Reserved)
 	testing.expect_value(t, refusal_of({reserved = {max(u8), max(u8)}}), Guest_Registers_Refusal.Reserved)
 	// The successful cases last.
-	for vector in ([?]u8{8, 10, 11, 12, 13, 14, 17, 21, 29, 30}) {
+	for vector in (u8.[8, 10, 11, 12, 13, 14, 17, 21, 29, 30]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Exception), inject_vector = vector, inject_error_code_valid = 1, inject_error_code = max(u32)}) == .None, "exception %v with its error code")
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Exception), inject_vector = vector}) == .None, "exception %v in real mode, with no error code")
 	}
-	for vector in ([?]u8{0, 3, 8, 32, max(u8)}) {
+	for vector in (u8.[0, 3, 8, 32, max(u8)]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Software_Interrupt), inject_vector = vector}) == .None, "software vector %v")
 	}
-	for vector in ([?]u8{32, 33, 0x80, max(u8)}) {
+	for vector in (u8.[32, 33, 0x80, max(u8)]) {
 		testing.expect(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.External_Interrupt), inject_vector = vector}) == .None, "external vector %v")
 	}
 	testing.expect_value(t, refusal_of({inject_kind = u8(Guest_Inject_Kind.Non_Maskable_Interrupt), inject_vector = 2}), Guest_Registers_Refusal.None)
@@ -260,7 +260,7 @@ guest_event_border_vectors_and_error_codes :: proc(t: ^testing.T) {
 // that the checks give, and the checks give the requests as members.
 @(test)
 guest_registers_refusal_agrees_with_the_check :: proc(t: ^testing.T) {
-	records := [?]Guest_Registers{{}, {rflags = max(u64)}, {cr4 = u64(1) << 13}, {mode_load = max(u8)}, {inject_kind = 5}, {reserved = {1, 0}}, {interrupt_shadow = 2}, {event_pending = 2}, {interrupt_shadow = 1, inject_kind = u8(Guest_Inject_Kind.Non_Maskable_Interrupt), inject_vector = 2}, {interrupt_shadow = 1, inject_kind = u8(Guest_Inject_Kind.External_Interrupt), inject_vector = 0x30}, LONG_MODE_REGISTERS}
+	records := Guest_Registers.[{}, {rflags = max(u64)}, {cr4 = u64(1) << 13}, {mode_load = max(u8)}, {inject_kind = 5}, {reserved = {1, 0}}, {interrupt_shadow = 2}, {event_pending = 2}, {interrupt_shadow = 1, inject_kind = u8(Guest_Inject_Kind.Non_Maskable_Interrupt), inject_vector = 2}, {interrupt_shadow = 1, inject_kind = u8(Guest_Inject_Kind.External_Interrupt), inject_vector = 0x30}, LONG_MODE_REGISTERS]
 	for registers in records {
 		testing.expect_value(t, guest_registers_refusal(registers), refusal_of(registers) != .None)
 	}
@@ -286,7 +286,7 @@ guest_registers_refusal_agrees_with_the_check :: proc(t: ^testing.T) {
 // exception and a software interrupt in the shadow are accepted.
 @(test)
 guest_interrupt_shadow_border :: proc(t: ^testing.T) {
-	for word in ([?]u8{2, 3, 0x80, max(u8)}) {
+	for word in (u8.[2, 3, 0x80, max(u8)]) {
 		testing.expect(t, refusal_of({interrupt_shadow = word}) == .Interrupt_Shadow, "shadow word %v")
 		testing.expect(t, refusal_of({interrupt_shadow = word, reserved = {1, 1}}) == .Interrupt_Shadow, "shadow word %v before the reserved bytes")
 	}
@@ -325,7 +325,7 @@ guest_interrupt_shadow_border :: proc(t: ^testing.T) {
 // each other value is refused, before the reserved bytes.
 @(test)
 guest_event_pending_border :: proc(t: ^testing.T) {
-	for word in ([?]u8{2, 3, 0x80, max(u8)}) {
+	for word in (u8.[2, 3, 0x80, max(u8)]) {
 		testing.expect(t, refusal_of({event_pending = word}) == .Event_Pending, "pending word %v")
 		testing.expect(t, refusal_of({event_pending = word, reserved = {1, 1}}) == .Event_Pending, "pending word %v before the reserved bytes")
 	}
@@ -361,19 +361,19 @@ map_write_combining_border :: proc(t: ^testing.T) {
 	testing.expect(t, PROTECT_FLAGS_KNOWN & (u64(1) << u64(Map_Flag.Write_Combining)) == 0)
 	// Normal memory, and the device memory of a screen (Display_Memory),
 	// which has the entry of the firmware: the kernel passes false for both.
-	for flags in ([?]Map_Flags{{.Write_Combining}, {.Write_Combining, .Write}, {.Write_Combining, .No_Access}, {.Write_Combining, .At_Address_Zero}}) {
+	for flags in (Map_Flags.[{.Write_Combining}, {.Write_Combining, .Write}, {.Write_Combining, .No_Access}, {.Write_Combining, .At_Address_Zero}]) {
 		testing.expect(t, map_write_combining_refused(flags, false), "%v on normal memory or a screen")
 	}
-	for flags in ([?]Map_Flags{{.Write_Combining, .Execute}, {.Write_Combining, .Write, .Execute, .No_Access}, {.Write_Combining, .Execute, .At_Address_Zero}}) {
+	for flags in (Map_Flags.[{.Write_Combining, .Execute}, {.Write_Combining, .Write, .Execute, .No_Access}, {.Write_Combining, .Execute, .At_Address_Zero}]) {
 		testing.expect(t, map_write_combining_refused(flags, true), "%v on device memory")
 		testing.expect(t, map_write_combining_refused(flags, false), "%v on normal memory")
 	}
 	// The successful cases last.
-	for flags in ([?]Map_Flags{{}, {.Write}, {.Execute}, {.Write, .Execute, .No_Access}}) {
+	for flags in (Map_Flags.[{}, {.Write}, {.Execute}, {.Write, .Execute, .No_Access}]) {
 		testing.expect(t, !map_write_combining_refused(flags, false), "%v with no Write_Combining")
 		testing.expect(t, !map_write_combining_refused(flags, true), "%v with no Write_Combining on device memory")
 	}
-	for flags in ([?]Map_Flags{{.Write_Combining}, {.Write_Combining, .Write}, {.Write_Combining, .Write, .No_Access}, {.Write_Combining, .Receive_Handles}}) {
+	for flags in (Map_Flags.[{.Write_Combining}, {.Write_Combining, .Write}, {.Write_Combining, .Write, .No_Access}, {.Write_Combining, .Receive_Handles}]) {
 		testing.expect(t, !map_write_combining_refused(flags, true), "%v on device memory")
 	}
 }
@@ -381,7 +381,7 @@ map_write_combining_border :: proc(t: ^testing.T) {
 // The index of a guest processor: 0 to 3, nothing past.
 @(test)
 guest_processor_index_bounds :: proc(t: ^testing.T) {
-	for word in ([?]u64{GUEST_PROCESSOR_CAPACITY, GUEST_PROCESSOR_CAPACITY + 1, u64(max(u32)), u64(max(u32)) + 1, max(u64)}) {
+	for word in (u64.[GUEST_PROCESSOR_CAPACITY, GUEST_PROCESSOR_CAPACITY + 1, u64(max(u32)), u64(max(u32)) + 1, max(u64)]) {
 		_, ok := guest_processor_of_word(word)
 		testing.expect(t, !ok, "processor word %v is refused")
 	}
@@ -407,8 +407,8 @@ guest_processor_index_bounds :: proc(t: ^testing.T) {
 guest_registers_system_state_refusals :: proc(t: ^testing.T) {
 	// The edges of the four-level width: the last canonical address of each
 	// half, and the first address past each.
-	not_canonical := [?]u64{0x0000_8000_0000_0000, 0xFFFF_7FFF_FFFF_FFFF, 0x0001_0000_0000_0000, 0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0xFFFE_FFFF_FFFF_FFFF}
-	for mode_registers in ([?]Guest_Registers{{}, LONG_MODE_REGISTERS}) {
+	not_canonical := u64.[0x0000_8000_0000_0000, 0xFFFF_7FFF_FFFF_FFFF, 0x0001_0000_0000_0000, 0x8000_0000_0000_0000, 0x7FFF_FFFF_FFFF_FFFF, 0xFFFE_FFFF_FFFF_FFFF]
+	for mode_registers in (Guest_Registers.[{}, LONG_MODE_REGISTERS]) {
 		for address in not_canonical {
 			registers := mode_registers
 			registers.lstar = address
@@ -432,7 +432,7 @@ guest_registers_system_state_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal_of(both), Guest_Registers_Refusal.System_Call_Address)
 	both.rip = 0x0000_8000_0000_0000
 	testing.expect_value(t, refusal_of(both), Guest_Registers_Refusal.Instruction_Address)
-	for bit in ([?]u64{32, 33, 47, 63}) {
+	for bit in (u64.[32, 33, 47, 63]) {
 		testing.expect(t, refusal_of({sfmask = u64(1) << bit}) == .System_Call_Mask, "sfmask bit %v is refused")
 	}
 	testing.expect_value(t, refusal_of({sfmask = max(u64)}), Guest_Registers_Refusal.System_Call_Mask)
@@ -448,7 +448,7 @@ guest_registers_system_state_refusals :: proc(t: ^testing.T) {
 	four.fs_base = 0x00FF_FFFF_FFFF_FFFF
 	testing.expect_value(t, refusal_of(four), Guest_Registers_Refusal.Segment_Base)
 	// The successful cases last: the canonical edges, any STAR, a full mask.
-	canonical := [?]u64{0, 0x0000_7FFF_FFFF_FFFF, 0xFFFF_8000_0000_0000, max(u64)}
+	canonical := u64.[0, 0x0000_7FFF_FFFF_FFFF, 0xFFFF_8000_0000_0000, max(u64)]
 	for address in canonical {
 		registers := LONG_MODE_REGISTERS
 		registers.lstar = address
@@ -470,7 +470,7 @@ guest_address_canonical_form :: proc(t: ^testing.T) {
 	testing.expect_value(t, guest_address_canonical_of(0x0100_0000_0000_0000, true), u64(0xFF00_0000_0000_0000))
 	testing.expect_value(t, guest_address_canonical_of(0x0200_0000_0000_0000, true), u64(0))
 	testing.expect_value(t, guest_address_canonical_of(0x0080_0000_0000_0000, true), u64(0x0080_0000_0000_0000))
-	for address in ([?]u64{0, 1, 0x0000_7FFF_FFFF_FFFF, 0xFFFF_8000_0000_0000, max(u64)}) {
+	for address in (u64.[0, 1, 0x0000_7FFF_FFFF_FFFF, 0xFFFF_8000_0000_0000, max(u64)]) {
 		testing.expect_value(t, guest_address_canonical_of(address, false), address)
 		testing.expect(t, guest_address_canonical(guest_address_canonical_of(address ~ 0x00F0_0000_0000_0000, false), false))
 	}

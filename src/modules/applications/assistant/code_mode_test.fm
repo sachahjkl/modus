@@ -168,7 +168,7 @@ code_mode_refusal_and_boundary_edge_cases :: proc(t: ^testing.T) {
 	testing.expect_value(t, code_mode_review_guidance(nil), "")
 
 	// Menu action border rejects unknown / out-of-range action words.
-	for bad_word in ([?]u32{11, 99, max(u32)}) {
+	for bad_word in (u32.[11, 99, max(u32)]) {
 		_, ok := code_mode_action_of_word(bad_word)
 		testing.expect(t, !ok)
 	}

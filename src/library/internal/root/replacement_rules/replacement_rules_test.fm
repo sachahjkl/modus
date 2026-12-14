@@ -57,7 +57,7 @@ each_refusal_of_a_replace_names_its_outcome :: proc(t: ^testing.T) {
 	facts.name_in_image = false
 	facts.chained = true
 	expect_refused(t, facts, .Nothing_Has_That_Name, .Absent, .Modules, "a name of no module")
-	for decision in ([?]replacement_signature.Decision{.No_Row, .No_List}) {
+	for decision in (replacement_signature.Decision.[.No_Row, .No_List]) {
 		facts = RUNS
 		facts.decision = decision
 		facts.chained = true
@@ -100,7 +100,7 @@ each_refusal_of_a_replace_names_its_outcome :: proc(t: ^testing.T) {
 // its outcome.
 @(test)
 a_full_table_is_the_capacity_of_the_machine :: proc(t: ^testing.T) {
-	for capacity in ([?]i64{0, 1, 64, max(i64)}) {
+	for capacity in (i64.[0, 1, 64, max(i64)]) {
 		outcome, values := table_full_refusal(capacity)
 		record := errors.completion_record(values)
 		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)

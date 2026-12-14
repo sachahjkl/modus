@@ -9,11 +9,11 @@ _ft :: #import "std:testing"
 @(test)
 usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 	// Refuse unknown ring command words and unknown speeds.
-	for bad_cmd in ([?]u32{0, u32(max(Ring_Command)) + 1, max(u32)}) {
+	for bad_cmd in (u32.[0, u32(max(Ring_Command)) + 1, max(u32)]) {
 		_, ok := ring_command_from_word(bad_cmd)
 		testing.expect(t, !ok)
 	}
-	for bad_speed in ([?]u8{0, u8(max(Speed)) + 1, 255}) {
+	for bad_speed in (u8.[0, u8(max(Speed)) + 1, 255]) {
 		_, ok := speed_from_psiv(bad_speed)
 		testing.expect(t, !ok)
 	}
@@ -91,7 +91,7 @@ usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 	testing.expect(t, !found && table.count == 0)
 
 	// Configuration tree parsing (Configuration + HID Boot Mouse Interface + HID class desc + EP1 IN).
-	raw_cfg := [?]u8{
+	raw_cfg := u8.[
 		// Configuration Descriptor (9 bytes, total 34 bytes).
 		9, u8(Descriptor_Type.Configuration), 34, 0, 1, 1, 0, 0xA0, 50,
 		// Interface Descriptor (9 bytes, HID Boot Mouse 0x03:0x01:0x02).
@@ -100,7 +100,7 @@ usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 		9, 0x21, 0x11, 0x01, 0x00, 1, 0x22, 52, 0,
 		// Endpoint Descriptor (7 bytes, EP1 IN Interrupt, MPS 4, interval 10).
 		7, u8(Descriptor_Type.Endpoint), 0x81, u8(Transfer_Type.Interrupt), 4, 0, 10,
-	}
+	]
 	endpoints: [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor
 	cfg, iface, has_iface, ep_cnt, cfg_ref := parse_configuration_tree(raw_cfg[:], &endpoints)
 	testing.expect_value(t, cfg_ref, Usb_Refusal.None)
@@ -122,7 +122,7 @@ usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, zero_len_ref, Usb_Refusal.Bad_Descriptor)
 
 	// Inline payload pack/unpack round-trip and clamping.
-	src := [?]u8{0x01, 0xFE, 0x03, 0xFF, 0x11, 0x22, 0x33, 0x44, 0x55}
+	src := u8.[0x01, 0xFE, 0x03, 0xFF, 0x11, 0x22, 0x33, 0x44, 0x55]
 	packed := payload_pack(src[:], u32(len(src)))
 	out: [INLINE_TRANSFER_BYTES]u8
 	got_total, got_inline := payload_unpack(packed, &out)

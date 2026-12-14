@@ -58,14 +58,14 @@ Site_Accent :: struct {
 	light_graphic_percent: u32,
 }
 
-site_accents := [?]Site_Accent {
+site_accents := Site_Accent .[
 	{"accent-kernel", graphics.DARK_KERNEL, 73},
 	{"accent-process", graphics.DARK_PROCESS, 58},
 	{"accent-memory", graphics.DARK_MEMORY, 65},
 	{"accent-machine", graphics.DARK_MACHINE, 78},
 	{"accent-boot", graphics.DARK_BOOT_PROGRAM, 65},
 	{"accent-firmware", graphics.DARK_FIRMWARE, 83},
-}
+]
 
 // site_accent_graphic_color gives the color of a form in an accent, in one
 // form of the page.

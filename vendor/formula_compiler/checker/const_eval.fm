@@ -2562,6 +2562,28 @@ is_ok_assert_expr :: proc(f: ^Source_File, node: u32) -> bool {
 	return false
 }
 
+// The endpoints are inclusive. After checking, both survive the scope of local constant names.
+array_key_bounds :: proc(p: ^Program, file: File_Id, node: u32, index_enum: Type_Id) -> (first, last: i64, ok: bool) {
+	f := &p.files[file]
+	key := f.ast.nodes[node].b
+	if key == parser.NO_NODE || f.ast.nodes[key].kind != .Switch_Range {
+		value, known := eval_field_init_key_int(p, file, node, index_enum)
+		return value, value, known
+	}
+	if node_sym_is_comptime(f.node_symbols[key]) && node_sym_is_comptime(f.node_symbols[node]) {
+		return p.comptime_values[f.node_symbols[node] - COMPTIME_SYMBOL_BASE].int_val, p.comptime_values[f.node_symbols[key] - COMPTIME_SYMBOL_BASE].int_val, true
+	}
+	bounds := f.ast.nodes[key]
+	low, low_ok := set_member_const_value(p, file, bounds.a, index_enum)
+	high, high_ok := set_member_const_value(p, file, bounds.b, index_enum)
+	if !low_ok || !high_ok do return 0, 0, false
+	if bounds.flags & parser.NODE_FLAG_RANGE_INCLUSIVE == 0 {
+		if high <= low do return 0, -1, true
+		high -= 1
+	}
+	return low, high, true
+}
+
 // Evaluates the constant integer/enum index of an array/slice `Field_Init` node,
 // handling both `NODE_FLAG_KEYED_INIT` (`expr = val`) and bare identifier keys (`CONST = val`).
 eval_field_init_key_int :: proc(p: ^Program, fi: File_Id, node: u32, index_enum: Type_Id) -> (val: i64, ok: bool) {
@@ -2691,15 +2713,15 @@ resolve_const_aggregate_node :: proc(p: ^Program, file_index: File_Id, node: u32
 				target_idx := idx
 				val_node := cur
 				if en.kind == .Field_Init {
-					cval, cok := eval_field_init_key_int(p, bfi, cur, bt.index_enum)
+					cval, last, cok := array_key_bounds(p, bfi, cur, bt.index_enum)
 					if !cok do return 0, parser.NO_NODE, TYPE_INVALID, false, false
 					target_idx = u32(cval - (bt.array_low if bt.index_enum != 0 else 0))
-					idx = target_idx + 1
+					idx = target_idx + u32(last - cval) + 1
 					val_node = en.a
 				} else {
 					idx += 1
 				}
-				if target_idx == sw {
+				if target_idx <= sw && sw < idx {
 					return bfi, val_node, bt.element_type, false, true
 				}
 				cur = en.next
@@ -2731,15 +2753,15 @@ resolve_const_aggregate_node :: proc(p: ^Program, file_index: File_Id, node: u32
 			target_idx := idx
 			val_node := cur
 			if en.kind == .Field_Init {
-				cval, cok := eval_field_init_key_int(p, bfi, cur, bt.index_enum)
+				cval, last, cok := array_key_bounds(p, bfi, cur, bt.index_enum)
 				if !cok do return 0, parser.NO_NODE, TYPE_INVALID, false, false
 				target_idx = u32(cval - (bt.array_low if bt.index_enum != 0 else 0))
-				idx = target_idx + 1
+				idx = target_idx + u32(last - cval) + 1
 				val_node = en.a
 			} else {
 				idx += 1
 			}
-			if target_idx == want_idx {
+			if target_idx <= want_idx && want_idx < idx {
 				return bfi, val_node, bt.element_type, false, true
 			}
 			cur = en.next
@@ -3006,7 +3028,7 @@ const_initializer_is_written :: proc(p: ^Program, file_index: File_Id, tid: Type
 			en := f.ast.nodes[cur]
 			value_node := en.a if en.kind == .Field_Init else cur
 			if en.kind == .Field_Init {
-				if _, ok := eval_field_init_key_int(p, file_index, cur, t.index_enum if t.kind != .Slice else TYPE_INVALID); !ok do return false
+				if _, _, ok := array_key_bounds(p, file_index, cur, t.index_enum if t.kind != .Slice else TYPE_INVALID); !ok do return false
 			}
 			if !const_initializer_is_written(p, file_index, t.element_type, value_node) do return false
 		}
@@ -5038,13 +5060,24 @@ resolve_compound_const_type :: proc(p: ^Program, file_index: File_Id, node: u32)
 	ty_node := f.ast.nodes[n.a]
 	if ty_node.kind == .Type_Array && (ty_node.flags & parser.NODE_FLAG_INFERRED_ARRAY) != 0 {
 		elem := resolve_type_node(p, file_index, ty_node.b)
-		count := u32(0)
+		// A key moves the next position, but a backward key cannot shorten the array.
+		count := i64(0)
+		position := i64(0)
 		cur := n.b
 		for cur != parser.NO_NODE {
-			count += 1
+			if f.ast.nodes[cur].kind == .Field_Init {
+				first, last, known := array_key_bounds(p, file_index, cur, TYPE_INVALID)
+				if known && first >= 0 && last >= first do position = last
+			}
+			if position >= 0xffffffff || u64(position + 1) * u64(p.types[elem].size) > 0xffffffff {
+				program_error(p, file_index, f.ast.nodes[cur].token, "the inferred array exceeds the size limit")
+				return TYPE_INVALID
+			}
+			position += 1
+			if position > count do count = position
 			cur = f.ast.nodes[cur].next
 		}
-		return type_array(p, elem, count)
+		return type_array(p, elem, u32(count))
 	}
 	return resolve_type_node(p, file_index, n.a)
 }

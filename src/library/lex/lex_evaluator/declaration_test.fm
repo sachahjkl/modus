@@ -93,7 +93,7 @@ declaration_store_takes_one_flag_set :: proc(t: ^testing.T) {
 	_ = dt_arena_reset()
 	ws := new_workspace()
 	cfg := Declaration_Config{stack_bytes = DECL_TEST_STACK}
-	refusals := [?]string {
+	refusals := string .[
 		"store(\"kiln\")",
 		"store(\"kiln\", .Read, .Write)",
 		"store(\"kiln\", 3)",
@@ -101,7 +101,7 @@ declaration_store_takes_one_flag_set :: proc(t: ^testing.T) {
 		"store(\"kiln\", .Read | .Read)",
 		"store(\"kiln\", .Read | 1)",
 		"store(\"kiln\", .Read || .Write)",
-	}
+	]
 	for text in refusals {
 		res := declaration_evaluate(ws, text, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Type_Error, "store refusal must be Type_Error")
@@ -125,12 +125,12 @@ declaration_store_takes_one_flag_set :: proc(t: ^testing.T) {
 		text:   string,
 		rights: []string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"store(\"kiln\", .Read)", {"Read"}},
 		{"store(\"kiln\", .Write | .Read)", {"Read", "Write"}},
 		{"store(\"kiln\", .Read | .Write)", {"Read", "Write"}},
 		{"let rights = .Read | .Write in store(\"kiln\", rights)", {"Read", "Write"}},
-	}
+	]
 	for item in cases {
 		res := declaration_evaluate(ws, item.text, "", cfg)
 		if !testing.expect(t, res.ok && res.value.kind == .Store_Ref, "store must return Store_Ref") {
@@ -212,13 +212,13 @@ declaration_cycle_detection :: proc(t: ^testing.T) {
 	ws := new_workspace()
 	cfg := Declaration_Config{stack_bytes = DECL_TEST_STACK}
 
-	cycles := [?]string {
+	cycles := string .[
 		"let a = a in a",
 		"let a = b, b = a in a",
 		"let a = b, b = c, c = a in a",
 		"let r = { a = r.a } in r.a",
 		"let r = { a = r.b, b = r.a } in r.a",
-	}
+	]
 	for src in cycles {
 		res := declaration_evaluate(ws, src, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Cycle_Detected, "cycle must be detected")
@@ -334,7 +334,7 @@ declaration_refuses_effects_and_hostile_imports :: proc(t: ^testing.T) {
 	ws := new_workspace()
 	cfg := Declaration_Config{stack_bytes = DECL_TEST_STACK}
 
-	effects := [?]string {
+	effects := string .[
 		"shutdown()",
 		"start(\"life\")",
 		"plans.apply({ a = 1 })",
@@ -342,7 +342,7 @@ declaration_refuses_effects_and_hostile_imports :: proc(t: ^testing.T) {
 		"lexicons.update(1)",
 		"collector.verify(\"server.log\")",
 		"exit()",
-	}
+	]
 	for src in effects {
 		res := declaration_evaluate(ws, src, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Effect_Refused, "effect must be refused")
@@ -351,14 +351,14 @@ declaration_refuses_effects_and_hostile_imports :: proc(t: ^testing.T) {
 	res := declaration_evaluate(ws, "unknown_external_cmd(1)", "", cfg)
 	testing.expect(t, !res.ok && res.failure_kind == .Unknown_Command)
 
-	bad_imports := [?]string {
+	bad_imports := string .[
 		"import(\"../secret.lex\")",
 		"import(\"a/../b.lex\")",
 		"import(\"/etc/passwd.lex\")",
 		"import(\"./pins.lex\")",
 		"import(\"pins.txt\")",
 		"import(\"\")",
-	}
+	]
 	for src in bad_imports {
 		res = declaration_evaluate(ws, src, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Import_Path_Refused, "bad import path must be refused")
@@ -634,11 +634,11 @@ a_refused_recipe_says_why :: proc(t: ^testing.T) {
 		arguments: string,
 		refusal:   plans_recipes.Recipe_Refusal,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{dt_concat({"{ source = ", here_lit, " }"}), .Untyped_Hash},
 		{"{ deep = { source = here() } }", .Nested_Input},
 		{"{ source = here(), source_date = \"today\" }", .Unsupported_Argument},
-	}
+	]
 	for item in cases {
 		source := dt_concat({"recipe(module(", builder_lit, "), ", item.arguments, ")"})
 		res := declaration_evaluate(ws, source, "", cfg)
@@ -722,7 +722,7 @@ a_record_has_the_most_fields_and_the_pool_the_most_names :: proc(t: ^testing.T) 
 		_, failure := declaration_serialize_value(ws, res.value, output)
 		return failure
 	}
-	for count in ([?]int{DECLARATION_RECORD_FIELDS_LIMIT, DECLARATION_RECORD_FIELDS_LIMIT + 500}) {
+	for count in (int.[DECLARATION_RECORD_FIELDS_LIMIT, DECLARATION_RECORD_FIELDS_LIMIT + 500]) {
 		mark := memory.arena_mark(arena)
 		builder := strings.builder_make(0, memory.arena_allocator(arena))
 		_, _ = strings.builder_write_string(&builder, "{\n")
@@ -917,14 +917,14 @@ declaration_parse_refusal_output_reads :: proc(t: ^testing.T) {
 		line:   u32,
 		detail: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{source = "hello world: not lex\n", line = 1, detail = "world: not lex"},
 		{source = "# The intent\n\nsome text\n", line = 1, detail = "# The intent"},
 		{source = "{ a = 1,\n  b = = 2 }\n", line = 2},
 		{source = "{ a = \t1 2 }", line = 1},
 		{source = "{ a = 1 } \xff\xfe rest", line = 1, detail = ""},
 		{source = "{", line = 1, detail = ""},
-	}
+	]
 	out_buf, _ := memory.arena_allocate_bytes(arena, 4096)
 	for test_case in cases {
 		ws := new_workspace()
@@ -969,14 +969,14 @@ declaration_refuses_follow_and_keys :: proc(t: ^testing.T) {
 		source: string,
 		want:   string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{dt_concat({"follow(", pub_lit, ", \"gui_toolkit\")"}), FOLLOW_REFUSAL_DETAIL},
 		{dt_concat({"follow(publisher = ", pub_lit, ", name = \"gui_toolkit\")"}), FOLLOW_REFUSAL_DETAIL},
 		{"follow", FOLLOW_REFUSAL_DETAIL},
 		{"keys", KEYS_REFUSAL_DETAIL},
 		{"keys.gui_toolkit", KEYS_REFUSAL_DETAIL},
 		{"keys.lookup(\"gui_toolkit\")", KEYS_REFUSAL_DETAIL},
-	}
+	]
 	for test_case in cases {
 		ws := new_workspace()
 		res := declaration_evaluate(ws, test_case.source, "", {stack_bytes = DECL_TEST_STACK})
@@ -1025,7 +1025,7 @@ match cfg {
 	testing.expect(t, res.ok && res.value.kind == .Integer && i64(res.value.data) == 8443, "match example failed")
 
 	// Section 3: every built-in pure standard function example in docs/LEX.md.
-	stdlib_exprs := [?]string {
+	stdlib_exprs := string .[
 		`map([1, 2, 3], (x) => x * 2)`,
 		`filter([1, 2, 3, 4], (x) => x % 2 = 0)`,
 		`[1, 2, 3, 4] |> fold(0, (acc, x) => acc + x)`,
@@ -1047,7 +1047,7 @@ match cfg {
 		`merge_deep({ net = { port = 80 } }, { net = { host = "h" } })`,
 		`let port = 8080 in assert(port > 0, "port must be positive", port)`,
 		`let port = 8080 in trace("resolved port", port)`,
-	}
+	]
 	for expr in stdlib_exprs {
 		r := declaration_evaluate(ws, expr, "", cfg)
 		testing.expect(t, r.ok, "docs/LEX.md stdlib example failed")

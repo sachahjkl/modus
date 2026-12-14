@@ -224,7 +224,7 @@ a_wrong_principal_reads_and_lists_nothing :: proc(t: ^testing.T) {
 	stranger := connection_of(PRINCIPAL + 1, true, "console")
 	not_acting := connection_of(PRINCIPAL, false, "console")
 	machine := connection_of(0, true, "console")
-	callers := [?]^system.Connection{nil, &stranger, &not_acting, &machine}
+	callers := (^system.Connection).[nil, &stranger, &not_acting, &machine]
 	for caller in callers {
 		expected := call_outcome.Call_Outcome.Grant_Or_Right_Missing
 		unit := caller == nil ? errors.Unit.Connection : errors.Unit.Acts_For_Principal
@@ -299,7 +299,7 @@ a_source_never_reads_or_erases_its_own_audit :: proc(t: ^testing.T) {
 
 	// The source cannot set terms for its own pair, even the same ones.
 	source_text, output_text := "server", "orders"
-	for terms in ([?]wide_grants.Space_Terms{terms_of(.Audit, 4), terms_of(.Keep, 4), terms_of(.Audit, 4, .Keeps, 16)}) {
+	for terms in (wide_grants.Space_Terms.[terms_of(.Audit, 4), terms_of(.Keep, 4), terms_of(.Audit, 4, .Keeps, 16)]) {
 		held_terms := terms
 		error = {}
 		expect_refusal(t, answer_of(space_open_for(service, &source, &source_text, &output_text, &held_terms, &error)), .Grant_Or_Right_Missing, error, .No_Grant, .Acts_For_Principal)
@@ -327,7 +327,7 @@ an_audit_space_holds_its_bound_and_refuses_each_bad_record :: proc(t: ^testing.T
 	error: errors.Error_Record
 
 	source_text, output_text := "server", "requests"
-	for bound in ([?]i64{min(i64), -1, 0, wide_grants.SPACE_AUDIT_BOUND_MOST + 1, max(i64)}) {
+	for bound in (i64.[min(i64), -1, 0, wide_grants.SPACE_AUDIT_BOUND_MOST + 1, max(i64)]) {
 		terms := terms_of(.Audit, bound)
 		error = {}
 		expect_refusal(t, answer_of(space_open_for(service, &console, &source_text, &output_text, &terms, &error)), .Argument_Refused, error, .Bad_Value, .None)
@@ -349,14 +349,14 @@ an_audit_space_holds_its_bound_and_refuses_each_bad_record :: proc(t: ^testing.T
 
 	other := open_space(t, service, "server", "log", terms_of(.Audit, 4))
 	bytes: [wide_grants.SPACE_RECORD_BYTES_MOST + 1]u8
-	cases := [?]system.Bytes_To_Read {
+	cases := system.Bytes_To_Read .[
 		{bytes = &bytes[0], count = 0, capacity = len(bytes)},
 		{bytes = &bytes[0], count = 7, capacity = len(bytes)},
 		{bytes = &bytes[0], count = 9, capacity = len(bytes)},
 		{bytes = &bytes[0], count = wide_grants.SPACE_RECORD_BYTES_MOST + 1, capacity = len(bytes)},
 		{bytes = &bytes[0], count = max(u64), capacity = len(bytes)},
 		{bytes = nil, count = 8, capacity = 8},
-	}
+	]
 	for &record in cases {
 		error = {}
 		outcome, value := record_append_for(service, &console, other, &record, 1, &error)
@@ -366,7 +366,7 @@ an_audit_space_holds_its_bound_and_refuses_each_bad_record :: proc(t: ^testing.T
 	error = {}
 	expect_refusal(t, answer_of(record_append_for(service, &console, other, nil, 1, &error)), .Argument_Refused, error, .Bad_Address, .None)
 	places := i64(len(service.store.spaces))
-	for number in ([?]i64{min(i64), -1, 0, places + 1, i64(max(u32)), i64(max(u32)) + 1, max(i64)}) {
+	for number in (i64.[min(i64), -1, 0, places + 1, i64(max(u32)), i64(max(u32)) + 1, max(i64)]) {
 		error = {}
 		expect_refusal(t, answer_of(append_value(service, &console, number, 1, &error)), .Nothing_Has_That_Name, error, .Absent, .Records)
 	}
@@ -375,7 +375,7 @@ an_audit_space_holds_its_bound_and_refuses_each_bad_record :: proc(t: ^testing.T
 	// The read limit has the bounds of a space.
 	heads: [4]wide_grants.Kept_Record_Head
 	head_table := system.Table_To_Append(wide_grants.Kept_Record_Head){records = &heads[0], capacity = len(heads)}
-	for limit in ([?]i64{min(i64), -1, 0, wide_grants.SPACE_RECORDS_MOST + 1, max(i64)}) {
+	for limit in (i64.[min(i64), -1, 0, wide_grants.SPACE_RECORDS_MOST + 1, max(i64)]) {
 		error = {}
 		expect_refusal(t, answer_of(records_read_for(service, &console, space, -1, limit, &head_table, nil, &error)), .Argument_Refused, error, .Out_Of_Range, .Records)
 	}
@@ -455,8 +455,8 @@ act_records_are_refused_when_malformed_and_read_by_the_principal_only :: proc(t:
 	testing.expect(t, !collector_core.manager_init(manager, PRINCIPAL, {}), "the all-zero authority key is refused")
 	testing.expect(t, collector_core.manager_init(manager, PRINCIPAL, blake3.hash(transmute([]u8)string("unlock-authority-key"))))
 	collector := &manager.collector
-	kinds := [?]wide_grants.Act_Kind{.Grant_Started, .Key_Injected, .Frame_Read, .Pointer_Clicked, .Grant_Revoked}
-	grants := [?]u64{1, 1, 2, 1, 2}
+	kinds := wide_grants.Act_Kind.[.Grant_Started, .Key_Injected, .Frame_Read, .Pointer_Clicked, .Grant_Revoked]
+	grants := u64.[1, 1, 2, 1, 2]
 	for kind, index in kinds {
 		_, refusal := collector_core.collector_append(collector, grants[index], u64(100 + index), kind, 7)
 		testing.expect_value(t, refusal, wide_grants.Wide_Grant_Refusal.None)
@@ -499,7 +499,7 @@ act_records_are_refused_when_malformed_and_read_by_the_principal_only :: proc(t:
 
 	stranger := connection_of(PRINCIPAL + 1, true, "console")
 	holder := connection_of(PRINCIPAL, false, "remote")
-	for caller in ([?]^system.Connection{nil, &stranger, &holder}) {
+	for caller in ((^system.Connection).[nil, &stranger, &holder]) {
 		error = {}
 		outcome, value := act_records_read_for(manager, PRINCIPAL, caller, 0, 0, max(i64), &table, staging[:], &error)
 		testing.expect(t, outcome == .Grant_Or_Right_Missing && value == 0, "a caller that does not act for the principal read act records")
@@ -508,7 +508,7 @@ act_records_are_refused_when_malformed_and_read_by_the_principal_only :: proc(t:
 	testing.expect_value(t, table.count, u64(0))
 
 	console := connection_of(PRINCIPAL, true, "console")
-	bad_ranges := [?][3]i64{{-1, 0, 1}, {0, -1, 1}, {0, 3, 2}, {0, max(i64), min(i64)}}
+	bad_ranges := ([3]i64).[{-1, 0, 1}, {0, -1, 1}, {0, 3, 2}, {0, max(i64), min(i64)}]
 	for range in bad_ranges {
 		error = {}
 		expect_refusal(t, answer_of(act_records_read_for(manager, PRINCIPAL, &console, range[0], range[1], range[2], &table, staging[:], &error)), .Argument_Refused, error, .Bad_Value, .None)
@@ -520,7 +520,7 @@ act_records_are_refused_when_malformed_and_read_by_the_principal_only :: proc(t:
 	// By grant: the records of grant 1, in sequence order.
 	expect_answer(t, answer_of(act_records_read_for(manager, PRINCIPAL, &console, 1, 0, max(i64), &table, staging[:], &error)), i64(4))
 	testing.expect_value(t, table.count, u64(4))
-	for sequence, index in ([?]u64{0, 1, 3, 5}) {
+	for sequence, index in (u64.[0, 1, 3, 5]) {
 		testing.expect_value(t, place[index].sequence_number, sequence)
 		testing.expect_value(t, place[index].grant_serial, u64(1))
 	}
@@ -576,7 +576,7 @@ an_audit_space_survives_a_restart_of_the_collector :: proc(t: ^testing.T) {
 
 	source := connection_of(PRINCIPAL, true, "server")
 	stranger := connection_of(PRINCIPAL + 1, true, "console")
-	for caller in ([?]^system.Connection{&source, &stranger}) {
+	for caller in ((^system.Connection).[&source, &stranger]) {
 		other_heads: [4]wide_grants.Kept_Record_Head
 		other_bytes: [32]u8
 		error = {}
@@ -602,7 +602,7 @@ a_damaged_segment_refuses_each_export_after_a_restart :: proc(t: ^testing.T) {
 		expect_answer(t, answer_of(append_value(service, &console, space, value, &error)), i64(value))
 	}
 	name_place: [wide_grants.SEGMENT_OBJECT_NAME_BYTES]u8
-	places := [?]int{wide_grants.SEGMENT_SPACE_AT, wide_grants.SEGMENT_FIRST_SERIAL_AT, wide_grants.SEGMENT_PREVIOUS_HASH_AT, wide_grants.SEGMENT_HEAD_BYTES + wide_grants.SEGMENT_RECORD_HEAD_BYTES}
+	places := int.[wide_grants.SEGMENT_SPACE_AT, wide_grants.SEGMENT_FIRST_SERIAL_AT, wide_grants.SEGMENT_PREVIOUS_HASH_AT, wide_grants.SEGMENT_HEAD_BYTES + wide_grants.SEGMENT_RECORD_HEAD_BYTES]
 	for segment in u64(0) ..< 2 {
 		object := pr.memory_private_store_find(&fixture.memory, wide_grants.segment_object_name(&name_place, u32(space), segment))
 		testing.expect(t, object != nil, "a segment is missing")
@@ -778,7 +778,7 @@ the_export_opens_no_act_space :: proc(t: ^testing.T) {
 	act, opened := wide_grants.space_open(&service.store, transmute([]u8)string("remote"), transmute([]u8)string(wide_grants.ACT_OUTPUT_NAME), wide_grants.act_audit_space_terms())
 	testing.expect_value(t, opened, wide_grants.Space_Refusal.None)
 	console := connection_of(PRINCIPAL, true, "console")
-	for record_size in ([?]i64{i64(size_of(wide_grants.Act_Stream_Record)), 8}) {
+	for record_size in (i64.[i64(size_of(wide_grants.Act_Stream_Record)), 8]) {
 		source_text, output_text := "remote", wide_grants.ACT_OUTPUT_NAME
 		terms := wide_grants.act_audit_space_terms()
 		terms.record_size = record_size
@@ -884,7 +884,7 @@ machine_audit_space_is_readable_only_by_admitted_principals :: proc(t: ^testing.
 	testing.expect_value(t, rem_pass_ref, wide_grants.Space_Refusal.None)
 	testing.expect_value(t, rem_count, 1)
 	absent_space := i64(10)
-	for probe in ([?]i64{i64(private_space), i64(removed_space), absent_space}) {
+	for probe in (i64.[i64(private_space), i64(removed_space), absent_space]) {
 		error = {}
 		expect_refusal(t, answer_of(read_all(service, &alice, probe, heads[:], bytes[:], &error)), .Grant_Or_Right_Missing, error, .No_Grant, .Acts_For_Principal)
 		error = {}

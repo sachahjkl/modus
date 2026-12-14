@@ -171,12 +171,12 @@ private_glyph_measure :: proc(t: ^testing.T) {
 	for character in rune(0x2500) ..= 0x259F {
 		_ = collections.append(&box, character)
 	}
-	samples := [?]Measure_Sample {
+	samples := Measure_Sample .[
 		{name = "Latin of B612, placed", font = &b612, measures = b612_measures, characters = collections.to_slice(&latin), grid_fit = true},
 		{name = "Greek of B612, placed", font = &b612, measures = b612_measures, characters = collections.to_slice(&greek), grid_fit = true},
 		{name = "Latin of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.to_slice(&latin), cells = true, grid_fit = true},
 		{name = "box drawing of Paper Mono, in cells", font = &paper_mono, measures = paper_measures, characters = collections.to_slice(&box), cells = true, grid_fit = true},
-	}
+	]
 	for &sample in samples {
 		measure_print(&sample, render_memory)
 	}

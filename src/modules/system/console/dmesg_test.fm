@@ -45,13 +45,13 @@ dmesg_formats_boot_log_report_as_typed_table :: proc(t: ^testing.T) {
 		value:   string,
 		time_us: i64,
 	}
-	expected := [?]Expected_Row {
+	expected := Expected_Row .[
 		{"header", "modus", "ok", "0.1 (x86-64)", 0},
 		{"hardware", "cpus", "ok", "4", 1420},
 		{"isolation", "svm", "off", "disabled in BIOS", 2850},
 		{"isolation", "irq-remap", "warn", "unit did not turn remapping on", 3910},
 		{"notice", "", "err", "boot warning", 4100},
-	}
+	]
 	for want, idx in expected {
 		row := table_row(tbl, val, idx)
 		testing.expect_value(t, module.field_text(row, section_f), want.section)

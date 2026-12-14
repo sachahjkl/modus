@@ -77,11 +77,11 @@ webgpu_stream_becomes_the_exact_venus_sequence :: proc(t: ^testing.T) {
 	written, problem := webgpu_stream_to_venus(stream, resources, OBJECTS, destination[:])
 	testing.expect_value(t, problem, Venus_Problem.None)
 
-	expected := [?]Command_Type{
+	expected := Command_Type.[
 		.Begin_Command_Buffer, .Cmd_Copy_Buffer, .Cmd_Copy_Buffer_To_Image, .Cmd_Begin_Render_Pass, .Cmd_Bind_Pipeline,
 		.Cmd_Bind_Vertex_Buffers, .Cmd_Bind_Index_Buffer, .Cmd_Bind_Descriptor_Sets, .Cmd_Set_Scissor, .Cmd_Draw,
 		.Cmd_Draw_Indexed, .Cmd_End_Render_Pass, .End_Command_Buffer, .Queue_Submit,
-	}
+	]
 	decoder := decoder_init(destination[:written])
 	commands: [len(expected)]Decoded_Command
 	for want, index in expected {

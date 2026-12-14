@@ -102,7 +102,7 @@ Expected_Row :: struct {
 	layer: datagram.Layer,
 }
 @(rodata)
-expected_machine_rows := [?]Expected_Row {
+expected_machine_rows := Expected_Row .[
 	{.Too_Short, .Ethernet},
 	{.Unsupported, .Ethernet},
 	{.Bad_Checksum, .Ipv4},
@@ -112,7 +112,7 @@ expected_machine_rows := [?]Expected_Row {
 	{.Bad_Length, .Udp},
 	{.No_Endpoint, .Udp},
 	{.Bad_Header, .Arp},
-}
+]
 
 // The window follows docs/DESIGN.md where it is cheap now: rectangles, the
 // spacing tokens, names in the dim color, values in the text color, the

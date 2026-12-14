@@ -98,7 +98,7 @@ test_ports_refused_with_no_bus_and_closed_map :: proc(t: ^testing.T) {
 	f7 := [1]u8{0xEF}
 	f8 := [2]u8{0x66, 0xED}
 	f9 := [2]u8{0x48, 0xEF}
-	forms := [?][]u8{f0[:], f1[:], f2[:], f3[:], f4[:], f5[:], f6[:], f7[:], f8[:], f9[:]}
+	forms := ([]u8).[f0[:], f1[:], f2[:], f3[:], f4[:], f5[:], f6[:], f7[:], f8[:], f9[:]]
 	buses := [3]Port_Bus{
 		{},
 		{permission_map = closed[:], read = test_port_read, write = test_port_write},
@@ -132,7 +132,7 @@ test_ports_refused_with_no_bus_and_closed_map :: proc(t: ^testing.T) {
 @(test)
 test_ports_permission_edges :: proc(t: ^testing.T) {
 	permission_map: [PORT_MAP_BYTES]u8
-	open_ports := [?]u16{0x60, 0x64, 0x3F8, 0x3F9, 0x3FA, 0x3FB, 0xFFFF}
+	open_ports := u16.[0x60, 0x64, 0x3F8, 0x3F9, 0x3FA, 0x3FB, 0xFFFF]
 	map_with_open_ports(permission_map[:], open_ports[:])
 	bus := Port_Bus{permission_map = permission_map[:], read = test_port_read, write = test_port_write}
 	Case :: struct {
@@ -140,7 +140,7 @@ test_ports_permission_edges :: proc(t: ^testing.T) {
 		width:     Operand_Width,
 		permitted: bool,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{0x60, .Bits_8, true},
 		{0x61, .Bits_8, false},
 		{0x60, .Bits_16, false}, // 0x61 is closed.
@@ -154,7 +154,7 @@ test_ports_permission_edges :: proc(t: ^testing.T) {
 		{0xFFFF, .Bits_16, false}, // Bit 65536 is in the byte of all ones.
 		{0xFFFF, .Bits_32, false},
 		{0x0000, .Bits_8, false},
-	}
+	]
 	for c in cases {
 		testing.expect(t, port_access_permitted(bus, c.port, c.width) == c.permitted, "port_access_permitted mismatch")
 	}
@@ -175,7 +175,7 @@ test_ports_reach_the_bus_with_their_width :: proc(t: ^testing.T) {
 	m := port_machine_create()
 	defer test_machine_destroy(&m.machine)
 	permission_map: [PORT_MAP_BYTES]u8
-	open_ports := [?]u16{0x60, 0x61, 0x62, 0x63, 0x64, 0x3F8, 0x3F9}
+	open_ports := u16.[0x60, 0x61, 0x62, 0x63, 0x64, 0x3F8, 0x3F9]
 	map_with_open_ports(permission_map[:], open_ports[:])
 	bus := Port_Bus{permission_map = permission_map[:], read = test_port_read, write = test_port_write}
 	RAX_BEFORE :: u64(0x1122_3344_5566_7788)
@@ -192,14 +192,14 @@ test_ports_reach_the_bus_with_their_width :: proc(t: ^testing.T) {
 	r3 := [1]u8{0xED}
 	r4 := [2]u8{0x48, 0xED}
 	r5 := [2]u8{0xE5, 0x60}
-	reads := [?]Read_Case {
+	reads := Read_Case .[
 		{r0[:], .Bits_8, 0x64, 0x1122_3344_5566_77EF, 2},
 		{r1[:], .Bits_8, 0x60, 0x1122_3344_5566_77EF, 1},
 		{r2[:], .Bits_16, 0x60, 0x1122_3344_5566_CDEF, 2},
 		{r3[:], .Bits_32, 0x60, 0x0000_0000_89AB_CDEF, 1},
 		{r4[:], .Bits_32, 0x60, 0x0000_0000_89AB_CDEF, 2},
 		{r5[:], .Bits_32, 0x60, 0x0000_0000_89AB_CDEF, 2},
-	}
+	]
 	for c in reads {
 		port_machine_load(&m, c.code, bus)
 		bus_record.read_answer = 0x89AB_CDEF & u32(width_mask(c.width))
@@ -224,12 +224,12 @@ test_ports_reach_the_bus_with_their_width :: proc(t: ^testing.T) {
 	w1 := [1]u8{0xEE}
 	w2 := [2]u8{0x66, 0xEF}
 	w3 := [2]u8{0xE7, 0x60}
-	writes := [?]Write_Case {
+	writes := Write_Case .[
 		{w0[:], .Bits_8, 0x60, 0x88},
 		{w1[:], .Bits_8, 0x3F8, 0x88},
 		{w2[:], .Bits_16, 0x3F8, 0x7788},
 		{w3[:], .Bits_32, 0x60, 0x5566_7788},
-	}
+	]
 	for c in writes {
 		port_machine_load(&m, c.code, bus)
 		m.cpu.registers[int(General_Register.Rax)] = RAX_BEFORE

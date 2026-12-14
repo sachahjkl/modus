@@ -84,11 +84,11 @@ a_write_past_the_rows_changes_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, page_pages(255), u64(5))
 	testing.expect_value(t, page_pages(0), u64(1))
 	testing.expect_value(t, page_pages(-1), u64(1))
-	for rows in ([?]int{255, ROW_CAPACITY}) {
+	for rows in (int.[255, ROW_CAPACITY]) {
 		page := (^Page)(_rt.heap_alloc(size_of(Page)))
 		defer _rt.heap_free(page)
 		page.row_count = u64(rows)
-		for place in ([?]int{-1, rows, rows + 1, ROW_CAPACITY, max(int)}) {
+		for place in (int.[-1, rows, rows + 1, ROW_CAPACITY, max(int)]) {
 			row_write(page, place, row_of(7, 1, "outside", {}))
 			testing.expect_value(t, page.change_count, u64(0))
 		}

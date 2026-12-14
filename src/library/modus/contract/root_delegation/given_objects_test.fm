@@ -16,7 +16,7 @@ ws :: #import "modus:contract/wiring_service"
 // costs two tables at each.
 @(test)
 test_given_table_pages_image_edges :: proc(t: ^testing.T) {
-	cases := [?][2]u64{{0, 0}, {1, 3}, {2, 6}, {512, 6}, {513, 6}, {514, 7}, {17_090, 39}}
+	cases := ([2]u64).[{0, 0}, {1, 3}, {2, 6}, {512, 6}, {513, 6}, {514, 7}, {17_090, 39}]
 	for item in cases {
 		pages, ok := given_table_pages({image = true}, item[0])
 		testing.expect(t, ok)

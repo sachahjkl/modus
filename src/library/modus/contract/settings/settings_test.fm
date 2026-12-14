@@ -62,7 +62,7 @@ the_text_of_a_zone :: proc(t: ^testing.T) {
 // quarters of an hour.
 @(test)
 a_text_that_is_not_a_zone :: proc(t: ^testing.T) {
-	refused := [?]string{"", "+8:00", "+08", "08:00", "UTC", "+08:10", "+15:00", "-12:15", "+08:60", "+0a:00", "+08-00", "+08:000", " +08:00"}
+	refused := string.["", "+8:00", "+08", "08:00", "UTC", "+08:10", "+15:00", "-12:15", "+08:60", "+0a:00", "+08-00", "+08:000", " +08:00"]
 	for text in refused {
 		_, ok := zone_parse(text)
 		testing.expect(t, !ok, "invalid zone text was accepted")
@@ -137,7 +137,7 @@ refused_words_of :: proc(setting: Setting, words: ^[16]u32) -> int {
 		count^ += 1
 	}
 	if setting == .Scale {
-		for word in ([?]u32{0, 1, scale_factor.EIGHTHS_OF_ONE - 1, u32(scale_factor.Scale.Sixteen_Eighths) + 1}) {
+		for word in (u32.[0, 1, scale_factor.EIGHTHS_OF_ONE - 1, u32(scale_factor.Scale.Sixteen_Eighths) + 1]) {
 			add(words, &count, word)
 		}
 	} else if setting == .Repeat_Delay {
@@ -353,22 +353,22 @@ the_arguments_of_set_refuse_a_value_past_the_enum :: proc(t: ^testing.T) {
 		cases[count^] = item
 		count^ += 1
 	}
-	for word in ([?]u32{u32(max(Font)) + 1, max(u32) - 1, max(u32), 1 << 16}) {
+	for word in (u32.[u32(max(Font)) + 1, max(u32) - 1, max(u32), 1 << 16]) {
 		arguments := nothing_given()
 		arguments.font_presence, arguments.font = .Given, Font(word)
 		push_case(&past, &past_count, Case{arguments, .Font, .Bad_Value})
 	}
-	for word in ([?]u32{u32(max(Keyboard_Layout)) + 1, max(u32) - 1}) {
+	for word in (u32.[u32(max(Keyboard_Layout)) + 1, max(u32) - 1]) {
 		arguments := nothing_given()
 		arguments.keyboard_layout_presence, arguments.keyboard_layout = .Given, Keyboard_Layout(word)
 		push_case(&past, &past_count, Case{arguments, .Keyboard_Layout, .Bad_Value})
 	}
-	for word in ([?]u8{0, scale_factor.EIGHTHS_OF_ONE - 1, u8(max(scale_factor.Scale)) + 1, max(u8) - 1, max(u8)}) {
+	for word in (u8.[0, scale_factor.EIGHTHS_OF_ONE - 1, u8(max(scale_factor.Scale)) + 1, max(u8) - 1, max(u8)]) {
 		arguments := nothing_given()
 		arguments.scale_presence, arguments.scale = .Given, scale_factor.Scale(word)
 		push_case(&past, &past_count, Case{arguments, .Scale, .Bad_Value})
 	}
-	for presence in ([?]u64{2, max(u64)}) {
+	for presence in (u64.[2, max(u64)]) {
 		wrong := nothing_given()
 		wrong.grid_fit_presence, wrong.grid_fit = module.Presence(presence), .Off
 		push_case(&past, &past_count, Case{wrong, .Grid_Fit, .Bad_Value})
@@ -436,7 +436,7 @@ a_language_list_out_of_its_border :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, Language_List_Problem.Too_Many)
 	testing.expect_value(t, place, LANGUAGE_LIST_CAPACITY)
 	testing.expect(t, list == Language_List{}, "a refused list is the empty list")
-	for count in ([?]u32{LANGUAGE_LIST_CAPACITY + 1, 0x100, max(u32)}) {
+	for count in (u32.[LANGUAGE_LIST_CAPACITY + 1, 0x100, max(u32)]) {
 		damaged := Language_List{count = count}
 		problem, _, _ = language_list_valid(damaged)
 		testing.expect(t, problem == .Too_Many, "over-capacity count was not refused")
@@ -477,7 +477,7 @@ a_language_list_out_of_its_border :: proc(t: ^testing.T) {
 @(test)
 a_language_list_of_0_1_and_8_languages :: proc(t: ^testing.T) {
 	locales := full_locales(t)
-	for count in ([?]int{0, 1, LANGUAGE_LIST_CAPACITY}) {
+	for count in (int.[0, 1, LANGUAGE_LIST_CAPACITY]) {
 		list, problem, _, _ := language_list_of_locales(locales[:count])
 		testing.expect(t, problem == .None, "valid language list count refused")
 		testing.expect_value(t, list.count, u32(count))
@@ -509,10 +509,10 @@ a_language_list_changed_by_the_window :: proc(t: ^testing.T) {
 	damaged.reserved = 1
 	same, problem = language_list_add(list, damaged)
 	testing.expect(t, problem == .Bad_Locale && same == list, "a damaged record is added")
-	for place in ([?]int{-1, 0, 2, 3, max(int)}) {
+	for place in (int.[-1, 0, 2, 3, max(int)]) {
 		testing.expect(t, language_list_move_up(list, place) == list, "invalid move up changed list")
 	}
-	for place in ([?]int{-1, 2, max(int)}) {
+	for place in (int.[-1, 2, max(int)]) {
 		testing.expect(t, language_list_remove(list, place) == list, "invalid remove changed list")
 	}
 	moved := language_list_move_up(list, 1)
@@ -547,7 +547,7 @@ the_language_list_on_the_page :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect(t, choice.languages == written.languages, "the page gives back the list")
 	testing.expect(t, values_differ(defaults, choice), "a change of the list alone")
-	for count in ([?]u32{LANGUAGE_LIST_CAPACITY + 1, max(u32)}) {
+	for count in (u32.[LANGUAGE_LIST_CAPACITY + 1, max(u32)]) {
 		page.language_count = count
 		refused, refused_ok := read(&page)
 		testing.expect(t, !refused_ok, "over-capacity language page was accepted")
@@ -574,7 +574,7 @@ the_language_list_on_the_page :: proc(t: ^testing.T) {
 // word.
 @(test)
 the_pass_of_a_word :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(max(Pass)) + 1, 255, max(u64)}) {
+	for word in (u64.[u64(max(Pass)) + 1, 255, max(u64)]) {
 		_, ok := pass_of_word(word)
 		testing.expect(t, !ok, "invalid pass word was accepted")
 	}
@@ -597,7 +597,7 @@ the_answer_to_a_start_of_settings :: proc(t: ^testing.T) {
 			testing.expect(t, start_answer(asked, true, running_pass) != .Start, "second process started while one runs")
 		}
 	}
-	for running_pass in ([?]Pass{.Boot, .Appearance_Next, .Keyboard_Layout_Set}) {
+	for running_pass in (Pass.[.Boot, .Appearance_Next, .Keyboard_Layout_Set]) {
 		testing.expect_value(t, start_answer(.Window, true, running_pass), Start_Answer.Wait_For_Pass)
 		testing.expect_value(t, start_answer(.Boot, true, running_pass), Start_Answer.Refuse)
 		testing.expect_value(t, start_answer(.Appearance_Next, true, running_pass), Start_Answer.Refuse)
@@ -641,7 +641,7 @@ a_kept_word_that_its_border_refuses_holds_as_no_choice :: proc(t: ^testing.T) {
 		testing.expect_value(t, empty_layers.values[setting], chosen_values.Layer.Contract_Default)
 	}
 	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
-	for refused in ([?]u64{u64(max(Font)) + 1, 255, u64(max(u32)), u64(max(u32)) + 1, max(u64)}) {
+	for refused in (u64.[u64(max(Font)) + 1, 255, u64(max(u32)), u64(max(u32)) + 1, max(u64)]) {
 		entries := [2]chosen_values.Change{{name = "font", kind = .Choose, value = refused}, {name = "appearance", kind = .Choose, value = u64(Appearance.Light)}}
 		written, problem := chosen_values.write_record({}, entries[:], buffer[:])
 		testing.expect_value(t, problem, chosen_values.Record_Problem.None)
@@ -651,7 +651,7 @@ a_kept_word_that_its_border_refuses_holds_as_no_choice :: proc(t: ^testing.T) {
 		testing.expect_value(t, choice.appearance, Appearance.Light)
 		testing.expect_value(t, layers.values[.Appearance], chosen_values.Layer.Chosen)
 	}
-	for scale_word in ([?]u64{0, 7, 17, max(u64)}) {
+	for scale_word in (u64.[0, 7, 17, max(u64)]) {
 		entries := [1]chosen_values.Change{{name = "scale", kind = .Choose, value = scale_word}}
 		written, _ := chosen_values.write_record({}, entries[:], buffer[:])
 		record, _ := chosen_values.read_record(buffer[:written])
@@ -659,14 +659,14 @@ a_kept_word_that_its_border_refuses_holds_as_no_choice :: proc(t: ^testing.T) {
 		testing.expect(t, choice.scale == scale_factor.DEFAULT && layers.values[.Scale] == .Contract_Default, "invalid scale word was accepted")
 	}
 	minus_fifteen := word_of_minutes(-15)
-	for zone_word in ([?]u64{word_of_minutes(i64(ZONE_OFFSET_MINUTES_LEAST) - 15), word_of_minutes(i64(ZONE_OFFSET_MINUTES_MOST) + 15), 7, minus_fifteen + 1, max(u64) - 100}) {
+	for zone_word in (u64.[word_of_minutes(i64(ZONE_OFFSET_MINUTES_LEAST) - 15), word_of_minutes(i64(ZONE_OFFSET_MINUTES_MOST) + 15), 7, minus_fifteen + 1, max(u64) - 100]) {
 		entries := [1]chosen_values.Change{{name = TIME_ZONE_NAME, kind = .Choose, value = zone_word}}
 		written, _ := chosen_values.write_record({}, entries[:], buffer[:])
 		record, _ := chosen_values.read_record(buffer[:written])
 		_, zone, layers := choice_of_kept(record, nil, false)
 		testing.expect(t, zone == 0 && layers.time_zone == .Contract_Default, "invalid zone word was accepted")
 	}
-	for zone in ([?]i32{ZONE_OFFSET_MINUTES_LEAST, -15, 0, 345, ZONE_OFFSET_MINUTES_MOST}) {
+	for zone in (i32.[ZONE_OFFSET_MINUTES_LEAST, -15, 0, 345, ZONE_OFFSET_MINUTES_MOST]) {
 		entries := [1]chosen_values.Change{{name = TIME_ZONE_NAME, kind = .Choose, value = word_of_minutes(i64(zone))}}
 		written, _ := chosen_values.write_record({}, entries[:], buffer[:])
 		record, _ := chosen_values.read_record(buffer[:written])
@@ -769,7 +769,7 @@ a_presentation_record_is_read_at_its_border :: proc(t: ^testing.T) {
 		items[count^] = words
 		count^ += 1
 	}
-	for shift in ([?]u64{0, 8, 16, 24}) {
+	for shift in (u64.[0, 8, 16, 24]) {
 		words := good
 		words[0] = (words[0] &~ (0xFF << shift)) | (0xFE << shift)
 		push_words(&refused, &refused_count, words)
@@ -777,7 +777,7 @@ a_presentation_record_is_read_at_its_border :: proc(t: ^testing.T) {
 	past := good
 	past[0] |= u64(1) << 32
 	push_words(&refused, &refused_count, past)
-	for zone in ([?]i64{7, i64(ZONE_OFFSET_MINUTES_LEAST) - 15, i64(ZONE_OFFSET_MINUTES_MOST) + 15, min(i64)}) {
+	for zone in (i64.[7, i64(ZONE_OFFSET_MINUTES_LEAST) - 15, i64(ZONE_OFFSET_MINUTES_MOST) + 15, min(i64)]) {
 		words := good
 		words[1] = u64(zone)
 		push_words(&refused, &refused_count, words)
@@ -948,11 +948,11 @@ tiling_modifier_resolves_and_persists :: proc(t: ^testing.T) {
 
 @(test)
 keyboard_layout_requests :: proc(t: ^testing.T) {
-	for word in ([?]u64{16, 1 << 32, max(u64)}) {
+	for word in (u64.[16, 1 << 32, max(u64)]) {
 		_, valid := keyboard_layout_request({word, 1})
 		testing.expect(t, !valid)
 	}
-	for word in ([?]u64{2, 1 << 32, max(u64)}) {
+	for word in (u64.[2, 1 << 32, max(u64)]) {
 		_, valid := keyboard_layout_request({0, word})
 		testing.expect(t, !valid)
 	}
@@ -972,7 +972,7 @@ keyboard_layout_requests :: proc(t: ^testing.T) {
 	testing.expect(t, queued && replacement == .Dvorak)
 	layout_applied(&request_page, replacement)
 	testing.expect(t, request_page.requested_layout == 0)
-	for word in ([?]u32{0, 17, max(u32)}) {
+	for word in (u32.[0, 17, max(u32)]) {
 		request_page.requested_layout = word
 		_, valid := take_requested_layout(&request_page)
 		testing.expect(t, !valid && request_page.requested_layout == 0)
@@ -1128,7 +1128,7 @@ continuous_window_gap_and_open_category :: proc(t: ^testing.T) {
 	defaults := choice_default()
 	buffer: [chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE]u8
 
-	for px in ([?]u32{14, 24, 64}) {
+	for px in (u32.[14, 24, 64]) {
 		chosen := defaults
 		chosen.window_gap = px
 		page: Page
@@ -1162,7 +1162,7 @@ continuous_window_gap_and_open_category :: proc(t: ^testing.T) {
 		parsed, ok := open_category_of_word(u64(cat))
 		testing.expect(t, ok && parsed == cat)
 	}
-	for bad_word in ([?]u64{u64(max(Open_Category)) + 1, 255, max(u64)}) {
+	for bad_word in (u64.[u64(max(Open_Category)) + 1, 255, max(u64)]) {
 		_, ok := open_category_of_word(bad_word)
 		testing.expect(t, !ok)
 	}
@@ -1189,8 +1189,8 @@ repeat_number_edges :: proc(t: ^testing.T) {
 	testing.expect(t, choice.repeat_delay == 200 && choice.repeat_rate == 50)
 	testing.expect(t, !setting_borders[.Repeat_Delay](u64(max(u32)) + 1))
 	testing.expect(t, !setting_borders[.Repeat_Rate](max(u64)))
-	for delay in ([?]u32{1, 257, max(u32)}) {
-		for rate in ([?]u32{0, 1, 256, REPEAT_RATE_MAX}) {
+	for delay in (u32.[1, 257, max(u32)]) {
+		for rate in (u32.[0, 1, 256, REPEAT_RATE_MAX]) {
 			choice.repeat_delay = delay
 			choice.repeat_rate = rate
 			page: Page

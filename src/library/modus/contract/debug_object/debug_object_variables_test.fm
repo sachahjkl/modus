@@ -257,7 +257,7 @@ a_hostile_table_of_types_or_variables_is_refused :: proc(t: ^testing.T) {
 	strings_at := ranges_at + 6 * size_of(Variable_Range)
 	// The name "u64" is after "fault::three", "entry" and the path.
 	name_of_first_type_at := strings_at + 12 + 5 + 24
-	cases := [?]Var_Hostile_Case {
+	cases := Var_Hostile_Case .[
 		{with_word(object, types_at + 8, 1), .Type_Zero}, // The type 0 with a size.
 		{with_word(object, types_at + size_of(Type) + 12, 99), .Type_Form}, // A kind that the format does not have.
 		{with_word(object, types_at + size_of(Type) + 12, 0), .Type_Form}, // The kind of the type 0.
@@ -296,8 +296,8 @@ a_hostile_table_of_types_or_variables_is_refused :: proc(t: ^testing.T) {
 		{with_word(object, 80, VARIABLE_RANGE_CAPACITY + 1), .Too_Many},
 		{with_word(object, 84, 1), .Reserved},
 		{with_word(object, 72, 3), .Size_Differs}, // One more global than the bytes hold.
-	}
-	probe_offsets := [?]u64{0x1005, 0x1024, 0x1105}
+	]
+	probe_offsets := u64.[0x1005, 0x1024, 0x1105]
 	for item in cases {
 		testing.expect_value(t, check(item.object), item.fault)
 		// A reader that did not check reads inside the object: no fault.

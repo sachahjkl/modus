@@ -82,7 +82,7 @@ lexicon_enter_scope_refuses_ambient_paths_duplicates_and_escalation :: proc(t: ^
 	testing.expect_value(t, r_tms, Enter_Scope_Refusal.Too_Many_Stores)
 
 	// Ambient host paths in store names are explicitly refused.
-	ambient_paths := [?]string{"/etc/passwd", "../secret", "~/keys", "dir/sub", "C:\\data", ".hidden"}
+	ambient_paths := string.["/etc/passwd", "../secret", "~/keys", "dir/sub", "C:\\data", ".hidden"]
 	for path in ambient_paths {
 		amb := scope
 		amb.store_count = 1
@@ -115,7 +115,7 @@ lexicon_enter_scope_refuses_ambient_paths_duplicates_and_escalation :: proc(t: ^
 	testing.expect_value(t, dm_idx, u32(1))
 
 	// Unknown store rights words (0, 3, max(u64)) refused.
-	for bad_rights in ([?]u64{0, 3, max(u64)}) {
+	for bad_rights in (u64.[0, 3, max(u64)]) {
 		bad_r := scope
 		bad_r.store_count = 1
 		bad_r.stores[0] = pu_make_raw_store("kernel", bad_rights)

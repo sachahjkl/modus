@@ -23,11 +23,11 @@ assistive_attach_refuses_each_bad_input :: proc(t: ^testing.T) {
 
 	registry: Assistive_Registry
 	long_name := "abcdefghijklmnopqrstuvwxyz012345" // 32 bytes: one past the bound.
-	cases := [?]struct {
+	cases := (struct {
 		nickname: string,
 		kind:     Assistive_Holder_Kind,
 		refusal:  Assistive_Attach_Refusal,
-	}{
+	}).[
 		{"reader", .None, .Kind_None},
 		{"", .Screen_Reader, .Empty_Nickname},
 		{long_name, .Screen_Reader, .Nickname_Too_Long},
@@ -36,7 +36,7 @@ assistive_attach_refuses_each_bad_input :: proc(t: ^testing.T) {
 		{"delete\x7f", .Screen_Reader, .Nickname_Invalid},
 		{"a\xC3", .Screen_Reader, .Nickname_Invalid},
 		{"\xFF\xFE", .Magnifier, .Nickname_Invalid},
-	}
+	]
 	for c in cases {
 		id, refusal := assistive_attach(&registry, c.nickname, c.kind)
 		testing.expect(t, id == 0 && refusal == c.refusal, "%q %v: id %d refusal %v, want %v")
@@ -72,7 +72,7 @@ assistive_holders_run_together_and_detach_cleanly :: proc(t: ^testing.T) {
 	testing.expect_value(t, registry.count, 2)
 	testing.expect(t, assistive_mark_shown(&registry), "a holder shows the mark")
 
-	for bad in ([?]u64{0, 99, max(u64)}) {
+	for bad in (u64.[0, 99, max(u64)]) {
 		before := registry
 		_, ok := assistive_detach(&registry, bad)
 		testing.expect(t, !ok, "detach of %d must be refused")
@@ -163,7 +163,7 @@ assistive_magnify_check_refuses_each_edge :: proc(t: ^testing.T) {
 		left, top, width, height, factor: i64,
 		refusal:                          Assistive_Magnify_Refusal,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{0, 0, 10, 10, 11, .Factor_Out_Of_Range},
 		{0, 0, 10, 10, 65, .Factor_Out_Of_Range},
 		{0, 0, 10, 10, 0, .Factor_Out_Of_Range},
@@ -184,7 +184,7 @@ assistive_magnify_check_refuses_each_edge :: proc(t: ^testing.T) {
 		{0, 0, 10, 10, 64, .None},
 		{790, 590, 10, 10, 16, .None},
 		{0, 0, 800, 600, 16, .None},
-	}
+	]
 	for c in cases {
 		got := assistive_magnify_check(&registry, c.left, c.top, c.width, c.height, c.factor, 800, 600)
 		testing.expect(t, got == c.refusal, "%v: got %v")

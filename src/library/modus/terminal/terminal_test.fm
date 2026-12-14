@@ -70,7 +70,7 @@ the_context_of_a_terminal_takes_each_place_once :: proc(t: ^testing.T) {
 // give None. Then each kind but None comes back from its word.
 @(test)
 kind_of_ring_word_refuses_a_word_that_names_no_record :: proc(t: ^testing.T) {
-	refused := [?]u32{u32(Kind.None), u32(max(Kind)) + 1, max(u32)}
+	refused := u32.[u32(Kind.None), u32(max(Kind)) + 1, max(u32)]
 	for word in refused {
 		read, ok := kind_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no record, and it is taken")
@@ -91,7 +91,7 @@ kind_of_ring_word_refuses_a_word_that_names_no_record :: proc(t: ^testing.T) {
 // its values, the first row of the list cut to the largest i32.
 @(test)
 input_of_record_refuses_a_kind_that_names_no_input :: proc(t: ^testing.T) {
-	refused_kinds := [?]u32{u32(Input.None), u32(max(Input)) + 1, 1 << 31, max(u32)}
+	refused_kinds := u32.[u32(Input.None), u32(max(Input)) + 1, 1 << 31, max(u32)]
 	for kind in refused_kinds {
 		record := ring.Record{kind = kind, tag = max(u32)}
 		for &value in record.values {
@@ -123,14 +123,14 @@ input_of_record_refuses_a_kind_that_names_no_input :: proc(t: ^testing.T) {
 	testing.expect_value(t, given, Input_Record{kind = .List_First, list_first = 3})
 
 	// Resized border: refuses 0, past COLUMNS_LIMIT, past ROWS_LIMIT, and max(u64).
-	bad_resizes := [?][2]u64{
+	bad_resizes := ([2]u64).[
 		{0, 0},
 		{0, 10},
 		{10, 0},
 		{COLUMNS_LIMIT + 1, 10},
 		{10, ROWS_LIMIT + 1},
 		{max(u64), max(u64)},
-	}
+	]
 	for pair in bad_resizes {
 		resized_record := ring.Record{kind = u32(Input.Resized), values = {0 = pair[0], 1 = pair[1]}}
 		given, ok = input_of_record(resized_record)
@@ -175,7 +175,7 @@ hint_form_for_each_width :: proc(t: ^testing.T) {
 		form:                             Hint_Form,
 		shown:                            int,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{60, 30, 104, .Long, 60}, // The long form fits.
 		{104, 30, 104, .Long, 104}, // It fits exactly.
 		{105, 30, 104, .Short, 30}, // One cell too long: the short form.
@@ -183,7 +183,7 @@ hint_form_for_each_width :: proc(t: ^testing.T) {
 		{120, 0, 40, .Long, 40}, // No short form: the long form, cut.
 		{0, 0, 40, .Long, 0}, // No hint.
 		{50, 20, -3, .Short, 0}, // A width under zero shows nothing.
-	}
+	]
 	for item, index in cases {
 		form, shown := hint_form_choose(item.long_count, item.short_count, item.columns)
 		testing.expect(t, form == item.form && shown == item.shown, "case %d: %v %d cells, not %v %d cells")

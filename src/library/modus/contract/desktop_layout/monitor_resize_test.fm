@@ -57,7 +57,7 @@ monitor_compute_layout_non_overlapping_and_monotonic_with_size :: proc(t: ^testi
 	testing.expect_value(t, r3, Monitor_Resize_Refusal.None)
 
 	// Verify strict non-overlap and bounds inside window for every size.
-	for lay in ([?]Monitor_Layout{small, medium, large}) {
+	for lay in (Monitor_Layout.[small, medium, large]) {
 		testing.expect(t, lay.header.x >= MONITOR_PADDING && lay.header.y >= MONITOR_PADDING)
 		testing.expect(t, lay.header.y + lay.header.height + MONITOR_SECTION_GAP == lay.graph.y)
 		testing.expect(t, lay.graph.y + lay.graph.height + MONITOR_SECTION_GAP == lay.process_table.y)

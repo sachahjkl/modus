@@ -39,7 +39,7 @@ a_good_table_is_copied :: proc(t: ^testing.T) {
 	entries := ([^]Entry)(_rt.heap_alloc(size_of(Entry) * 5000))[:5000]
 	defer _rt.heap_free(raw_data(entries))
 	snapshot := Snapshot{entries = entries}
-	counts := [?]int{0, 1, 3, 500, 5000}
+	counts := int.[0, 1, 3, 500, 5000]
 	for count in counts {
 		mem := table_of_test(count)
 		header, header_problem := header_read(mem, entries_of_table(mem))
@@ -205,7 +205,7 @@ a_kind_of_a_result_or_a_parameter_that_names_no_kind :: proc(t: ^testing.T) {
 	entry.kind = u8(Entry_Kind.Command)
 	entry.name_length = copy_str(entry.name[:], "time")
 	entry.signature_length = copy_str(entry.signature[:], "time")
-	refused_bytes := [?]u8{u8(max(Value_Kind)) + 1, max(u8)}
+	refused_bytes := u8.[u8(max(Value_Kind)) + 1, max(u8)]
 	for value in refused_bytes {
 		entry.result = value
 		testing.expect_value(t, entry_problem(&entry), Problem.Bad_Kind)
@@ -341,7 +341,7 @@ a_provider_setting_entry_is_checked :: proc(t: ^testing.T) {
 // give None. Then each command but None comes back from its word.
 @(test)
 command_of_ring_word_refuses_a_word_that_names_no_command :: proc(t: ^testing.T) {
-	refused := [?]u32{u32(Command.None), u32(max(Command)) + 1, max(u32)}
+	refused := u32.[u32(Command.None), u32(max(Command)) + 1, max(u32)]
 	for word in refused {
 		read, ok := command_of_ring_word(word)
 		testing.expect(t, !ok, "the word names no command, and it is taken")
@@ -361,7 +361,7 @@ command_of_ring_word_refuses_a_word_that_names_no_command :: proc(t: ^testing.T)
 // kind. Each kind then comes back from its own word. 0 is the kind Command.
 @(test)
 entry_kind_of_word_refuses_a_word_that_names_no_kind :: proc(t: ^testing.T) {
-	refused := [?]u64{u64(max(Entry_Kind)) + 1, 256, max(u64)}
+	refused := u64.[u64(max(Entry_Kind)) + 1, 256, max(u64)]
 	for word in refused {
 		_, ok := entry_kind_of_word(word)
 		testing.expect(t, !ok, "the word names no kind of an entry, and it is taken")
@@ -458,12 +458,12 @@ candidates_and_arguments_are_checked :: proc(t: ^testing.T) {
 // back from its own word.
 @(test)
 a_word_that_names_no_kind_or_outcome_is_refused :: proc(t: ^testing.T) {
-	refused_kinds := [?]u64{u64(max(Value_Kind)) + 1, 1 << 32, max(u64)}
+	refused_kinds := u64.[u64(max(Value_Kind)) + 1, 1 << 32, max(u64)]
 	for word in refused_kinds {
 		_, ok := value_kind_of_word(word)
 		testing.expect(t, !ok, "the word names no kind, and it is taken")
 	}
-	refused_outcomes := [?]u64{u64(max(Outcome)) + 1, 1 << 32, max(u64)}
+	refused_outcomes := u64.[u64(max(Outcome)) + 1, 1 << 32, max(u64)]
 	for word in refused_outcomes {
 		_, ok := outcome_of_word(word)
 		testing.expect(t, !ok, "the word names no outcome, and it is taken")
@@ -580,10 +580,10 @@ the_texts_of_an_entry_are_utf_8 :: proc(t: ^testing.T) {
 	row := entry
 	row.kind = u8(Entry_Kind.Provider_Setting)
 	row.setting_name_length = copy_str(row.setting_name[:], "subpixel order")
-	broken := [?]string{"caf\xc3", "caf\xc3(", "\xc0\xaf", "\xed\xa0\x80", "a\xc2\x85", "a\x1b[2J"}
+	broken := string.["caf\xc3", "caf\xc3(", "\xc0\xaf", "\xed\xa0\x80", "a\xc2\x85", "a\x1b[2J"]
 	// A display text is refused too when a reader would read another text:
 	// a hidden character, a mark of direction, spaces only.
-	not_shown := [?]string{"r\u200bgb", "\u202ergb", "rgb\u2069", "\ufeffrgb", "rgb\u2028", " ", "\u00a0\u3000"}
+	not_shown := string.["r\u200bgb", "\u202ergb", "rgb\u2069", "\ufeffrgb", "rgb\u2028", " ", "\u00a0\u3000"]
 	for name in not_shown {
 		bad_value := row
 		bad_value.name_length = copy_str(bad_value.name[:], "set order to rgb")

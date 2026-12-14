@@ -35,7 +35,7 @@ run_recipes_bundle_tests :: proc() -> int {
 	testing.expect_value(&t, issue, declaration_eval.Bundle_Refusal.None)
 	testing.expect_value(&t, written, len(bundle_test_bytes))
 	testing.expect_value(&t, declaration_eval.bundle_validate(bundle_test_bytes[:]), declaration_eval.Bundle_Refusal.None)
-	indices := [?]int{0, 2047, 2048, BUNDLE_TEST_COUNT - 1}
+	indices := int.[0, 2047, 2048, BUNDLE_TEST_COUNT - 1]
 	for index in indices {
 		payload := bundle_test_payload[index][:]
 		content, found := declaration_eval.bundle_lookup_object(bundle_test_bytes[:], .Blob, blake3.hash(payload))

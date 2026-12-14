@@ -50,14 +50,14 @@ the_east_asian_ranges_at_their_edges :: proc(t: ^testing.T) {
 		first, last: rune,
 		before, after: Cell_Width,
 	}
-	edges := [?]Edge {
+	edges := Edge .[
 		{0x4E00, 0x9FFF, .One, .Two}, // CJK Unified Ideographs; A000 starts Yi.
 		{0x3400, 0x4DBF, .Two, .One}, // Extension A; 33FF is CJK Compatibility, 4DC0 a hexagram.
 		{0xF900, 0xFAFF, .One, .One}, // CJK Compatibility Ideographs.
 		{0x3040, 0x30FF, .One, .Two}, // Hiragana and Katakana; 303F is the half fill space, 3100 starts Bopomofo.
 		{0xAC00, 0xD7A3, .One, .One}, // Hangul Syllables.
 		{0xFF01, 0xFF60, .One, .One}, // Fullwidth Forms; FF61 is a halfwidth katakana.
-	}
+	]
 	for edge in edges {
 		testing.expect_value(t, cell_width_of(edge.first - 1), edge.before)
 		testing.expect_value(t, cell_width_of(edge.first), Cell_Width.Two)
@@ -74,7 +74,7 @@ the_east_asian_ranges_at_their_edges :: proc(t: ^testing.T) {
 // A value that is no code point takes one cell: the replacement character.
 @(test)
 a_value_that_is_no_code_point_takes_one_cell :: proc(t: ^testing.T) {
-	for value in ([?]rune{-1, min(rune), 0xD800, 0xDFFF, 0x110000, max(rune), 0}) {
+	for value in (rune.[-1, min(rune), 0xD800, 0xDFFF, 0x110000, max(rune), 0]) {
 		testing.expect_value(t, cell_width_of(value), Cell_Width.One)
 	}
 }
@@ -88,7 +88,7 @@ the_part_of_a_text_that_fits_in_a_room :: proc(t: ^testing.T) {
 		room:         int,
 		bytes, cells: int,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{-1, 0, 0},
 		{0, 0, 0},
 		{1, 1, 1},
@@ -98,7 +98,7 @@ the_part_of_a_text_that_fits_in_a_room :: proc(t: ^testing.T) {
 		{5, 5, 4},
 		{6, 8, 6},
 		{max(int), 8, 6},
-	}
+	]
 	for test_case in cases {
 		bytes, cells := cell_part(text, test_case.room)
 		testing.expect(t, bytes == test_case.bytes && cells == test_case.cells, "room %d: %d bytes and %d cells, not %d and %d")

@@ -9,7 +9,7 @@
 @(private = "file")
 a_count_that_did_not_grow_gives_no_line :: proc(t: ^testing.T) {
 	testing.expect(t, !line_is_due(0, 0), "0 after no line")
-	for written in ([?]u64{1, 2, 3, 4, 1000, max(u64) - 1, max(u64)}) {
+	for written in (u64.[1, 2, 3, 4, 1000, max(u64) - 1, max(u64)]) {
 		testing.expect(t, !line_is_due(written, written), "same count gives no line")
 		testing.expect(t, !line_is_due(written, written - 1), "smaller count gives no line")
 		testing.expect(t, !line_is_due(written, 0), "0 after count gives no line")

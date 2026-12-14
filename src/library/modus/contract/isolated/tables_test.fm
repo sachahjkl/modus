@@ -330,7 +330,7 @@ decode_refuses_tables :: proc(t: ^testing.T) {
 		about:     string,
 	}
 	SIZE :: 32
-	cases := [?]Case {
+	cases := Case .[
 		{field = {start = 32, count = 14}, detail = 1, ok = true, about = "14 records to the last byte"},
 		{field = {start = 32, count = 15}, detail = 1, about = "a count larger than the call region"},
 		{field = {start = 36, count = 1}, detail = 1, about = "a start that is not a multiple of 8"},
@@ -343,7 +343,7 @@ decode_refuses_tables :: proc(t: ^testing.T) {
 		{field = {start = 32, count = 1}, detail = 7, about = "a record that does not exist"},
 		{direction = module.Direction(3), field = {start = 32, count = 1}, detail = 1, about = "a direction out of the enumeration"},
 		{field = {start = 32, count = 1, memory_handle = 1 << 32}, detail = 1, about = "a memory handle of more than 32 bits"},
-	}
+	]
 	for item in cases {
 		region: [256]u8
 		function := table_description_of(item.direction)
@@ -462,13 +462,13 @@ decode_refuses_ranges_that_overlap :: proc(t: ^testing.T) {
 		ok:         bool,
 		about:      string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{{.Read, .Read}, {start = 64, count = 2}, {start = 64, count = 2}, true, "two Read tables on the same bytes"},
 		{{.Change, .Change}, {start = 64, count = 2}, {start = 64, count = 2}, false, "two Change tables on the same bytes"},
 		{{.Read, .Append}, {start = 80, count = 1}, {start = 64, count = 0, capacity = 3}, false, "a Read table inside an Append table"},
 		{{.Change, .Read}, {start = 0, count = 2}, {start = 64, count = 1}, false, "a Change table over the argument record"},
 		{{.Change, .Change}, {start = 64, count = 2}, {start = 96, count = 2}, true, "two Change tables side by side"},
-	}
+	]
 	for item in cases {
 		region: [256]u8
 		function := table_description_of(item.directions[0], item.directions[1])

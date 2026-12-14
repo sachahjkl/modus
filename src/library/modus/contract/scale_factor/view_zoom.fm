@@ -39,7 +39,7 @@ VIEW_ZOOM_DEFAULT :: View_Zoom.One
 
 // Ordered zoom stops for Ctrl++ / Ctrl+- / Ctrl+wheel stepping.
 @(private, rodata)
-VIEW_ZOOM_STOPS := [?]View_Zoom{
+VIEW_ZOOM_STOPS := View_Zoom.[
 	.Half,
 	.Five_Eighths,
 	.Three_Quarters,
@@ -57,7 +57,7 @@ VIEW_ZOOM_STOPS := [?]View_Zoom{
 	.Three,
 	.Twenty_Eight_Eighths,
 	.Four,
-}
+]
 
 view_zoom_of_word :: proc "contextless" (word: u64) -> (zoom: View_Zoom, ok: bool) {
 	return enum_word.member_of_word(View_Zoom, word)

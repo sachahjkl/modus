@@ -18,7 +18,7 @@ the_character_index_covers_two_ranges :: proc(t: ^testing.T) {
 	testing.expect(t, !past)
 	_, largest := character_of_index(max(int))
 	testing.expect(t, !largest)
-	outside := [?]rune{0, ASCII_FIRST - 1, ASCII_LAST + 1, LATIN_FIRST - 1, LATIN_LAST + 1, EURO_SIGN - 1, EURO_SIGN + 1, 0xFFFD, max(rune), -1}
+	outside := rune.[0, ASCII_FIRST - 1, ASCII_LAST + 1, LATIN_FIRST - 1, LATIN_LAST + 1, EURO_SIGN - 1, EURO_SIGN + 1, 0xFFFD, max(rune), -1]
 	for character in outside {
 		_, found := character_index(character)
 		testing.expect(t, !found, "%v has no character index")

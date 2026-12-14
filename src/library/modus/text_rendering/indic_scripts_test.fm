@@ -30,7 +30,7 @@ Script_Words :: struct {
 }
 
 @(private = "file")
-expected_scripts := [?]Script_Words {
+expected_scripts := Script_Words .[
 	{"noto_sans_bengali", {
 		{"ক", {{25, 807, 0, 0}}},
 		{"কি", {{60, 266, 0, 0}, {25, 807, 0, 0}}},
@@ -189,7 +189,7 @@ expected_scripts := [?]Script_Words {
 		{"ക്രി", {{162, 244, 0, 0}, {23, 1038, 0, 0}, {65, 228, 0, 0}}},
 		{"ി", {{363, 562, 0, 0}, {65, 228, 0, 0}}},
 	}},
-}
+]
 
 // Each word, shaped syllable by syllable with the font of its script,
 // gives the glyphs, the advances and the offsets of HarfBuzz.

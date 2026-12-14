@@ -23,7 +23,7 @@ TABLE_PAGES :: 512
 // The grants table arena created before ready; the tool counts the module,
 // its load and its thread. Picker store arenas reserve lazily on first
 // growth after ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[TABLE_PAGES]
 
 // Status record returned by the status() export required by Role.Powerbox.
 Powerbox_Status :: struct {

@@ -800,7 +800,7 @@ the_memory_of_the_tables :: proc(t: ^testing.T) {
 	_, small_cache := state_layout(1 << 20, 16, COUNT_CACHE_PAGES_LEAST - 1)
 	testing.expect(t, !small_cache)
 
-	for blocks in ([?]u64{0, 1, format.DISK_BLOCKS_MAX + 1, max(u64)}) {
+	for blocks in (u64.[0, 1, format.DISK_BLOCKS_MAX + 1, max(u64)]) {
 		_, refused := state_layout(blocks, 16)
 		testing.expect(t, !refused, "invalid disk block count must be refused")
 	}

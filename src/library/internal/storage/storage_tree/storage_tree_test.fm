@@ -681,7 +681,7 @@ a_reference_out_of_the_pool_is_damaged :: proc(t: ^testing.T) {
 	defer disk_free(disk)
 	pool := (^Pool)(_rt.heap_alloc(size_of(Pool)))
 	defer _rt.heap_free(pool)
-	for check in ([?]u64{POOL_CAPACITY + 1, 1 << 63, max(u64)}) {
+	for check in (u64.[POOL_CAPACITY + 1, 1 << 63, max(u64)]) {
 		pool_reset(pool)
 		work := Work{pool = pool, source = &disk.source, shape = TREE_SHAPE}
 		testing.expect_value(t, load(&work, Pointer{block = 0, check = check}, -1), -1)

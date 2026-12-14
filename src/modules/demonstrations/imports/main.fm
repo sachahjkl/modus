@@ -62,7 +62,7 @@ op :: #import "modus:contract/operation"
 // The budget of each of the two child processes that import calendar.
 CHILD_BUDGET_PAGES :: 256
 // The two child processes started before the first frame.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_BUDGET_PAGES, CHILD_BUDGET_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_BUDGET_PAGES, CHILD_BUDGET_PAGES]
 // Itself and two child processes that import calendar; the tool counts the
 // module, its threads, its window at the largest scale and the child budgets.
 MODULE_BUDGET :: system.Stated_Budget{processes = 3, threads = 3, window_width = WIDTH, window_height = HEIGHT}

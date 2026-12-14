@@ -258,13 +258,13 @@ hostile_formatting_stays_bounded :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	defer _ = os.memory_free(backing)
 	arena := memory.arena_make(backing)
-	patterns := [?]string {
+	patterns := string .[
 		"<b><i><u><s><em><strong><code><small>x</b>",
 		"<a><p><b><div></a>x</b>",
 		"<b><b><b><b><b><b><b><b><b><b>x<p>y</b>z",
 		"<table><b><tr><td>x</b></table>y",
 		"<i><div><i><div><i><div>t</i></i></i>",
-	}
+	]
 	for pattern in patterns {
 		memory.arena_clear(&arena)
 		page := repeat_into_arena(&arena, pattern, 16 * 1024 / len(pattern))
@@ -403,7 +403,7 @@ void_elements_hold_nothing :: proc(t: ^testing.T) {
 	tree := test_tree_make()
 	defer test_tree_free(tree)
 	parse_text(tree, "<p>a<br>b<hr>c<img src=x>d<input value=v>e<meta charset=utf-8><link rel=x><br/></br>")
-	for tag in ([?]Html_Tag{.Br, .Hr, .Img, .Input, .Meta, .Link}) {
+	for tag in (Html_Tag.[.Br, .Hr, .Img, .Input, .Meta, .Link]) {
 		node := first_element(tree, tag)
 		testing.expect(t, node != NO_NODE, "void tag missing")
 		if node != NO_NODE {
@@ -427,7 +427,7 @@ character_references_after_the_whatwg :: proc(t: ^testing.T) {
 	Case :: struct {
 		source, decoded: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"&#0;", "\xEF\xBF\xBD"},
 		{"&#x110000;", "\xEF\xBF\xBD"},
 		{"&#xD800;", "\xEF\xBF\xBD"},
@@ -450,7 +450,7 @@ character_references_after_the_whatwg :: proc(t: ^testing.T) {
 		{"a&b", "a&b"},
 		{"&", "&"},
 		{"x\x00y", "x\xEF\xBF\xBDy"},
-	}
+	]
 	for item in cases {
 		memory.arena_clear(&parser_scratch_arena)
 		b := strings.builder_make(0, memory.arena_allocator(&parser_scratch_arena))
@@ -478,7 +478,7 @@ comments_and_doctypes_malformed :: proc(t: ^testing.T) {
 	Case :: struct {
 		source, comment: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"<!--a-->", "a"},
 		{"<!-->", ""},
 		{"<!--->", ""},
@@ -489,7 +489,7 @@ comments_and_doctypes_malformed :: proc(t: ^testing.T) {
 		{"<?php echo 1 ?>", "?php echo 1 ?"},
 		{"</ space>", " space"},
 		{"<!bogus>", "bogus"},
-	}
+	]
 	for item in cases {
 		parse_text(tree, item.source)
 		found := false

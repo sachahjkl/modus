@@ -36,7 +36,7 @@ an_optional_pair_crosses_the_call_region :: proc(t: ^testing.T) {
 	call = {}
 	testing.expect(t, decode(nil, function, offset, encoded_size, region[:], &call))
 	testing.expect(t, call.arguments[0] == 0 && call.arguments[1] == 0 && call.arguments[2] == 7)
-	for word in ([?]u64{2, max(u64)}) {
+	for word in (u64.[2, max(u64)]) {
 		store(region[:], offset, word)
 		store(region[:], offset + 8, u64(5))
 		refusal: errors.Error_Record

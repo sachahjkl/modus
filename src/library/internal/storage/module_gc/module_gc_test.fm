@@ -373,7 +373,7 @@ invalid_root_kind_and_zero_hash_refused :: proc(t: ^testing.T) {
 	sweep: [16]blake3.Hash
 
 	// Border root_kind_of_word rejects 0, 5, 255, max(u64).
-	for bad_word in ([?]u64{0, 5, 255, max(u64)}) {
+	for bad_word in (u64.[0, 5, 255, max(u64)]) {
 		_, ok := root_kind_of_word(bad_word)
 		testing.expect(t, !ok)
 	}
@@ -445,7 +445,7 @@ active_plan_rollback_plan_disk_grant_and_system_roots_preserved :: proc(t: ^test
 	testing.expect_value(t, deleted, 2)
 
 	// Verify every live object survived.
-	for live in ([?]blake3.Hash{sys_mod, shared_lib, active_app, active_plan_tree, old_app_v1, rollback_plan_tree, disk_grant_mod, disk_grant_dep, disk_grant_dbg}) {
+	for live in (blake3.Hash.[sys_mod, shared_lib, active_app, active_plan_tree, old_app_v1, rollback_plan_tree, disk_grant_mod, disk_grant_dep, disk_grant_dbg]) {
 		testing.expect(t, mock_find(store, live) >= 0)
 	}
 	// Verify both unreachable objects were deleted.

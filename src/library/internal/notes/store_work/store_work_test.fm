@@ -45,7 +45,7 @@ a_queue_with_a_damaged_count_or_place_refuses_each_act :: proc(t: ^testing.T) {
 	item := (^Result)(_rt.heap_alloc(size_of(Result)))
 	defer _rt.heap_free(item)
 	item^ = {}
-	for bad in ([?][2]int{{-1, 0}, {QUEUE_CAPACITY + 1, 0}, {1, -1}, {1, QUEUE_CAPACITY}, {max(int), 0}, {1, min(int)}}) {
+	for bad in (([2]int).[{-1, 0}, {QUEUE_CAPACITY + 1, 0}, {1, -1}, {1, QUEUE_CAPACITY}, {max(int), 0}, {1, min(int)}]) {
 		queue.count, queue.first = bad[0], bad[1]
 		testing.expect(t, !queue_push(queue, item), "a push into a damaged queue is refused")
 		testing.expect(t, !queue_pop(queue, item), "a pop from a damaged queue is refused")

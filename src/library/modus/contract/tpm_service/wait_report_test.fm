@@ -17,7 +17,7 @@ LARGEST_COUNT :: max(u64) / INTERVAL
 a_wait_reports_nothing_before_its_first_interval :: proc(t: ^testing.T) {
 	START :: 1_000
 	reports := wait_reports_start(START)
-	for now in ([?]u64{0, START - 1, START, START + INTERVAL - 1}) {
+	for now in (u64.[0, START - 1, START, START + INTERVAL - 1]) {
 		due, passed := wait_report_due(&reports, now)
 		testing.expect(t, !due && passed == 0, "unexpected report before first interval")
 		testing.expect_value(t, reports.written, u64(0))
@@ -33,7 +33,7 @@ a_wait_reports_nothing_before_its_first_interval :: proc(t: ^testing.T) {
 a_late_check_writes_the_reports_one_after_another :: proc(t: ^testing.T) {
 	reports := wait_reports_start(0)
 	late :: 5 * INTERVAL + 7
-	expected := [?]u64{30, 60, 90, 120, 150}
+	expected := u64.[30, 60, 90, 120, 150]
 	for seconds in expected {
 		due, passed := wait_report_due(&reports, late)
 		testing.expect(t, due)
@@ -53,7 +53,7 @@ the_count_of_reports_at_its_edges :: proc(t: ^testing.T) {
 	below := Wait_Reports{started = 0, written = LARGEST_COUNT - 1}
 	testing.expect_value(t, wait_report_next(below), LARGEST_COUNT * INTERVAL)
 	testing.expect(t, LARGEST_COUNT * INTERVAL < max(u64))
-	for written in ([?]u64{LARGEST_COUNT, LARGEST_COUNT + 1, max(u64)}) {
+	for written in (u64.[LARGEST_COUNT, LARGEST_COUNT + 1, max(u64)]) {
 		testing.expect_value(t, wait_report_next(Wait_Reports{started = 0, written = written}), max(u64))
 	}
 }
@@ -63,7 +63,7 @@ the_count_of_reports_at_its_edges :: proc(t: ^testing.T) {
 @(test)
 no_report_at_the_largest_count :: proc(t: ^testing.T) {
 	reports := Wait_Reports{started = 0, written = LARGEST_COUNT}
-	for now in ([?]u64{0, LARGEST_COUNT * INTERVAL, max(u64)}) {
+	for now in (u64.[0, LARGEST_COUNT * INTERVAL, max(u64)]) {
 		due, passed := wait_report_due(&reports, now)
 		testing.expect(t, !due && passed == 0, "unexpected report at largest count")
 		testing.expect_value(t, reports.written, LARGEST_COUNT)
@@ -83,7 +83,7 @@ the_time_of_the_next_report_never_wraps :: proc(t: ^testing.T) {
 	testing.expect(t, !due && passed == 0)
 	testing.expect_value(t, exact.written, u64(0))
 
-	for started in ([?]u64{max(u64) - OFFSET + 1, max(u64) - 10, max(u64)}) {
+	for started in (u64.[max(u64) - OFFSET + 1, max(u64) - 10, max(u64)]) {
 		past := wait_reports_start(started)
 		testing.expect_value(t, wait_report_next(past), max(u64))
 		due, _ = wait_report_due(&past, max(u64))
@@ -140,7 +140,7 @@ the_bound_that_ended_a_wait :: proc(t: ^testing.T) {
 		reached:                        bool,
 		bound:                          Wait_Bound,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{now = 0, step_limit = 100, work_deadline = 200, reached = false, bound = .Step},
 		{now = 99, step_limit = 100, work_deadline = 200, reached = false, bound = .Step},
 		{now = 100, step_limit = 100, work_deadline = 200, reached = true, bound = .Step},
@@ -156,7 +156,7 @@ the_bound_that_ended_a_wait :: proc(t: ^testing.T) {
 		// The largest values of the clock.
 		{now = max(u64) - 1, step_limit = max(u64), work_deadline = max(u64), reached = false, bound = .Step},
 		{now = max(u64), step_limit = max(u64), work_deadline = max(u64) - 1, reached = true, bound = .Deadline_Of_Work},
-	}
+	]
 	for item in cases {
 		reached, bound := wait_bound_reached(item.now, item.step_limit, item.work_deadline)
 		testing.expect(t, reached == item.reached && (!reached || bound == item.bound), "wait_bound_reached mismatch")

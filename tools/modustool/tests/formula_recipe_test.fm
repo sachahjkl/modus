@@ -37,7 +37,7 @@ editable_module :: proc(t: ^testing.T) {
 	tree.root = commands.catalog_folder(&source, "") or { testing.expect(t, false, "read recipe trees"); return }
 	file := commands.catalog_encode(&source, tree.root) or { testing.expect(t, false, "encode catalog"); return }
 	tree.bytes = file.data
-	for name in ([?]string{"kernel", "formula_builder"}) {
+	for name in (string.["kernel", "formula_builder"]) {
 		mark := memory.arena_mark(&arena)
 		defer memory.arena_reset(&arena, mark)
 		item := commands.Release_Module{name = name}
@@ -83,7 +83,7 @@ editable_module :: proc(t: ^testing.T) {
 	spec: pr.Recipe_Spec
 	before: [32]u8
 	agenda: [32]u8
-	for field in ([?]string{"absent", "before", "after", "original"}) {
+	for field in (string.["absent", "before", "after", "original"]) {
 		length := lex_evaluator.declaration_evaluate_to_buffer(ws, program, field, config, evaluation[:]) or { testing.expect(t, false, "evaluate Formula recipe"); return }
 		header, reader, issue := declaration_eval.output_read_header(evaluation[:length])
 		if !testing.expect(t, issue == .None, "read declaration result") do return

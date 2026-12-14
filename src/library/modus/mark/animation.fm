@@ -144,7 +144,7 @@ Cell_Change :: struct {
 
 // The frames of all the animations, by animation, in the order of play.
 @(rodata)
-animation_frames := [?]Animation_Frame {
+animation_frames := Animation_Frame .[
 	{.Blink, 1, 0, 150},
 	{.Look, 1, 0, 800}, // Forward.
 	{.Look, 2, 0, 250}, // Still: no change.
@@ -232,12 +232,12 @@ animation_frames := [?]Animation_Frame {
 	{.Flap, 4, 2, 150},
 	{.Flap, 5, 3, 150},
 	{.Flap, 6, 1, 200}, // The wing above the back; the foot in the water.
-}
+]
 
 // The columns count from the left and the rows from the top, as in
 // heron_rows: the eye is at column 17, row 2.
 @(rodata)
-animation_changes := [?]Cell_Change {
+animation_changes := Cell_Change .[
 	// Blink: the eye takes the color of the head.
 	{.Blink, 1, 17, 2, 'h'},
 
@@ -726,7 +726,7 @@ animation_changes := [?]Cell_Change {
 	{.Flap, 3, 11, 22, 't'},
 	{.Flap, 3, 10, 21, 'o'},
 	{.Flap, 3, 11, 21, 'o'},
-}
+]
 
 // The letter of each cell of a mark, by row, then by column: the still
 // mark, or a frame of an animation of the heron.

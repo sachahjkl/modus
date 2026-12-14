@@ -98,13 +98,13 @@ a_set_that_its_border_refuses_changes_nothing :: proc(t: ^testing.T) {
 	cases: [64]Case
 	case_count := 0
 	// 0 and each word after the right name no edge.
-	for word in ([?]u8{0, 5, 6, 0xFE, 0xFF}) {
+	for word in (u8.[0, 5, 6, 0xFE, 0xFF]) {
 		with := quiet_given
 		with.bar_edge_presence, with.bar_edge = .Given, desktop_shell.Bar_Position(word)
 		cases[case_count] = Case{with, 1}
 		case_count += 1
 	}
-	for presence in ([?]u64{2, max(u64)}) {
+	for presence in (u64.[2, max(u64)]) {
 		with := quiet_given
 		with.bar_edge_presence, with.bar_edge = module.Presence(presence), .Bottom
 		cases[case_count] = Case{with, 1}
@@ -112,15 +112,15 @@ a_set_that_its_border_refuses_changes_nothing :: proc(t: ^testing.T) {
 	}
 	cases[case_count] = Case{{do_not_disturb_presence = .Given, do_not_disturb = Do_Not_Disturb(2)}, 2}
 	case_count += 1
-	for value in ([?]i64{i64(notifications.SHOW_MILLISECONDS_LEAST) - 1, i64(notifications.SHOW_MILLISECONDS_MOST) + 1, 0, -1, min(i64), max(i64)}) {
+	for value in (i64.[i64(notifications.SHOW_MILLISECONDS_LEAST) - 1, i64(notifications.SHOW_MILLISECONDS_MOST) + 1, 0, -1, min(i64), max(i64)]) {
 		cases[case_count] = Case{{notification_show_milliseconds_presence = .Given, notification_show_milliseconds = value}, 3}
 		case_count += 1
 	}
-	for value in ([?]i64{i64(MAGNIFIER_EIGHTHS_LEAST) - 1, i64(MAGNIFIER_EIGHTHS_MOST) + 1, 0, -12}) {
+	for value in (i64.[i64(MAGNIFIER_EIGHTHS_LEAST) - 1, i64(MAGNIFIER_EIGHTHS_MOST) + 1, 0, -12]) {
 		cases[case_count] = Case{{magnifier_eighths_presence = .Given, magnifier_eighths = value}, 4}
 		case_count += 1
 	}
-	for value in ([?]i64{i64(CONSENT_ARM_MILLISECONDS_LEAST) - 1, i64(CONSENT_ARM_MILLISECONDS_MOST) + 1, 0, -500}) {
+	for value in (i64.[i64(CONSENT_ARM_MILLISECONDS_LEAST) - 1, i64(CONSENT_ARM_MILLISECONDS_MOST) + 1, 0, -500]) {
 		cases[case_count] = Case{{consent_arm_milliseconds_presence = .Given, consent_arm_milliseconds = value}, 5}
 		case_count += 1
 	}

@@ -256,8 +256,8 @@ endpoint_open :: proc "contextless" (slot: ^Started, name: string, refusal: ^[7]
 	}
 	region_flags := network_device_windows ? op.Memory_Flags{} : op.Memory_Flags{.Contiguous}
 	region_memory, status = system.memory_create(datagram.REGION_PAGES, 0, region_flags)
-	sources := [?]system.Handle{ring_memory, region_memory, name_page}
-	rights := [?]system.Rights{{.Read, .Write}, {.Read, .Write, .Give}, {.Read}}
+	sources := system.Handle.[ring_memory, region_memory, name_page]
+	rights := system.Rights.[{.Read, .Write}, {.Read, .Write, .Give}, {.Read}]
 	given: [len(sources)]system.Handle
 	for source, index in sources {
 		if status != .Succeeded || source == 0 do break

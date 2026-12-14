@@ -13,14 +13,14 @@ _ft :: #import "std:testing"
 // 32 and 33; then the rules of interface_address_check through the texts.
 @(test)
 an_address_of_a_plan_is_read_at_its_edges :: proc(t: ^testing.T) {
-	for text in ([?]string{"", "1.2.3", "1.2.3.4.5", "1..3.4", ".1.2.3", "1.2.3.", "256.0.0.1", "1.2.3.256", "01.2.3.4", "1.2.3.0004", "1.2.3.a", "1.2.3.4 ", " 1.2.3.4", "1.2.3.-4", "1000.2.3.4"}) {
+	for text in (string.["", "1.2.3", "1.2.3.4.5", "1..3.4", ".1.2.3", "1.2.3.", "256.0.0.1", "1.2.3.256", "01.2.3.4", "1.2.3.0004", "1.2.3.a", "1.2.3.4 ", " 1.2.3.4", "1.2.3.-4", "1000.2.3.4"]) {
 		_, ok := address_of_text(text)
 		testing.expect(t, !ok, "%q is read")
 	}
-	for item in ([?]struct {
+	for item in ((struct {
 			text:    string,
 			address: u32,
-		}{{"0.0.0.0", 0}, {"255.255.255.255", 0xFFFF_FFFF}, {"10.0.2.15", 0x0A00_020F}, {"192.168.100.1", 0xC0A8_6401}}) {
+		}).[{"0.0.0.0", 0}, {"255.255.255.255", 0xFFFF_FFFF}, {"10.0.2.15", 0x0A00_020F}, {"192.168.100.1", 0xC0A8_6401}]) {
 		address, ok := address_of_text(item.text)
 		testing.expect(t, ok && address == item.address, "%q gives %x")
 	}
@@ -28,7 +28,7 @@ an_address_of_a_plan_is_read_at_its_edges :: proc(t: ^testing.T) {
 		address, gateway: string,
 		problem:          Interface_Text_Problem,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"10.0.2.15", "10.0.2.2", .Prefix_Text},
 		{"10.0.2.15/", "10.0.2.2", .Prefix_Text},
 		{"10.0.2.15/024", "10.0.2.2", .Prefix_Text}, // A prefix of three digits.
@@ -50,7 +50,7 @@ an_address_of_a_plan_is_read_at_its_edges :: proc(t: ^testing.T) {
 		{"10.0.2.15/24", "0.0.0.0", .Gateway},
 		{"10.0.2.15/24", "10.0.2.255", .Gateway},
 		{"10.0.2.15/32", "10.0.2.2", .Gateway},
-	}
+	]
 	for item in cases {
 		_, _, problem := interface_address_of_text(item.address, item.gateway)
 		testing.expect(t, problem == item.problem, "%q %q gives %v, not %v")
@@ -58,7 +58,7 @@ an_address_of_a_plan_is_read_at_its_edges :: proc(t: ^testing.T) {
 	// The longest text, and networks of each kind.
 	longest, longest_mask, longest_problem := interface_address_of_text("192.168.100.200/24", "192.168.100.1")
 	testing.expect(t, longest_problem == .None && longest.local == 0xC0A8_64C8 && longest.prefix_length == 24 && longest_mask == 0xFFFF_FF00)
-	for item in ([?][2]string{{"10.0.2.15/24", "10.0.2.2"}, {"10.1.2.3/16", "10.1.0.1"}, {"10.0.0.2/31", "10.0.0.3"}, {"172.16.5.4/22", "172.16.4.1"}}) {
+	for item in (([2]string).[{"10.0.2.15/24", "10.0.2.2"}, {"10.1.2.3/16", "10.1.0.1"}, {"10.0.0.2/31", "10.0.0.3"}, {"172.16.5.4/22", "172.16.4.1"}]) {
 		_, _, problem := interface_address_of_text(item[0], item[1])
 		testing.expect(t, problem == .None, "%v gives %v")
 	}

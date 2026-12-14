@@ -26,15 +26,15 @@ machine_key_of :: proc(seed: u8) -> (key: [KEY_SIZE]u8) {
 // Machine scope border conversion refuses 0, out-of-range bits, and max(u64).
 @(test)
 machine_scope_border_refuses_bad_words :: proc(t: ^testing.T) {
-	for bad in ([?]u64{0, 1 << 2, 1 << 7, 1 << 63, max(u64)}) {
+	for bad in (u64.[0, 1 << 2, 1 << 7, 1 << 63, max(u64)]) {
 		_, ok := machine_scopes_from_word(bad)
 		testing.expect(t, !ok, "machine_scopes_from_word accepted a bad word")
 	}
-	for expected in ([?]Machine_Scopes{{.Principals}, {.System}, {.Principals, .System}}) {
+	for expected in (Machine_Scopes.[{.Principals}, {.System}, {.Principals, .System}]) {
 		got, ok := machine_scopes_from_word(machine_scopes_to_word(expected))
 		testing.expect(t, ok && got == expected)
 	}
-	for bad in ([?]u64{2, 255, max(u64)}) {
+	for bad in (u64.[2, 255, max(u64)]) {
 		_, ok := machine_scope_of_word(bad)
 		testing.expect(t, !ok, "machine_scope_of_word accepted a bad word")
 	}

@@ -23,7 +23,7 @@ areas_apart :: proc(first, second: interface.Area) -> bool {
 @(private = "file")
 monitor_layout_refuses_each_size_out_of_bounds :: proc(t: ^testing.T) {
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
-	bad_sizes := [?][2]int{
+	bad_sizes := ([2]int).[
 		{0, HEIGHT},
 		{WIDTH, 0},
 		{-1, HEIGHT},
@@ -32,7 +32,7 @@ monitor_layout_refuses_each_size_out_of_bounds :: proc(t: ^testing.T) {
 		{WIDTH, layout.LENGTH_LIMIT + 1},
 		{min(int), min(int)},
 		{max(int), max(int)},
-	}
+	]
 	for size in bad_sizes {
 		result, ok := monitor_layout(size[0], size[1], tokens)
 		testing.expect(t, !ok, "out-of-bounds size was taken")
@@ -294,7 +294,7 @@ process_header_column_at_hit_tests_each_column :: proc(t: ^testing.T) {
 @(private = "file")
 monitor_layout_clean_at_784x624_and_1920x1050 :: proc(t: ^testing.T) {
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
-	sizes := [?][2]int{{784, 624}, {1920, 1050}}
+	sizes := ([2]int).[{784, 624}, {1920, 1050}]
 	for sz in sizes {
 		result, ok := monitor_layout(sz[0], sz[1], tokens)
 		testing.expect(t, ok, "layout must succeed at target desktop sizes")

@@ -10,14 +10,14 @@ _ft :: #import "std:testing"
 // length past 32 refused.
 @(test)
 prefix_mask_of_each_length_and_refusal_past_32 :: proc(t: ^testing.T) {
-	for length in ([?]u8{33, 64, 255}) {
+	for length in (u8.[33, 64, 255]) {
 		_, ok := prefix_mask(length)
 		testing.expect(t, !ok, "the prefix length %d gave a mask")
 	}
-	masks := [?]struct {
+	masks := (struct {
 		length: u8,
 		mask:   u32,
-	}{{0, 0}, {1, 0x8000_0000}, {8, 0xFF00_0000}, {16, 0xFFFF_0000}, {22, 0xFFFF_FC00}, {24, 0xFFFF_FF00}, {31, 0xFFFF_FFFE}, {32, 0xFFFF_FFFF}}
+	}).[{0, 0}, {1, 0x8000_0000}, {8, 0xFF00_0000}, {16, 0xFFFF_0000}, {22, 0xFFFF_FC00}, {24, 0xFFFF_FF00}, {31, 0xFFFF_FFFE}, {32, 0xFFFF_FFFF}]
 	for item in masks {
 		mask, ok := prefix_mask(item.length)
 		testing.expect(t, ok && mask == item.mask, "the prefix length %d gave %x")
@@ -31,10 +31,10 @@ prefix_mask_of_each_length_and_refusal_past_32 :: proc(t: ^testing.T) {
 // /30, /31.
 @(test)
 interface_address_refuses_each_edge_and_takes_real_networks :: proc(t: ^testing.T) {
-	refused := [?]struct {
+	refused := (struct {
 		address: Interface_Address,
 		problem: Interface_Problem,
-	} {
+	} ).[
 		{{0x0A00020F, 0x0A000202, 0}, .Prefix_Length},
 		{{0x0A00020F, 0x0A000202, 33}, .Prefix_Length},
 		{{0x0A00020F, 0x0A000202, 255}, .Prefix_Length},
@@ -50,22 +50,22 @@ interface_address_refuses_each_edge_and_takes_real_networks :: proc(t: ^testing.
 		{{0x0A00020F, 0x0A00020F, 24}, .Gateway},
 		{{0x0A00020F, 0x0A0002FF, 24}, .Gateway}, // The broadcast address.
 		{{0x0A00020F, 0x0A00020E, 32}, .Gateway}, // No gateway is on the link of a /32.
-	}
+	]
 	for item in refused {
 		mask, problem := interface_address_check(item.address)
 		testing.expect(t, problem == item.problem && mask == 0, "%v gave %v, not %v")
 	}
-	taken := [?]struct {
+	taken := (struct {
 		address: Interface_Address,
 		mask:    u32,
-	} {
+	} ).[
 		{{0x0A00020F, 0x0A000202, 24}, 0xFFFF_FF00}, // The network of QEMU.
 		{{0xAC10_0A05, 0xAC10_0001, 16}, 0xFFFF_0000}, // 172.16.10.5/16 through 172.16.0.1.
 		{{0xC0A8_0305, 0xC0A8_0001, 22}, 0xFFFF_FC00}, // 192.168.3.5/22 through 192.168.0.1.
 		{{0x0A0B_0C0D, 0x0A00_0001, 8}, 0xFF00_0000},
 		{{0xC0A8_0001, 0xC0A8_0002, 30}, 0xFFFF_FFFC},
 		{{0xC0A8_0000, 0xC0A8_0001, 31}, 0xFFFF_FFFE}, // RFC 3021: both addresses of a /31 are hosts.
-	}
+	]
 	for item in taken {
 		mask, problem := interface_address_check(item.address)
 		testing.expect(t, problem == .None && mask == item.mask, "%v gave %v and %x")

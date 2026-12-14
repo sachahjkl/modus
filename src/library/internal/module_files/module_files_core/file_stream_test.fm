@@ -344,10 +344,10 @@ staging_of :: proc(buf: ^[disk_process.STAGING_NAME_LIMIT]u8, nickname: string) 
 // staging object or pending change stays.
 @(test)
 a_file_at_each_edge_reaches_its_nickname_whole :: proc(t: ^testing.T) {
-	sizes := [?]int{1, WRITE_PIECE - 1, WRITE_PIECE, WRITE_PIECE + 1, COMMIT_STEP_BYTES - 1, COMMIT_STEP_BYTES, COMMIT_STEP_BYTES + 1}
+	sizes := int.[1, WRITE_PIECE - 1, WRITE_PIECE, WRITE_PIECE + 1, COMMIT_STEP_BYTES - 1, COMMIT_STEP_BYTES, COMMIT_STEP_BYTES + 1]
 	staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
 	for size in sizes {
-		for head in ([?]int{0, 1, 100}) {
+		for head in (int.[0, 1, 100]) {
 			if head > size {
 				continue
 			}

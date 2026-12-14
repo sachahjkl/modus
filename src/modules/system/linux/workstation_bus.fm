@@ -40,7 +40,7 @@ workstation_bus_configure_pic_lines :: proc "contextless" (machine: ^guest_os.Li
 	if machine == nil {
 		return
 	}
-	for line in ([?]u8{WORKSTATION_BLK_IRQ, WORKSTATION_NET_IRQ, WORKSTATION_GPU_IRQ, WORKSTATION_KEYBOARD_IRQ, WORKSTATION_POINTER_IRQ}) {
+	for line in (u8.[WORKSTATION_BLK_IRQ, WORKSTATION_NET_IRQ, WORKSTATION_GPU_IRQ, WORKSTATION_KEYBOARD_IRQ, WORKSTATION_POINTER_IRQ]) {
 		if line < 8 {
 			machine.interrupts.primary.level |= 1 << line
 		} else {

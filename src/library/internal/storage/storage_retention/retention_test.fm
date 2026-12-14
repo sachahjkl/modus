@@ -40,7 +40,7 @@ one_version_each_hour :: proc(t: ^testing.T) {
 // A version younger than 10 minutes stays next to an hour that is thinned.
 @(test)
 the_zones_meet :: proc(t: ^testing.T) {
-	times := [?]u64{0, 30 * MINUTE, 50 * MINUTE, 55 * MINUTE, 58 * MINUTE}
+	times := u64.[0, 30 * MINUTE, 50 * MINUTE, 55 * MINUTE, 58 * MINUTE]
 	keep: [5]bool
 	// At 64 minutes: 58 and 55 are younger than 10 minutes; 50, 30 and 0 are in the hour zone, all in hour 0: 50 is the newest of them.
 	thinned := keeps(times[:], u64(64 * MINUTE), keep[:])
@@ -89,7 +89,7 @@ the_rule_is_stable :: proc(t: ^testing.T) {
 // A time after now (a clock that went back) is a version of age 0: kept.
 @(test)
 a_time_after_now_stays :: proc(t: ^testing.T) {
-	times := [?]u64{5 * DAY_MILLISECONDS}
+	times := u64.[5 * DAY_MILLISECONDS]
 	keep: [1]bool
 	testing.expect_value(t, keeps(times[:], u64(DAY_MILLISECONDS), keep[:]), 0)
 }
@@ -146,12 +146,12 @@ the_rule_of_the_plan_is_read_at_its_borders :: proc(t: ^testing.T) {
 	}
 	none, none_refused := rule_of({})
 	testing.expect(t, none == DEFAULT_RULE && !none_refused)
-	for minutes in ([?]u64{0, KEEP_ALL_MINUTES_MOST + 1, max(u64)}) {
+	for minutes in (u64.[0, KEEP_ALL_MINUTES_MOST + 1, max(u64)]) {
 		cs := [1]chosen_values.Change{{name = KEEP_ALL_FIELD, kind = .Choose, value = minutes}}
 		rule, _ := rule_of(plan_of(plan_buf[:], cs[:]))
 		testing.expect(t, rule == DEFAULT_RULE, "invalid keep_all_minutes must fall back to DEFAULT_RULE")
 	}
-	for hours in ([?]u64{0, HOURS_END_HOURS_MOST + 1, max(u64)}) {
+	for hours in (u64.[0, HOURS_END_HOURS_MOST + 1, max(u64)]) {
 		cs := [1]chosen_values.Change{{name = HOURS_END_FIELD, kind = .Choose, value = hours}}
 		rule, _ := rule_of(plan_of(plan_buf[:], cs[:]))
 		testing.expect(t, rule == DEFAULT_RULE, "invalid hours_end_hours must fall back to DEFAULT_RULE")

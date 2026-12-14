@@ -83,7 +83,7 @@ open_refuses_each_count_of_pages_that_no_ring_has :: proc(t: ^testing.T) {
 	nil_ring, nil_opened := open(nil, PAGE_COUNT)
 	testing.expect(t, !nil_opened, "a nil address is refused")
 	testing.expect(t, nil_ring.head == nil)
-	refused := [?]u64 {
+	refused := u64 .[
 		0,
 		1,
 		PAGE_COUNT + 2, // A capacity of 96.
@@ -95,7 +95,7 @@ open_refuses_each_count_of_pages_that_no_ring_has :: proc(t: ^testing.T) {
 		3 + WRAP_PAGES, // The capacity wraps to 2 * CAPACITY.
 		max(u64) - 1,
 		max(u64),
-	}
+	]
 	for page_count in refused {
 		ring, opened := open(address, page_count)
 		testing.expect(t, !opened, "an invalid page count must be refused")
@@ -252,13 +252,13 @@ hostile_counters_are_refused :: proc(t: ^testing.T) {
 		write: u32,
 		read:  u32,
 	}
-	hostile := [?]Hostile_Counters {
+	hostile := Hostile_Counters .[
 		{write = 0, read = 1}, // The read one past the write.
 		{write = CAPACITY + 1, read = 0}, // One past the capacity.
 		{write = max(u32), read = 0},
 		{write = 0, read = 1 << 31},
 		{write = CAPACITY, read = max(u32)}, // One past the capacity, across the wrap.
-	}
+	]
 	for counters in hostile {
 		queue.counters.write = counters.write
 		queue.counters.read = counters.read
@@ -272,11 +272,11 @@ hostile_counters_are_refused :: proc(t: ^testing.T) {
 		_rt.heap_free(raw_data(before))
 	}
 	// The successful cases last: true counts.
-	true_counts := [?]Hostile_Counters {
+	true_counts := Hostile_Counters .[
 		{write = 0, read = max(u32)}, // A distance of 1, across the wrap.
 		{write = max(u32), read = max(u32) - CAPACITY}, // The capacity: a full queue.
 		{write = CAPACITY - 1, read = max(u32)}, // The capacity, across the wrap.
-	}
+	]
 	for counters in true_counts {
 		queue.counters.write = counters.write
 		queue.counters.read = counters.read
@@ -305,14 +305,14 @@ full_says_what_the_next_push_answers :: proc(t: ^testing.T) {
 		write: u32,
 		read:  u32,
 	}
-	full_counts := [?]Counts {
+	full_counts := Counts .[
 		{write = CAPACITY, read = 0}, // The capacity.
 		{write = CAPACITY + 1, read = 0}, // One past the capacity: a false count.
 		{write = max(u32), read = 0}, // The largest distance.
 		{write = 0, read = 1}, // The read one past the write.
 		{write = CAPACITY - 1, read = max(u32)}, // The capacity, across the wrap.
 		{write = CAPACITY, read = max(u32)}, // One past the capacity, across the wrap.
-	}
+	]
 	for counts in full_counts {
 		queue.counters.write = counts.write
 		queue.counters.read = counts.read
@@ -325,13 +325,13 @@ full_says_what_the_next_push_answers :: proc(t: ^testing.T) {
 	}
 	// The successful cases last: 0, one record, and one place of room, at
 	// the start and across the wrap. Each takes one push.
-	room_counts := [?]Counts {
+	room_counts := Counts .[
 		{write = 0, read = 0},
 		{write = 1, read = 0},
 		{write = CAPACITY - 1, read = 0}, // One place of room.
 		{write = CAPACITY - 2, read = max(u32)}, // One place of room, across the wrap.
 		{write = max(u32), read = max(u32)}, // Empty at the top of the type.
-	}
+	]
 	for counts in room_counts {
 		queue.counters.write = counts.write
 		queue.counters.read = counts.read
@@ -503,7 +503,7 @@ shared_open_refuses_each_count_of_pages_that_no_shared_queue_has :: proc(t: ^tes
 	nil_queue, nil_opened := shared_open(nil, shared_pages(SHARED_CAPACITY))
 	testing.expect(t, !nil_opened, "a nil address is refused")
 	testing.expect(t, nil_queue.head == nil)
-	refused := [?]u64{shared_pages(SHARED_CAPACITY_LIMIT) - 1, shared_pages(SHARED_CAPACITY_LIMIT) + 1, shared_pages(SHARED_CAPACITY_LIMIT * 2), max(u64)}
+	refused := u64.[shared_pages(SHARED_CAPACITY_LIMIT) - 1, shared_pages(SHARED_CAPACITY_LIMIT) + 1, shared_pages(SHARED_CAPACITY_LIMIT * 2), max(u64)]
 	for page_count in refused {
 		queue, opened := shared_open(address, page_count)
 		testing.expect(t, !opened, "an invalid shared queue page count is refused")
@@ -653,7 +653,7 @@ hostile_shared_words_keep_each_access_inside_the_queue :: proc(t: ^testing.T) {
 	_rt.heap_free(raw_data(before))
 	// Counts at the top of the type and turn words of each value: each
 	// access stays at a place of the queue.
-	hostile_words := [?]u32{0, 1, queue.mask, queue.mask + 1, 1 << 31, max(u32) - 1, max(u32)}
+	hostile_words := u32.[0, 1, queue.mask, queue.mask + 1, 1 << 31, max(u32) - 1, max(u32)]
 	for count_word in hostile_words {
 		for turn_word in hostile_words {
 			queue.head.write = count_word

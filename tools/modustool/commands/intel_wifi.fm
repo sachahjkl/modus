@@ -34,7 +34,7 @@ intel_wifi_bundle :: proc(arena: ^memory.Arena, path: string) -> (bundle: []u8, 
 
 @(private = "file")
 intel_wifi_valid :: proc(bundle: []u8) -> bool {
-	for api in ([?]u32{17, 29}) {
+	for api in (u32.[17, 29]) {
 		if _, refusal := iwl_firmware.load(bundle, api); refusal != .None do return false
 	}
 	return true
@@ -47,7 +47,7 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 	pages := memory.arena_allocate_bytes(arena, size + 4095, 8) or { return EXIT_FAILURE }
 	dma := driver_harness.Dma_Memory{virt = (uintptr(raw_data(pages)) + 4095) &~ uintptr(4095), phys = (1 << 36) - size, size = size}
 	storage: [iwl7265_model.STORAGE_BYTES]u8
-	for api in ([?]u32{17, 29}) {
+	for api in (u32.[17, 29]) {
 		image, problem := iwl_firmware.load(bundle, api)
 		if problem != .None do return EXIT_FAILURE
 		result := iwl7265_model.simulate(&image, dma, storage[:])
@@ -75,7 +75,7 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 		}
 		out_fmt(arena, "modustool: [PASS] simulated Intel 7265 API {}: WPA2-PSK CCMP, {} EAPOL-Key messages, {} keys installed, {} uplink frames ({} bytes), {} downlink frames ({} bytes), {} MIC refusals, {} replay refusals, {} TX completions, {} RX replies, AID {}, runtime active until explicit stop\n", api, protected.key_messages, protected.installed_keys, protected.encrypted_frames, protected.plaintext_bytes, protected.downlink_frames, protected.downlink_bytes, protected.integrity_refused, protected.replays_refused, protected.tx_completions, protected.responses, protected.association_id)
 		state: Wireless_Lease
-		for fault in ([?]iwl7265_model.Fault{.Wrong_Arp, .Damaged_Echo}) {
+		for fault in (iwl7265_model.Fault.[.Wrong_Arp, .Damaged_Echo]) {
 			trial: Wireless_Lease
 			attempt := iwl7265_model.Network_Client{user = &trial, step = wireless_dhcp}
 			refused := iwl7265_model.simulate(&image, dma, storage[:], fault, true, &attempt)
@@ -86,7 +86,7 @@ simulate_intel_wifi :: proc(arena: ^memory.Arena, bundle: []u8) -> int {
 				return EXIT_FAILURE
 			}
 		}
-		for fault in ([?]iwl7265_model.Fault{.Damaged_Ack, .Unrelated_Ack}) {
+		for fault in (iwl7265_model.Fault.[.Damaged_Ack, .Unrelated_Ack]) {
 			trial: Wireless_Lease
 			attempt := iwl7265_model.Network_Client{user = &trial, step = wireless_dhcp}
 			refused := iwl7265_model.simulate(&image, dma, storage[:], fault, true, &attempt)

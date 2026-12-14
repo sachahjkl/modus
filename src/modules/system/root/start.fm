@@ -524,7 +524,7 @@ start_abandon :: proc "contextless" (work: ^Start_Work) {
 // made for the process and does not keep.
 start_handles_close :: proc "contextless" (work: ^Start_Work) {
 	device_ring := work.borrowed_sound_driver ? system.Handle(0) : work.device_ring
-	handles := [?]system.Handle{device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.source_origin, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]}
+	handles := system.Handle.[device_ring, work.net_device_ring, work.store_ring, work.store_region, work.endpoint_ring, work.endpoint_region, work.source_origin, work.clock_ports, work.display_ring, work.shared[0], work.shared[1]]
 	for handle in handles {
 		if handle != 0 {
 			system.close(handle)

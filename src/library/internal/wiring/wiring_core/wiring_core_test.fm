@@ -300,11 +300,11 @@ type_mismatch_is_refused_without_mutating_state :: proc(t: ^testing.T) {
 		reader: ws.Process_Identity,
 		diff:   output.Description_Difference,
 	}
-	cases := [?]Mismatch_Case{
+	cases := Mismatch_Case.[
 		{r_name, .Name},
 		{r_size, .Size},
 		{r_sign, .Field},
-	}
+	]
 	for c in cases {
 		lent := [2]ws.Resolved_Lent_End{
 			{process_slot = writer.slot, process_serial = writer.serial, started_by_asker = 1, present = 1},
@@ -1181,7 +1181,7 @@ the_fact_of_an_audit_opens_one_row_only :: proc(t: ^testing.T) {
 		lent: [2]ws.Resolved_Lent_End,
 		pace: output.Wiring_Pace,
 	}
-	cases := [?]Audit_Case{{to_other, .Always_Holds_Writer}, {audited, .Writer_Chooses}, {audited, .Never_Holds_Writer}, {no_fact, .Always_Holds_Writer}}
+	cases := Audit_Case.[{to_other, .Always_Holds_Writer}, {audited, .Writer_Chooses}, {audited, .Never_Holds_Writer}, {no_fact, .Always_Holds_Writer}]
 	for case_of in cases {
 		lent := case_of.lent
 		st, ref, _, _ := wire_once(&s, image, collector, make_wire_row(.Started, 1, 1, .Started, 2, 1, case_of.pace), lent[:])

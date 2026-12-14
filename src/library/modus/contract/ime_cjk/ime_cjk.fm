@@ -75,20 +75,20 @@ Dict_Entry :: struct {
 }
 
 @(rodata)
-PINYIN_TABLE := [?]Dict_Entry{
+PINYIN_TABLE := Dict_Entry.[
 	{"ni", {"你", "泥", "拟"}, 3},
 	{"hao", {"好", "号", "豪"}, 3},
 	{"zhong", {"中", "重", "钟"}, 3},
 	{"wen", {"文", "问", "温"}, 3},
-}
+]
 
 @(rodata)
-ROMAJI_TABLE := [?]Dict_Entry{
+ROMAJI_TABLE := Dict_Entry.[
 	{"ka", {"か", "カ", ""}, 2},
 	{"ki", {"き", "キ", ""}, 2},
 	{"ni", {"に", "ニ", ""}, 2},
 	{"kon", {"こん", "今", ""}, 2},
-}
+]
 
 @(private = "file")
 refresh_candidates :: proc "contextless" (s: ^Ime_State) {

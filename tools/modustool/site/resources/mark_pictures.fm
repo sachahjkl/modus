@@ -242,7 +242,7 @@ SITE_ICON_MASKABLE :: "icon_512_maskable.png"
 
 // The table of the uses: each file of the mark, with the variant that its
 // place wants (docs/DESIGN.md, "The variants of the mark", quotes it).
-mark_uses := [?]Mark_Use {
+mark_uses := Mark_Use .[
 	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, opaque = true, width = 1024, height = 1024}},
 	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_light.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, on_light = true, opaque = true, width = 1024, height = 1024}},
 	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_transparent.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, width = 1024, height = 1024}},
@@ -290,7 +290,7 @@ mark_uses := [?]Mark_Use {
 	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_24.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Cells, mark_cell = 1}},
 	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_24_light.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Cells, mark_cell = 1, on_light = true}},
 	{.Build_Folder, .Vector_Of_Both_Schemes, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate.svg", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Cells, mark_cell = 1, on_light = true}},
-}
+]
 
 // mark_uses_pictures gives the pictures of the uses of one place and one
 // kind, in the order of the table.

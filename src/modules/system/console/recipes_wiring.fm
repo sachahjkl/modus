@@ -1421,7 +1421,7 @@ recipes_fetch_record :: proc "contextless" (result: Value, command_name: string 
 	if !ok || table.size != size_of(pr.Archive_Reference) || len(result.record) != table.size || table.record.field_count != 2 {
 		return fail(command_name, ": the service did not return one archive reference")
 	}
-	for name, index in ([?]string{"archive_hash", "tree_hash"}) {
+	for name, index in (string.["archive_hash", "tree_hash"]) {
 		field, found := table_field(table, name)
 		kind, known := module.field_kind(field)
 		if !found || !known || kind != .Hash || field.detail != size_of(blake3.Hash) || field.offset != u32(index * size_of(blake3.Hash)) {

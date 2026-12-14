@@ -37,7 +37,7 @@ contrast_ratio :: proc(first, second: graphics.Color) -> f64 {
 // contrast too.
 @(test)
 code_colors_keep_their_contrast :: proc(t: ^testing.T) {
-	surfaces := [?]graphics.Color{graphics.colors.background, graphics.colors.card_top, graphics.colors.card_bottom}
+	surfaces := graphics.Color.[graphics.colors.background, graphics.colors.card_top, graphics.colors.card_bottom]
 	for kind in code_runs.Code_Kind {
 		c := code_kind_color(kind, graphics.colors.text)
 		for surface in surfaces {
@@ -68,7 +68,7 @@ code_colors_keep_their_contrast :: proc(t: ^testing.T) {
 // tone, and the largest byte. Each tone comes back from its own byte.
 @(test)
 tone_of_byte_refuses_a_byte_that_names_no_tone :: proc(t: ^testing.T) {
-	refused_bytes := [?]u8{u8(max(Tone)) + 1, 200, max(u8)}
+	refused_bytes := u8.[u8(max(Tone)) + 1, 200, max(u8)]
 	for value in refused_bytes {
 		_, ok := tone_of_byte(value)
 		testing.expect(t, !ok, "byte names no tone, yet it was taken")

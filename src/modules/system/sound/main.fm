@@ -45,7 +45,7 @@ op :: #import "modus:contract/operation"
 
 // The contiguous audio period buffer allocated before ready; the tool counts
 // the module, its load and its thread.
-MODULE_START_OBJECTS :: [?]system.Start_Object{PERIOD_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[PERIOD_PAGES]
 
 // The memory of the queues (pci.QUEUE_PAGES): pages 0 to 2 the control
 // queue, pages 3 to 5 the transmit queue, page 6 the messages that the

@@ -661,7 +661,7 @@ cache_quic_fetcher_bad_response_resets_connection_and_bounds_busy :: proc(t: ^te
 	key_outcome, _ := srv.crypto.ed25519_public_key(&secret_str, &pub_slice, &key_err)
 	testing.expect_value(t, key_outcome, call_outcome.Call_Outcome.Succeeded)
 
-	payload := [?]u8{'O', 'U', 'T', 'L', 'I', 'N', 'E', 'S', 1, 2, 3, 4}
+	payload := u8.['O', 'U', 'T', 'L', 'I', 'N', 'E', 'S', 1, 2, 3, 4]
 	srv.ok_payload = payload[:]
 	payload_hash := blake3.hash(payload[:])
 

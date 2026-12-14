@@ -33,7 +33,7 @@ tag_read_refuses_each_text_out_of_the_record :: proc(t: ^testing.T) {
 		problem: Locale_Problem,
 		place:   int,
 	}
-	refusals := [?]Refusal {
+	refusals := Refusal .[
 		{"", .Empty, 0},
 		{string(long[:]), .Too_Long, LOCALE_TEXT_CAPACITY},
 		{"en_US", .Not_Ascii, 2},
@@ -73,7 +73,7 @@ tag_read_refuses_each_text_out_of_the_record :: proc(t: ^testing.T) {
 		{"en-u-rg-us", .Keyword_Without_Value, 5},
 		{"en-u-rg-uszzzzz", .Bad_Region_Override, 5},
 		{"en-u-rg-123zzz", .Bad_Region_Override, 5},
-	}
+	]
 	for refusal in refusals {
 		locale, problem, place := tag_read(refusal.text)
 		testing.expect(t, problem == refusal.problem && place == refusal.place, "tag_read problem or place mismatch")
@@ -87,7 +87,7 @@ tag_read_gives_the_canonical_form :: proc(t: ^testing.T) {
 	Form :: struct {
 		text, canonical: string,
 	}
-	forms := [?]Form {
+	forms := Form .[
 		{"und", "und"},
 		{"UND", "und"},
 		{"fr", "fr"},
@@ -105,7 +105,7 @@ tag_read_gives_the_canonical_form :: proc(t: ^testing.T) {
 		{"ar-u-ca-islamic-umalqura", "ar-u-ca-islamic-umalqura"},
 		{"de-u-co-phonebk-ms-uksystem", "de-u-co-phonebk-ms-uksystem"},
 		{"abcdefgh", "abcdefgh"},
-	}
+	]
 	for form in forms {
 		written, _ := read_written(t, form.text, buffer[:])
 		testing.expect(t, written == form.canonical, "canonical form mismatch")
@@ -190,7 +190,7 @@ locale_valid_refuses_each_damaged_record :: proc(t: ^testing.T) {
 		damage:  proc(locale: ^Locale),
 		problem: Locale_Problem,
 	}
-	damages := [?]Damage {
+	damages := Damage .[
 		{proc(locale: ^Locale) {locale.language[0] = 'F'}, .Bad_Language},
 		{proc(locale: ^Locale) {locale.language[5] = 'x'}, .Bad_Language},
 		{proc(locale: ^Locale) {locale.language = {'f', 'r', 'a', 'n', 0, 0, 0, 0}}, .Bad_Language},
@@ -217,7 +217,7 @@ locale_valid_refuses_each_damaged_record :: proc(t: ^testing.T) {
 		{proc(locale: ^Locale) {(^u8)(&locale.measurement_system)^ = u8(max(Measurement_System)) + 1}, .Bad_Keyword_Word},
 		{proc(locale: ^Locale) {(^u8)(&locale.numbering_system)^ = u8(max(Numbering_System)) + 1}, .Bad_Keyword_Word},
 		{proc(locale: ^Locale) {locale.reserved = 1}, .Reserved_Not_Zero},
-	}
+	]
 	buffer: [LOCALE_TEXT_CAPACITY]u8
 	for damage in damages {
 		damaged := good
@@ -282,7 +282,7 @@ each_locale_problem_has_its_own_words :: proc(t: ^testing.T) {
 each_refusal_of_tag_read_has_words_for_the_console :: proc(t: ^testing.T) {
 	// The console writes the words of the problem that tag_read gives: each
 	// refusal that a principal can type has words of its own member.
-	texts := [?]string{"", "en_US", "en--US", "en-abcdefghi", "e", "zh-yue", "en-x-twain", "en-t-ja", "de-1901-1996-1997", "de-1901-1901", "en-u-foo-ca-roc", "en-u-tz-usnyc", "en-u-ca", "en-u-ca-roc-ca-roc", "en-u-ca-julian", "en-u-rg-uszzzzz"}
+	texts := string.["", "en_US", "en--US", "en-abcdefghi", "e", "zh-yue", "en-x-twain", "en-t-ja", "de-1901-1996-1997", "de-1901-1901", "en-u-foo-ca-roc", "en-u-tz-usnyc", "en-u-ca", "en-u-ca-roc-ca-roc", "en-u-ca-julian", "en-u-rg-uszzzzz"]
 	for text in texts {
 		_, problem, place := tag_read(text)
 		testing.expect(t, problem != .None, "tag_read takes the text")

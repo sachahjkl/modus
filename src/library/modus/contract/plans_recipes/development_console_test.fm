@@ -16,7 +16,7 @@ development_console_checks_the_session_and_top_level_spec :: proc(t: ^testing.T)
 	console.console_id = 0
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.console_id = 1
-	for depth in ([?]u32{0, 2, max(u32)}) {
+	for depth in (u32.[0, 2, max(u32)]) {
 		console.depth = depth
 		testing.expect(t, !development_console_valid(&console, 7))
 	}
@@ -57,7 +57,7 @@ development_console_checks_the_session_and_top_level_spec :: proc(t: ^testing.T)
 	console.spec.store_count = 2
 	testing.expect(t, !development_console_valid(&console, 7))
 	console.spec.store_count = 1
-	for word in ([?]u64{0, 3, max(u64)}) {
+	for word in (u64.[0, 3, max(u64)]) {
 		console.spec.stores[0].rights_word = word
 		testing.expect(t, !development_console_valid(&console, 7))
 	}

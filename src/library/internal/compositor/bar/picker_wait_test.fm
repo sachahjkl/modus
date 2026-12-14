@@ -12,7 +12,7 @@ picker_wait_bounds_every_waiting_stage_and_saturates :: proc(t: ^testing.T) {
 	testing.expect_value(t, picker_deadline_of(max(u64) - 5, 10000), max(u64))
 
 	// Idle/settled stages neither clamp the loop deadline nor trigger timeout actions.
-	for settled in ([?]Picker_Stage{.None, .Ready, .No_List}) {
+	for settled in (Picker_Stage.[.None, .Ready, .No_List]) {
 		testing.expect(t, !picker_stage_waits(settled))
 		testing.expect_value(t, picker_wait_deadline(settled, 500, 9000), u64(9000))
 		testing.expect_value(t, picker_timeout_action(settled, 9000, 500), Picker_Timeout_Action.None)
@@ -20,14 +20,14 @@ picker_wait_bounds_every_waiting_stage_and_saturates :: proc(t: ^testing.T) {
 
 	// Each waiting stage clamps loop deadline, stays silent one ms before the
 	// bound, and returns its exact recovery action at and past the bound.
-	cases := [?]struct {
+	cases := (struct {
 		stage:  Picker_Stage,
 		action: Picker_Timeout_Action,
-	}{
+	}).[
 		{.Opening, .Abandon_Open},
 		{.Paging, .Cancel_Page},
 		{.Picking, .Refuse_Pick},
-	}
+	]
 	for item in cases {
 		testing.expect(t, picker_stage_waits(item.stage))
 		testing.expect_value(t, picker_wait_deadline(item.stage, 2500, 9000), u64(2500))

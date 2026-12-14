@@ -1303,7 +1303,7 @@ message_read :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption
 		level: Encryption_Level,
 		type:  Handshake_Message,
 	}
-	expected := [?]Expected {
+	expected := Expected .[
 		{.Server_Waits_For_Client_Hello, .Initial, .Client_Hello},
 		{.Client_Waits_For_Server_Hello, .Initial, .Server_Hello},
 		{.Client_Waits_For_Encrypted_Extensions, .Handshake, .Encrypted_Extensions},
@@ -1314,7 +1314,7 @@ message_read :: proc "contextless" (handshake: ^Tls_Handshake, level: Encryption
 		{.Server_Waits_For_Client_Certificate, .Handshake, .Certificate},
 		{.Server_Waits_For_Client_Certificate_Verify, .Handshake, .Certificate_Verify},
 		{.Server_Waits_For_Finished, .Handshake, .Finished},
-	}
+	]
 	for item in expected {
 		if item.state == handshake.state && item.level == level && item.type == type {
 			switch handshake.state {

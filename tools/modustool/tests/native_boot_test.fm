@@ -39,11 +39,11 @@ dq 0
 test_processor :: proc(t: ^testing.T) {
 	arena := os.arena_reserve(8 << 20) or { testing.expect(t, false, "reserve the test arena"); return }
 	defer os.arena_release(arena)
-	bad := [?]string{
+	bad := string.[
 		"entry:", "jmp missing", "global missing", "bogus", "mov rax, [bad]",
 		"%macro M 0", "%assign n 0\n%rep 2", "dd AP(missing)", "db 256",
 		"%assign n 0\n%rep 2\ndb n\n%assign n n + 2\n%endrep",
-	}
+	]
 	for instruction in bad {
 		parts := [2]string{fixture, instruction}
 		source, err := strings.join(parts[:], "", memory.arena_allocator(&arena))
@@ -74,8 +74,8 @@ test_image_proof :: proc(t: ^testing.T) {
 	defer os.arena_release(arena)
 	seed: ed25519.Seed
 	proof: boot_image.Proof
-	kernel := [?]u8{1, 2}
-	data := [?]u8{3, 4}
+	kernel := u8.[1, 2]
+	data := u8.[3, 4]
 	modules := [1]boot_image.Boot_Image_File{{name = "root", data = data[:]}}
 	reference, signed := boot_image.encode(&arena, kernel[:], modules[:], nil, &proof, &seed)
 	if !testing.expect(t, signed, "sign the reference") do return

@@ -21,7 +21,7 @@ terminal :: #import "modus:terminal"
 // control character with no key of its own.
 @(private = "file")
 key_bytes_refuses_what_has_no_byte :: proc(t: ^testing.T) {
-	refused := [?]terminal.Key{
+	refused := terminal.Key.[
 		{code = 0x3B}, // F1, no character.
 		{code = 0x02, character = '1', modifiers = display.MODIFIER_CONTROL},
 		{code = 0x39, character = ' ', modifiers = display.MODIFIER_CONTROL},
@@ -31,7 +31,7 @@ key_bytes_refuses_what_has_no_byte :: proc(t: ^testing.T) {
 		{character = 0x7F},
 		{character = 0x1F},
 		{character = -1},
-	}
+	]
 	for pressed in refused {
 		_, count := key_bytes(pressed)
 		testing.expect(t, count == 0, "refused key must send nothing")
@@ -91,7 +91,7 @@ time_conversions_at_their_edges :: proc(t: ^testing.T) {
 @(private = "file")
 guest_memory_follows_the_budget :: proc(t: ^testing.T) {
 	least := LEAST_GUEST_BUDGET_PAGES
-	for free in ([?]u64{0, 1, PROCESS_RESERVE_PAGES + 64, least - 1}) {
+	for free in (u64.[0, 1, PROCESS_RESERVE_PAGES + 64, least - 1]) {
 		testing.expect(t, guest_memory_pages_of(free) == 0, "insufficient pages must give no guest")
 	}
 	testing.expect_value(t, guest_memory_pages_of(least), GUEST_MEMORY_PAGES_LEAST)
@@ -107,10 +107,10 @@ guest_memory_follows_the_budget :: proc(t: ^testing.T) {
 // that the line editor of a shell reads.
 @(private = "file")
 key_bytes_of_moving_in_a_line :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		code:   u32,
 		wanted: string,
-	}{{display.KEY_HOME, "\x1b[H"}, {display.KEY_END, "\x1b[F"}, {display.KEY_DELETE, "\x1b[3~"}}
+	}).[{display.KEY_HOME, "\x1b[H"}, {display.KEY_END, "\x1b[F"}, {display.KEY_DELETE, "\x1b[3~"}]
 	for each in cases {
 		bytes, count := key_bytes({code = each.code})
 		testing.expect_value(t, string(bytes[:count]), each.wanted)
@@ -1703,12 +1703,12 @@ virtio_gpu_scattered_backing_cursor_and_direct_copy :: proc(t: ^testing.T) {
 	buf_cursor: [4200]u8
 	buf_ref: [4200]u8
 	cursor: Gpu_Backing_Cursor
-	ranges := [?][2]u64{
+	ranges := ([2]u64).[
 		{100, 4100},          // Spans page 0 -> page 1.
 		{4200, 3992},         // Ends exactly at page 2 boundary (8192).
 		{8192, 4108},         // Starts at exact page 2 boundary, spans into page 3.
 		{TOTAL_BYTES - 4100, 4100}, // Spans page 62 -> end of page 63.
-	}
+	]
 	prev_entry := 0
 	for r in ranges {
 		off := r[0]
@@ -2292,10 +2292,10 @@ pointer_split_report :: proc(t: ^testing.T) {
 	test_mmio_setup_queue(bus, mem, WORKSTATION_POINTER_BASE, 0, 8, desc, avail, used)
 	test_vq_set_desc(ram, desc, 0, buf, 8, guest_os.VIRTIO_DESCRIPTOR_WRITE, 0)
 	// One descriptor per call forces a stop at every report boundary.
-	for expected in ([?][3]i32{
+	for expected in (([3]i32).[
 		{3, 0, 7}, {3, 1, 31}, {1, 0x110, 1}, {1, 0x111, 1}, {2, 8, -2}, {},
 		{3, 0, 20}, {3, 1, 40}, {1, 0x110, 0}, {1, 0x111, 0}, {},
-	}) {
+	]) {
 		test_vq_push_avail(ram, avail, 8, 0)
 		input_deliver(pointer, mem, &input)
 		testing.expect_value(t, i32(byte_order.read_u16_little_endian(ram, int(buf))), expected[0])

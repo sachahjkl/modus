@@ -337,9 +337,9 @@ a_segment_across_a_tile_edge_writes_through_the_copy :: proc(t: ^testing.T) {
 		width, height:  int,
 		x0, y0, x1, y1: int,
 	}
-	cases := [?]Case{{700, 200, 0, 63, 630, 64}, {200, 700, 63, 0, 64, 630}, {700, 200, 630, 64, 0, 63}, {700, 700, 5, 600, 690, 7}}
+	cases := Case.[{700, 200, 0, 63, 630, 64}, {200, 700, 63, 0, 64, 630}, {700, 200, 630, 64, 0, 63}, {700, 700, 5, 600, 690, 7}]
 	for item in cases {
-		for thickness in ([?]int{1, 2, 34}) {
+		for thickness in (int.[1, 2, 34]) {
 			test := copy_test_make(item.width, item.height)
 			defer copy_test_free(&test)
 			box := segment_draw(&test.picture, item.x0, item.y0, item.x1, item.y1, thickness, 0)
@@ -406,7 +406,7 @@ a_text_writes_through_the_copy :: proc(t: ^testing.T) {
 	copy_before_restore(test.copy_before, &test.picture, box)
 	testing.expect(t, same_pixels(test.picture.pixels, test.original), "the cancel gives the picture back")
 	// At the edges, and past them.
-	for place in ([?][2]int{{0, 0}, {390, 190}, {-30, -10}, {399, 199}}) {
+	for place in (([2]int).[{0, 0}, {390, 190}, {-30, -10}, {399, 199}]) {
 		edge := text_draw(&test.picture, place[0], place[1], "edge", 0)
 		copy_before_restore(test.copy_before, &test.picture, edge)
 		testing.expect(t, same_pixels(test.picture.pixels, test.original), "the cancel gives the picture back")

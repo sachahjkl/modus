@@ -11,7 +11,7 @@ _ft :: #import "std:testing"
 // every member.
 @(test)
 direction_and_load_error_borders_refuse_unknown_words :: proc(t: ^testing.T) {
-	for word in ([?]u8{u8(max(Direction)) + 1, 100, max(u8)}) {
+	for word in (u8.[u8(max(Direction)) + 1, 100, max(u8)]) {
 		direction, ok := direction_of_word(word)
 		testing.expect(t, !ok, "direction byte %d must be refused")
 		testing.expect_value(t, direction, Direction.Read)
@@ -29,7 +29,7 @@ direction_and_load_error_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, read, member)
 	}
 
-	for word in ([?]u32{u32(max(Load_Stage)) + 1, 256, max(u32)}) {
+	for word in (u32.[u32(max(Load_Stage)) + 1, 256, max(u32)]) {
 		stage, ok := load_stage_of_word(word)
 		testing.expect(t, !ok, "load stage word %d must be refused")
 		testing.expect_value(t, stage, Load_Stage.None)
@@ -40,7 +40,7 @@ direction_and_load_error_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, read, member)
 	}
 
-	for word in ([?]u32{u32(max(Error)) + 1, 256, max(u32)}) {
+	for word in (u32.[u32(max(Error)) + 1, 256, max(u32)]) {
 		file_error, ok := file_error_of_word(word)
 		testing.expect(t, !ok, "file error word %d must be refused")
 		testing.expect_value(t, file_error, Error.None)
@@ -51,7 +51,7 @@ direction_and_load_error_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, read, member)
 	}
 
-	for word in ([?]u32{u32(max(Difference)) + 1, 256, max(u32)}) {
+	for word in (u32.[u32(max(Difference)) + 1, 256, max(u32)]) {
 		difference, ok := difference_of_word(word)
 		testing.expect(t, !ok, "difference word %d must be refused")
 		testing.expect_value(t, difference, Difference.None)

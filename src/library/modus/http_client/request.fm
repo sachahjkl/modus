@@ -235,7 +235,7 @@ request_write :: proc "contextless" (destination: []u8, hosts: []string, request
 request_format :: proc "contextless" (destination: []u8, hosts: []string, request: Request, write: bool) -> ([]u8, int, Problem) {
 	host, problem := request_check(request, hosts)
 	if problem != .None do return nil, 0, problem
-	headers := [?]http.Header{
+	headers := http.Header.[
 		{"Host", host},
 		{"Accept-Encoding", "identity"},
 		{"Connection", "close"},
@@ -243,7 +243,7 @@ request_format :: proc "contextless" (destination: []u8, hosts: []string, reques
 		{"Accept", ""},
 		{"Content-Type", "application/x-git-upload-pack-request"},
 		{"Content-Length", ""},
-	}
+	]
 	method: http.Method = .Get
 	count := 3
 	if request.git_v2 {

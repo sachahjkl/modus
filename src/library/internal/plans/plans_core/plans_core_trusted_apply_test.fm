@@ -133,7 +133,7 @@ test_plans_refusal_on_the_trusted_display_changes_nothing :: proc(t: ^testing.T)
 
 	// A poll of another ticket, of ticket 0, and of another principal finds
 	// no pending apply, and the pending apply stays.
-	for bad_ticket in ([?]u64{0, ticket + 1, max(u64)}) {
+	for bad_ticket in (u64.[0, ticket + 1, max(u64)]) {
 		_, bad_finished, bad_refusal := apply_poll(state, &port, 0, bad_ticket, 100, &difference)
 		testing.expect(t, bad_finished)
 		testing.expect_value(t, bad_refusal, pr.Plan_Refusal.No_Pending_Apply)
@@ -177,7 +177,7 @@ test_plans_accept_commits_and_rollback_restores_the_exact_prior_state :: proc(t:
 	testing.expect_value(t, display.added, "disk calc changed")
 
 	// Each generation and the current object are in the store.
-	for name in ([?]string{"plan_3_1", "plan_3_2", "plan_3_current"}) {
+	for name in (string.["plan_3_1", "plan_3_2", "plan_3_current"]) {
 		testing.expect(t, pr.memory_private_store_find(store, name) != nil, "store holds plan object")
 	}
 
@@ -361,7 +361,7 @@ test_plans_store_failure_commits_nothing :: proc(t: ^testing.T) {
 
 	// No write passes, then only the generation object: each accept is
 	// refused, and the tables do not change.
-	for allowed in ([?]int{0, 1}) {
+	for allowed in (int.[0, 1]) {
 		store.writes_allowed = store.writes + allowed
 		ticket, _ := apply_request(state, &port, "home", &plan, {}, &difference, &lists)
 		display.decisions[ticket] = .Accepted
@@ -419,7 +419,7 @@ test_plans_damaged_store_is_refused_whole :: proc(t: ^testing.T) {
 		offset: int,
 		length: int,
 	}
-	damages := [?]Damage_Entry {
+	damages := Damage_Entry .[
 		{generation, 0, -1}, // The magic.
 		{generation, pr.PLAN_GENERATION_HEAD_SIZE + 40, -1}, // A byte of the module hash of the row.
 		{generation, pr.PLAN_GENERATION_HEAD_SIZE + 128 + 10, -1}, // A byte after the name of the row.
@@ -430,7 +430,7 @@ test_plans_damaged_store_is_refused_whole :: proc(t: ^testing.T) {
 		{current, 16, -1}, // The current generation.
 		{current, 33, -1}, // The hash of the current plan.
 		{current, -1, pr.PLAN_CURRENT_WIRE_SIZE - 1},
-	}
+	]
 	for damage in damages {
 		generation^, current^ = saved_generation^, saved_current^
 		if damage.offset >= 0 {
@@ -574,7 +574,7 @@ test_plans_rollback_waits_for_the_decision_of_the_principal :: proc(t: ^testing.
 	testing.expect_value(t, apply_while, pr.Plan_Refusal.Apply_Pending)
 	_, _, as_apply := apply_poll(state, &port, 3, ticket, 300, &difference)
 	testing.expect_value(t, as_apply, pr.Plan_Refusal.No_Pending_Apply)
-	for bad_ticket in ([?]u64{0, ticket + 1, max(u64)}) {
+	for bad_ticket in (u64.[0, ticket + 1, max(u64)]) {
 		_, bad_finished, bad_refusal := rollback_poll(state, &port, 3, bad_ticket)
 		testing.expect(t, bad_finished)
 		testing.expect_value(t, bad_refusal, pr.Plan_Refusal.No_Pending_Apply)
@@ -677,7 +677,7 @@ many_module_plan :: proc(count: int, tag: u8) -> pr.Plan_Spec {
 
 @(test)
 test_plans_apply_shows_each_entry_of_a_plan_of_any_count :: proc(t: ^testing.T) {
-	for count in ([?]int{1, 32, 33, 300}) {
+	for count in (int.[1, 32, 33, 300]) {
 		state := test_plans_state_new()
 		defer test_plans_state_free(state)
 		store := plans_test_state_init(state, 5)
@@ -725,7 +725,7 @@ test_plans_apply_refused_when_the_memory_ends :: proc(t: ^testing.T) {
 	display: Test_Display
 	port := test_display_port(&display)
 	plan := many_module_plan(300, 2)
-	for bytes_left in ([?]int{0, 1, 300 * size_of(pr.Plan_Diff_Item), 300 * size_of(pr.Plan_Diff_Item) + 2 * 300 * 50}) {
+	for bytes_left in (int.[0, 1, 300 * size_of(pr.Plan_Diff_Item), 300 * size_of(pr.Plan_Diff_Item) + 2 * 300 * 50]) {
 		difference: pr.Plan_Difference
 		lists: Plan_Display_Lists
 		mem.bytes_left = bytes_left

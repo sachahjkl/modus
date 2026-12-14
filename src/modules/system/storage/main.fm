@@ -62,7 +62,7 @@ REPAIR_WORKSPACE_PAGES_MOST :: 7378
 // Count_Tree LRU cache (COUNT_CACHE_PAGES_MOST), and the transient offline
 // repair workspace when a damaged or missing count tree is rebuilt at mount
 // (REPAIR_WORKSPACE_PAGES_MOST).
-MODULE_START_OBJECTS :: [?]system.Start_Object{REGION_BLOCKS, STATE_MEMORY_PAGES_MOST, COUNT_CACHE_PAGES_MOST, REPAIR_WORKSPACE_PAGES_MOST}
+MODULE_START_OBJECTS :: system.Start_Object.[REGION_BLOCKS, STATE_MEMORY_PAGES_MOST, COUNT_CACHE_PAGES_MOST, REPAIR_WORKSPACE_PAGES_MOST]
 STORAGE_MODULE_PAGES_BOUND :: 10240
 #assert(REGION_BLOCKS + STATE_MEMORY_PAGES_MOST + COUNT_CACHE_PAGES_MOST + REPAIR_WORKSPACE_PAGES_MOST + STORAGE_MODULE_PAGES_BOUND <= module.TEST_MACHINE_LARGEST_BUDGET_PAGES)
 #assert(REGION_BLOCKS + STORAGE_MODULE_PAGES_BOUND <= module.LARGEST_BUDGET_LEAST_PAGES)
@@ -942,7 +942,7 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
 	}
 	writer := system.Writer{buffer = result^}
-	parts := [?]system.Part{"generation ", root.generation, ", ", blocks_in_use(), " of ", root.disk_blocks, " blocks in use, ", commits, " commits, ", commits_refused, " commits refused, ", commits_undecided, " commits for the next open to decide, ", blocks_written, " blocks written and ", blocks_read_back, " blocks read back in ", read_back_nanoseconds / 1000, " microseconds, ", group_commit_batches, " grouped commits (", group_commit_members, " changes), ", block_requests_sent, " block requests for ", blocks_transferred, " blocks since the start"}
+	parts := system.Part.["generation ", root.generation, ", ", blocks_in_use(), " of ", root.disk_blocks, " blocks in use, ", commits, " commits, ", commits_refused, " commits refused, ", commits_undecided, " commits for the next open to decide, ", blocks_written, " blocks written and ", blocks_read_back, " blocks read back in ", read_back_nanoseconds / 1000, " microseconds, ", group_commit_batches, " grouped commits (", group_commit_members, " changes), ", block_requests_sent, " block requests for ", blocks_transferred, " blocks since the start"]
 	for part in parts {
 		system.write_part(&writer, part)
 	}
@@ -966,7 +966,7 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 			}
 		}
 		counts := &store_blocks[index]
-		line := [?]system.Part{"\n", store_name, ": ", counts.objects, " objects, ", counts.trees, " trees, ", opened.store_versions[index], " versions, ", store.used, " of ", store.limit, " blocks, ", opened.store_shared[index], " shared, ", holders, holders == 1 ? string(" connection") : string(" connections")}
+		line := system.Part.["\n", store_name, ": ", counts.objects, " objects, ", counts.trees, " trees, ", opened.store_versions[index], " versions, ", store.used, " of ", store.limit, " blocks, ", opened.store_shared[index], " shared, ", holders, holders == 1 ? string(" connection") : string(" connections")]
 		for part in line {
 			system.write_part(&writer, part)
 		}
@@ -974,7 +974,7 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 			system.write_part(&writer, ", unversioned")
 		}
 		if counts.removing != 0 {
-			tail := [?]system.Part{", ", counts.removing, " trees to free"}
+			tail := system.Part.[", ", counts.removing, " trees to free"]
 			for part in tail {
 				system.write_part(&writer, part)
 			}
@@ -982,7 +982,7 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 		if store_damaged[index] {
 			system.write_part(&writer, ", a node of its trees has a wrong check")
 		} else if opened.store_damaged_objects[index] != 0 {
-			tail := [?]system.Part{", ", opened.store_damaged_objects[index], " damaged"}
+			tail := system.Part.[", ", opened.store_damaged_objects[index], " damaged"]
 			for part in tail {
 				system.write_part(&writer, part)
 			}

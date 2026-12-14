@@ -13,7 +13,7 @@ test_run :: proc(start: u16, length: u8, kind: Code_Kind) -> Code_Run {
 
 @(test)
 code_kind_of_refuses_a_byte_that_names_no_kind :: proc(t: ^testing.T) {
-	refused_bytes := [?]u8{u8(max(Code_Kind)) + 1, 200, max(u8)}
+	refused_bytes := u8.[u8(max(Code_Kind)) + 1, 200, max(u8)]
 	for value in refused_bytes {
 		_, ok := code_kind_of(value)
 		testing.expect(t, !ok, "the byte %d names no kind, and it is taken")
@@ -36,7 +36,7 @@ code_runs_checked_against_their_row :: proc(t: ^testing.T) {
 	past_the_last_kind := Code_Run{start = 0, length = 1, kind = u8(max(Code_Kind)) + 1}
 	largest_byte := Code_Run{start = 0, length = 1, kind = max(u8)}
 	none := test_run(0, 0, .None)
-	cases := [?]Case {
+	cases := Case .[
 		{{past_the_last_kind, none, none}, 1, 8, false},
 		{{largest_byte, none, none}, 1, 8, false},
 		{{test_run(0, 3, .Function), test_run(3, 1, .Operator), {start = 4, length = 1, kind = u8(max(Code_Kind)) + 1}}, 3, 8, false},
@@ -48,7 +48,7 @@ code_runs_checked_against_their_row :: proc(t: ^testing.T) {
 		{{test_run(255, 1, .Words), none, none}, 1, 256, true},
 		{{none, none, none}, 0, 0, true},
 		{{test_run(0, 3, .Function), test_run(3, 1, .Operator), test_run(5, 2, .Number)}, 3, 8, true},
-	}
+	]
 	for &item, index in cases {
 		runs: Code_Runs
 		copy(runs.runs[:], item.runs[:])
@@ -86,7 +86,7 @@ code_runs_kind_of_each_byte :: proc(t: ^testing.T) {
 	runs.runs[2] = test_run(12, 2, .Number)
 	runs.runs[3] = {start = 14, length = 1, kind = u8(max(Code_Kind)) + 1}
 	runs.count = 4
-	expected := [?]Code_Kind{.None, .None, .Module, .Module, .Module, .Module, .Module, .Module, .Module, .Operator, .None, .None, .Number, .Number, .None}
+	expected := Code_Kind.[.None, .None, .Module, .Module, .Module, .Module, .Module, .Module, .Module, .Operator, .None, .None, .Number, .Number, .None]
 	cursor := 0
 	for kind, place in expected {
 		testing.expect(t, code_runs_kind_at(&runs, place, &cursor) == kind, "the byte %d")

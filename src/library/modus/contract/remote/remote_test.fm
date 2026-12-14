@@ -64,7 +64,7 @@ request_refusals :: proc(t: ^testing.T) {
 		field:  i64,
 		kind:   errors.Kind,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{proc(request: ^Request) {request.kind = u32(Request_Kind.None)}, FIELD_KIND, .Bad_Value},
 		{proc(request: ^Request) {request.kind = u32(max(Request_Kind)) + 1}, FIELD_KIND, .Bad_Value},
 		{proc(request: ^Request) {request.kind = 9}, FIELD_KIND, .Bad_Value},
@@ -78,7 +78,7 @@ request_refusals :: proc(t: ^testing.T) {
 		{proc(request: ^Request) {request.details_end = 20}, FIELD_DETAILS_END, .Bad_Value},
 		{proc(request: ^Request) {request.details_end = 16}, FIELD_DETAILS_END, .Bad_Value},
 		{proc(request: ^Request) {request.details_end = 32}, FIELD_DETAILS_END, .Bad_Value}, // Past the argument record of 24 bytes.
-	}
+	]
 	out: [REQUEST_SIZE + 64]u8
 	arguments: [40]u8
 	for item in cases {
@@ -196,7 +196,7 @@ answer_round_trip :: proc(t: ^testing.T) {
 	}
 	out := ([^]u8)(_rt.heap_alloc(ANSWER_LIMIT))[:ANSWER_LIMIT]
 	defer _rt.heap_free(raw_data(out))
-	for total in ([?]int{0, 1, 1200, 5000, REGION_SIZE}) {
+	for total in (int.[0, 1, 1200, 5000, REGION_SIZE]) {
 		bytes, written := answer_write(out, {value = i64(total)}, result[:total])
 		testing.expect(t, written)
 		testing.expect_value(t, len(bytes), ANSWER_SIZE + total)
@@ -237,7 +237,7 @@ stream_header_refusals :: proc(t: ^testing.T) {
 	byte_order.write_u32_little_endian(ask[:], KIND_OFFSET, u32(Request_Kind.Wide_Grant_Ask))
 
 	for index in 0 ..< format_header.MAGIC_SIZE {
-		for bytes in ([?][]u8{request_bytes, answer_bytes, ask[:]}) {
+		for bytes in (([]u8).[request_bytes, answer_bytes, ask[:]]) {
 			bytes[index] ~= 0x01
 			reading := stream_header_read(bytes)
 			testing.expect_value(t, reading.refusal, format_header.Header_Refusal.Other_Magic)
@@ -256,7 +256,7 @@ stream_header_refusals :: proc(t: ^testing.T) {
 		testing.expect(t, !answer_ok, "an answer of another magic")
 		answer_out[index] ~= 0x01
 	}
-	for version in ([?]u32{0, this_version - 1, this_version + 1, max(u32)}) {
+	for version in (u32.[0, this_version - 1, this_version + 1, max(u32)]) {
 		if version == this_version {
 			continue
 		}
@@ -274,7 +274,7 @@ stream_header_refusals :: proc(t: ^testing.T) {
 	}
 	byte_order.write_u32_little_endian(request_bytes, format_header.VERSION_OFFSET, this_version)
 	byte_order.write_u32_little_endian(answer_bytes, format_header.VERSION_OFFSET, this_version)
-	for count in ([?]int{0, 1, format_header.MAGIC_SIZE, STREAM_HEADER_SIZE - 1}) {
+	for count in (int.[0, 1, format_header.MAGIC_SIZE, STREAM_HEADER_SIZE - 1]) {
 		_, _, error, ok := request_check(request_bytes[:count], REGION_SIZE)
 		testing.expect(t, !ok && error.argument == FIELD_FORMAT && error.kind == i64(errors.Kind.Too_Small) && error.value == i64(count) && error.limit == STREAM_HEADER_SIZE)
 		_, _, answer_ok := answer_check(answer_bytes[:count])
@@ -324,7 +324,7 @@ answer_refusals :: proc(t: ^testing.T) {
 // request that ran gives the outcome of the export. The success comes last.
 @(test)
 answer_outcome_reads_the_two_words :: proc(t: ^testing.T) {
-	for word in ([?]u32{u32(max(call_outcome.Call_Outcome)) + 1, max(u32)}) {
+	for word in (u32.[u32(max(call_outcome.Call_Outcome)) + 1, max(u32)]) {
 		outcome, record, refused := answer_outcome({relay_outcome = word})
 		testing.expect(t, outcome == .Answer_Unreadable && record.kind == i64(errors.Kind.Bad_Value) && !refused, "invalid relay word not refused")
 		outcome, record, refused = answer_outcome({outcome = word})
@@ -406,7 +406,7 @@ stream_error_codes :: proc(t: ^testing.T) {
 // every member.
 @(test)
 request_kind_border_refuses_unknown_words :: proc(t: ^testing.T) {
-	refused := [?]u32{u32(max(Request_Kind)) + 1, 9, max(u32)}
+	refused := u32.[u32(max(Request_Kind)) + 1, 9, max(u32)]
 	for word in refused {
 		kind, ok := request_kind_of_word(word)
 		testing.expect(t, !ok, "unknown request kind word accepted")

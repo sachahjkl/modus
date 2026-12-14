@@ -194,7 +194,7 @@ search_refuses_invalid_and_oversized_queries_and_handles_empty_and_not_found :: 
 	testing.expect(t, !search_previous(search, text))
 
 	// Invalid queries are refused and change nothing.
-	refused := [?]string{"\n", "\t", "\r", "\x00", "\x1b", "\xff", "a\n"}
+	refused := string.["\n", "\t", "\r", "\x00", "\x1b", "\xff", "a\n"]
 	for bad in refused {
 		testing.expect_value(t, search_query_insert(search, text, transmute([]u8)bad), Edit_Problem.Not_Text)
 		testing.expect_value(t, search.query_count, 0)

@@ -43,16 +43,16 @@ principal_payload_of :: proc(t: ^testing.T, pin: tpm_attestation.Principal_File_
 the_border_of_the_pins_refuses_each_wrong_word :: proc(t: ^testing.T) {
 	machine_size := u64(tpm_attestation.MACHINE_KEY_PIN_RECORD_SIZE)
 	principal_size := u64(tpm_attestation.PRINCIPAL_FILE_PIN_RECORD_SIZE)
-	for kind_word in ([?]u64{0, 3, 255, max(u64)}) {
+	for kind_word in (u64.[0, 3, 255, max(u64)]) {
 		_, ok := pin_request_of_values(.Pin_Read, {0 = kind_word})
 		testing.expect(t, !ok, "the kind word %d was taken")
 	}
-	refused := [?][7]u64 {
+	refused := ([7]u64 ).[
 		{0 = u64(Pin_Kind.Machine_Key), 1 = 1}, // A principal on the machine key.
 		{0 = u64(Pin_Kind.Principal_File), 1 = 0}, // Principal 0 has no file.
 		{0 = u64(Pin_Kind.Principal_File), 1 = PIN_PRINCIPAL_LIMIT + 1},
 		{0 = u64(Pin_Kind.Principal_File), 1 = max(u64)},
-	}
+	]
 	for values in refused {
 		_, ok := pin_request_of_values(.Pin_Read, values)
 		testing.expect(t, !ok, "the request %v was taken")
@@ -61,14 +61,14 @@ the_border_of_the_pins_refuses_each_wrong_word :: proc(t: ^testing.T) {
 	}
 	// A write of a payload of another size than its kind: 0, one short,
 	// one long, the size of the other kind, the largest word.
-	for size in ([?]u64{0, machine_size - 1, machine_size + 1, principal_size, max(u64)}) {
+	for size in (u64.[0, machine_size - 1, machine_size + 1, principal_size, max(u64)]) {
 		_, ok := pin_request_of_values(.Pin_Write, {0 = u64(Pin_Kind.Machine_Key), 2 = size})
 		testing.expect(t, !ok, "a machine key pin of %d bytes was taken")
 	}
 	_, ok := pin_request_of_values(.Pin_Write, {0 = u64(Pin_Kind.Principal_File), 1 = 1, 2 = machine_size})
 	testing.expect(t, !ok)
 	// The other commands are no pin request, and the measure ring takes no pin.
-	for command in ([?]Command{.None, .Seal, .Unseal, .Measure_Start_Policy}) {
+	for command in (Command.[.None, .Seal, .Unseal, .Measure_Start_Policy]) {
 		_, ok = pin_request_of_values(command, {0 = u64(Pin_Kind.Machine_Key)})
 		testing.expect(t, !ok)
 	}
@@ -76,7 +76,7 @@ the_border_of_the_pins_refuses_each_wrong_word :: proc(t: ^testing.T) {
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Grant_Or_Right_Missing)
 	_, status, _ = request_of_record(u32(Command.Pin_Write), {0 = u64(Pin_Kind.Machine_Key), 2 = machine_size}, .Measure_Ring)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Grant_Or_Right_Missing)
-	for state_word in ([?]u64{5, 255, max(u64)}) {
+	for state_word in (u64.[5, 255, max(u64)]) {
 		_, state_ok := pin_state_of_word(state_word)
 		testing.expect(t, !state_ok)
 	}
@@ -105,15 +105,15 @@ a_swapped_or_removed_machine_record_is_refused :: proc(t: ^testing.T) {
 		present: bool,
 		refusal: tpm_attestation.Pin_Refusal,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{PASSPHRASE_RECORD, true, .Form_Mismatch}, // The swap for a passphrase that the attacker set.
 		{OLDER_SEALED_RECORD, true, .Digest_Mismatch}, // The rollback to an older seal.
 		{"", false, .Record_Absent}, // The removal.
 		{"MACHINE", true, .Truncated},
 		{"PRINCIPT not a record of the machine key", true, .Unknown_Form},
-	}
+	]
 	for item in cases {
-		for state in ([?]Pin_State{.Held, .Held_Other_Policy}) {
+		for state in (Pin_State.[.Held, .Held_Other_Policy]) {
 			verdict, _, refusal := machine_record_pin_verdict(state, payload[:], transmute([]u8)item.record, item.present)
 			testing.expect(t, verdict == .Record_Pin_Mismatch && refusal == item.refusal, "the record %q in %v gave %v, %v")
 		}
@@ -131,7 +131,7 @@ a_swapped_or_removed_machine_record_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, verdict == .Record_Pin_Mismatch && refusal == .Truncated)
 
 	// No pin of this system: the record is taken, and unlock pins it.
-	for state in ([?]Pin_State{.Absent, .Foreign, .Never_Written}) {
+	for state in (Pin_State.[.Absent, .Foreign, .Never_Written]) {
 		verdict, _, refusal = machine_record_pin_verdict(state, payload[:], transmute([]u8)string(PASSPHRASE_RECORD), true)
 		testing.expect(t, verdict == .Not_Pinned && refusal == .Not_Pinned, "the state %v gave %v")
 	}
@@ -180,7 +180,7 @@ a_principal_file_rolled_back_to_an_older_passphrase_is_refused :: proc(t: ^testi
 	testing.expect(t, verdict == .Principal_File_Pin_Mismatch && refusal == .Record_Absent)
 	// The pin of principal 1 against the number of another principal, 0,
 	// and one past the limit.
-	for principal in ([?]u64{2, 0, PIN_PRINCIPAL_LIMIT + 1, max(u64)}) {
+	for principal in (u64.[2, 0, PIN_PRINCIPAL_LIMIT + 1, max(u64)]) {
 		verdict, _, refusal = principal_file_pin_verdict(.Held, payload[:], principal, TEST_IDENTIFIER, new_file, true)
 		testing.expect(t, verdict == .Principal_File_Pin_Mismatch && refusal == .Principal_Mismatch, "the principal %d gave %v, %v")
 	}
@@ -354,12 +354,12 @@ a_removed_principal_file_is_never_a_new_principal :: proc(t: ^testing.T) {
 	other_file := transmute([]u8)string("PRINCIPT the file of a new principal")
 	pinned := tpm_attestation.Principal_File_Pin{identifier = TEST_IDENTIFIER, principal = 1, generation = 5, file_digest = tpm_attestation.principal_file_digest(file)}
 	payload := principal_payload_of(t, pinned)
-	for state in ([?]Pin_State{.Held, .Held_Other_Policy}) {
+	for state in (Pin_State.[.Held, .Held_Other_Policy]) {
 		verdict, _, refusal := principal_file_pin_verdict(state, payload[:], 1, TEST_IDENTIFIER, nil, false)
 		testing.expect(t, verdict == .Principal_File_Pin_Mismatch && refusal == .Record_Absent, "a removed file in %v gave %v")
 	}
 	request := Pin_Request{kind = .Principal_File, principal = 1, bytes = len(payload)}
-	for generation in ([?]u64{1, 4, 5}) {
+	for generation in (u64.[1, 4, 5]) {
 		reset := principal_payload_of(t, {identifier = TEST_IDENTIFIER, principal = 1, generation = generation, file_digest = tpm_attestation.principal_file_digest(other_file)})
 		refusal := pin_write_refusal(request, .Held, payload[:], reset[:])
 		testing.expect(t, refusal == .Generation_Rollback || refusal == .Generation_Replay, "a pin of generation %d over generation 5 gave %v")
@@ -434,7 +434,7 @@ an_unsettled_pin_refuses_a_new_announce :: proc(t: ^testing.T) {
 
 @(test)
 the_word_of_a_pin_refusal_crosses_its_border :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(max(tpm_attestation.Pin_Refusal)) + 1, 255, 256, max(u64)}) {
+	for word in (u64.[u64(max(tpm_attestation.Pin_Refusal)) + 1, 255, 256, max(u64)]) {
 		_, ok := tpm_attestation.pin_refusal_of_word(word)
 		testing.expect(t, !ok, "the word %d named a refusal")
 	}

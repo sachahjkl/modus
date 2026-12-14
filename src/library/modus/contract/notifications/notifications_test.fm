@@ -129,7 +129,7 @@ a_show_time_outside_the_range_is_refused :: proc(t: ^testing.T) {
 	q: Notification_Queue
 	queue_init(&q)
 	title := transmute([]u8)string("the timer ended")
-	for refused_time in ([?]u64{0, 1, SHOW_MILLISECONDS_LEAST - 1, SHOW_MILLISECONDS_MOST + 1, max(u64)}) {
+	for refused_time in (u64.[0, 1, SHOW_MILLISECONDS_LEAST - 1, SHOW_MILLISECONDS_MOST + 1, max(u64)]) {
 		_, refusal := queue_post(&q, 1, .Normal, 1000, refused_time, title, nil)
 		testing.expect_value(t, refusal, Notification_Refusal.Show_Time_Out_Of_Range)
 	}

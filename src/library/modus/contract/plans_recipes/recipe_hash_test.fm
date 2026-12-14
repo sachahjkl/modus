@@ -49,7 +49,7 @@ the_recipe_hash_is_the_hash_of_its_canonical_bytes :: proc(t: ^testing.T) {
 	canonical := ([^]u8)(_rt.heap_alloc(size_of(Recipe_Spec) * 2))[:size_of(Recipe_Spec) * 2]
 	defer _rt.heap_free(raw_data(canonical))
 
-	cases := [?][2]int{{0, 0}, {1, 1}, {33, 4097}, {MAX_RECIPE_INPUTS, MAX_RECIPE_ARG_BYTES}}
+	cases := ([2]int).[{0, 0}, {1, 1}, {33, 4097}, {MAX_RECIPE_INPUTS, MAX_RECIPE_ARG_BYTES}]
 	for item in cases {
 		recipe_of_inputs(spec, item[0], item[1])
 		order: [MAX_RECIPE_INPUTS]u32

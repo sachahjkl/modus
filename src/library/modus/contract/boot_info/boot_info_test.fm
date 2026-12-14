@@ -14,12 +14,12 @@ _ft :: #import "std:testing"
 // from its word.
 @(test)
 a_word_of_the_boot_record_that_names_no_member :: proc(t: ^testing.T) {
-	refused_tests := [?]u64{u64(max(Self_Test)) + 1, 0x100, max(u64)}
+	refused_tests := u64.[u64(max(Self_Test)) + 1, 0x100, max(u64)]
 	for word in refused_tests {
 		_, ok := self_test_of_word(word)
 		testing.expect(t, !ok, "the word %d names no self test, and it is taken")
 	}
-	refused_states := [?]u64{u64(max(Floor_State)) + 1, 0x100, max(u64)}
+	refused_states := u64.[u64(max(Floor_State)) + 1, 0x100, max(u64)]
 	for word in refused_states {
 		_, ok := floor_state_of_word(word)
 		testing.expect(t, !ok, "the word %d names no floor state, and it is taken")
@@ -44,7 +44,7 @@ a_word_of_the_boot_record_that_names_no_member :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, state, member)
 	}
-	for word in ([?]u32{u32(max(Memory_Kind)) + 1, 0x100, max(u32)}) {
+	for word in (u32.[u32(max(Memory_Kind)) + 1, 0x100, max(u32)]) {
 		_, ok := memory_kind_of_word(word)
 		testing.expect(t, !ok, "the word %d names no memory kind, and it is taken")
 	}
@@ -53,7 +53,7 @@ a_word_of_the_boot_record_that_names_no_member :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, kind, member)
 	}
-	for word in ([?]u32{u32(max(Pixel_Format)) + 1, 0x100, max(u32)}) {
+	for word in (u32.[u32(max(Pixel_Format)) + 1, 0x100, max(u32)]) {
 		_, ok := pixel_format_of_word(word)
 		testing.expect(t, !ok, "the word %d names no pixel format, and it is taken")
 	}
@@ -62,7 +62,7 @@ a_word_of_the_boot_record_that_names_no_member :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, format, member)
 	}
-	for word in ([?]u64{u64(max(Verifier)) + 1, 0x100, max(u64)}) {
+	for word in (u64.[u64(max(Verifier)) + 1, 0x100, max(u64)]) {
 		_, ok := verifier_of_word(word)
 		testing.expect(t, !ok, "the word %d names no verifier, and it is taken")
 	}
@@ -71,7 +71,7 @@ a_word_of_the_boot_record_that_names_no_member :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, verifier, member)
 	}
-	for word in ([?]u64{u64(max(Signing_Key_Kind)) + 1, 0x100, max(u64)}) {
+	for word in (u64.[u64(max(Signing_Key_Kind)) + 1, 0x100, max(u64)]) {
 		_, ok := signing_key_kind_of_word(word)
 		testing.expect(t, !ok, "the word %d names no signing key kind, and it is taken")
 	}
@@ -80,7 +80,7 @@ a_word_of_the_boot_record_that_names_no_member :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, kind, member)
 	}
-	for word in ([?]u64{u64(max(Measure_State)) + 1, 0x100, max(u64)}) {
+	for word in (u64.[u64(max(Measure_State)) + 1, 0x100, max(u64)]) {
 		_, ok := measure_state_of_word(word)
 		testing.expect(t, !ok, "the word %d names no measure state, and it is taken")
 	}
@@ -101,7 +101,7 @@ a_word_of_the_boot_record_that_names_no_member :: proc(t: ^testing.T) {
 // Chosen and None. The pairs that agree come last.
 @(test)
 a_start_request_that_names_no_member_is_refused :: proc(t: ^testing.T) {
-	refused := [?][2]u64 {
+	refused := ([2]u64 ).[
 		{u64(max(Start_Request)) + 1, u64(Start_Request_Source.Key)},
 		{max(u64), u64(Start_Request_Source.Key)},
 		{u64(Start_Request.Rescue), u64(max(Start_Request_Source)) + 1},
@@ -109,7 +109,7 @@ a_start_request_that_names_no_member_is_refused :: proc(t: ^testing.T) {
 		{u64(Start_Request.Rescue), u64(Start_Request_Source.None)},
 		{u64(Start_Request.Chosen), u64(Start_Request_Source.Key)},
 		{u64(Start_Request.Chosen), u64(Start_Request_Source.Boot_Entry)},
-	}
+	]
 	for words in refused {
 		request, source, ok := start_request_of_words(words[0], words[1])
 		testing.expect(t, !ok, "the words %v are taken")
@@ -118,10 +118,10 @@ a_start_request_that_names_no_member_is_refused :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, size_of(Boot_Info{}.start_request), 8)
 	testing.expect_value(t, size_of(Boot_Info{}.start_request_source), 8)
-	accepted := [?]struct {
+	accepted := (struct {
 		request: Start_Request,
 		source:  Start_Request_Source,
-	}{{.Chosen, .None}, {.Rescue, .Key}, {.Rescue, .Boot_Entry}}
+	}).[{.Chosen, .None}, {.Rescue, .Key}, {.Rescue, .Boot_Entry}]
 	for pair in accepted {
 		request, source, ok := start_request_of_words(u64(pair.request), u64(pair.source))
 		testing.expect(t, ok)
@@ -138,7 +138,7 @@ a_start_request_that_names_no_member_is_refused :: proc(t: ^testing.T) {
 // largest). The records that this system writes read back last.
 @(test)
 the_load_options_refuse_a_tagged_record_that_is_wrong :: proc(t: ^testing.T) {
-	untagged := [?][]u8{{}, {'M', 'O', 'D'}, {'M', 'O', 'D', 'U', 'S', 'O', 'P', 'X', 1, 0, 0, 0, 1, 0, 0, 0}, {'m', 0, 'o', 0, 'd', 0, 'u', 0, 's', 0, 0, 0}}
+	untagged := ([]u8).[{}, {'M', 'O', 'D'}, {'M', 'O', 'D', 'U', 'S', 'O', 'P', 'X', 1, 0, 0, 0, 1, 0, 0, 0}, {'m', 0, 'o', 0, 'd', 0, 'u', 0, 's', 0, 0, 0}]
 	for bytes in untagged {
 		request, reading, _ := load_options_read(bytes)
 		testing.expect_value(t, reading, Load_Options_Reading.Not_Tagged)
@@ -159,7 +159,7 @@ the_load_options_refuse_a_tagged_record_that_is_wrong :: proc(t: ^testing.T) {
 	long_request, long_reading, _ := load_options_read(longer[:])
 	testing.expect_value(t, long_reading, Load_Options_Reading.Wrong_Size)
 	testing.expect_value(t, long_request, Start_Request.Chosen)
-	for version in ([?]u32{0, format_header.identity(.Boot_Load_Options).version + 1, max(u32)}) {
+	for version in (u32.[0, format_header.identity(.Boot_Load_Options).version + 1, max(u32)]) {
 		record := whole
 		record.format.version = version
 		changed := transmute([LOAD_OPTIONS_SIZE]u8)record
@@ -168,7 +168,7 @@ the_load_options_refuse_a_tagged_record_that_is_wrong :: proc(t: ^testing.T) {
 		testing.expect_value(t, request, Start_Request.Chosen)
 		testing.expect_value(t, read_version, version)
 	}
-	for word in ([?]u32{u32(max(Start_Request)) + 1, max(u32)}) {
+	for word in (u32.[u32(max(Start_Request)) + 1, max(u32)]) {
 		record := whole
 		record.request = word
 		changed := transmute([LOAD_OPTIONS_SIZE]u8)record
@@ -196,7 +196,7 @@ the_trust_decision_refuses_each_record_that_cannot_have_happened :: proc(t: ^tes
 		verifier:   u64,
 		decision:   Trust_Decision,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{u64(File_Check.None), u64(Verifier.Boot_Program), .No_File_Check},
 		{u64(File_Check.None), u64(Verifier.None), .No_File_Check},
 		{u64(max(File_Check)) + 1, u64(Verifier.Boot_Program), .Unknown_File_Check},
@@ -206,7 +206,7 @@ the_trust_decision_refuses_each_record_that_cannot_have_happened :: proc(t: ^tes
 		{u64(File_Check.Boot_Program), u64(Verifier.None), .Boot_Program_Without_Verifier},
 		{u64(File_Check.Root_Service_At_Load), u64(Verifier.Boot_Program), .Verifier_Without_Boot_Program},
 		{u64(File_Check.Root_Service_At_Load), u64(Verifier.Firmware_And_Boot_Program), .Verifier_Without_Boot_Program},
-	}
+	]
 	for item in cases {
 		_, _, decision := trust_decision({file_check = item.file_check, verifier = item.verifier})
 		testing.expect(t, decision == item.decision, "file check %d, verifier %d: %v, expected %v")
@@ -236,32 +236,32 @@ debug_image_bound_and_pages_check_edges :: proc(t: ^testing.T) {
 	// Empty map gives 0 bound.
 	testing.expect_value(t, debug_image_bound(nil, SPAN), u64(0))
 	// Non-free and wrapping ranges are ignored; free ranges sum to 1/4 capped at span.
-	bound_ranges := [?]Memory_Range {
+	bound_ranges := Memory_Range .[
 		{start = 0x10_0000, page_count = 1024, kind = u32(Memory_Kind.Boot)},
 		{start = 0x50_0000, page_count = 4096, kind = u32(Memory_Kind.Reserved)},
 		{start = 0x100_0000, page_count = 4000, kind = u32(Memory_Kind.Free)},
 		{start = 0x200_0000, page_count = max(u64), kind = u32(Memory_Kind.Free)},
 		{start = 0x300_0000, page_count = 4000, kind = 99},
-	}
+	]
 	testing.expect_value(t, debug_image_bound(bound_ranges[:], SPAN), u64(4000) * PAGE_SIZE / DEBUG_IMAGE_FREE_SHARE)
 	// Cap at range_span when free memory / 4 exceeds it.
 	testing.expect_value(t, debug_image_bound(bound_ranges[:], 1024), u64(1024))
 
 	boot_base := u64(0x20_0000)
 	boot_pages := u64(10)
-	ranges := [?]Memory_Range {
+	ranges := Memory_Range .[
 		{start = 0x10_0000, page_count = 16, kind = u32(Memory_Kind.Free)},
 		{start = boot_base, page_count = boot_pages, kind = u32(Memory_Kind.Boot)},
 		{start = 0x40_0000, page_count = 16, kind = u32(Memory_Kind.Reserved)},
 		{start = 0x50_0000, page_count = max(u64), kind = u32(Memory_Kind.Boot)},
 		{start = 0x60_0000, page_count = 16, kind = 99},
-	}
+	]
 	Case :: struct {
 		start: u64,
 		size:  u64,
 		limit: u64,
 	}
-	refused := [?]Case {
+	refused := Case .[
 		{0, PAGE_SIZE, SPAN},                                             // start == 0
 		{boot_base + 1, PAGE_SIZE, SPAN},                                 // unaligned start
 		{boot_base, 0, SPAN},                                             // size == 0
@@ -277,7 +277,7 @@ debug_image_bound_and_pages_check_edges :: proc(t: ^testing.T) {
 		{boot_base, (boot_pages + 1) * PAGE_SIZE, SPAN},                  // 1 page past .Boot boundary
 		{boot_base - PAGE_SIZE, 2 * PAGE_SIZE, SPAN},                     // starts before .Boot range
 		{boot_base, 2 * PAGE_SIZE + 1, 2 * PAGE_SIZE},                    // 1 byte past limit
-	}
+	]
 	for item in refused {
 		pages, ok := debug_image_pages(item.start, item.size, ranges[:], item.limit)
 		testing.expect(t, !ok && pages == 0, "refused case %v was accepted with %d pages")
@@ -332,7 +332,7 @@ the_formats_of_the_start_refuse_each_header_case :: proc(t: ^testing.T) {
 	_, boot_valid := boot_info_check(&boot)
 	testing.expect(t, boot_valid)
 	// Truncated Image_Header (12..23 bytes with valid format header) and non-zero reserved word.
-	for short_len in ([?]int{format_header.HEADER_SIZE, size_of(Image_Header) - 1}) {
+	for short_len in (int.[format_header.HEADER_SIZE, size_of(Image_Header) - 1]) {
 		_, short_reading, short_problem := image_header_read(image_bytes[:short_len])
 		testing.expect(t, format_header.accepted(short_reading))
 		testing.expect_value(t, short_problem, Image_Header_Problem.Truncated)

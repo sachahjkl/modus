@@ -90,16 +90,16 @@ exercise_downlink :: proc "contextless" (m: ^Adapter, s: ^iwl7265.Radio_Session)
 	// A damaged PN 2 must not prevent reception of the authentic PN 2.
 	// Both keys start at one, independent of each other and the uplink.
 	Case :: struct {number: u8, damage: Damage, result: iwl7265.Downlink_Result}
-	cases := [?]Case{
+	cases := Case.[
 		{1, .None, .Accepted}, {1, .None, .Replay},
 		{2, .Ciphertext, .Integrity}, {2, .Tag, .Integrity},
 		{2, .None, .Accepted}, {1, .None, .Replay},
-	}
+	]
 	phy := [72]u8{0xc0,0,0,0x80}
 	phy[26] = m.channel
 	expected := [41]u8{0xaa,0xaa,3,0,0,0,0x88,0xb5}
 	for &value, i in expected[8:] do value = u8(i)
-	for group in ([?]bool{false,true}) {
+	for group in (bool.[false,true]) {
 		for item in cases {
 			wire := downlink_wire(group, item.number)
 			switch item.damage {

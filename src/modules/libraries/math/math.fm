@@ -159,9 +159,9 @@ square_root :: proc "c" (value: i64, error: ^errors.Error_Record) -> (outcome: c
 // of the full text.
 ROMAN_LIMIT :: 3999
 @(rodata)
-roman_values := [?]i64{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
+roman_values := i64.[1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1]
 @(rodata)
-roman_symbols := [?]string{"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"}
+roman_symbols := string.["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"]
 
 // roman gives an integer in Roman numerals.
 //

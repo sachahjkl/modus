@@ -51,7 +51,7 @@ group_forms_give_the_mask_of_the_scalar_form :: proc(t: ^testing.T) {
 					control = u8(next_random(&random))
 				}
 				controls[lane] = u8(value)
-				tags := [?]u8{0x80, 0x81, 0xFF, u8(value) | FULL_BIT, u8(value)}
+				tags := u8.[0x80, 0x81, 0xFF, u8(value) | FULL_BIT, u8(value)]
 				for tag in tags {
 					testing.expect(t, group_match_tag_sse2(&controls, tag) == group_match_tag_scalar(&controls, tag), "SSE2 tag match differs from scalar")
 				}
@@ -60,7 +60,7 @@ group_forms_give_the_mask_of_the_scalar_form :: proc(t: ^testing.T) {
 			}
 		}
 		// The edge groups: all empty, all deleted, all full with one tag.
-		edges := [?]u8{0x00, 0x01, 0x80, 0xFF, 0x7F}
+		edges := u8.[0x00, 0x01, 0x80, 0xFF, 0x7F]
 		for value in edges {
 			for &control in controls {
 				control = value
@@ -104,7 +104,7 @@ empty_table_finds_nothing :: proc(t: ^testing.T) {
 	table: Small_Table
 	before := snapshot_bytes(&table)
 	defer _rt.heap_free(raw_data(before))
-	keys := [?]u64{0, 1, 0x80, max(u64)}
+	keys := u64.[0, 1, 0x80, max(u64)]
 	for key in keys {
 		_, found := find(&table, key)
 		testing.expect(t, !found, "key found in empty table")
@@ -144,7 +144,7 @@ one_entry :: proc(t: ^testing.T) {
 @(test)
 keys_equal_to_the_marks :: proc(t: ^testing.T) {
 	table: Wide_Table
-	keys := [?]u64{0, 1, 0x80, 0x81, 0xFF, max(u64), max(u64) - 1, 0x0101_0101_0101_0101}
+	keys := u64.[0, 1, 0x80, 0x81, 0xFF, max(u64), max(u64) - 1, 0x0101_0101_0101_0101]
 	for key, place in keys {
 		testing.expect_value(t, insert(&table, key, u64(place)), Insert_Outcome.Added)
 	}

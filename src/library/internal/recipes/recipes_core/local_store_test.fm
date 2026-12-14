@@ -279,7 +279,7 @@ an_output_of_any_size_reaches_the_store_and_comes_back :: proc(t: ^testing.T) {
 	store: Large_Store
 	defer large_store_destroy(&store)
 	state_init(state, large_store_port(&store))
-	sizes := [?]int{1, STAGING_BYTES - 1, STAGING_BYTES, STAGING_BYTES + 1, 1024 * 1024 + 1, 16 * 1024 * 1024 + 1}
+	sizes := int.[1, STAGING_BYTES - 1, STAGING_BYTES, STAGING_BYTES + 1, 1024 * 1024 + 1, 16 * 1024 * 1024 + 1]
 	for size, index in sizes {
 		out_buf := large_output(size, u8(index))
 		defer _rt.heap_free(raw_data(out_buf))

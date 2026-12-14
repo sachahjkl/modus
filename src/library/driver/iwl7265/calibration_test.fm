@@ -10,7 +10,7 @@ _rt :: #import "base:runtime"
 calibration_refuses_bad_notifications :: proc(t: ^testing.T) {
 	db: Calibration_Store
 	storage: [32]u8
-	configuration := [?]u8{1, 0, 1, 0, 7}
+	configuration := u8.[1, 0, 1, 0, 7]
 	testing.expect(t, !calibration_add(&db, configuration[:]))
 	calibration_begin(&db, storage[:4])
 	testing.expect(t, !calibration_add(&db, configuration[:]))
@@ -18,7 +18,7 @@ calibration_refuses_bad_notifications :: proc(t: ^testing.T) {
 	for size in 0 ..< len(configuration) {
 		testing.expect(t, !calibration_add(&db, configuration[:size]))
 	}
-	bad := [?][]u8{
+	bad := ([]u8).[
 		{0, 0, 1, 0, 1},
 		{3, 0, 1, 0, 1},
 		{255, 255, 1, 0, 1},
@@ -32,7 +32,7 @@ calibration_refuses_bad_notifications :: proc(t: ^testing.T) {
 		{5, 0, 6, 0, 39, 0, 0, 0, 38, 0},
 		{5, 0, 6, 0, 0, 0, 0, 0, 39, 0},
 		{5, 0, 6, 0, 1, 0, 0, 0, 0, 0},
-	}
+	]
 	for packet in bad {
 		testing.expect(t, !calibration_add(&db, packet))
 	}
@@ -49,15 +49,15 @@ calibration_replays_owned_records_in_firmware_order :: proc(t: ^testing.T) {
 	db: Calibration_Store
 	storage: [42]u8
 	calibration_begin(&db, storage[:])
-	records := [?][]u8{
+	records := ([]u8).[
 		{1, 0, 1, 0, 7},
 		{2, 0, 1, 0, 8},
 		{4, 0, 2, 0, 0, 0},
 		{4, 0, 2, 0, 1, 0},
 		{5, 0, 6, 0, 0, 0, 0, 0, 13, 0},
 		{5, 0, 6, 0, 1, 0, 0, 0, 38, 0},
-	}
-	order := [?]int{5, 3, 1, 0, 4, 2}
+	]
+	order := int.[5, 3, 1, 0, 4, 2]
 	for index in order {
 		testing.expect(t, !calibration_complete(&db))
 		partial, available := calibration_record(&db, 0)
@@ -70,13 +70,13 @@ calibration_replays_owned_records_in_firmware_order :: proc(t: ^testing.T) {
 		if index == 3 {
 			packet[4] = 2
 			testing.expect(t, !calibration_add(&db, packet))
-			overlap := [?]u8{5, 0, 6, 0, 0, 0, 0, 0, 38, 0}
+			overlap := u8.[5, 0, 6, 0, 0, 0, 0, 0, 38, 0]
 			testing.expect(t, !calibration_add(&db, overlap[:]))
 		}
 		for i in 0 ..< len(packet) do packet[i] = 255
 	}
 	testing.expect(t, calibration_complete(&db))
-	outside := [?]int{-1, len(records), max(int)}
+	outside := int.[-1, len(records), max(int)]
 	for index in outside {
 		missing, found := calibration_record(&db, index)
 		testing.expect(t, !found && len(missing) == 0)
@@ -88,7 +88,7 @@ calibration_replays_owned_records_in_firmware_order :: proc(t: ^testing.T) {
 	}
 	calibration_begin(&db, storage[:])
 	testing.expect(t, !calibration_complete(&db))
-	minimum := [?]int{0, 1, 2, 4}
+	minimum := int.[0, 1, 2, 4]
 	for index in minimum do testing.expect(t, calibration_add(&db, records[index]))
 	testing.expect(t, calibration_complete(&db))
 }

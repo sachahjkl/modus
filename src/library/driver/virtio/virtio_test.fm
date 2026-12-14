@@ -62,13 +62,13 @@ the_common_configuration_is_found_only_where_it_fits :: proc(t: ^testing.T) {
 	found_configuration := configuration_with_capability(CAPABILITY_COMMON, 4, 0x3000, COMMON_CONFIG_SIZE)
 	bar, place, found := common_place(found_configuration[:])
 	testing.expect(t, found && bar == 4 && place == 0x3000)
-	refused := [?][pci.CONFIGURATION_SIZE]u8{
+	refused := ([pci.CONFIGURATION_SIZE]u8).[
 		configuration_with_capability(CAPABILITY_NOTIFY, 4, 0x3000, COMMON_CONFIG_SIZE),
 		configuration_with_capability(CAPABILITY_COMMON, pci.BAR_COUNT, 0x3000, COMMON_CONFIG_SIZE), // One past the last BAR.
 		configuration_with_capability(CAPABILITY_COMMON, 255, 0x3000, COMMON_CONFIG_SIZE),
 		configuration_with_capability(CAPABILITY_COMMON, 4, 0x3000, COMMON_CONFIG_SIZE - 1), // One byte short.
 		configuration_with_capability(CAPABILITY_COMMON, 4, 0x3000, 0),
-	}
+	]
 	for &configuration in refused {
 		_, _, refused_found := common_place(configuration[:])
 		testing.expect(t, !refused_found)
@@ -108,7 +108,7 @@ the_size_of_a_queue_is_a_power_of_two :: proc(t: ^testing.T) {
 	Case :: struct {
 		offered, chosen: u32,
 	}
-	cases := [?]Case{{0, 0}, {1, 1}, {2, 2}, {3, 2}, {12, 8}, {255, 128}, {QUEUE_SIZE_LIMIT, QUEUE_SIZE_LIMIT}, {QUEUE_SIZE_LIMIT + 1, QUEUE_SIZE_LIMIT}, {u32(max(u16)), QUEUE_SIZE_LIMIT}}
+	cases := Case.[{0, 0}, {1, 1}, {2, 2}, {3, 2}, {12, 8}, {255, 128}, {QUEUE_SIZE_LIMIT, QUEUE_SIZE_LIMIT}, {QUEUE_SIZE_LIMIT + 1, QUEUE_SIZE_LIMIT}, {u32(max(u16)), QUEUE_SIZE_LIMIT}]
 	for item in cases {
 		testing.expect(t, queue_size_choose(item.offered) == item.chosen, "queue_size_choose mismatch")
 	}
@@ -199,14 +199,14 @@ register_extents_are_the_end_of_the_last_structure_of_each_bar :: proc(t: ^testi
 	(^u32)(&shared[12])^ = 0
 	(^u32)(&shared[16])^ = 0 // Offset 0.
 	(^u32)(&shared[20])^ = 1 // Length 1 << 32.
-	caps := [?]Extent_Capability{
+	caps := Extent_Capability.[
 		{0x40, msi_x[:]},
 		{0x50, virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)},
 		{0x60, virtio_capability(&arena, CAPABILITY_ISR, 2, 0x1800, 0x800)},
 		{0x70, virtio_capability(&arena, CAPABILITY_DEVICE, 2, 0x2000, 0x1000)},
 		{0x80, virtio_capability(&arena, CAPABILITY_NOTIFY, 2, 0x3000, 0x1000)},
 		{0x90, shared[:]},
-	}
+	]
 	configuration := configuration_with_list(caps[:])
 	extents := register_extents(configuration[:])
 	testing.expect_value(t, extents[0], u64(0))
@@ -228,16 +228,16 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	backing: [2048]u8
 	arena := memory.arena_make(backing[:])
 	short_shared := virtio_capability(&arena, CAPABILITY_SHARED_MEMORY, 1, 0x100, 0x100)
-	refused_caps := [?]Extent_Capability{
+	refused_caps := Extent_Capability.[
 		{0x40, virtio_capability(&arena, CAPABILITY_COMMON, pci.BAR_COUNT, 0x1000, 0x800)},
 		{0x50, virtio_capability(&arena, CAPABILITY_COMMON, 255, 0x1000, 0x800)},
 		{0x60, virtio_capability(&arena, CAPABILITY_DEVICE, 1, 0x1000, 0)},
 		{0x70, virtio_capability(&arena, 5, 1, 0x1000, 0x800)},
 		{0x80, short_shared},
-	}
+	]
 	refused := configuration_with_list(refused_caps[:])
 	testing.expect_value(t, register_extents(refused[:]), [pci.BAR_COUNT]u64{})
-	whole_caps := [?]Extent_Capability{{0x40, virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)}}
+	whole_caps := Extent_Capability.[{0x40, virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)}]
 	whole := configuration_with_list(whole_caps[:])
 	testing.expect_value(t, register_extents(whole[:pci.CONFIGURATION_SIZE - 1]), [pci.BAR_COUNT]u64{})
 	before := whole
@@ -246,7 +246,7 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	looping := whole
 	looping[0x41] = 0x40
 	testing.expect_value(t, register_extents(looping[:])[2], u64(0x1800))
-	past_caps := [?]Extent_Capability{{0x40, virtio_capability(&arena, CAPABILITY_COMMON, 2, max(u32), max(u32))}}
+	past_caps := Extent_Capability.[{0x40, virtio_capability(&arena, CAPABILITY_COMMON, 2, max(u32), max(u32))}]
 	past := configuration_with_list(past_caps[:])
 	testing.expect_value(t, register_extents(past[:])[2], u64(max(u32)) + u64(max(u32)))
 
@@ -257,24 +257,24 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	(^u16)(&msi_x_tail[2])^ = 0 // One entry.
 	(^u32)(&msi_x_tail[4])^ = 0x0000 | 4
 	(^u32)(&msi_x_tail[8])^ = 0x0400 | 4
-	at_end_caps := [?]Extent_Capability{{0xF4, msi_x_tail[:]}}
+	at_end_caps := Extent_Capability.[{0xF4, msi_x_tail[:]}]
 	at_end := configuration_with_list(at_end_caps[:])
 	testing.expect_value(t, register_extents(at_end[:])[4], u64(0x0400 + 8))
 
 	// A 4-byte non-virtio capability at 0xFC links on to a virtio cap.
 	other_tail: [4]u8
 	other_tail[0] = 0x01 // Power management: 4-byte header at 0xFC.
-	linked_end_caps := [?]Extent_Capability{
+	linked_end_caps := Extent_Capability.[
 		{0xFC, other_tail[:]},
 		{0x40, virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)},
-	}
+	]
 	linked_end := configuration_with_list(linked_end_caps[:])
 	testing.expect_value(t, register_extents(linked_end[:])[2], u64(0x1800))
 
 	// A virtio capability with declared length below 16 is ignored.
 	short_virtio := virtio_capability(&arena, CAPABILITY_COMMON, 2, 0x1000, 0x800)
 	short_virtio[2] = 15
-	short_cfg_caps := [?]Extent_Capability{{0x40, short_virtio}}
+	short_cfg_caps := Extent_Capability.[{0x40, short_virtio}]
 	short_cfg := configuration_with_list(short_cfg_caps[:])
 	testing.expect_value(t, register_extents(short_cfg[:]), [pci.BAR_COUNT]u64{})
 
@@ -286,7 +286,7 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	(^u32)(&wrap_shared[12])^ = 32
 	(^u32)(&wrap_shared[16])^ = max(u32)
 	(^u32)(&wrap_shared[20])^ = 0
-	wrap_cfg_caps := [?]Extent_Capability{{0x40, wrap_shared[:]}}
+	wrap_cfg_caps := Extent_Capability.[{0x40, wrap_shared[:]}]
 	wrap_cfg := configuration_with_list(wrap_cfg_caps[:])
 	testing.expect_value(t, register_extents(wrap_cfg[:])[3], max(u64))
 }

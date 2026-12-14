@@ -540,7 +540,7 @@ random_messages_never_trap :: proc(t: ^testing.T) {
 	pair := (^Test_Pair)(_rt.heap_alloc(size_of(Test_Pair)))
 	defer _rt.heap_free(pair)
 	error: errors.Error_Record
-	types := [?]u8{1, 2, 8, 11, 15, 20}
+	types := u8.[1, 2, 8, 11, 15, 20]
 	message_buf: [MESSAGE_HEADER_SIZE + 300]u8
 	for round in 0 ..< 20_000 {
 		target := int(next(&state) % 6) // 0: the server; 1 to 5: the client after that many messages of the server.

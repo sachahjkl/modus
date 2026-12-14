@@ -528,7 +528,7 @@ App_Metadata :: struct {
 }
 
 @(rodata)
-PALETTE_APP_METADATA := [?]App_Metadata {
+PALETTE_APP_METADATA := App_Metadata .[
 	{module_name = "console", display_name = "Console", description = "Interactive command shell and system console", category = "System", icon_kind = .Console, accent = 0x38BDF8},
 	{module_name = "files", display_name = "Files", description = "Browse, open, and organize files and folders", category = "Files", icon_kind = .Files, accent = 0xF59E0B},
 	{module_name = "monitor", display_name = "System Monitor", description = "Inspect processes, CPU, memory, and live activity", category = "System", icon_kind = .Monitor, accent = 0x10B981},
@@ -549,7 +549,7 @@ PALETTE_APP_METADATA := [?]App_Metadata {
 	{module_name = "trame_demo", display_name = "Trame Showcase", description = "Native Trame GUI toolkit running on Modus OS", category = "Demos", icon_kind = .Code, accent = 0x38BDF8},
 	{module_name = "installer", display_name = "Install Modus", description = "Partition and install Modus to a target disk", category = "System", icon_kind = .Installer, accent = 0x10B981},
 	{module_name = "doom", display_name = "Doom", description = "Play Freedoom Phase 1 natively on Modus", category = "Games", icon_kind = .Gears, accent = 0xEF4444},
-}
+]
 
 PALETTE_MODE_HEADER_HEIGHT :: 32
 PALETTE_APP_ROW_HEIGHT :: 40

@@ -299,7 +299,7 @@ lexicons_ring_command_of_word :: proc "contextless" (word: u32) -> (command: Lex
 
 // Reserved Lex words that may never appear as pin or module field names.
 @(private = "file", rodata)
-LEX_RESERVED_WORDS := [?]string{"let", "in", "with", "_", "if", "then", "else", "true", "false"}
+LEX_RESERVED_WORDS := string.["let", "in", "with", "_", "if", "then", "else", "true", "false"]
 
 // lex_field_name_valid checks that name is a legal ASCII Lex record field name:
 // starts with [A-Za-z_], continues with [A-Za-z0-9_], is not a reserved Lex

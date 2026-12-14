@@ -42,7 +42,7 @@ early_records_keep_their_order_up_to_the_ring :: proc(t: ^testing.T) {
 // event. The bounds 1 and WORK_AREA_LIMIT are taken last.
 @(test)
 a_work_area_out_of_its_range_is_refused :: proc(t: ^testing.T) {
-	refused := [?][2]u64{{0, 700}, {1000, 0}, {0, 0}, {WORK_AREA_LIMIT + 1, 700}, {1000, WORK_AREA_LIMIT + 1}, {max(u64), 700}, {1000, max(u64)}}
+	refused := ([2]u64).[{0, 700}, {1000, 0}, {0, 0}, {WORK_AREA_LIMIT + 1, 700}, {1000, WORK_AREA_LIMIT + 1}, {max(u64), 700}, {1000, max(u64)}]
 	for size in refused {
 		record := ring.Record{kind = u32(Event_Kind.Work_Area)}
 		record.values[0], record.values[1] = size[0], size[1]

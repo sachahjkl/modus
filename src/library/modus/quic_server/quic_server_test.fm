@@ -49,12 +49,12 @@ endpoint_init_refuses_invalid_inputs_and_accepts_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, !endpoint_init(&ep, r, backing.region[:PLACE_COUNT * PLACE_SIZE - 1], 0, 0, 64, 4))
 
 	// Bad receive_places: negative, 0, past RECEIVE_PLACES_LIMIT, PLACE_COUNT.
-	for bad_rx in ([?]int{-1, 0, RECEIVE_PLACES_LIMIT + 1, PLACE_COUNT, max(int)}) {
+	for bad_rx in (int.[-1, 0, RECEIVE_PLACES_LIMIT + 1, PLACE_COUNT, max(int)]) {
 		testing.expect(t, !endpoint_init(&ep, r, backing.region[:], 0, 0, bad_rx, 4), "receive_places=%d must be refused")
 	}
 
 	// Bad record_capacity: negative, 0, past MAX_CAPACITY.
-	for bad_cap in ([?]int{-1, 0, MAX_CAPACITY + 1, max(int)}) {
+	for bad_cap in (int.[-1, 0, MAX_CAPACITY + 1, max(int)]) {
 		testing.expect(t, !endpoint_init(&ep, r, backing.region[:], 0, 0, 64, bad_cap), "record_capacity=%d must be refused")
 	}
 
@@ -169,12 +169,12 @@ held_command_queue_preserves_fifo_and_refuses_overflow :: proc(t: ^testing.T) {
 @(test)
 validate_tags_and_completions_reject_stale_and_hostile_values :: proc(t: ^testing.T) {
 	// Edge cases for validate_tag_pack.
-	for bad_place in ([?]int{-1, MAX_CAPACITY, MAX_CAPACITY + 1, max(int)}) {
+	for bad_place in (int.[-1, MAX_CAPACITY, MAX_CAPACITY + 1, max(int)]) {
 		tag, ok := validate_tag_pack(bad_place, 1)
 		testing.expect(t, !ok && tag == 0, "place=%d must be refused")
 	}
 	// Edge cases for validate_tag_unpack: tags without VALIDATE_TAG bit.
-	for bad_tag in ([?]u32{0, 1, SEND_TAG, CALL_TAG, 0x7FFF_FFFF}) {
+	for bad_tag in (u32.[0, 1, SEND_TAG, CALL_TAG, 0x7FFF_FFFF]) {
 		place, gen, ok := validate_tag_unpack(bad_tag)
 		testing.expect(t, !ok && place == 0 && gen == 0, "tag=%x must be refused")
 	}
@@ -434,12 +434,12 @@ info_completion_check_refuses_bad_tag_status_and_grant :: proc(t: ^testing.T) {
 	udp_client := datagram.grant_pack(datagram.Grant{listen = false, port = 7101, address = 0x0A00_0202})
 
 	// Wrong tag.
-	for bad_tag in ([?]u32{0, 1, SEND_TAG, CALL_TAG + 1, max(u32)}) {
+	for bad_tag in (u32.[0, 1, SEND_TAG, CALL_TAG + 1, max(u32)]) {
 		_, _, err := info_completion_check(ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = bad_tag, values = {0 = 0x0A00_020F, 6 = udp_listen}})
 		testing.expect(t, err == .Bad_Grant, "tag %d must fail")
 	}
 	// An outcome other than Succeeded, or a word that names no outcome.
-	for bad_status in ([?]u32{u32(call_outcome.Call_Outcome.Argument_Refused), u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing), u32(max(call_outcome.Call_Outcome)) + 1, max(u32)}) {
+	for bad_status in (u32.[u32(call_outcome.Call_Outcome.Argument_Refused), u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing), u32(max(call_outcome.Call_Outcome)) + 1, max(u32)]) {
 		_, _, err := info_completion_check(ring.Record{kind = bad_status, tag = CALL_TAG, values = {0 = 0x0A00_020F, 6 = udp_listen}})
 		testing.expect(t, err == .Bad_Grant, "status %d must fail")
 	}
@@ -449,7 +449,7 @@ info_completion_check_refuses_bad_tag_status_and_grant :: proc(t: ^testing.T) {
 		testing.expect_value(t, err, Open_Error.Bad_Grant)
 	}
 	// TCP grant, non-listen UDP grant, unknown grant bits, wrong required address.
-	for bad_grant in ([?]u64{0, tcp_listen, udp_client, max(u64)}) {
+	for bad_grant in (u64.[0, tcp_listen, udp_client, max(u64)]) {
 		_, _, err := info_completion_check(ring.Record{kind = u32(call_outcome.Call_Outcome.Succeeded), tag = CALL_TAG, values = {0 = 0x0A00_020F, 6 = bad_grant}})
 		testing.expect(t, err == .Bad_Grant, "grant %x must fail")
 	}

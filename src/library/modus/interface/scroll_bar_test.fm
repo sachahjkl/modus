@@ -117,7 +117,7 @@ scroll_bar_part_under_a_point :: proc(t: ^testing.T) {
 		along: int,
 		part:  Scroll_Bar_Part,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{-1, .None},
 		{0, .Arrow_Back},
 		{16, .Arrow_Back},
@@ -130,7 +130,7 @@ scroll_bar_part_under_a_point :: proc(t: ^testing.T) {
 		{411, .Arrow_Forward},
 		{427, .Arrow_Forward},
 		{428, .None},
-	}
+	]
 	for item in cases {
 		testing.expect_value(t, scroll_bar_part_at(geometry, item.along), item.part)
 	}
@@ -679,7 +679,7 @@ list_with_choice_scroll_bar_moves_the_choice :: proc(t: ^testing.T) {
 	table := bar_table_of(&memory)
 	state: Interface_State
 	input: Input
-	names := [?]string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"}
+	names := string.["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
 	choice := 0
 	area := Area{0, 0, 200, 4 * TABLE_LINE}
 	// The bar is the last 17 pixels of the list, 96 pixels high. A press

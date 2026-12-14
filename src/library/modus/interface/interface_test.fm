@@ -182,7 +182,7 @@ a_path_longer_than_the_box_breaks_after_a_separator :: proc(t: ^testing.T) {
 
 @(test)
 no_line_passes_its_box_and_no_byte_is_lost :: proc(t: ^testing.T) {
-	TEXTS := [?]string{
+	TEXTS := string.[
 		"page fault at fault::three + 0x4 in fault (src/processes/fault/main.odin:15), fault::two + 0x9 in fault (src/processes/fault/main.odin:20), fault::one + 0x9 in fault (src/processes/fault/main.odin:26), entry + 0x46 in fault (src/processes/fault/main.odin:60)",
 		"keys: a note; up, down: its versions; enter: restore the version shown; tab: count 1000",
 		"src/library/support/cryptography/_edwards25519/edwards25519_scalar_mul_base.odin",
@@ -190,7 +190,7 @@ no_line_passes_its_box_and_no_byte_is_lost :: proc(t: ^testing.T) {
 		" a text that starts with a space",
 		"a text that ends with spaces   ",
 		"x",
-	}
+	]
 	for text in TEXTS {
 		for columns in 1 ..= 130 {
 			joined: [512]u8
@@ -425,7 +425,7 @@ damage_is_never_too_small :: proc(t: ^testing.T) {
 		number_before, number_now: u64,
 		moved:                     bool,
 	}
-	cases := [?]Damage_Case{{42, 57, false}, {0, 100, false}, {7, 7, true}, {99, 3, true}}
+	cases := Damage_Case.[{42, 57, false}, {0, 100, false}, {7, 7, true}, {99, 3, true}]
 	for item in cases {
 		build_window(&before, &state, &input, item.number_before, false)
 		build_window(&now, &state, &input, item.number_now, item.moved)
@@ -533,7 +533,7 @@ text_input_and_list :: proc(t: ^testing.T) {
 	text: [8]u8
 	count := 0
 	choice := 0
-	names := [?]string{"boot", "pages", "log"}
+	names := string.["boot", "pages", "log"]
 	build :: proc(table: ^Draw_Table, state: ^Interface_State, input: ^Input, text: []u8, count: ^int, names: []string, choice: ^int) -> (typed, listed: Element_Result) {
 		frame := frame_begin(table, state, input)
 		typed = text_input(&frame, {0, 0, 200, 24}, identity("input"), text, count, "type")
@@ -665,7 +665,7 @@ damage_is_never_too_small_for_each_kind :: proc(t: ^testing.T) {
 		name:  string,
 		build: Case_Builder,
 	}
-	cases := [?]Kind_Case{
+	cases := Kind_Case.[
 		{"a clip that changes", proc(table: ^Draw_Table, variant: int) {
 				draw_rectangle(table, 0, 0, 320, 200, graphics.colors.background)
 				draw_clip_push(table, 10, 10, variant == 0 ? 100 : 60, 50)
@@ -718,7 +718,7 @@ damage_is_never_too_small_for_each_kind :: proc(t: ^testing.T) {
 					draw_rectangle(table, index % 300, (index * 7) % 190, 4, 4, graphics.Color(index * 977 + variant))
 				}
 			}},
-	}
+	]
 	for item in cases {
 		first, second: Tables
 		before, now := table_of(&first), table_of(&second)
@@ -802,7 +802,7 @@ list_press_and_cut_choice :: proc(t: ^testing.T) {
 	table := table_of(&memory)
 	state: Interface_State
 	input: Input
-	names := [?]string{"a", "b", "c", "d", "e"}
+	names := string.["a", "b", "c", "d", "e"]
 	choice := 0
 	// 3 lines of 24 and 10 pixels more: a press at y = 80 is under the last line.
 	input_add(&input, {kind = .Pointer, x = 10, y = 80, buttons = display.BUTTON_LEFT})
@@ -1094,14 +1094,14 @@ text_grid_records_of_a_hostile_caller :: proc(t: ^testing.T) {
 	grid_record :: proc(first, count, columns: u32) -> Draw_Record {
 		return draw_record.record_of(draw_record.Draw_Text_Grid{first = first, count = count, columns = columns, size = BODY_TEXT_SIZE}, 0, 0, 0, draw_record.units_of_pixels(16), draw_record.units_of_pixels(16))
 	}
-	hostile := [?]Draw_Record{
+	hostile := Draw_Record.[
 		grid_record(0, 32, 0),
 		grid_record(0, 33, 2),
 		grid_record(112, 32, 2),
 		grid_record(max(u32) - 3, 32, 2),
 		grid_record(0, max(u32), max(u32)),
 		grid_record(2, 32, 2),
-	}
+	]
 	pixels: [16 * 16]graphics.Color
 	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = 16, height = 16, stride = 16}
 	for &word in words {
@@ -1522,7 +1522,7 @@ line_hostile_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, table.record_count, 0)
 	// An end one past the limit, or the smallest or the largest int: no
 	// record, on each axis and at each end.
-	past := [?]int{LINE_END_LIMIT + 1, -LINE_END_LIMIT - 1, min(int), max(int)}
+	past := int.[LINE_END_LIMIT + 1, -LINE_END_LIMIT - 1, min(int), max(int)]
 	for value in past {
 		draw_line(&table, value, 0, 4, 4, 1, 0xFFFFFF)
 		draw_line(&table, 0, value, 4, 4, 1, 0xFFFFFF)
@@ -1894,13 +1894,13 @@ grid_numbers_that_wrap_are_refused :: proc(t: ^testing.T) {
 	process_drawing_begin()
 	defer process_drawing_end()
 	cells: [16]Text_Grid_Cell
-	wrapping := [?]Text_Grid{
+	wrapping := Text_Grid.[
 		{cells = cells[:], columns = 4, rows = max(int) / 2, stride = 4},
 		{cells = cells[:], columns = 4, rows = 3, stride = max(int) / 2 + 1},
 		{cells = cells[:], columns = 4, rows = 2, stride = -4},
 		{cells = cells[:], columns = 17, rows = 1, stride = 17},
 		{cells = cells[:], columns = -1, rows = 1, stride = 4},
-	}
+	]
 	for grid in wrapping {
 		testing.expect(t, !grid_valid(grid), "invalid grid should be refused")
 		testing.expect(t, grid_size(grid) == 0, "invalid grid should have size 0")
@@ -2183,7 +2183,7 @@ kind_icon_is_its_cells_at_each_cell_size :: proc(t: ^testing.T) {
 	TOP :: 7
 	memory: Tables
 	table := table_of(&memory)
-	icons := [?]^kind_icons.Cells{kind_icons.cells_of_value_kind(.Command), kind_icons.cells_of_value_kind(.Variable), kind_icons.cells_of_desktop_kind(.Stop)}
+	icons := (^kind_icons.Cells).[kind_icons.cells_of_value_kind(.Command), kind_icons.cells_of_value_kind(.Variable), kind_icons.cells_of_desktop_kind(.Stop)]
 	for icon in icons {
 		for cell_size in 1 ..= 3 {
 			draw_table_clear(&table)
@@ -2222,13 +2222,13 @@ list_of_rows_draws_icons_matches_and_the_choice :: proc(t: ^testing.T) {
 	input: Input
 	window_icon := kind_icons.cells_of_desktop_kind(.Window)
 	module_icon := kind_icons.cells_of_value_kind(.Module)
-	rows := [?]List_Row {
+	rows := List_Row .[
 		{kind = .Heading, name = "windows"},
 		{name = "console", icon = window_icon, icon_color = graphics.colors.title, right_text = "window"},
 		// The bytes 0, 1 and 3 matched: two runs.
 		{name = "plasma", matched_places = 0b1011, icon = module_icon, icon_color = graphics.colors.process, right_text = "process"},
 		{name = "paint", right_text = "process"},
-	}
+	]
 	icon_y :: proc(row: int) -> int {
 		return row * TABLE_LINE + (TABLE_LINE - LIST_ROW_ICON_SIZE) / 2
 	}
@@ -2350,7 +2350,7 @@ list_of_rows_draws_the_rows_of_its_area :: proc(t: ^testing.T) {
 	testing.expect_value(t, record_view(fill).y, bar_geometry.thumb_start)
 	testing.expect_value(t, record_view(fill).height, bar_geometry.thumb_length)
 	// A name longer than its room is cut: no text passes the list.
-	long := [?]List_Row{{name = "a name that is far longer than the room of a narrow list of rows", right_text = "kind"}}
+	long := List_Row.[{name = "a name that is far longer than the room of a narrow list of rows", right_text = "kind"}]
 	frame = frame_begin(&table, &state, &input)
 	list_of_rows(&frame, {0, 0, 160, TABLE_LINE}, long[:], {chosen = -1, total = 1})
 	frame_end(&frame)
@@ -2504,7 +2504,7 @@ the_act_names_of_a_frame :: proc(t: ^testing.T) {
 	testing.expect_value(t, frame.act_name_count, 1)
 	testing.expect_value(t, frame.act_names[0].element, identity("vector"))
 	testing.expect_value(t, frame.act_names_dropped, 2)
-	names := [?]string{"strategy", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}
+	names := string.["strategy", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
 	#assert(len(names) == display.ACT_NAME_SET_CAPACITY)
 	for name in names {
 		element_act_name(&frame, identity(name), name)
@@ -2767,11 +2767,11 @@ grid_of_and_picture_of_refuse_what_the_table_does_not_hold :: proc(t: ^testing.T
 	defer process_drawing_end()
 	words: [32]u32
 	table := Draw_Table{text = grid_text(words[:]), text_count = len(words) * 4}
-	refused := [?]draw_record.Draw_Text_Grid {
+	refused := draw_record.Draw_Text_Grid .[
 		{first = 0, count = 32, columns = 0, size = BODY_TEXT_SIZE},
 		{first = 2, count = 32, columns = 2, size = BODY_TEXT_SIZE},
 		{first = 0, count = 32 + 16, columns = 2, size = BODY_TEXT_SIZE},
-	}
+	]
 	for fields in refused {
 		_, ok := grid_of(&table, record_in_pixels(fields, 0, 0, 16, 16))
 		testing.expect(t, !ok, "refused grid must not name cells")
@@ -2839,7 +2839,7 @@ folded_gap_lines_whole :: proc(canvas: graphics.Canvas, x, y, width, height: int
 the_grid_of_points_is_a_pattern_with_the_same_pixels :: proc(t: ^testing.T) {
 	WIDTH :: 120
 	HEIGHT :: 80
-	areas := [?]Rectangle{{0, 0, WIDTH, HEIGHT}, {5, 7, 105, 57}, {11, 11, 14, 14}, {13, 13, 50, 40}, {12, 12, 13, 13}, {36, 0, 37, HEIGHT}, {0, 0, 0, 0}}
+	areas := Rectangle.[{0, 0, WIDTH, HEIGHT}, {5, 7, 105, 57}, {11, 11, 14, 14}, {13, 13, 50, 40}, {12, 12, 13, 13}, {36, 0, 37, HEIGHT}, {0, 0, 0, 0}]
 	for area in areas {
 		memory: Tables
 		table := table_of(&memory)
@@ -2856,7 +2856,7 @@ the_grid_of_points_is_a_pattern_with_the_same_pixels :: proc(t: ^testing.T) {
 		// the surface, not on the rectangle.
 		parts: [WIDTH * HEIGHT]graphics.Color
 		part_canvas := graphics.Canvas{pixels = raw_data(parts[:]), width = WIDTH, height = HEIGHT, stride = WIDTH}
-		rectangles := [?]Rectangle{{0, 0, 30, HEIGHT}, {30, 0, 61, 33}, {30, 33, 61, HEIGHT}, {61, 0, WIDTH, HEIGHT}}
+		rectangles := Rectangle.[{0, 0, 30, HEIGHT}, {30, 0, 61, 33}, {30, 33, 61, HEIGHT}, {61, 0, WIDTH, HEIGHT}]
 		execute_in_rectangles(&table, part_canvas, rectangles[:])
 		testing.expect(t, parts == expected, "the grid in parts differs from the whole grid")
 	}
@@ -2998,7 +2998,7 @@ pattern_reference :: proc(pixels: []graphics.Color, canvas_width: int, item: Pat
 a_pattern_at_its_bounds_draws_the_pixels_of_the_plain_loop :: proc(t: ^testing.T) {
 	pixel :: draw_record.UNITS_PER_PIXEL
 	limit :: draw_record.COORDINATE_UNIT_LIMIT
-	cases := [?]Pattern_Case {
+	cases := Pattern_Case .[
 		{"a dense pattern: cell and step of 1", 0, 0, 1, 1, 1, 1, {0, 0, 40, 30}, 0, 0},
 		{"a cell of 1 each 2 pixels", pixel, 0, 1, 1, 2, 2, {0, 0, 40, 30}, 0, 0},
 		{"the largest step", 5 * pixel, 2 * pixel, 3, 2, 1023, 1023, {0, 0, 1100, 6}, 0, 0},
@@ -3009,7 +3009,7 @@ a_pattern_at_its_bounds_draws_the_pixels_of_the_plain_loop :: proc(t: ^testing.T
 		{"cells that touch across", 0, pixel, 3, 2, 3, 5, {0, 0, 40, 30}, 0, 0},
 		{"cells that touch down", pixel, 0, 2, 4, 5, 4, {0, 0, 40, 30}, 0, 0},
 		{"a cell across the damage rectangles", 2 * pixel, 2 * pixel, 5, 5, 9, 7, {0, 0, 40, 30}, 0, 0},
-	}
+	]
 	COLOR :: graphics.Color(0x00C0FFEE)
 	for item in cases {
 		canvas_width := item.area.right + item.origin_x

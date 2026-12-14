@@ -9,7 +9,7 @@
 tinycc_runtime :: proc(arena: ^memory.Arena, folder: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	alloc := memory.arena_allocator(arena)
 	record := strings.builder_make(0, alloc)
-	for name in ([?]string{
+	for name in (string.[
 		"include/ctype.h",
 		"include/limits.h",
 		"include/sys/resource.h",
@@ -27,7 +27,7 @@ tinycc_runtime :: proc(arena: ^memory.Arena, folder: string, resources: ^collect
 		"arch/signal.h",
 		"include/sys/utsname.h",
 		"include/linux/x86_64/syscall.h",
-	}) {
+	]) {
 		path := name
 		if strings.has_prefix(name, "arch/") {
 			path = join_path(arena, "include/linux/x86_64", name[len("arch/"):]) or { return false }
@@ -38,7 +38,7 @@ tinycc_runtime :: proc(arena: ^memory.Arena, folder: string, resources: ^collect
 	}
 	source := strings.builder_make(0, alloc)
 	if !sb_append_str(&source, "// Generated from Mes -- do not edit\n// compiler: mescc\n// cpu:      x86_64\n// bits:     64\n// libc:     mes\n// kernel:   linux\n// system:   x86_64-linux\n\n") do return false
-	for name in ([?]string{
+	for name in (string.[
 		"lib/mes/__init_io.c",
 		"lib/mes/eputs.c",
 		"lib/mes/oputs.c",
@@ -200,7 +200,7 @@ tinycc_runtime :: proc(arena: ^memory.Arena, folder: string, resources: ^collect
 		"lib/stub/putenv.c",
 		"lib/stub/realpath.c",
 		"lib/stub/sigemptyset.c",
-	}) {
+	]) {
 		path := join_path(arena, folder, name) or { return false }
 		file := read_file_bytes(arena, path) or { return false }
 		if !sb_append_str(&source, "// ") || !sb_append_str(&source, name) || !sb_append_str(&source, "\n") ||

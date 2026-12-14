@@ -124,7 +124,7 @@ empty_and_small_to_large_sets_zero_false_negatives :: proc(t: ^testing.T) {
 
 	// Sizes 1, 2, 3, 10, 100, 1000, 10000: 100% inserted keys must be found,
 	// wire roundtrip preserves every query, and false positive rate stays near 1/256.
-	sizes := [?]int{1, 2, 3, 10, 100, 1_000, 10_000}
+	sizes := int.[1, 2, 3, 10, 100, 1_000, 10_000]
 	for count in sizes {
 		keys_backing, keys_alloc_ok := os.memory_allocate(count * size_of(u64))
 		testing.expect(t, keys_alloc_ok)
@@ -307,7 +307,7 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, small[0], u8(0x77))
 
 	// Truncated headers and body.
-	for cut in ([?]int{0, 1, HEADER_SIZE - 1, HEADER_SIZE, wire_size - 1}) {
+	for cut in (int.[0, 1, HEADER_SIZE - 1, HEADER_SIZE, wire_size - 1]) {
 		_, r_cut := filter_decode(wire[:cut])
 		testing.expect_value(t, r_cut, Refusal.Truncated)
 	}
@@ -341,7 +341,7 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, r_short, Refusal.Truncated)
 
 	// Zero, non-power-of-two, below-min, and above-max segment lengths refused.
-	for bad_seg_len in ([?]u32{0, 1, 2, 3, 5, 6, 12, MAXIMUM_SEGMENT_LENGTH * 2, max(u32)}) {
+	for bad_seg_len in (u32.[0, 1, 2, 3, 5, 6, 12, MAXIMUM_SEGMENT_LENGTH * 2, max(u32)]) {
 		mut, mut_ok := memory.arena_allocate_bytes(&arena, wire_size, 8)
 		testing.expect(t, mut_ok)
 		copy(mut, wire[:wire_size])
@@ -383,7 +383,7 @@ measure_xor_filter_latency_and_density :: proc(t: ^testing.T) {
 	ROUNDS :: 15
 	PROBES :: 200_000
 
-	for count in ([?]int{1_000, 10_000, 100_000}) {
+	for count in (int.[1_000, 10_000, 100_000]) {
 		alloc_mem, alloc_ok := os.memory_allocate((count + PROBES) * size_of(u64) + 4096)
 		testing.expect(t, alloc_ok)
 		defer os.memory_free(alloc_mem)

@@ -60,7 +60,7 @@ request_problems :: proc(t: ^testing.T) {
 		problem: Request_Problem,
 		status:  int,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"GET / HTTP/1.1\r\n\r\n", .Missing_Host, 400},
 		{"GET / HTTP/1.1\r\nHost: a\r\nHost: b\r\n\r\n", .Repeated_Host, 400},
 		{"GET /  HTTP/1.1\r\nHost: a\r\n\r\n", .Bad_Request_Line, 400},
@@ -82,7 +82,7 @@ request_problems :: proc(t: ^testing.T) {
 		{"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 5\r\nContent-Length: 6\r\n\r\n", .Bad_Content_Length, 400},
 		{"POST / HTTP/1.1\r\nHost: a\r\nContent-Length: 9999999999999999999999\r\n\r\n", .Content_Length_Too_Large, 413},
 		{"POST / HTTP/1.1\r\nHost: a\r\nTransfer-Encoding: chunked\r\n\r\n", .Transfer_Coding, 501},
-	}
+	]
 	for item in cases {
 		request, complete := read_text(item.text)
 		testing.expect(t, complete && request.problem == item.problem, "request problem matches case")
@@ -173,12 +173,12 @@ request_forms_that_a_server_must_accept :: proc(t: ^testing.T) {
 		text:   string,
 		target: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"GET http://10.0.2.15/index.html?a=b HTTP/1.1\r\nHost: 10.0.2.15\r\n\r\n", "/index.html?a=b"},
 		{"GET HTTP://10.0.2.15 HTTP/1.1\r\nHost: 10.0.2.15\r\n\r\n", "/"},
 		{"GET https://a:8080/b HTTP/1.1\r\nHost: a\r\n\r\n", "/b"},
 		{"GET http://a?x HTTP/1.1\r\nHost: a\r\n\r\n", "/?x"},
-	}
+	]
 	for item in cases {
 		request, complete := read_text(item.text)
 		testing.expect(t, complete && request.problem == .None, "accepted request form has no problem")

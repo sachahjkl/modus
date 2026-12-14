@@ -13,7 +13,7 @@ op :: #import "modus:contract/operation"
 // round-trips cleanly.
 @(test)
 disk_state_border_refuses_unknown_words :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(max(Disk_State)) + 1, 0x100, max(u64)}) {
+	for word in (u64.[u64(max(Disk_State)) + 1, 0x100, max(u64)]) {
 		_, ok := disk_state_of_word(word)
 		testing.expect(t, !ok, "word %d must not map to a Disk_State")
 	}
@@ -57,7 +57,7 @@ image_tree_is_decoupled_from_every_disk_state :: proc(t: ^testing.T) {
 @(test)
 disk_state_transitions_and_terminal_states :: proc(t: ^testing.T) {
 	// Invalid jumps from .Absent are refused.
-	for bad in ([?]Disk_Event{.No_Block_Ring, .Open_Succeeded, .Open_Unusable}) {
+	for bad in (Disk_Event.[.No_Block_Ring, .Open_Succeeded, .Open_Unusable]) {
 		next, changed := disk_state_transition(.Absent, bad)
 		testing.expect_value(t, next, Disk_State.Absent)
 		testing.expect(t, !changed)
@@ -69,7 +69,7 @@ disk_state_transitions_and_terminal_states :: proc(t: ^testing.T) {
 	testing.expect(t, c1)
 
 	// Re-entering Begin_Open or No_Block_Ring while Opening changes nothing.
-	for nop in ([?]Disk_Event{.Begin_Open, .No_Block_Ring}) {
+	for nop in (Disk_Event.[.Begin_Open, .No_Block_Ring]) {
 		next, changed := disk_state_transition(.Opening, nop)
 		testing.expect_value(t, next, Disk_State.Opening)
 		testing.expect(t, !changed)
@@ -80,7 +80,7 @@ disk_state_transitions_and_terminal_states :: proc(t: ^testing.T) {
 	testing.expect(t, c2)
 
 	// Invalid transitions from .Opened do not leave .Opened.
-	for nop in ([?]Disk_Event{.No_Block_Ring, .Begin_Open, .Open_Succeeded, .Open_Unusable}) {
+	for nop in (Disk_Event.[.No_Block_Ring, .Begin_Open, .Open_Succeeded, .Open_Unusable]) {
 		next, changed := disk_state_transition(.Opened, nop)
 		testing.expect_value(t, next, Disk_State.Opened)
 		testing.expect(t, !changed)
@@ -106,7 +106,7 @@ disk_state_transitions_and_terminal_states :: proc(t: ^testing.T) {
 	testing.expect(t, osc1)
 
 	// Terminal states (.Silent and .Unusable) refuse every event.
-	for terminal in ([?]Disk_State{.Silent, .Unusable}) {
+	for terminal in (Disk_State.[.Silent, .Unusable]) {
 		for event in Disk_Event {
 			next, changed := disk_state_transition(terminal, event)
 			testing.expect_value(t, next, terminal)
@@ -175,7 +175,7 @@ public_object_publish_handle_checks :: proc(t: ^testing.T) {
 	testing.expect_value(t, public_object_publish_decide(7, 7, true, .Memory, {.Read, .Write, .Give}, VALID_KIND, 100, true, 1, PAGE), Public_Object_Publish_Decision{action = .Ignore})
 
 	// Refused verified distinct handles: Close_Incoming.
-	bad_cases := [?]Public_Object_Publish_Decision{
+	bad_cases := Public_Object_Publish_Decision.[
 		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, 0, 100, true, 1, PAGE),                  // .None kind
 		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, 99, 100, true, 1, PAGE),                 // unknown kind
 		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 0, true, 1, PAGE),           // zero size
@@ -187,7 +187,7 @@ public_object_publish_handle_checks :: proc(t: ^testing.T) {
 		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, false, 1, PAGE),        // memory_size failed
 		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, PAGE + 1, true, 1, PAGE),    // size > pages * PAGE
 		public_object_publish_decide(10, 7, true, .Memory, VALID_RIGHTS, VALID_KIND, 100, true, max(u64), PAGE),  // pages * PAGE overflow
-	}
+	]
 	for decision, idx in bad_cases {
 		testing.expect(t, decision == Public_Object_Publish_Decision{action = .Close_Incoming}, "bad case %d: got %v")
 	}

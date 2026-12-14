@@ -57,7 +57,7 @@
 HAND_PICTURE_PAGES :: 671
 #assert(HAND_PICTURE_PAGES == (WIDTH * HEIGHT * 4 + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 // The hand-drawn window picture allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{HAND_PICTURE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[HAND_PICTURE_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the hand picture in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
@@ -95,10 +95,10 @@ Theme_Target :: struct {
 }
 
 @(rodata)
-THEME_TARGETS := [?]Theme_Target {
+THEME_TARGETS := Theme_Target .[
 	{resource = pointer_pictures.RESOURCE_OF_THE_OWNER, path = "pointer_themes/posy"},
 	{resource = pointer_pictures.RESOURCE_OF_THE_SYSTEM, path = "pointer_themes/system"},
-}
+]
 
 themes: [THEME_CAPACITY]Theme
 theme_count: int
@@ -313,7 +313,7 @@ TRACK_OF_FORM := [pointer_pictures.Pointer_Form]graphics.Color {
 
 // The forms in their order, for forms_of.
 @(rodata)
-ALL_FORMS := [?]pointer_pictures.Pointer_Form{.Dark, .Light}
+ALL_FORMS := pointer_pictures.Pointer_Form.[.Dark, .Light]
 
 // forms_of gives the forms that a theme holds, the dark form first.
 forms_of :: proc "contextless" (file: []u8) -> []pointer_pictures.Pointer_Form {

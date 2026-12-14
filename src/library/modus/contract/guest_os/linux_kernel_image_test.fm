@@ -159,10 +159,10 @@ real_linux_bz_image_boot_prepare :: proc(t: ^testing.T) {
 
 	// The zero page: the header of the image, with the fields of the loader.
 	page := memory_bytes[LINUX_ZERO_PAGE_ADDRESS:][:ZERO_PAGE_BYTES]
-	loader_fields := [?]struct {
+	loader_fields := (struct {
 		offset: int,
 		bytes:  int,
-	}{{SETUP_LOADER_TYPE, 1}, {SETUP_LOAD_FLAGS, 1}, {SETUP_RAMDISK_ADDRESS, 8}, {SETUP_COMMAND_LINE_ADDRESS, 4}}
+	}).[{SETUP_LOADER_TYPE, 1}, {SETUP_LOAD_FLAGS, 1}, {SETUP_RAMDISK_ADDRESS, 8}, {SETUP_COMMAND_LINE_ADDRESS, 4}]
 	for offset in SETUP_SECTORS ..< int(parsed.setup_header_end) {
 		written_by_loader := false
 		for field in loader_fields {
@@ -208,7 +208,7 @@ real_linux_bz_image_boot_prepare :: proc(t: ^testing.T) {
 	}
 	line := string(memory_bytes[LINUX_COMMAND_LINE_ADDRESS:line_end])
 	testing.expect(t, u64(len(line)) <= parsed.command_line_bytes_most)
-	for word in ([?]string{"console=ttyS0", "acpi=off", "noapic", "nolapic", "nokaslr", "virtio_mmio.device=4K@0xd0000000:5", "virtio_mmio.device=4K@0xd0001000:10", "virtio_mmio.device=4K@0xd0002000:11"}) {
+	for word in (string.["console=ttyS0", "acpi=off", "noapic", "nolapic", "nokaslr", "virtio_mmio.device=4K@0xd0000000:5", "virtio_mmio.device=4K@0xd0001000:10", "virtio_mmio.device=4K@0xd0002000:11"]) {
 		testing.expect(t, strings.contains(line, word), "command line missing expected word")
 	}
 	testing.expect(t, strings.has_suffix(line, " -- make -C /inputs install"))
@@ -216,7 +216,7 @@ real_linux_bz_image_boot_prepare :: proc(t: ^testing.T) {
 	// The page table maps the entry, the zero page, the initial archive and the
 	// windows of the devices at their own address, and the kernel again at
 	// the higher half.
-	for address in ([?]u64{registers.rip, LINUX_ZERO_PAGE_ADDRESS, LINUX_COMMAND_LINE_ADDRESS, initial_archive_address, 0xD000_2FFC}) {
+	for address in (u64.[registers.rip, LINUX_ZERO_PAGE_ADDRESS, LINUX_COMMAND_LINE_ADDRESS, initial_archive_address, 0xD000_2FFC]) {
 		physical, mapped := guest_linear_to_physical(memory_view, registers, address)
 		testing.expect(t, mapped && physical == address, "address did not map to itself")
 	}

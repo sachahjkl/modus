@@ -119,7 +119,7 @@ surface_create_refusal_refuses_each_broken_rule :: proc(t: ^testing.T) {
 	facts.width, facts.height, facts.budget_pages = 1, 1, pages_of_test(1, 1)
 	refusal, _, screen_width, screen_height = surface_create_refusal(facts)
 	testing.expect(t, refusal == .None && screen_width == 1 && screen_height == 1)
-	for limit in ([?][2]u64{{u64(scale_factor.Scale.Eight_Eighths), 8192}, {u64(scale_factor.Scale.Ten_Eighths), 10240}, {u64(scale_factor.Scale.Eleven_Eighths), 11264}, {u64(scale_factor.Scale.Sixteen_Eighths), 16384}}) {
+	for limit in (([2]u64).[{u64(scale_factor.Scale.Eight_Eighths), 8192}, {u64(scale_factor.Scale.Ten_Eighths), 10240}, {u64(scale_factor.Scale.Eleven_Eighths), 11264}, {u64(scale_factor.Scale.Sixteen_Eighths), 16384}]) {
 		facts = {is_budget = true, can_spend = true, budget_pages = pages_of_test(limit[1], limit[1]), scale_word = limit[0], width = WINDOW_LOGICAL_LIMIT, height = WINDOW_LOGICAL_LIMIT, screen_side_limit = surface_screen_side_limit(7680, 4320) + 1024}
 		refusal, _, screen_width, screen_height = surface_create_refusal(facts)
 		testing.expect(t, refusal == .None && screen_width == limit[1] && screen_height == limit[1], "the limit at %d eighths gives %v, %d")
@@ -287,10 +287,10 @@ box_inside :: proc(inner, outer: Screen_Box) -> bool {
 // interior covers that pixel.
 @(test)
 the_frame_and_the_surface_meet_with_no_gap :: proc(t: ^testing.T) {
-	for scale in ([?]scale_factor.Scale{.Ten_Eighths, .Eleven_Eighths}) {
+	for scale in (scale_factor.Scale.[.Ten_Eighths, .Eleven_Eighths]) {
 		for corner_x in 0 ..< 16 {
 			for corner_y in 0 ..< 16 {
-				for size in ([?][2]int{{1, 1}, {7, 3}, {13, 29}, {64, 63}}) {
+				for size in (([2]int).[{1, 1}, {7, 3}, {13, 29}, {64, 63}]) {
 					width, height := size[0], size[1]
 					outer := screen_box_of({corner_x, corner_y, corner_x + width + 2 * BORDER_OF_TEST, corner_y + height + TITLE_OF_TEST + BORDER_OF_TEST}, scale)
 					interior := screen_box_of({corner_x + BORDER_OF_TEST, corner_y + TITLE_OF_TEST, corner_x + BORDER_OF_TEST + width, corner_y + TITLE_OF_TEST + height}, scale)
@@ -326,8 +326,8 @@ the_frame_and_the_surface_meet_with_no_gap :: proc(t: ^testing.T) {
 // compositor fills with the background.
 @(test)
 a_surface_of_another_scale_stays_inside_its_window :: proc(t: ^testing.T) {
-	for size in ([?][2]int{{1, 1}, {560, 592}, {1000, 704}, {WINDOW_LOGICAL_LIMIT, WINDOW_LOGICAL_LIMIT}}) {
-		for corner in ([?][2]int{{0, 0}, {3, 7}, {-5, 33}, {1535, 863}}) {
+	for size in (([2]int).[{1, 1}, {560, 592}, {1000, 704}, {WINDOW_LOGICAL_LIMIT, WINDOW_LOGICAL_LIMIT}]) {
+		for corner in (([2]int).[{0, 0}, {3, 7}, {-5, 33}, {1535, 863}]) {
 			larger_width := int(scale_factor.screen_pixel_of_logical_pixel(i32(size[0]), .Eleven_Eighths))
 			larger_height := int(scale_factor.screen_pixel_of_logical_pixel(i32(size[1]), .Eleven_Eighths))
 			interior := screen_box_of({corner[0] + BORDER_OF_TEST, corner[1] + TITLE_OF_TEST, corner[0] + BORDER_OF_TEST + size[0], corner[1] + TITLE_OF_TEST + size[1]}, .Ten_Eighths)
@@ -415,7 +415,7 @@ a_release_answers_a_clamp_only_with_the_asked_view :: proc(t: ^testing.T) {
 	testing.expect_value(t, release_end_of(true, true, true, false, 816, 482, 816, 482), Release_End.Clamp_Ended)
 	testing.expect_value(t, release_end_of(true, true, false, true, 816, 482, 816, 482), Release_End.Clamp_Ended)
 	testing.expect_value(t, release_end_of(true, true, false, false, 0, 0, 0, 0), Release_End.Clamp_Ended)
-	for held in ([?][2]u64{{816, 560}, {817, 482}, {815, 482}, {816, 483}, {816, 481}, {max(u64), 482}, {0, 482}}) {
+	for held in (([2]u64).[{816, 560}, {817, 482}, {815, 482}, {816, 483}, {816, 481}, {max(u64), 482}, {0, 482}]) {
 		testing.expect(t, release_end_of(true, true, false, false, held[0], held[1], 816, 482) == .Clamp_Ended, "the view %v answers the clamp")
 	}
 	testing.expect_value(t, release_end_of(true, true, false, false, 816, 482, 816, 482), Release_End.Clamp_Answered)
@@ -597,7 +597,7 @@ the_offer_after_a_clamp_has_the_clamped_size :: proc(t: ^testing.T) {
 	before := clamped
 	before.height, before.budget_pages = 1120, pages_of_test(1632, 1120)
 	testing.expect_value(t, surface_rescale_refusal(before), Surface_Rescale_Refusal.Other_Size)
-	for step in ([?][2]i64{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
+	for step in (([2]i64).[{1, 0}, {-1, 0}, {0, 1}, {0, -1}]) {
 		off := clamped
 		off.width, off.height = u64(i64(off.width) + step[0]), u64(i64(off.height) + step[1])
 		testing.expect(t, surface_rescale_refusal(off) == .Other_Size, "%v is taken")

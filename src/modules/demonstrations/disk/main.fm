@@ -88,7 +88,7 @@ WIDTH :: 860
 HEIGHT :: 312
 #assert(HEIGHT == 12 + 4 * LINE + len(measures) * LINE + 3 * LINE + 12)
 // The 1 MiB contiguous data region allocated before the first frame.
-MODULE_START_OBJECTS :: [?]system.Start_Object{REGION_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[REGION_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the data region in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
@@ -105,13 +105,13 @@ Measure :: struct {
 	errors:  u64,
 }
 
-measures := [?]Measure {
+measures := Measure .[
 	{write = false, depth = 1, blocks = 1},
 	{write = false, depth = 32, blocks = 1},
 	{write = true, depth = 1, blocks = 1},
 	{write = true, depth = 32, blocks = 1},
 	{write = false, depth = 8, blocks = 16},
-}
+]
 
 blocks: ring.Ring
 region: [^]u8

@@ -13,7 +13,7 @@ tree_table_column_solver_never_overflows :: proc(t: ^testing.T) {
 		{id = 3, title = "Resident", width = 84, align = .Right, sortable = true},
 		{id = 4, title = "CPU", width = 64, align = .Right, sortable = true},
 	}
-	for total_w in ([?]int{320, 480, 960, 1920}) {
+	for total_w in (int.[320, 480, 960, 1920]) {
 		rects: [TREE_TABLE_MAX_COLS]Tree_Table_Column_Rect
 		n := tree_table_solve_columns(10, total_w, cols[:], rects[:])
 		testing.expect_value(t, n, 5)

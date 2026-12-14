@@ -40,7 +40,7 @@ Placed_Sequence :: struct {
 }
 
 @(private = "file")
-placed_sequences := [?]Placed_Sequence {
+placed_sequences := Placed_Sequence .[
 	{"\u00a0", true}, // C2 A0: the first character after the controls of C1.
 	{"é", true},
 	{"߿", true},
@@ -87,14 +87,14 @@ placed_sequences := [?]Placed_Sequence {
 	{"\x7f", false},
 	{"\xc2\x80", false},
 	{"\xc2\x9f", false},
-}
+]
 
 // The edges of the length first: each length around a group, with no
 // character outside ASCII, then with the last byte a control.
 @(test)
 lengths_around_a_group_give_the_answer_of_the_reference :: proc(t: ^testing.T) {
 	buffer: [64]u8
-	for length in ([?]int{0, 1, 2, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64}) {
+	for length in (int.[0, 1, 2, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64]) {
 		for &value in buffer[:length] {
 			value = 'a'
 		}
@@ -136,13 +136,13 @@ each_sequence_at_each_place_gives_its_answer :: proc(t: ^testing.T) {
 // Valid texts of each kind, longer than a group.
 @(test)
 valid_texts_of_each_kind_pass_in_groups :: proc(t: ^testing.T) {
-	texts := [?]string {
+	texts := string .[
 		"the quick brown fox jumps over the lazy dog, 0123456789 ~!@#$%^&*()",
 		"été à Noël: où êtes-vous, Ærøskøbing, ça coûte 12 €, ¡sí! «guillemets»",
 		"日本語のテキストと中文的文本, 한국어 텍스트, ありがとう",
 		"\U0001f600\U0001f680\U00010348\U0010ffff\U00010000\U0001d11e\U0001f600\U0001f680",
 		"aé€\U0001f600aé€\U0001f600aé€\U0001f600aé€\U0001f600",
-	}
+	]
 	for text in texts {
 		both_forms_answer(t, transmute([]u8)text, true)
 	}
@@ -210,7 +210,7 @@ every_window_of_three_bytes_across_a_group_boundary :: proc(t: ^testing.T) {
 // the edge classes of the third and the fourth byte.
 @(test)
 leads_of_four_bytes_at_the_end_of_a_group :: proc(t: ^testing.T) {
-	edges := [?]u8{0x00, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xE0, 0xF0, 0xFF}
+	edges := u8.[0x00, 0x41, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC2, 0xE0, 0xF0, 0xFF]
 	buffer: [32]u8
 	for lead in u8(0xF0) ..= 0xF4 {
 		for place in 12 ..= 15 {
@@ -271,7 +271,7 @@ a_lead_cut_at_the_end_of_a_group_before_groups_of_ascii :: proc(t: ^testing.T) {
 		after:        string, // The bytes after the group, before the ASCII.
 		valid:        bool,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{{'a', 'a', 'a', 0xE2}, "", false}, // A lead of three bytes at the place 15.
 		{{'a', 'a', 'a', 0xC3}, "", false}, // A lead of two bytes at the place 15.
 		{{'a', 'a', 'a', 0xF0}, "", false},
@@ -283,7 +283,7 @@ a_lead_cut_at_the_end_of_a_group_before_groups_of_ascii :: proc(t: ^testing.T) {
 		{{'a', 'a', 'a', 0xE2}, "\x82\xac", true},
 		{{'a', 'a', 0xF0, 0x9F}, "\x98\x80", true},
 		{{'a', 0xF0, 0x9F, 0x98}, "\x80", true},
-	}
+	]
 	for one in cases {
 		text: [64]u8
 		length := 0
@@ -327,7 +327,7 @@ next_random :: proc(random: ^Test_Random) -> u64 {
 
 // The bytes at the edges of the rule, which a random byte meets rarely.
 @(private = "file")
-EDGE_BYTES :: [?]u8{0x00, 0x1F, 0x20, 0x41, 0x7E, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xC3, 0xDF, 0xE0, 0xE1, 0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF3, 0xF4, 0xF5, 0xF8, 0xFE, 0xFF}
+EDGE_BYTES :: u8.[0x00, 0x1F, 0x20, 0x41, 0x7E, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xC3, 0xDF, 0xE0, 0xE1, 0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF3, 0xF4, 0xF5, 0xF8, 0xFE, 0xFF]
 
 @(private = "file")
 Test_Buffer :: struct {
@@ -362,7 +362,7 @@ buf_remove :: proc(buf: ^Test_Buffer, place: int) {
 // of sequence, the edges of each range often.
 @(private = "file")
 random_character_append :: proc(random: ^Test_Random, text: ^Test_Buffer) {
-	ranges := [?][2]u32{{0x20, 0x7E}, {0xA0, 0x7FF}, {0x800, 0xD7FF}, {0xE000, 0xFFFF}, {0x10000, 0x10FFFF}}
+	ranges := ([2]u32).[{0x20, 0x7E}, {0xA0, 0x7FF}, {0x800, 0xD7FF}, {0xE000, 0xFFFF}, {0x10000, 0x10FFFF}]
 	span := ranges[next_random(random) % len(ranges)]
 	choice := next_random(random)
 	code_point := span[0] + u32(choice >> 8) % (span[1] - span[0] + 1)
@@ -456,7 +456,7 @@ text_valid_speed_of_each_form :: proc(t: ^testing.T) {
 		return
 	}
 	MEASURED_BYTES :: 4 << 20
-	sizes := [?]int{64, 4096, 1 << 20}
+	sizes := int.[64, 4096, 1 << 20]
 	random := Test_Random{state = 11}
 	ascii := ([^]u8)(_rt.heap_alloc(1 << 20))[:1 << 20]
 	mixed := ([^]u8)(_rt.heap_alloc((1 << 20) + 64))[:(1 << 20) + 64]
@@ -464,7 +464,7 @@ text_valid_speed_of_each_form :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(ascii))
 	defer _rt.heap_free(raw_data(mixed))
 	defer _rt.heap_free(raw_data(invalid))
-	words := [?]string{"le ", "café ", "où ", "été ", "Noël ", "日本語 ", "中文 ", "テキスト ", "€ ", "the ", "text "}
+	words := string.["le ", "café ", "où ", "été ", "Noël ", "日本語 ", "中文 ", "テキスト ", "€ ", "the ", "text "]
 	for i in 0 ..< len(ascii) {
 		ascii[i] = u8(0x20 + next_random(&random) % 95)
 	}
@@ -481,12 +481,12 @@ text_valid_speed_of_each_form :: proc(t: ^testing.T) {
 		name:  string,
 		bytes: []u8,
 	}
-	kinds := [?]Kind{{"ASCII", ascii}, {"French and CJK", mixed[:mixed_len]}, {"random bytes", invalid}}
+	kinds := Kind.[{"ASCII", ascii}, {"French and CJK", mixed[:mixed_len]}, {"random bytes", invalid}]
 	Form :: struct {
 		name:  string,
 		check: proc "contextless" (bytes: []u8) -> bool,
 	}
-	forms := [?]Form{{"byte by byte", text_valid_byte_by_byte}, {"16 bytes at a time", text_valid_sixteen_bytes_at_a_time}}
+	forms := Form.[{"byte by byte", text_valid_byte_by_byte}, {"16 bytes at a time", text_valid_sixteen_bytes_at_a_time}]
 	for kind in kinds {
 		for size in sizes {
 			text := kind.bytes[:size]

@@ -328,7 +328,7 @@ malformed_modules :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing[:512 * 1024])
 
 	good := module_file(&arena, "a module", {}, false)
-	cases := [?]Malformed_Case {
+	cases := Malformed_Case .[
 		{"a bad magic number", proc(file: []u8) {file[0] = 'X'}, .Header, .None, 0},
 		{"a table out of the file", proc(file: []u8) {info_directory(file, .Functions).count = 1000}, .Table, .None, u32(mod.Table_Kind.Functions)},
 		{"a segment larger than the module", proc(file: []u8) {info_record(file, .Segments, 2, mod.Segment).memory_size = 64 * 4096}, .Segment, .Segments, 2},
@@ -364,7 +364,7 @@ malformed_modules :: proc(t: ^testing.T) {
 				function := info_record(file, .Functions, 2, mod.Function)
 				function.result, function.result_detail, function.error_record = u8(mod.Type.Enum), 1, 1
 			}, .Function, .Functions, 2},
-	}
+	]
 	scratch, _ := memory.arena_allocate_bytes(&arena, len(good), 8)
 	bad_names := [1]string{"bad"}
 	for item in cases {
@@ -451,7 +451,7 @@ random_damage :: proc(t: ^testing.T) {
 // lines were full. Then a column that fits, last.
 @(test)
 a_column_into_a_full_buffer_ends :: proc(t: ^testing.T) {
-	sizes := [?]int{0, 2, 5}
+	sizes := int.[0, 2, 5]
 	for size in sizes {
 		buffer: [8]u8
 		writer := system.Writer {

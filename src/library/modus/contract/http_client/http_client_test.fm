@@ -54,7 +54,7 @@ test_request_encoder_and_injection_refusals :: proc(t: ^testing.T) {
 	buf: [1024]u8
 
 	// Valid GET request.
-	hdrs := [?]Http_Header_Input{{name = "Accept", value = "text/html"}}
+	hdrs := Http_Header_Input.[{name = "Accept", value = "text/html"}]
 	n, ref := encode_request(.Get, "example.com", "/index.html", hdrs[:], nil, buf[:])
 	testing.expect_value(t, ref, Http_Parse_Refusal.None)
 	testing.expect_value(t, string(buf[:n]), "GET /index.html HTTP/1.1\r\nHost: example.com\r\nAccept: text/html\r\n\r\n")
@@ -76,18 +76,18 @@ test_request_encoder_and_injection_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref, Http_Parse_Refusal.Header_Injection)
 	_, ref = encode_request(.Get, "example.com\r\nX-Evil: 1", "/", nil, nil, buf[:])
 	testing.expect_value(t, ref, Http_Parse_Refusal.Header_Injection)
-	bad_hdr1 := [?]Http_Header_Input{{name = "X-Test\r\nInjected", value = "1"}}
+	bad_hdr1 := Http_Header_Input.[{name = "X-Test\r\nInjected", value = "1"}]
 	_, ref = encode_request(.Get, "example.com", "/", bad_hdr1[:], nil, buf[:])
 	testing.expect_value(t, ref, Http_Parse_Refusal.Header_Injection)
-	bad_hdr2 := [?]Http_Header_Input{{name = "X-Test", value = "ok\nInjected: 1"}}
+	bad_hdr2 := Http_Header_Input.[{name = "X-Test", value = "ok\nInjected: 1"}]
 	_, ref = encode_request(.Get, "example.com", "/", bad_hdr2[:], nil, buf[:])
 	testing.expect_value(t, ref, Http_Parse_Refusal.Header_Injection)
-	bad_hdr3 := [?]Http_Header_Input{{name = "X-Test", value = "a\x00b"}}
+	bad_hdr3 := Http_Header_Input.[{name = "X-Test", value = "a\x00b"}]
 	_, ref = encode_request(.Get, "example.com", "/", bad_hdr3[:], nil, buf[:])
 	testing.expect_value(t, ref, Http_Parse_Refusal.Header_Injection)
 
 	// Client-side CL + TE smuggling refused.
-	smuggle_hdr := [?]Http_Header_Input{{name = "Transfer-Encoding", value = "chunked"}}
+	smuggle_hdr := Http_Header_Input.[{name = "Transfer-Encoding", value = "chunked"}]
 	_, ref = encode_request(.Post, "example.com", "/x", smuggle_hdr[:], body, buf[:])
 	testing.expect_value(t, ref, Http_Parse_Refusal.Smuggling_Cl_And_Te)
 }
@@ -188,7 +188,7 @@ test_chunked_decoding_and_edge_cases :: proc(t: ^testing.T) {
 test_http3_framing_bridge_and_h2_refusals :: proc(t: ^testing.T) {
 	// QUIC varint boundary values.
 	varint_buf: [8]u8
-	for v in ([?]u64{0, 1, 63, 64, 16383, 16384, (1 << 30) - 1, 1 << 30, QUIC_VARINT_MAX}) {
+	for v in (u64.[0, 1, 63, 64, 16383, 16384, (1 << 30) - 1, 1 << 30, QUIC_VARINT_MAX]) {
 		w, wok := quic_varint_encode(v, varint_buf[:])
 		testing.expect(t, wok, "valid varint must encode")
 		dec, dlen, dok := quic_varint_decode(varint_buf[:w])
@@ -205,14 +205,14 @@ test_http3_framing_bridge_and_h2_refusals :: proc(t: ^testing.T) {
 	memory.bytes_zero(([^]u8)(head_raw)[:size_of(Http_Response_Head)])
 	head := (^Http_Response_Head)(head_raw)
 
-	req_hdrs := [?]Http_Header_Input{{name = "accept", value = "text/html"}}
+	req_hdrs := Http_Header_Input.[{name = "accept", value = "text/html"}]
 	rn, rref := http3_encode_request(.Get, "https", "modus.example", "/page", req_hdrs[:], nil, wire[:])
 	testing.expect_value(t, rref, Http_Parse_Refusal.None)
 	f, fref := http3_read_frame(wire[:rn])
 	testing.expect_value(t, fref, Http_Parse_Refusal.None)
 	testing.expect_value(t, f.frame_type, Http3_Frame_Type.Headers)
 
-	resp_hdrs := [?]Http_Header_Input{{name = "content-type", value = "text/plain"}}
+	resp_hdrs := Http_Header_Input.[{name = "content-type", value = "text/plain"}]
 	sn, sref := http3_encode_response(200, resp_hdrs[:], transmute([]u8)string("http3 ok"), wire[:])
 	testing.expect_value(t, sref, Http_Parse_Refusal.None)
 
@@ -223,7 +223,7 @@ test_http3_framing_bridge_and_h2_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(body_out[:blen]), "http3 ok")
 
 	// Forbidden HTTP/2 frame types (0x02, 0x06, 0x08, 0x09) refused per RFC 9114.
-	for bad_ft in ([?]u8{0x02, 0x06, 0x08, 0x09}) {
+	for bad_ft in (u8.[0x02, 0x06, 0x08, 0x09]) {
 		bad_frame := [2]u8{bad_ft, 0x00}
 		_, bad_ref := http3_read_frame(bad_frame[:])
 		testing.expect_value(t, bad_ref, Http_Parse_Refusal.Forbidden_H2_Frame)

@@ -116,7 +116,7 @@ rescue_entry_write :: proc "contextless" () {
 	}
 	variables := system.runtime_services
 	global := EFI_GLOBAL_VARIABLE_GUID
-	order_name := [?]u16{'B', 'o', 'o', 't', 'O', 'r', 'd', 'e', 'r', 0}
+	order_name := u16.['B', 'o', 'o', 't', 'O', 'r', 'd', 'e', 'r', 0]
 	order: [BOOT_ORDER_LIMIT + 1]u16
 	order_size := uint(BOOT_ORDER_LIMIT * size_of(u16))
 	order_count := 0

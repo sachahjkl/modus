@@ -12,7 +12,7 @@ op :: #import "modus:contract/operation"
 @(test)
 border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	// Restart_Strategy: edges first (0, past max, u32 max, u64 max).
-	for bad in ([?]u64{0, u64(Restart_Strategy.Rest_For_One) + 1, 99, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[0, u64(Restart_Strategy.Rest_For_One) + 1, 99, u64(max(u32)), max(u64)]) {
 		strategy, ok := restart_strategy_from_word(bad)
 		testing.expect(t, !ok && strategy == .None, "restart strategy word %d must be refused")
 	}
@@ -25,7 +25,7 @@ border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	}
 
 	// Connection_State: edges first.
-	for bad in ([?]u64{0, u64(Connection_State.Closed) + 1, 42, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[0, u64(Connection_State.Closed) + 1, 42, u64(max(u32)), max(u64)]) {
 		state, ok := connection_state_from_word(bad)
 		testing.expect(t, !ok && state == .None, "connection state word %d must be refused")
 	}
@@ -38,7 +38,7 @@ border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	}
 
 	// Call_Replay_Rule: edges first.
-	for bad in ([?]u64{0, u64(Call_Replay_Rule.Serial_Tracked) + 1, 100, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[0, u64(Call_Replay_Rule.Serial_Tracked) + 1, 100, u64(max(u32)), max(u64)]) {
 		rule, ok := call_replay_rule_from_word(bad)
 		testing.expect(t, !ok && rule == .None, "call replay rule word %d must be refused")
 	}
@@ -51,7 +51,7 @@ border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 	}
 
 	// Escalation_Action: edges first.
-	for bad in ([?]u64{0, u64(Escalation_Action.Stop_Permanently) + 1, 255, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[0, u64(Escalation_Action.Stop_Permanently) + 1, 255, u64(max(u32)), max(u64)]) {
 		action, ok := escalation_action_from_word(bad)
 		testing.expect(t, !ok && action == .None, "escalation action word %d must be refused")
 	}
@@ -118,7 +118,7 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	}
 
 	// Invalid role words.
-	for bad_role in ([?]u64{0, u64(max(role_contract.Role)) + 1, max(u64)}) {
+	for bad_role in (u64.[0, u64(max(role_contract.Role)) + 1, max(u64)]) {
 		p := base
 		p.role_word = bad_role
 		_, r := connection_page_read(&p)
@@ -133,7 +133,7 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 		testing.expect_value(t, r, Connection_Page_Refusal.Not_Initialized)
 	}
 	// Invalid state words.
-	for bad_state in ([?]u32{u32(Connection_State.Closed) + 1, max(u32)}) {
+	for bad_state in (u32.[u32(Connection_State.Closed) + 1, max(u32)]) {
 		p := base
 		p.state_word = bad_state
 		_, r := connection_page_read(&p)
@@ -141,7 +141,7 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	}
 
 	// Active states (Connected, Reconnecting) must not carry stop words.
-	for active_state in ([?]Connection_State{.Connected, .Reconnecting}) {
+	for active_state in (Connection_State.[.Connected, .Reconnecting]) {
 		p := base
 		p.state_word = u32(active_state)
 		p.stop_cause_word = u32(op.Stop_Cause.Fault)

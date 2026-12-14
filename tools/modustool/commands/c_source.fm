@@ -12,7 +12,7 @@ writer :: #import "std:binary/modus"
 c_unit_files :: proc(arena: ^memory.Arena, folder: string, support: string = "src/outside/chibicc/self_host") -> ([]c_units.File, bool) {
 	alloc := memory.arena_allocator(arena)
 	names := collections.array_make(string, 0, alloc)
-	for path in ([?]string{"", "libc/include", "libc/include/sys"}) {
+	for path in (string.["", "libc/include", "libc/include/sys"]) {
 		dir := join_path(arena, folder, path) or { return nil, false }
 		if path == "libc/include/sys" && !os.exists(dir) do continue
 		entries := list_dir(arena, dir) or { return nil, false }
@@ -31,7 +31,7 @@ c_unit_files :: proc(arena: ^memory.Arena, folder: string, support: string = "sr
 		data := read_file_bytes(arena, path) or { return nil, false }
 		if collections.append(&files, c_units.File{name, data}) != .None do return nil, false
 	}
-	for name in ([?]string{"bytes.c", "jump.s"}) {
+	for name in (string.["bytes.c", "jump.s"]) {
 		path := join_path(arena, support, name) or { return nil, false }
 		data := read_file_bytes(arena, path) or { return nil, false }
 		if collections.append(&files, c_units.File{name, data}) != .None do return nil, false
@@ -121,7 +121,7 @@ c_compiler_module :: proc(arena: ^memory.Arena, tc: Toolchain) -> ([]u8, bool) {
 		}
 	}
 	symbol := part.symbols[0]
-	exports := [?]writer.Export_Part{{name = symbol.name, code_offset = symbol.offset, parameters = {.Integer}, parameter_names = {"record"}, result = .Integer}}
+	exports := writer.Export_Part.[{name = symbol.name, code_offset = symbol.offset, parameters = {.Integer}, parameter_names = {"record"}, result = .Integer}]
 	parts := writer.Module_Parts{segments = segments, rebases = part.rebases, exports = exports[:], category = .Service}
 	size, refusal := writer.file_size_needed(parts)
 	if refusal.refusal != .None {

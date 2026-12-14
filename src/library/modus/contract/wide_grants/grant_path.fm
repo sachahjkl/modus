@@ -63,7 +63,7 @@ Wide_Grant_Ask_Request :: struct {
 // The names of the fields of a Wide_Grant_Ask_Request, for the sentence of
 // a refusal: the argument of the error record is the index, from 1.
 @(rodata)
-WIDE_GRANT_ASK_FIELD_NAMES := [?]string{"format", "kind", "authorities", "duration_ms"}
+WIDE_GRANT_ASK_FIELD_NAMES := string.["format", "kind", "authorities", "duration_ms"]
 // The field of the stream header is remote.FIELD_FORMAT in both records, so
 // the remote service refuses a header before it knows the kind.
 WIDE_GRANT_ASK_FIELD_FORMAT :: remote.FIELD_FORMAT

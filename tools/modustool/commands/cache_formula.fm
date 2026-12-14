@@ -98,7 +98,7 @@ cache_formula_exchange :: proc(arena: ^memory.Arena, address: net.Socket_Address
 	spec: pr.Recipe_Spec
 	digest := pr.recipe_object_decode(recipe, &spec) or { return "cannot decode the compiler recipe" }
 	if spec.input_count != 1 || spec.inputs[0].hash != blake3.hash(manifest) || spec.output_kind != .Blob || spec.builder_hash != blake3.hash(module) do return "compiler files do not match the recipe"
-	files := [?]Cache_File{{.Blob, blake3.hash(manifest), manifest}, {.Blob, blake3.hash(recipe), recipe}, {.Blob, spec.builder_hash, module}}
+	files := Cache_File.[{.Blob, blake3.hash(manifest), manifest}, {.Blob, blake3.hash(recipe), recipe}, {.Blob, spec.builder_hash, module}]
 	return cache_exchange_output(arena, address, public, key, digest, files[:])
 }
 

@@ -338,7 +338,7 @@ a_tree_grows_from_no_tree :: proc(t: ^testing.T) {
 	// No change: no page, the same root.
 	root, failure := disk_commit(disk, nil)
 	testing.expect(t, failure == .None && root == {})
-	changed := [?]u64{2, 511, 512, 513, 1999}
+	changed := u64.[2, 511, 512, 513, 1999]
 	for number in changed {
 		truth_set(disk, number, {1, 7})
 	}

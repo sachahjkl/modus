@@ -132,7 +132,7 @@ the_head_of_a_condition_is_refused_at_each_fault :: proc(t: ^testing.T) {
 		refusal:  Refusal,
 		sentence: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"", .No_Field, "where takes a condition: a field, an operator and a value, as where(t, block = 12); the fields are " + SAMPLE_FIELDS},
 		{" = 3)", .No_Field, "where takes a condition: a field, an operator and a value, as where(t, block = 12); the fields are " + SAMPLE_FIELDS},
 		{" \"level\" = 3)", .No_Field, "where takes a condition: a field, an operator and a value, as where(t, block = 12); the fields are " + SAMPLE_FIELDS},
@@ -144,7 +144,7 @@ the_head_of_a_condition_is_refused_at_each_fault :: proc(t: ^testing.T) {
 		{" number <=   ", .No_Value, "where: the condition on number has no value after its operator <="},
 		{" number = )", .No_Value, "where: the condition on number has no value after its operator ="},
 		{" number != , 1)", .No_Value, "where: the condition on number has no value after its operator !="},
-	}
+	]
 	for item in cases {
 		head, refusal := head_read(item.text, 0)
 		testing.expect(t, refusal == item.refusal, "head_read refusal mismatch")
@@ -184,13 +184,13 @@ a_field_that_takes_no_operator_is_refused :: proc(t: ^testing.T) {
 		refusal:    Refusal,
 		sentence:   string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"module_hash", .Equal, .Not_Comparable, "where: the field module_hash is Hash(4); where compares an Integer, a Text or a status"},
 		{"level", .Greater_Or_Equal, .No_Order, "where: the field level is Status(Log_Level): it takes = and != only, because the order of the members is no order of weight"},
 		{"level", .Less, .No_Order, "where: the field level is Status(Log_Level): it takes = and != only, because the order of the members is no order of weight"},
 		{"name", .Less, .No_Order, "where: the field name is Text(16): a Text takes = and != only"},
 		{"writer", .Greater, .No_Order, "where: the field writer is Module_Name(8): a Text takes = and != only"},
-	}
+	]
 	for item in cases {
 		field := sample_field(sample, item.field)
 		refusal := field_check(field, item.comparison)
@@ -198,7 +198,7 @@ a_field_that_takes_no_operator_is_refused :: proc(t: ^testing.T) {
 		text := refusal_text(refusal, {command = "where", file = sample.file, record = sample.record, field = item.field, item = field, comparison = item.comparison})
 		testing.expect(t, text == item.sentence, "field_check sentence mismatch")
 	}
-	accepted := [?]Case{{"level", .Equal, .None, ""}, {"level", .Not_Equal, .None, ""}, {"name", .Equal, .None, ""}, {"number", .Less, .None, ""}, {"key", .Greater_Or_Equal, .None, ""}, {"handle", .Less_Or_Equal, .None, ""}}
+	accepted := Case.[{"level", .Equal, .None, ""}, {"level", .Not_Equal, .None, ""}, {"name", .Equal, .None, ""}, {"number", .Less, .None, ""}, {"key", .Greater_Or_Equal, .None, ""}, {"handle", .Less_Or_Equal, .None, ""}]
 	for item in accepted {
 		testing.expect(t, field_check(sample_field(sample, item.field), item.comparison) == .None, "accepted field_check was refused")
 	}
@@ -220,14 +220,14 @@ the_member_of_a_status_is_a_name :: proc(t: ^testing.T) {
 		refusal:  Refusal,
 		sentence: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{" warning)", .Unknown_Member, "where: the field level holds a member of Log_Level: Info, Debug, Warning, Error; \"warning\" names none"},
 		{" WARNING)", .Unknown_Member, "where: the field level holds a member of Log_Level: Info, Debug, Warning, Error; \"WARNING\" names none"},
 		{" \"Warning\")", .Member_Is_A_Name, "where: the field level holds a member of Log_Level, and a member is a name, not a text or a number: \"Warning\" is none; the members are Info, Debug, Warning, Error"},
 		{" 2)", .Member_Is_A_Name, "where: the field level holds a member of Log_Level, and a member is a name, not a text or a number: 2 is none; the members are Info, Debug, Warning, Error"},
 		{" )", .No_Value, "where: the condition on level has no value after its operator ="},
 		{"", .No_Value, "where: the condition on level has no value after its operator ="},
-	}
+	]
 	for item in cases {
 		word, member, _, refusal := member_read(item.text, 0, which)
 		testing.expect(t, refusal == item.refusal && word == 0, "member_read refusal or word mismatch")
@@ -254,7 +254,7 @@ a_value_of_another_kind_or_range_is_refused :: proc(t: ^testing.T) {
 		refusal:  Refusal,
 		sentence: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"number", .Text, 0, .Wrong_Kind, "where: the field number is Integer, the value is Text"},
 		{"key", .Text, 0, .Wrong_Kind, "where: the field key is Integer, the value is Text"},
 		{"check", .Text, 0, .Wrong_Kind, "where: the field check is Integer, the value is Text"},
@@ -270,7 +270,7 @@ a_value_of_another_kind_or_range_is_refused :: proc(t: ^testing.T) {
 		{"check", .Integer, 1 << 32, .Out_Of_Field, "where: the field check is Hexadecimal(4), which cannot hold the value"},
 		{"handle", .Integer, -1, .Out_Of_Field, "where: the field handle is Handle, which cannot hold the value"},
 		{"handle", .Integer, 1 << 32, .Out_Of_Field, "where: the field handle is Handle, which cannot hold the value"},
-	}
+	]
 	for item in cases {
 		field := sample_field(sample, item.field)
 		refusal := value_check(field, item.type, item.value)
@@ -283,7 +283,7 @@ a_value_of_another_kind_or_range_is_refused :: proc(t: ^testing.T) {
 		type:  module.Type,
 		value: i64,
 	}
-	taken := [?]Taken{{"small", .Integer, 0}, {"small", .Integer, 255}, {"check", .Integer, (1 << 32) - 1}, {"number", .Integer, min(i64)}, {"number", .Integer, max(i64)}, {"key", .Integer, max(i64)}, {"handle", .Integer, i64(max(u32))}, {"name", .Text, 0}}
+	taken := Taken.[{"small", .Integer, 0}, {"small", .Integer, 255}, {"check", .Integer, (1 << 32) - 1}, {"number", .Integer, min(i64)}, {"number", .Integer, max(i64)}, {"key", .Integer, max(i64)}, {"handle", .Integer, i64(max(u32))}, {"name", .Text, 0}]
 	for item in taken {
 		testing.expect(t, value_check(sample_field(sample, item.field), item.type, item.value) == .None, "accepted value_check was refused")
 	}
@@ -303,7 +303,7 @@ unsigned_fields_compare_as_unsigned :: proc(t: ^testing.T) {
 			row[8 + index] = u8(value >> (8 * u64(index)))
 		}
 	}
-	keys := [?]u64{0, 1, 1 << 63, max(u64)}
+	keys := u64.[0, 1, 1 << 63, max(u64)]
 	for value in keys {
 		set_key(row[:], value)
 		field, ok := field_value_of(row[:], key)

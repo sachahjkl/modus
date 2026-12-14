@@ -68,7 +68,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 	arena := os.arena_reserve(1 << 30) or { return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .Bytes) }
 	defer os.arena_release(arena)
 	job := Job{arena = &arena}
-	digests := [?]blake3.Hash{compiler, sources}
+	digests := blake3.Hash.[compiler, sources]
 	for digest, index in digests {
 		name := pr.blob_object_name(digest)
 		data, read, read_status := storage.read_whole(&input, storage.ROOT, pr.private_object_name_text(&name), library_room, &arena, error)

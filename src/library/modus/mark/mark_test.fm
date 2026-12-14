@@ -58,7 +58,7 @@ pinned_pixels :: proc(t: ^testing.T) {
 		color:           u32,
 		covered:         bool,
 	}
-	pinned := [?]Pinned {
+	pinned := Pinned .[
 		{1, 6, 11, false, 0x72ACE7, true}, // The first pixel of the body.
 		{1, 14, 15, false, 0x427BB6, true}, // The last pixel of the body.
 		{24, 144, 264, false, 0x76AFEA, true}, // The first pixel of the body, large.
@@ -70,7 +70,7 @@ pinned_pixels :: proc(t: ^testing.T) {
 		{1, 0, 1, false, 0, false}, // An empty cell.
 		{4, 24 * 4, 0, false, 0, false}, // Outside the heron.
 		{0, 0, 0, false, 0, false}, // No cell size.
-	}
+	]
 	for pinned_pixel in pinned {
 		// One pixel for a cell is the cells variant; more pixels, the smooth
 		// one.
@@ -291,7 +291,7 @@ a_place_partly_outside_writes_nothing_outside :: proc(t: ^testing.T) {
 		x, y:      int,
 		with_name: bool,
 	}
-	places := [?]Place{{-10, 20, false}, {20, -30, false}, {-47, -47, false}, {39, 39, false}, {-100, 0, false}, {-20, 30, true}, {30, -5, true}}
+	places := Place.[{-10, 20, false}, {20, -30, false}, {-47, -47, false}, {39, 39, false}, {-100, 0, false}, {-20, 30, true}, {30, -5, true}]
 	for place in places {
 		for &pixel in buffer {
 			pixel = DRAW_TEST_SENTINEL

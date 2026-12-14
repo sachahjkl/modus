@@ -125,7 +125,7 @@ machine_key_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 	damaged[0] = 'X'
 	_, decode_refusal = machine_key_pin_decode(damaged[:])
 	testing.expect_value(t, decode_refusal, Pin_Refusal.Bad_Magic)
-	for format in ([?]u32{0, 1, 2, 4, max(u32)}) {
+	for format in (u32.[0, 1, 2, 4, max(u32)]) {
 		damaged = payload
 		byte_order.write_u32_little_endian(damaged[:], format_header.VERSION_OFFSET, format)
 		reseal_machine_key_pin(damaged[:])
@@ -138,7 +138,7 @@ machine_key_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 	testing.expect_value(t, decode_refusal, Pin_Refusal.Bad_Checksum)
 
 	// Behind a correct checksum, each field is still checked.
-	for word in ([?]u8{0, 4, 255}) {
+	for word in (u8.[0, 4, 255]) {
 		damaged = payload
 		damaged[MACHINE_KEY_PIN_OFFSET_FORM] = word
 		reseal_machine_key_pin(damaged[:])
@@ -324,7 +324,7 @@ principal_file_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 	testing.expect(t, string(payload[122:]) == string(checksum[:]))
 	// Payloads of older versions 2, 3 and 4, version 0 and the largest u32
 	// are of no known version.
-	for older in ([?]u32{0, 2, 3, 4, max(u32)}) {
+	for older in (u32.[0, 2, 3, 4, max(u32)]) {
 		older_format := payload
 		byte_order.write_u32_little_endian(older_format[:], format_header.VERSION_OFFSET, older)
 		_, older_refusal := principal_file_pin_decode(older_format[:])

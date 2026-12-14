@@ -172,12 +172,12 @@ a_chain_of_the_most_modules_loads_whole :: proc(t: ^testing.T) {
 	slot := u64(len(table^) - 1)
 	report: op.Module_Report
 	start_modules_publish(table, slot, 7, &chain.space)
-	for refused in ([?]u64{0, 6, 8, max(u64)}) {
+	for refused in (u64.[0, 6, 8, max(u64)]) {
 		report.count = 1
 		start_modules_read(table, slot, refused, &report)
 		testing.expect(t, report.count == 0 && report.process_serial == 0)
 	}
-	for outside in ([?]u64{0, slot + 1, max(u64)}) {
+	for outside in (u64.[0, slot + 1, max(u64)]) {
 		start_modules_read(table, outside, 7, &report)
 		testing.expect(t, report.count == 0)
 	}

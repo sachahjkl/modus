@@ -180,7 +180,7 @@ arguments_of_a_wrong_size :: proc(t: ^testing.T) {
 	output: [64]u8
 	result := output[:]
 	error: errors.Error_Record
-	key_sizes := [?]int{0, 15, 17, 31, 33}
+	key_sizes := int.[0, 15, 17, 31, 33]
 	for size in key_sizes {
 		key := transmute(string)key_bytes[:size]
 		nonce := transmute(string)nonce_bytes[:NONCE_SIZE]
@@ -190,7 +190,7 @@ arguments_of_a_wrong_size :: proc(t: ^testing.T) {
 		}
 	}
 	key := transmute(string)key_bytes[:32]
-	nonce_sizes := [?]int{11, 13}
+	nonce_sizes := int.[11, 13]
 	for size in nonce_sizes {
 		nonce := transmute(string)nonce_bytes[:size]
 		testing.expect(t, refused(seal_with_chacha20_poly1305(&key, &nonce, &empty, &text, &result, &error)) && error.argument == 2)
@@ -285,7 +285,7 @@ hkdf_expand_at_its_limit :: proc(t: ^testing.T) {
 x25519_refuses_points_of_small_order :: proc(t: ^testing.T) {
 	backing: [2048]u8
 	arena := memory.arena_make(backing[:])
-	points := [?]string {
+	points := string .[
 		"0000000000000000000000000000000000000000000000000000000000000000",
 		"0100000000000000000000000000000000000000000000000000000000000000",
 		"e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
@@ -293,7 +293,7 @@ x25519_refuses_points_of_small_order :: proc(t: ^testing.T) {
 		"ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
 		"edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
 		"eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
-	}
+	]
 	scalar := transmute(string)bytes_of(&arena, "a546e36bf0527c9d3b16154b82465edd62144c0ac1fc5a18506a2244ba449ac4")
 	for point_text in points {
 		point := transmute(string)bytes_of(&arena, point_text)

@@ -58,7 +58,7 @@ test_authority_key_refuses_weak_entropy_zero_key_and_tampering :: proc(t: ^testi
 
 	// Refusal 1: Weak entropy (None, Weak, unknown word) refused even with non-zero key.
 	auth: Wide_Grant_Authority
-	for bad_strength in ([?]op.Seed_Strength{.None, .Weak, op.Seed_Strength(99), op.Seed_Strength(255)}) {
+	for bad_strength in (op.Seed_Strength.[.None, .Weak, op.Seed_Strength(99), op.Seed_Strength(255)]) {
 		testing.expect(t, !authority_init_from_bytes(&auth, fresh_key, bad_strength), "weak or unknown entropy must be refused")
 		testing.expect_value(t, auth.status, Authority_Key_Status.Refused_Weak_Entropy)
 		testing.expect_value(t, auth.key, Authority_Key{})
@@ -69,7 +69,7 @@ test_authority_key_refuses_weak_entropy_zero_key_and_tampering :: proc(t: ^testi
 	}
 
 	// Refusal 2: All-zero key refused even with strong entropy.
-	for good_strength in ([?]op.Seed_Strength{.Processor, .Entropy}) {
+	for good_strength in (op.Seed_Strength.[.Processor, .Entropy]) {
 		testing.expect(t, !authority_init_from_bytes(&auth, {}, good_strength), "zero key must be refused")
 		testing.expect_value(t, auth.status, Authority_Key_Status.Refused_Zero_Key)
 		testing.expect_value(t, auth.key, Authority_Key{})
@@ -201,7 +201,7 @@ the_key_of_one_principal_makes_no_proof_for_another :: proc(t: ^testing.T) {
 @(test)
 test_act_stream_borders_and_wiring_row_builder :: proc(t: ^testing.T) {
 	// Act_Producer border refuses 0, out-of-range, and max(u64).
-	for bad in ([?]u64{0, 5, 99, max(u64)}) {
+	for bad in (u64.[0, 5, 99, max(u64)]) {
 		_, ok := act_producer_from_word(bad)
 		testing.expect(t, !ok, "invalid Act_Producer word must be refused")
 	}
@@ -508,15 +508,15 @@ test_a_record_after_revocation_is_refused_and_kept_nowhere :: proc(t: ^testing.T
 	testing.expect_value(t, act_wiring_attach(&router, store, 1, 0, {.View_Screen, .Send_Input}, 60_000, 100, ACT_TEST_PLAN), Act_Wiring_Refusal.None)
 
 	short := act_test_remote_record(1, 110)
-	broken := [?]struct {
+	broken := (struct {
 		record:   [size_of(Act_Stream_Record)]u8,
 		expected: Act_Wiring_Refusal,
-	} {
+	} ).[
 		{act_test_remote_record(1, 110, .Trusted_Display, .Key_Injected), .Bad_Producer},
 		{act_test_remote_record(2, 110), .Grant_Serial_Mismatch},
 		{act_test_remote_record(1, 110, .Remote_Service, .Grant_Revoked), .Bad_Act_Kind},
 		{act_test_remote_record(1, 99), .Clock_Went_Back},
-	}
+	]
 	for case_of, index in broken {
 		links, _ := source_links_heap()
 		link := act_test_remote_link(t, &links, store, 5, ACT_TEST_PLAN.bound_records)
@@ -836,7 +836,7 @@ test_a_full_act_space_never_blocks_the_end_of_its_grant :: proc(t: ^testing.T) {
 // refuses the 23rd with Memory_Refused and opens no space for it.
 @(test)
 test_twenty_audited_servers_beside_a_wide_grant :: proc(t: ^testing.T) {
-	for paid in ([?]int{23, 22}) {
+	for paid in (int.[23, 22]) {
 		store := (^Space_Store)(_rt.heap_alloc(size_of(Space_Store)))
 		defer _rt.heap_free(store)
 		memory := act_test_store_bind(store, 0)

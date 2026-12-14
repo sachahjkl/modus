@@ -68,7 +68,7 @@ acknowledge :: proc(t: ^testing.T, peer: ^Peer) {
 partial_frame :: proc(t: ^testing.T, peer: ^Peer, frame: protocol.Viewer_Frame_Start_Body) {
 	before := peer.session
 	service(t, peer, .Viewer_Frame_Start, frame)
-	source := [?]u32{0x123456}
+	source := u32.[0x123456]
 	wire, ok := protocol.screen_piece_record_write(peer.wire[:], source[:], 1, 0, 0, 1, 1)
 	testing.expect(t, ok, "cannot encode partial frame")
 	receive(t, peer, wire)
@@ -87,7 +87,7 @@ exchange :: proc(t: ^testing.T, peer: ^Peer) {
 	service(t, peer, .Service_Start, start, .Bad_Field)
 	service(t, peer, .Screen_Size, size)
 
-	source := [?]u32{0x123456, 0xabcdef}
+	source := u32.[0x123456, 0xabcdef]
 	end := protocol.Viewer_Frame_End_Body{1}
 	frame := protocol.Viewer_Frame_Start_Body{
 		serial = 1, screen_piece_count = 1,
@@ -129,7 +129,7 @@ exchange :: proc(t: ^testing.T, peer: ^Peer) {
 	service(t, peer, .Viewer_Frame_Start, next, .Bad_Field)
 	acknowledge(t, peer)
 
-	for buttons in ([?]u32{1, 0}) {
+	for buttons in (u32.[1, 0]) {
 		input := viewer(t, peer, .Pointer, protocol.Pointer_Body{x = 1, buttons = buttons})
 		testing.expect(t, input.pointer.buttons == buttons, "pointer button state changed")
 		peer.sent += 1

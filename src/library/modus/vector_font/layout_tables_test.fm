@@ -29,7 +29,7 @@ the_anchors_and_the_sequences_of_arabic :: proc(t: ^testing.T) {
 	testing.expect(t, font.gpos.length > 0)
 	arab := Feature_Tag{'a', 'r', 'a', 'b'}
 	forms := [3]Feature_Tag{{'i', 'n', 'i', 't'}, {'m', 'e', 'd', 'i'}, {'f', 'i', 'n', 'a'}}
-	for character in ([?]rune{0x0628, 0x062A, 0x0646}) {
+	for character in (rune.[0x0628, 0x062A, 0x0646]) {
 		plain, _ := glyph_of(&font, character)
 		parts: [SEQUENCE_LIMIT]int
 		count, problem := script_substitution(&font, arab, {'c', 'c', 'm', 'p'}, plain, parts[:], &test_budget)
@@ -75,7 +75,7 @@ hostile_layout_tables :: proc(t: ^testing.T) {
 	hebrew_chars := [3]rune{0x05D1, 0x05E9, 0x05DC}
 	arabic_marks := [3]rune{0x064E, 0x0650, 0x0651}
 	hebrew_marks := [3]rune{0x05B8, 0x05BC, 0x05C1}
-	for name in ([?]string{"noto_sans_arabic", "noto_sans_hebrew"}) {
+	for name in (string.["noto_sans_arabic", "noto_sans_hebrew"]) {
 		original := script_font_bytes(t, name)
 		defer if original != nil do _rt.heap_free(raw_data(original))
 		font := script_font_open(t, original) or {
@@ -92,7 +92,7 @@ hostile_layout_tables :: proc(t: ^testing.T) {
 			test_budget := Layout_Budget{limit = LAYOUT_WORK_CAP}
 			for character in characters {
 				plain, _ := glyph_of(font, character)
-				for tag in ([?]Feature_Tag{{'c', 'c', 'm', 'p'}, {'i', 'n', 'i', 't'}, {'f', 'i', 'n', 'a'}}) {
+				for tag in (Feature_Tag.[{'c', 'c', 'm', 'p'}, {'i', 'n', 'i', 't'}, {'f', 'i', 'n', 'a'}]) {
 					out: [SEQUENCE_LIMIT]int
 					count, problem := script_substitution(font, script, tag, plain, out[:], &test_budget)
 					if problem == .None {

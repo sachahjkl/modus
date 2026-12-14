@@ -665,7 +665,7 @@ Row_Field :: struct {
 }
 
 @(rodata)
-ROW_FIELDS := [?]Row_Field {
+ROW_FIELDS := Row_Field .[
 	{"kind_word", u32(offset_of(pr.Plan_Entry_Row, kind_word))},
 	{"role_word", u32(offset_of(pr.Plan_Entry_Row, role_word))},
 	{"start_grants_mask", u32(offset_of(pr.Plan_Entry_Row, start_grants_mask))},
@@ -678,7 +678,7 @@ ROW_FIELDS := [?]Row_Field {
 	{"value_layer_word", u32(offset_of(pr.Plan_Entry_Row, value_layer_word))},
 	{"value_kind_word", u32(offset_of(pr.Plan_Entry_Row, value_kind_word))},
 	{"value_text", u32(offset_of(pr.Plan_Entry_Row, value_text))},
-}
+]
 
 // rows_layout_matches says if a record of a module file is Plan_Entry_Row:
 // its size, and the name and the offset of each field, in order. The

@@ -30,7 +30,7 @@ no_two_ranges_overlap :: proc(t: ^testing.T) {
 		range:   Fixed_Range,
 		address: u64,
 	}
-	named := [?]Named_Address {
+	named := Named_Address .[
 		{.Module_Files, MODULE_FILES_ADDRESS},
 		{.Settings_Page, SETTINGS_PAGE_ADDRESS},
 		{.Presentation_Page, PRESENTATION_PAGE_ADDRESS},
@@ -46,7 +46,7 @@ no_two_ranges_overlap :: proc(t: ^testing.T) {
 		{.Start_Modules, START_MODULES_ADDRESS},
 		{.Usb_Keyboard, USB_KEYBOARD_ADDRESS},
 		{.Source_Trust, SOURCE_TRUST_ADDRESS},
-	}
+	]
 	for each in named {
 		testing.expect(t, each.address == range_of(each.range).address, "%v: the named address is the address of its member")
 	}
@@ -75,7 +75,7 @@ the_set_of_the_mapped_ranges :: proc(t: ^testing.T) {
 	testing.expect_value(t, ranges_mapped(&values), Fixed_Ranges{.Date_Page})
 	// A bit that names no member beside a valid one: no member is in the set.
 	for slot in free_slots {
-		for word in ([?]u64{u64(1) << slot, u64(1) << 63}) {
+		for word in (u64.[u64(1) << slot, u64(1) << 63]) {
 			values[op.CONTEXT_VALUE_FIXED_RANGES_MAPPED] = word | u64(1) << uint(Fixed_Range.Date_Page)
 			for range in Fixed_Range {
 				testing.expect(t, range not_in ranges_mapped(&values), "the word %x gives %v")
@@ -101,10 +101,10 @@ free_slot_bits :: proc() -> (bits: u64) {
 // earlier build reads each range at its old bit.
 @(test)
 the_members_keep_their_values :: proc(t: ^testing.T) {
-	expected := [?]struct {
+	expected := (struct {
 		range: Fixed_Range,
 		value: int,
-	} {
+	} ).[
 		{.Module_Files, 0},
 		{.Settings_Page, 2},
 		{.Presentation_Page, 3},
@@ -120,7 +120,7 @@ the_members_keep_their_values :: proc(t: ^testing.T) {
 		{.Start_Modules, 18},
 		{.Usb_Keyboard, 19},
 		{.Source_Trust, 20},
-	}
+	]
 	count := 0
 	for range in Fixed_Range {
 		testing.expect(t, free_slot_bits() & (u64(1) << uint(range)) == 0, "%v takes a free slot")
@@ -141,13 +141,13 @@ the_members_keep_their_values :: proc(t: ^testing.T) {
 the_border_of_the_fixed_ranges :: proc(t: ^testing.T) {
 	ranges, ok := fixed_ranges_of_word(0)
 	testing.expect(t, ok && ranges == {})
-	refused := [?]u64{u64(1) << SLOT_COUNT, u64(1) << 63, max(u64), free_slot_bits()}
+	refused := u64.[u64(1) << SLOT_COUNT, u64(1) << 63, max(u64), free_slot_bits()]
 	for word in refused {
 		ranges, ok = fixed_ranges_of_word(word)
 		testing.expect(t, !ok && ranges == {}, "the word %x is refused")
 	}
 	for slot in free_slots {
-		for word in ([?]u64{u64(1) << slot, u64(1) << slot | u64(1) << uint(Fixed_Range.Date_Page)}) {
+		for word in (u64.[u64(1) << slot, u64(1) << slot | u64(1) << uint(Fixed_Range.Date_Page)]) {
 			ranges, ok = fixed_ranges_of_word(word)
 			testing.expect(t, !ok && ranges == {}, "the word %x is refused")
 		}

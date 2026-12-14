@@ -327,7 +327,7 @@ counts_read :: proc "contextless" (rows: ^[COUNT_CAPACITY]Count) -> (total: int,
 		value: u64,
 		unit:  string,
 	}
-	items := [?]Item {
+	items := Item .[
 		{"time", report.time, "milliseconds"},
 		{"pages", report.page_count, "pages"},
 		{"free pages", report.free_pages, "pages"},
@@ -341,7 +341,7 @@ counts_read :: proc "contextless" (rows: ^[COUNT_CAPACITY]Count) -> (total: int,
 		{"first use faults", report.first_use_faults, "faults"},
 		{"lock takes", takes, "takes"},
 		{"lock waits", waits, "waits"},
-	}
+	]
 	#assert(len(items) <= COUNT_CAPACITY)
 	for item, index in items {
 		rows[index] = {value = i64(item.value)}

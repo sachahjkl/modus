@@ -110,7 +110,7 @@ a_window_meets_its_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, window == before)
 	// A character of another script, a broken byte and the end of the text
 	// end the window; a text that starts with one of them has no window.
-	for text in ([?]string{"", "a", "\xFF", "‍", "◌", "क"}) {
+	for text in (string.["", "a", "\xFF", "‍", "◌", "क"]) {
 		_, starts := syllabic_window_read(transmute([]u8)text, 0, khmer)
 		testing.expect(t, !starts, "non-syllabic starter must start no window")
 	}
@@ -166,7 +166,7 @@ representatives :: proc(script: Syllabic_Script, out: []rune) -> []rune {
 			take(row.model, character, &seen, out, &count)
 		}
 	}
-	for character in ([?]rune{0x200C, 0x200D, 0x25CC, 0x034F, 0xFE00}) {
+	for character in (rune.[0x200C, 0x200D, 0x25CC, 0x034F, 0xFE00]) {
 		take(row.model, character, &seen, out, &count)
 	}
 	return out[:count]
@@ -371,7 +371,7 @@ no_font_of_universal_has_the_topographical_features :: proc(t: ^testing.T) {
 // The categories: a character out of the tables is Other, and no mark.
 @(test)
 a_character_out_of_the_tables_is_other :: proc(t: ^testing.T) {
-	for character in ([?]rune{0, 'a', 0x0915, 0x10FFFF, 0x19E0}) {
+	for character in (rune.[0, 'a', 0x0915, 0x10FFFF, 0x19E0]) {
 		testing.expect_value(t, khmer_category_of(character), Khmer_Category.Other)
 		testing.expect_value(t, myanmar_category_of(character), Myanmar_Category.Other)
 		category, mark := universal_category_of(character)
@@ -409,7 +409,7 @@ myanmar_broken_kinzi_without_consonant_reorders_pre_vowel :: proc(t: ^testing.T)
 // outline_font_of_word refuses None (0) and any word past max(Outline_Font).
 @(test)
 outline_font_of_word_refuses_none_and_unknown :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, u64(max(Outline_Font)) + 1, u64(max(u32)), max(u64)}) {
+	for word in (u64.[0, u64(max(Outline_Font)) + 1, u64(max(u32)), max(u64)]) {
 		font, ok := outline_font_of_word(word)
 		testing.expect(t, !ok && font == .None, "invalid outline_font_of_word must be refused")
 	}

@@ -34,16 +34,16 @@ KEYS_REFUSAL_DETAIL :: "keys: a declaration writes its publisher key in the file
 // An input with one of these names gives the name two meanings in one
 // file: the names of the evaluation, and inputs, the record of the inputs.
 @(rodata)
-RESERVED_INPUT_NAMES := [?]string {
+RESERVED_INPUT_NAMES := string .[
 	"lexicon", "plan", "declaration", "github", "git", "archive", "github_release",
 	"here", "import", "module", "file_tree", "recipe", "linux_build", "store", "map", "inputs",
 	"subtree", "entries", "field", "module_build", "described",
-}
+]
 
 // x.inputs and x.source of a reference are no outputs, and x.outputs is
 // refused, so no output has these names.
 @(rodata)
-RESERVED_OUTPUT_NAMES := [?]string{"inputs", "source", "outputs"}
+RESERVED_OUTPUT_NAMES := string.["inputs", "source", "outputs"]
 
 // The progress of one lazy step of a declaration, so that a step that its
 // own computation reaches again stops with Cycle_Detected.
@@ -903,12 +903,12 @@ Source_Function :: struct {
 }
 
 @(rodata, private)
-SOURCE_FUNCTIONS := [?]Source_Function {
+SOURCE_FUNCTIONS := Source_Function .[
 	{name = "github", parameters = {"repository", "branch", "tag", "commit", "newest_tag", "path", "provenance"}, required = 1, references = true},
 	{name = "git", parameters = {"address", "branch", "tag", "commit", "newest_tag", "path", "provenance"}, required = 1, references = true},
 	{name = "archive", parameters = {"address", "provenance"}, required = 2},
 	{name = "github_release", parameters = {"repository", "tag", "file", "provenance"}, required = 4},
-}
+]
 
 @(private)
 decl_source_function :: proc "contextless" (name: string) -> (function: Source_Function, found: bool) {

@@ -28,18 +28,18 @@ the_time_of_a_line_of_each_script :: proc(t: ^testing.T) {
 	}
 	test_state_take()
 	defer test_state_give()
-	names := [?]string{"noto_sans_arabic", "noto_sans_devanagari", "noto_sans_bengali", "noto_sans_symbols_2", "noto_sans_cjk"}
+	names := string.["noto_sans_arabic", "noto_sans_devanagari", "noto_sans_bengali", "noto_sans_symbols_2", "noto_sans_cjk"]
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)
 	Line :: struct {
 		name, text: string,
 	}
-	lines := [?]Line {
+	lines := Line .[
 		{"arabic", "مرحبا بالعالم هذا نص عربي قصير للقياس"},
 		{"devanagari", "नमस्ते दुनिया यह हिन्दी का एक छोटा वाक्य है"},
 		{"bengali", "নমস্কার পৃথিবী এটি বাংলা ভাষার একটি ছোট বাক্য"},
-	}
+	]
 	placed: [256]Placed_Glyph
 	spacing, _ := spacing_of(.Interface, TEXT_SIZE_OF_SCALE_ONE)
 	print_measure(

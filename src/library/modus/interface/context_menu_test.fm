@@ -107,7 +107,7 @@ context_menu_pointer_outside_and_off_the_rows :: proc(t: ^testing.T) {
 	result := context_menu_pointer(&menu, 99, 100, false)
 	testing.expect(t, !result.consumed && !result.changed && menu.open)
 	// The filter field, the line under it, and the foot.
-	ys := [?]int{menu.y, menu.y + CONTEXT_MENU_FIELD_MARGIN, menu.y + CONTEXT_MENU_HEADER_HEIGHT - 1, menu.y + context_menu_height(&menu) - 1}
+	ys := int.[menu.y, menu.y + CONTEXT_MENU_FIELD_MARGIN, menu.y + CONTEXT_MENU_HEADER_HEIGHT - 1, menu.y + context_menu_height(&menu) - 1]
 	for y in ys {
 		result = context_menu_pointer(&menu, menu.x + 20, y, true)
 		testing.expect(t, result.consumed && !result.triggered && menu.open, "a press off the rows should not trigger")
@@ -134,7 +134,7 @@ context_menu_row_edges :: proc(t: ^testing.T) {
 	_, last_y, _, last_height, last_ok := context_menu_row_rect(&menu, 3)
 	testing.expect(t, last_ok)
 	testing.expect_value(t, context_menu_row_at(&menu, x, last_y + last_height), -1)
-	out_rows := [?]int{-1, 4, CONTEXT_MENU_MAX_ITEMS, max(int)}
+	out_rows := int.[-1, 4, CONTEXT_MENU_MAX_ITEMS, max(int)]
 	for row in out_rows {
 		_, _, _, _, row_ok := context_menu_row_rect(&menu, row)
 		testing.expect(t, !row_ok, "the row is past the matches")
@@ -175,7 +175,7 @@ context_menu_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, consumed)
 	testing.expect_value(t, menu.filter_len, CONTEXT_MENU_MAX_FILTER)
 	context_menu_open(&menu, 0, 0, 1920, 1080, DESKTOP_ITEMS[:])
-	bad_chars := [?]rune{0, 0x1F, 0x7F, 0xE9}
+	bad_chars := rune.[0, 0x1F, 0x7F, 0xE9]
 	for character in bad_chars {
 		_, _ = context_menu_handle_key(&menu, 0, character, true)
 		testing.expect(t, menu.filter_len == 0 && menu.match_count == 4, "control or non-ASCII character is no filter")
@@ -191,13 +191,13 @@ context_menu_bounds :: proc(t: ^testing.T) {
 context_menu_no_match :: proc(t: ^testing.T) {
 	menu: Context_Menu_State
 	context_menu_open(&menu, 300, 300, 1920, 1080, DESKTOP_ITEMS[:])
-	query := [?]rune{'z', 'z', 'q'}
+	query := rune.['z', 'z', 'q']
 	for character in query {
 		_, _ = context_menu_handle_key(&menu, 0, character, true)
 	}
 	testing.expect_value(t, menu.match_count, 0)
 	testing.expect_value(t, context_menu_height(&menu), CONTEXT_MENU_HEADER_HEIGHT + CONTEXT_MENU_ROW_HEIGHT + CONTEXT_MENU_FOOT)
-	codes := [?]u32{display.KEY_UP, display.KEY_DOWN, display.KEY_ENTER}
+	codes := u32.[display.KEY_UP, display.KEY_DOWN, display.KEY_ENTER]
 	for code in codes {
 		consumed, triggered := context_menu_handle_key(&menu, code, 0, true)
 		testing.expect(t, consumed && triggered == 0 && menu.open && menu.selected == 0)

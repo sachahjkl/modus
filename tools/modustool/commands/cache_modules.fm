@@ -38,7 +38,7 @@ cache_module_outputs :: proc(arena: ^memory.Arena, address: net.Socket_Address, 
 		if debug_object.check(files[2].bytes) != .None || !debug_object.describes_module(files[2].bytes, files[1].hash) do return "debug object does not describe the module"
 		tree := files[3].bytes
 		if tree_hash.tree_entry_count(tree) != 2 do return "unexpected output tree"
-		for name, index in ([?]string{"module", "debug"}) {
+		for name, index in (string.["module", "debug"]) {
 			entry, found, refusal := tree_hash.tree_lookup(tree, name)
 			if refusal != .None || !found || entry.kind != .Object || entry.hash != files[index+1].hash do return "output tree does not match the files"
 		}

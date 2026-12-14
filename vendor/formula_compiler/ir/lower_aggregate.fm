@@ -838,7 +838,7 @@ lower_slice_elementwise :: proc(lower: ^Lowerer, node: u32, element_type: checke
 
 // Stores `value` into each of `count` elements of `element_size` bytes from `address`, in a loop that counts up from
 // 0: a long array from one scalar would take one store for each element.
-lower_fill_loop :: proc(lower: ^Lowerer, address: Value_Id, value: Value_Id, element_size: i64, count: u64) #no_bounds_check {
+lower_fill_loop :: proc(lower: ^Lowerer, address: Value_Id, value: Value_Id, element_size: i64, count: u64, copy_type: checker.Type_Id = checker.TYPE_INVALID) #no_bounds_check {
 	fn := lower.function
 	entry := lower.current_block
 	header := lower_block_new(lower)
@@ -853,7 +853,12 @@ lower_fill_loop :: proc(lower: ^Lowerer, address: Value_Id, value: Value_Id, ele
 	lower_seal_block(lower, exit)
 	lower.current_block = body
 	offset := lower_binary(lower, .Multiply, .Integer_64, index, ir_constant_new(fn, .Integer_64, element_size))
-	lower_store(lower, lower_binary(lower, .Add, .Integer_64, address, offset), value)
+	destination := lower_binary(lower, .Add, .Integer_64, address, offset)
+	if copy_type == checker.TYPE_INVALID {
+		lower_store(lower, destination, value)
+	} else {
+		lower_copy_aggregate(lower, destination, value, copy_type)
+	}
 	next := lower_binary(lower, .Add, .Integer_64, index, ir_constant_new(fn, .Integer_64, 1))
 	lower_emit_jump(lower, header)
 	if lower.failed do return

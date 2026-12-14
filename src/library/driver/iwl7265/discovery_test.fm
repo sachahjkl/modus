@@ -34,7 +34,7 @@ profile_refuses_missing_identity_and_keys :: proc(t: ^testing.T) {
 profile_keeps_only_one_unambiguous_peer :: proc(t: ^testing.T) {
 	profile := Network{channel = 36, length = 2}
 	profile.bssid[0], profile.ssid[1] = 2, 'a'
-	channels := [?]u16{36}
+	channels := u16.[36]
 	results: [1]Network
 	scan := Discovery{channels = channels[:], results = results[:], profile = &profile}
 	phy: [68]u8

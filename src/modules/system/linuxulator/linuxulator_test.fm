@@ -438,7 +438,7 @@ build_e2e_static_elf64 :: proc(elf: []u8) {
 	write_cstr(elf, 0x2010, "modus linuxulator ok\n")
 	write_cstr(elf, 0x2030, "Linuxulator: ")
 
-	code := [?]u8{
+	code := u8.[
 		0xB8, 0x3F, 0x00, 0x00, 0x00, // mov eax, 63 (SYS_uname)
 		0xBF, 0x00, 0x21, 0x40, 0x00, // mov edi, 0x402100
 		0x0F, 0x05,
@@ -470,7 +470,7 @@ build_e2e_static_elf64 :: proc(elf: []u8) {
 		0xB8, 0xE7, 0x00, 0x00, 0x00, // mov eax, 231 (SYS_exit_group)
 		0xBF, 0x2A, 0x00, 0x00, 0x00,
 		0x0F, 0x05,
-	}
+	]
 	for i in 0 ..< len(code) {
 		elf[0x1000 + i] = code[i]
 	}
@@ -504,8 +504,8 @@ test_e2e_x86_64_linux_elf_execution :: proc(t: ^testing.T) {
 	}
 	rt.fs = memory_workspace_fs_ops(&mem_fs)
 
-	argv := [?]string{"/bin/e2e_probe"}
-	envp := [?]string{"HOME=/"}
+	argv := string.["/bin/e2e_probe"]
+	envp := string.["HOME=/"]
 	res := linuxulator_execute_elf(&space, &rt, elf_image[:], argv[:], envp[:], 100_000)
 
 	testing.expect_value(t, res.elf_error, linux_elf.Elf64_Error.None)
@@ -530,7 +530,7 @@ test_e2e_fork_wait4_execve_and_pt_interp :: proc(t: ^testing.T) {
 
 	// 1. E2E fork() + wait4(): child exits with 7, parent reaps wstatus and exits with (wstatus >> 8).
 	// Code at 0x401000, scratch wstatus at 0x401800:
-	fork_code := [?]u8{
+	fork_code := u8.[
 		0xB8, 0x39, 0x00, 0x00, 0x00, // mov eax, 57 (SYS_fork)
 		0x0F, 0x05,                   // syscall
 		0x48, 0x85, 0xC0,             // test rax, rax
@@ -551,7 +551,7 @@ test_e2e_fork_wait4_execve_and_pt_interp :: proc(t: ^testing.T) {
 		0xC1, 0xEF, 0x08,                         // shr edi, 8
 		0xB8, 0xE7, 0x00, 0x00, 0x00,             // mov eax, 231
 		0x0F, 0x05,                               // syscall
-	}
+	]
 	fork_elf: [8192]u8
 	build_minimal_code_elf64(fork_elf[:], 0x400000, false, fork_code[:])
 
@@ -563,26 +563,26 @@ test_e2e_fork_wait4_execve_and_pt_interp :: proc(t: ^testing.T) {
 	linuxulator_runtime_init(&rt)
 	rt.fs = memory_workspace_fs_ops(&mem_fs)
 
-	argv := [?]string{"/fork_test"}
-	envp := [?]string{"HOME=/"}
+	argv := string.["/fork_test"]
+	envp := string.["HOME=/"]
 	fres := linuxulator_execute_elf(&space, &rt, fork_elf[:], argv[:], envp[:], 100_000)
 	testing.expect_value(t, fres.elf_error, linux_elf.Elf64_Error.None)
 	testing.expect(t, fres.exited, "fork+wait4 must exit cleanly")
 	testing.expect_value(t, fres.exit_code, i64(7))
 
 	// 2. E2E execve(): write target ELF (/next) into workspace, then run caller that execve("/next").
-	next_code := [?]u8{
+	next_code := u8.[
 		0xB8, 0xE7, 0x00, 0x00, 0x00, // mov eax, 231 (SYS_exit_group)
 		0xBF, 0x37, 0x00, 0x00, 0x00, // mov edi, 55
 		0x0F, 0x05,                   // syscall
-	}
+	]
 	next_elf: [8192]u8
 	build_minimal_code_elf64(next_elf[:], 0x400000, false, next_code[:])
 	testing.expect_value(t, rt.fs.create_file(rt.fs.user_data, "next", true), linux_elf.Linux_Errno(0))
 	_, werr := rt.fs.write_file(rt.fs.user_data, "next", 0, next_elf[:], false)
 	testing.expect_value(t, werr, linux_elf.Linux_Errno(0))
 
-	exec_code := [?]u8{
+	exec_code := u8.[
 		0xB8, 0x3B, 0x00, 0x00, 0x00, // mov eax, 59 (SYS_execve)
 		0xBF, 0x00, 0x18, 0x40, 0x00, // mov edi, 0x401800 ("/next")
 		0x31, 0xF6,                   // xor esi, esi
@@ -591,7 +591,7 @@ test_e2e_fork_wait4_execve_and_pt_interp :: proc(t: ^testing.T) {
 		0xB8, 0xE7, 0x00, 0x00, 0x00, // fallback exit_group(1)
 		0xBF, 0x01, 0x00, 0x00, 0x00,
 		0x0F, 0x05,
-	}
+	]
 	exec_elf: [8192]u8
 	build_minimal_code_elf64(exec_elf[:], 0x400000, false, exec_code[:])
 	write_cstr(exec_elf[:], 0x1800, "/next")
@@ -608,11 +608,11 @@ test_e2e_fork_wait4_execve_and_pt_interp :: proc(t: ^testing.T) {
 	testing.expect(t, fd_is_closed(rt.fd_table.slots[3]), "execve must close O_CLOEXEC descriptor")
 
 	// 3. E2E PT_INTERP loading: interpreter at /lib/ld.so exits with 77, main ELF would exit with 99.
-	interp_code := [?]u8{
+	interp_code := u8.[
 		0xB8, 0xE7, 0x00, 0x00, 0x00, // mov eax, 231 (SYS_exit_group)
 		0xBF, 0x4D, 0x00, 0x00, 0x00, // mov edi, 77
 		0x0F, 0x05,                   // syscall
-	}
+	]
 	interp_elf: [8192]u8
 	build_minimal_code_elf64(interp_elf[:], 0, true, interp_code[:])
 	testing.expect_value(t, rt.fs.mkdir(rt.fs.user_data, "lib"), linux_elf.Linux_Errno(0))
@@ -620,11 +620,11 @@ test_e2e_fork_wait4_execve_and_pt_interp :: proc(t: ^testing.T) {
 	_, iwerr := rt.fs.write_file(rt.fs.user_data, "lib/ld.so", 0, interp_elf[:], false)
 	testing.expect_value(t, iwerr, linux_elf.Linux_Errno(0))
 
-	main_code := [?]u8{
+	main_code := u8.[
 		0xB8, 0xE7, 0x00, 0x00, 0x00,
 		0xBF, 0x63, 0x00, 0x00, 0x00, // exit_group(99) — should NOT run before interpreter
 		0x0F, 0x05,
-	}
+	]
 	dyn_main_elf: [8192]u8
 	build_minimal_code_elf64(dyn_main_elf[:], 0x400000, false, main_code[:], "/lib/ld.so")
 

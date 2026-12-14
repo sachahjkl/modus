@@ -63,7 +63,7 @@
 #import "modus:system"
 
 // The QUIC connection, stream and echo buffer table allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[TABLE_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the QUIC table in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}

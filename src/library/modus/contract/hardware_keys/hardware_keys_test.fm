@@ -214,7 +214,7 @@ hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 @(test)
 hardware_key_all_protocols_and_purposes_round_trip :: proc(t: ^testing.T) {
 	priv, pub := test_keypair(60)
-	cases := [?]struct {
+	cases := (struct {
 		protocol: Hardware_Key_Protocol,
 		purpose:  Hardware_Key_Purpose,
 		scope:    string,
@@ -222,12 +222,12 @@ hardware_key_all_protocols_and_purposes_round_trip :: proc(t: ^testing.T) {
 		req_up:   bool,
 		req_uv:   bool,
 		count:    u32,
-	} {
+	} ).[
 		{.Ctap2_Fido2, .Unlock, "modus.unlock", {.User_Present, .User_Verified}, true, true, 1},
 		{.Ctap2_Fido2, .Approve_Wide_Grant, "modus.wide_grant", {.User_Present, .User_Verified}, true, true, 2},
 		{.Smartcard_OpenPGP, .Sign_Realisation, "cache.modus.systems", {.User_Verified}, false, true, 0},
 		{.Smartcard_Piv, .Browser_WebAuthn, "example.org", {.User_Present}, true, false, 7},
-	}
+	]
 
 	for entry, index in cases {
 		nonce := test_challenge_bytes(u8(index + 10))

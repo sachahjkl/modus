@@ -404,14 +404,14 @@ SYLLABIC_CFAR :: u32(1) << 6
 // The features of the positions, in one stage. The cursive attachment of
 // GPOS is not read yet; no font of the rows asks for it.
 @(rodata, private)
-syllabic_position_stage := [?]vector_font.Engine_Feature {
+syllabic_position_stage := vector_font.Engine_Feature .[
 	{{'k', 'e', 'r', 'n'}, SYLLABIC_GLOBAL},
 	{{'d', 'i', 's', 't'}, SYLLABIC_GLOBAL},
 	{{'a', 'b', 'v', 'm'}, SYLLABIC_GLOBAL},
 	{{'b', 'l', 'w', 'm'}, SYLLABIC_GLOBAL},
 	{{'m', 'a', 'r', 'k'}, SYLLABIC_GLOBAL},
 	{{'m', 'k', 'm', 'k'}, SYLLABIC_GLOBAL},
-}
+]
 
 // syllabic_buffer_fill puts the glyph of each character of a window into a
 // buffer, with its mask: glyph 0 for a character that the font lacks, as

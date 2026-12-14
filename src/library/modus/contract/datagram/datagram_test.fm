@@ -12,13 +12,13 @@ _ft :: #import "std:testing"
 // from its word.
 @(test)
 ring_words_refuse_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	commands_refused := [?]u32{u32(Command.None), u32(max(Command)) + 1, max(u32)}
+	commands_refused := u32.[u32(Command.None), u32(max(Command)) + 1, max(u32)]
 	for word in commands_refused {
 		read, ok := command_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no command, and it is taken")
 		testing.expect_value(t, read, Command.None)
 	}
-	controls_refused := [?]u32{u32(Control.None), u32(max(Control)) + 1, max(u32)}
+	controls_refused := u32.[u32(Control.None), u32(max(Control)) + 1, max(u32)]
 	for word in controls_refused {
 		read, ok := control_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no control, and it is taken")
@@ -111,12 +111,12 @@ each_flag_alone :: proc(t: ^testing.T) {
 
 @(test)
 the_edges_of_the_address_and_the_port :: proc(t: ^testing.T) {
-	edges := [?]Grant {
+	edges := Grant .[
 		{address = 1, port = 0},
 		{address = 0, port = 1, listen = true},
 		{address = max(u32), port = max(u16)},
 		{address = max(u32), port = max(u16), inspect = true, tcp = true, listen = true},
-	}
+	]
 	for edge in edges {
 		value := grant_pack(edge)
 		testing.expect_value(t, value & ~GRANT_KNOWN_BITS, 0)
@@ -132,12 +132,12 @@ the_edges_of_the_address_and_the_port :: proc(t: ^testing.T) {
 
 @(test)
 the_grants_of_the_processes_pass_through_the_word :: proc(t: ^testing.T) {
-	grants := [?]Grant {
+	grants := Grant .[
 		{address = 0x0A00_0202, port = 7}, // A client grant of UDP.
 		{address = 0x0A00_0264, port = 80, tcp = true}, // A client grant of TCP.
 		{port = 80, tcp = true, listen = true}, // A listen grant of TCP.
 		{address = 0x0A00_0202, port = 4433, listen = true, inspect = true}, // A listen grant of UDP for one address, with Inspect.
-	}
+	]
 	for grant in grants {
 		unpacked, known := grant_unpack(grant_pack(grant))
 		testing.expect(t, known)
@@ -149,12 +149,12 @@ the_grants_of_the_processes_pass_through_the_word :: proc(t: ^testing.T) {
 @(test)
 redirect_names_are_distinct_and_indexed_from_one :: proc(t: ^testing.T) {
 	list: Redirect_Hosts
-	for text in ([?]string{",a", "a,", "a,,b", "*.test", "a:443", "a..b", "A.Test", "a,B,b", "a,b,A"}) {
+	for text in (string.[",a", "a,", "a,,b", "*.test", "a:443", "a..b", "A.Test", "a,B,b", "a,b,A"]) {
 		list.length = u16(len(text))
 		copy(list.bytes[:], text)
 		testing.expect(t, !redirects_valid(&list, "a.test"))
 	}
-	for length in ([?]u16{u16(len(list.bytes) + 1), max(u16)}) {
+	for length in (u16.[u16(len(list.bytes) + 1), max(u16)]) {
 		list.length = length
 		testing.expect(t, !redirects_valid(&list, "a.test"))
 		_, found := redirect_host(&list, 1)
@@ -173,7 +173,7 @@ redirect_names_are_distinct_and_indexed_from_one :: proc(t: ^testing.T) {
 	}
 	list.length = u16(len(list.bytes))
 	list.bytes[len(list.bytes) - 1] = 'x'
-	for index in ([?]u64{0, u64(len(list.bytes) / 4 + 1), max(u64)}) {
+	for index in (u64.[0, u64(len(list.bytes) / 4 + 1), max(u64)]) {
 		_, found := redirect_host(&list, index)
 		testing.expect(t, !found)
 	}

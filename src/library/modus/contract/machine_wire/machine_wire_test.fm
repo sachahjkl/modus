@@ -217,7 +217,7 @@ frame_border_refuses_each_malformed_frame :: proc(t: ^testing.T) {
 		whole[index] ~= 0x20
 	}
 	this_version := format_header.identity(.Remote_Stream).version
-	for version in ([?]u32{0, this_version - 1, this_version + 1, max(u32)}) {
+	for version in (u32.[0, this_version - 1, this_version + 1, max(u32)]) {
 		if version == this_version {
 			continue
 		}
@@ -228,12 +228,12 @@ frame_border_refuses_each_malformed_frame :: proc(t: ^testing.T) {
 		testing.expect(t, reading.refusal == .Other_Version && reading.found_version == version)
 	}
 	byte_order.write_u32_little_endian(whole, format_header.VERSION_OFFSET, this_version)
-	for count in ([?]int{0, 1, format_header.MAGIC_SIZE, format_header.HEADER_SIZE - 1}) {
+	for count in (int.[0, 1, format_header.MAGIC_SIZE, format_header.HEADER_SIZE - 1]) {
 		expect_refusal(t, exchange(home, stranger, whole[:count]), .Malformed, u32(Frame_Status.Too_Short))
 	}
 
 	// The message word: None, one past the last member, the largest word.
-	for word in ([?]u32{0, u32(max(Message)) + 1, max(u32)}) {
+	for word in (u32.[0, u32(max(Message)) + 1, max(u32)]) {
 		message_frame: [FRAME_HEADER_SIZE]u8
 		format_header.header_write(message_frame[:], .Remote_Stream)
 		byte_order.write_u32_little_endian(message_frame[:], KIND_OFFSET, u32(remote.Request_Kind.Mesh))
@@ -248,7 +248,7 @@ frame_border_refuses_each_malformed_frame :: proc(t: ^testing.T) {
 	expect_refusal(t, exchange(home, stranger, whole), .Malformed, u32(Frame_Status.Too_Large))
 
 	// An answer message sent as a request.
-	for message in ([?]Message{.Refusal, .Pairing_Element_Reply, .Pairing_Confirmed, .Object_Response, .Grant_Accepted, .Store_Offer_Reply, .Role_Reply, .Relay_Deposited, .Relay_Delivery}) {
+	for message in (Message.[.Refusal, .Pairing_Element_Reply, .Pairing_Confirmed, .Object_Response, .Grant_Accepted, .Store_Offer_Reply, .Role_Reply, .Relay_Deposited, .Relay_Delivery]) {
 		empty: [FRAME_HEADER_SIZE]u8
 		request_body, ok := frame_begin(empty[:], message, 0)
 		testing.expect(t, ok)
@@ -554,7 +554,7 @@ store_merge_keeps_both_writes_as_a_conflict_until_one_resolution :: proc(t: ^tes
 	testing.expect_value(t, store_version_lookup(&home_store.current, second), blake3.Hash{})
 	testing.expect_value(t, store_version_lookup(&laptop_store.current, third), object_hash("third"))
 	testing.expect(t, home_store.current.conflict_count == 1 && laptop_store.current.conflict_count == 1)
-	for store in ([?]^Exchanged_Store{home_store, laptop_store}) {
+	for store in ((^Exchanged_Store).[home_store, laptop_store]) {
 		conflict := store_conflict_find(&store.current, first)
 		testing.expect(t, conflict != nil)
 		sides := [2]blake3.Hash{conflict.value.local_hash, conflict.value.remote_hash}
@@ -712,10 +712,10 @@ store_offer_refuses_unknown_stores_strangers_and_malformed_versions :: proc(t: ^
 	request: [FRAME_LIMIT]u8
 	offer := store_offer_begin(laptop_store, request[:])
 	entries := FRAME_HEADER_SIZE + STORE_PAGE_HEADER_SIZE
-	cases := [?]struct {
+	cases := (struct {
 		change: proc(offer: []u8, entries: int),
 		status: Store_Status,
-	} {
+	} ).[
 		{proc(offer: []u8, entries: int) {swap_entries(offer, entries)}, .Refused_Not_Sorted},
 		{proc(offer: []u8, entries: int) {copy(offer[entries + STORE_ENTRY_WIRE_SIZE:][:32], offer[entries:][:32])}, .Refused_Duplicate_Identifier},
 		{proc(offer: []u8, entries: int) {for index in 0 ..< 32 {offer[entries + 32 + index] = 0}}, .Refused_Zero_Hash},
@@ -733,7 +733,7 @@ store_offer_refuses_unknown_stores_strangers_and_malformed_versions :: proc(t: ^
 				byte_order.write_u32_little_endian(offer, FRAME_HEADER_SIZE + 100, 3)
 				byte_order.write_u32_little_endian(offer, FRAME_HEADER_SIZE + 108, 1)
 			}, .Refused_Out_Of_Order},
-	}
+	]
 	for item in cases {
 		changed: [FRAME_LIMIT]u8
 		copy(changed[:], offer)
@@ -1054,7 +1054,7 @@ signed_grant_holds_for_a_day_and_refuses_expired_revoked_and_forged :: proc(t: ^
 
 	// A forged grant: one byte of the signature, one byte of the target, a grant signed by another key.
 	present, _ = grant_present_write(request[:], &grant)
-	for place in ([?]int{len(present) - 1, FRAME_HEADER_SIZE + 4 + 1 + 1 + 2 + 8 + 128}) {
+	for place in (int.[len(present) - 1, FRAME_HEADER_SIZE + 4 + 1 + 1 + 2 + 8 + 128]) {
 		forged: [FRAME_LIMIT]u8
 		copy(forged[:], present)
 		forged[place] ~= 0x01
@@ -1166,10 +1166,10 @@ relay_carries_sealed_bytes_unchanged_and_refuses_malformed_envelopes :: proc(t: 
 	// cannot collect from it. Each gets the refusal of an unknown token,
 	// and the envelope stays.
 	collect: [FRAME_HEADER_SIZE + RELAY_COLLECT_BODY_SIZE]u8
-	for depositor in ([?]^Machine{intruder, desktop}) {
+	for depositor in ((^Machine).[intruder, desktop]) {
 		expect_refusal(t, exchange(relay, identity_of(depositor), deposit), .Relay_Refused, u32(Relay_Status.Refused_Unknown_Token))
 	}
-	for collector in ([?]^Machine{intruder, laptop}) {
+	for collector in ((^Machine).[intruder, laptop]) {
 		expect_refusal(t, exchange(relay, identity_of(collector), relay_collect_write(collect[:], token)), .Relay_Refused, u32(Relay_Status.Refused_Unknown_Token))
 	}
 	testing.expect_value(t, relay.peer.relay.routes[0].count, 1)
@@ -1208,10 +1208,10 @@ relay_carries_sealed_bytes_unchanged_and_refuses_malformed_envelopes :: proc(t: 
 	_, write_status = relay_envelope_write(request[:], .Relay_Deposit, token, too_long[:])
 	testing.expect_value(t, write_status, Relay_Status.Refused_Too_Large)
 
-	cases := [?]struct {
+	cases := (struct {
 		change: proc(frame: []u8) -> int,
 		status: Relay_Status,
-	} {
+	} ).[
 		{proc(frame: []u8) -> int {for index in 0 ..< ROUTING_TOKEN_SIZE {frame[FRAME_HEADER_SIZE + index] = 0}; return len(frame)}, .Refused_Zero_Token},
 		{proc(frame: []u8) -> int {byte_order.write_u32_little_endian(frame, FRAME_HEADER_SIZE + 16, u32(len(frame))); return len(frame)}, .Refused_Length_Differs},
 		{proc(frame: []u8) -> int {byte_order.write_u32_little_endian(frame, FRAME_HEADER_SIZE + 20, 1); return len(frame)}, .Refused_Reserved_Set},
@@ -1226,7 +1226,7 @@ relay_carries_sealed_bytes_unchanged_and_refuses_malformed_envelopes :: proc(t: 
 				byte_order.write_u32_little_endian(frame, BODY_BYTES_OFFSET, u32(count - FRAME_HEADER_SIZE))
 				return count
 			}, .Refused_Too_Short},
-	}
+	]
 	for item in cases {
 		changed: [FRAME_LIMIT]u8
 		deposit, _ = relay_envelope_write(changed[:], .Relay_Deposit, token, sealed)
@@ -1307,14 +1307,14 @@ request_of :: proc(message: Message, output: []u8) -> []u8 {
 
 @(test)
 each_request_needs_a_pairing_and_its_use :: proc(t: ^testing.T) {
-	request_cases := [?]Request_Case {
+	request_cases := Request_Case .[
 		{.Object_Request, .Objects},
 		{.Store_Offer, .Stores},
 		{.Role_Call, .Roles},
 		{.Relay_Deposit, .Relay},
 		{.Relay_Collect, .Relay},
 		{.Grant_Present, .Grants},
-	}
+	]
 
 	home := machine_make(0x15)
 	laptop := machine_make(0x25)

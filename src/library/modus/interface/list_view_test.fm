@@ -112,7 +112,7 @@ list_view_draw_asks_for_visible_rows_only :: proc(t: ^testing.T) {
 	testing.expect_value(t, counter.highest, counter.calls - 1)
 
 	// Frames at the middle and at the end cost the same.
-	for scroll in ([?]int{28 * 60_000 + 7, 1 << 40}) {
+	for scroll in (int.[28 * 60_000 + 7, 1 << 40]) {
 		memory = {}
 		frame = list_frame(&memory)
 		counter = {}

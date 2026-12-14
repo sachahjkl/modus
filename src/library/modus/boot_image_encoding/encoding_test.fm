@@ -15,17 +15,17 @@ test_refusals :: proc(t: ^testing.T) {
 	memory.bytes_fill(description_bytes[:], 0xa5)
 	before_image := image
 	before_description := description_bytes
-	for count in ([?]int{-1, 3, max(int)}) {
+	for count in (int.[-1, 3, max(int)]) {
 		_, image_ok := image_size(files[:], count)
 		_, description_ok := description_size(files[:], count)
 		testing.expect(t, !image_ok && !description_ok, "refuse a module count outside the table")
 	}
-	for name in ([?]string{"", "a\x00b", "root", "kernel", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}) {
+	for name in (string.["", "a\x00b", "root", "kernel", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]) {
 		files[1].name = name
 		testing.expect(t, !encode_image(image[:], files[:], 1), "refuse a noncanonical image name")
 		testing.expect(t, !encode_description(description_bytes[:], nil, files[:], 1), "refuse a noncanonical description name")
 	}
-	for name in ([?]string{"system_description", "system_description_signature"}) {
+	for name in (string.["system_description", "system_description_signature"]) {
 		files[1].name = name
 		testing.expect(t, !encode_description(description_bytes[:], nil, files[:], 1), "exclude the proof resources")
 	}

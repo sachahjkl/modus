@@ -17,7 +17,7 @@ the_rules_keep_their_contrast_in_each_appearance :: proc(t: ^testing.T) {
 	}
 	for of in Appearance {
 		tokens := color_tokens_of(of)
-		surfaces := [?]Color{tokens.background, tokens.card_top, tokens.card_bottom}
+		surfaces := Color.[tokens.background, tokens.card_top, tokens.card_bottom]
 		// The text and the dim text: on each surface. A caption is the dim
 		// text at TEXT_CAPTION, a size under the large text, so the bound of
 		// a text holds for it on each surface of a card. On the track (the
@@ -31,7 +31,7 @@ the_rules_keep_their_contrast_in_each_appearance :: proc(t: ^testing.T) {
 		expect_contrast(t, of, "the strong text on the track", tokens.text_strong, tokens.track, TEXT_CONTRAST_LEAST)
 		expect_contrast(t, of, "the dim placeholder on the track", tokens.dim, tokens.track, LARGE_TEXT_CONTRAST_LEAST)
 		// A measure of a concept is a text in the color of that concept.
-		concepts := [?]Concept_Pair {
+		concepts := Concept_Pair .[
 			{"the firmware", tokens.firmware},
 			{"the boot program", tokens.boot_program},
 			{"the kernel", tokens.kernel},
@@ -44,7 +44,7 @@ the_rules_keep_their_contrast_in_each_appearance :: proc(t: ^testing.T) {
 			{"a warning", tokens.warning},
 			{"a measure near its limit", tokens.near_limit},
 			{"a link", tokens.link},
-		}
+		]
 		for concept in concepts {
 			for surface in surfaces {
 				expect_contrast(t, of, concept.name, concept.color, surface, TEXT_CONTRAST_LEAST)
@@ -102,7 +102,7 @@ the_surfaces_over_the_desktop_follow_the_appearance :: proc(t: ^testing.T) {
 	for of in Appearance {
 		tokens := color_tokens_of(of)
 		// A shadow and an edge are darker than the surfaces that they frame.
-		for surface in ([?]Color{tokens.card_top, tokens.card_bottom}) {
+		for surface in (Color.[tokens.card_top, tokens.card_bottom]) {
 			testing.expect(t, darker_than(tokens.shadow, surface), "the shadow is not darker than the card")
 			testing.expect(t, darker_than(tokens.edge, surface), "the edge is not darker than the card")
 		}
@@ -111,12 +111,12 @@ the_surfaces_over_the_desktop_follow_the_appearance :: proc(t: ^testing.T) {
 		expect_contrast(t, of, "the strong text on the recess", tokens.text_strong, tokens.recess, TEXT_CONTRAST_LEAST)
 		// The strong text is the title of a card over the desktop: a
 		// notification, the preview of a plate, the asker of the powerbox.
-		for surface in ([?]Color{tokens.card_top, tokens.card_bottom, tokens.track}) {
+		for surface in (Color.[tokens.card_top, tokens.card_bottom, tokens.track]) {
 			expect_contrast(t, of, "the strong text on a card", tokens.text_strong, surface, TEXT_CONTRAST_LEAST)
 		}
 	}
 	// The light edge is a graphic on the background and on a card.
-	for surface in ([?]Color{light.background, light.card_top, light.card_bottom}) {
+	for surface in (Color.[light.background, light.card_top, light.card_bottom]) {
 		expect_contrast(t, .Light, "the edge", light.edge, surface, GRAPHIC_CONTRAST_LEAST)
 	}
 	// The light shadow is a depth, not a black box: lighter than the edge,
@@ -134,7 +134,7 @@ the_surfaces_over_the_desktop_follow_the_appearance :: proc(t: ^testing.T) {
 @(test)
 the_border_of_a_card_follows_the_appearance :: proc(t: ^testing.T) {
 	light := color_tokens_of(.Light)
-	accents := [?]Color{DARK_KERNEL, DARK_PROCESS, DARK_FAILED, light.kernel, light.warning, COLOR_BLACK, COLOR_WHITE}
+	accents := Color.[DARK_KERNEL, DARK_PROCESS, DARK_FAILED, light.kernel, light.warning, COLOR_BLACK, COLOR_WHITE]
 	for accent in accents {
 		dark_top, dark_bottom := card_border_colors(accent, .Dark)
 		testing.expect_value(t, dark_top, shade(accent, 28))
@@ -150,7 +150,7 @@ the_border_of_a_card_follows_the_appearance :: proc(t: ^testing.T) {
 	}
 	// Each concept that titles a card: its light border is far from the
 	// near black of the dark rule.
-	for accent in ([?]Color{light.kernel, light.process, light.memory, light.firmware, light.machine, light.failed, light.warning}) {
+	for accent in (Color.[light.kernel, light.process, light.memory, light.firmware, light.machine, light.failed, light.warning]) {
 		top, bottom := card_border_colors(accent, .Light)
 		near_black, _ := card_border_colors(accent, .Dark)
 		testing.expect(t, value_contrast_ratio(top, light.card_top) < value_contrast_ratio(near_black, light.card_top), "the light border is as heavy as the dark rule")
@@ -239,15 +239,15 @@ the_outline_of_the_focus_keeps_its_contrast :: proc(t: ^testing.T) {
 		name:  string,
 		color: Color,
 	}
-	sets := [?]Token_Set {
+	sets := Token_Set .[
 		{"dark", color_tokens_of(.Dark)},
 		{"light", color_tokens_of(.Light)},
 		{"high contrast dark", colors_for_contrast_mode(.Forced_High_Contrast_Dark, true)},
 		{"high contrast light", colors_for_contrast_mode(.Forced_High_Contrast_Light, false)},
-	}
+	]
 	for set in sets {
 		tokens := set.tokens
-		surfaces := [?]Surface {
+		surfaces := Surface .[
 			{"the background", tokens.background},
 			{"the top of a card", tokens.card_top},
 			{"the bottom of a card", tokens.card_bottom},
@@ -256,7 +256,7 @@ the_outline_of_the_focus_keeps_its_contrast :: proc(t: ^testing.T) {
 			{"the top of the bar", tokens.card_top},
 			{"the bottom of the bar", tokens.card_bottom},
 			{"the line of light of the bar", shade(tokens.card_top, 125)},
-		}
+		]
 		for surface in surfaces {
 			ratio := value_contrast_ratio(tokens.text_strong, surface.color)
 			testing.expect(t, ratio >= GRAPHIC_CONTRAST_LEAST, "the outline of the focus contrast is below minimum")
@@ -275,7 +275,7 @@ the_outline_of_the_focus_keeps_its_contrast :: proc(t: ^testing.T) {
 the_contrast_check_of_the_outline_refuses_a_faint_outline :: proc(t: ^testing.T) {
 	for of in Appearance {
 		tokens := color_tokens_of(of)
-		for surface in ([?]Color{tokens.background, tokens.card_top, tokens.card_bottom, tokens.recess}) {
+		for surface in (Color.[tokens.background, tokens.card_top, tokens.card_bottom, tokens.recess]) {
 			testing.expect(t, value_contrast_ratio(surface, surface) < GRAPHIC_CONTRAST_LEAST)
 			testing.expect(t, contrast_ratio_x100(surface, surface) < 300)
 			testing.expect(t, value_contrast_ratio(tokens.edge, surface) < value_contrast_ratio(tokens.text_strong, surface))

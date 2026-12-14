@@ -76,7 +76,7 @@ protocol :: #import "modus:contract/remote_display"
 // refused with its line; the service runs on.
 MODULE_BUDGET :: system.Stated_Budget{screen_pictures = 3}
 // The QUIC connection and stream table allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[TABLE_PAGES]
 
 #foreign _ {
 	@(require_results)

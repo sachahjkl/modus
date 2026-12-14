@@ -251,7 +251,7 @@ action_bar_key_of_reads_the_faces :: proc(t: ^testing.T) {
 		press: Key_Press,
 		ok:    bool,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{action_bar_item("enter", 0, "Enter"), {code = display.KEY_ENTER, character = '\n'}, true},
 		{action_bar_item("backspace", 0, "Backspace"), {code = display.KEY_BACKSPACE, character = 8}, true},
 		{action_bar_item("shift tab", 0, "Shift", "Tab"), {code = KEY_TAB, character = '\t', modifiers = display.MODIFIER_SHIFT}, true},
@@ -267,7 +267,7 @@ action_bar_key_of_reads_the_faces :: proc(t: ^testing.T) {
 		// and the Enter after them is not the key.
 		{action_bar_item("four faces", 0, "Shift", "Ctrl", "Tab", "Enter"), {code = KEY_TAB, character = '\t', modifiers = display.MODIFIER_SHIFT | display.MODIFIER_CONTROL}, true},
 		{{}, {}, false},
-	}
+	]
 	for &each in cases {
 		press, ok := action_bar_key_of(&each.item)
 		testing.expect_value(t, ok, each.ok)

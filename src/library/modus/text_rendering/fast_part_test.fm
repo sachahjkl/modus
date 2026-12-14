@@ -10,7 +10,7 @@
 // fit; a text that is not simple is refused by the fast part.
 
 @(private = "file")
-FAST_TEXTS := [?]string {
+FAST_TEXTS := string .[
 	"",
 	"a",
 	"Settings",
@@ -24,10 +24,10 @@ FAST_TEXTS := [?]string {
 	"tab\there",
 	"invalid \xFF\xFE bytes \xC3",
 	"ệ ạ ǫ",
-}
+]
 
 @(private = "file")
-NOT_SIMPLE_TEXTS := [?]string {
+NOT_SIMPLE_TEXTS := string .[
 	"é",
 	"שלום",
 	"بيت",
@@ -37,11 +37,11 @@ NOT_SIMPLE_TEXTS := [?]string {
 	"a‏b",
 	"abc ١٢",
 	"中文",
-}
+]
 
 // The faces of the tests, each with its own chain.
 @(private = "file")
-FAST_FACES := [?]Face{.Interface, .Interface_Bold, .Cells, .Cells_Bold}
+FAST_FACES := Face.[.Interface, .Interface_Bold, .Cells, .Cells_Bold]
 
 @(private = "file")
 fast_and_written_compare :: proc(t: ^testing.T) -> (simple_count: int) {
@@ -96,7 +96,7 @@ the_fast_part_places_a_simple_text_as_the_written_part :: proc(t: ^testing.T) {
 the_fast_part_stops_at_a_font_of_the_set :: proc(t: ^testing.T) {
 	test_state_take()
 	defer test_state_give()
-	names := [?]string{"noto_sans_symbols_2", "noto_sans_cjk", "noto_sans_hebrew"}
+	names := string.["noto_sans_symbols_2", "noto_sans_cjk", "noto_sans_hebrew"]
 	words, script_words, _ := script_set_open(t, names[:])
 	defer test_slab_free(words)
 	defer test_slab_free(script_words)

@@ -221,7 +221,7 @@ Listed_Entry :: struct {
 
 // Root-only boot and trust records that must never be exposed in the image tree.
 @(rodata)
-RESERVED_BOOT_RECORDS := [?]string {
+RESERVED_BOOT_RECORDS := string .[
 	system_description.RESOURCE_DESCRIPTION,
 	system_description.RESOURCE_SIGNATURE,
 	"start_list",
@@ -232,7 +232,7 @@ RESERVED_BOOT_RECORDS := [?]string {
 	"measure_run",
 	"modus_source",
 	RESOURCE_NAME,
-}
+]
 
 // is_reserved_boot_record reports whether name is a root-only boot or trust
 // record excluded from the image tree.

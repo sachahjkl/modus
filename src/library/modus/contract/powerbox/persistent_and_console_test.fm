@@ -97,7 +97,7 @@ test_persistent_module_grant_refuses_boot_modules_zero_hashes_and_bad_edges :: p
 	)
 
 	// Non-persistent choices (Once, This_Run, None, unknown) refused.
-	for bad_p in ([?]u64{0, u64(Powerbox_Choice_Persistence.Once), u64(Powerbox_Choice_Persistence.This_Run), 99}) {
+	for bad_p in (u64.[0, u64(Powerbox_Choice_Persistence.Once), u64(Powerbox_Choice_Persistence.This_Run), 99]) {
 		testing.expect_value(
 			t,
 			persistent_grant_record(&table, disk_origin, mod_hash, u64(Request_Item_Kind.Store_Share), target_hash, store_rw, bad_p),
@@ -223,13 +223,13 @@ test_requestable_service_validation_and_lookup :: proc(t: ^testing.T) {
 	// Duplicate service in table refused.
 	sound_entry, _ := requestable_service_build("sound", true)
 	date_entry, _ := requestable_service_build("date", false)
-	dup_table := [?]Requestable_Service_Entry{sound_entry, date_entry, sound_entry}
+	dup_table := Requestable_Service_Entry.[sound_entry, date_entry, sound_entry]
 	dup_refusal, dup_idx := requestable_service_table_validate(dup_table[:])
 	testing.expect_value(t, dup_refusal, Powerbox_Persistent_Refusal.Duplicate_Service)
 	testing.expect_value(t, dup_idx, u32(2))
 
 	// Valid allowlist lookup succeeds and skips tampered wide entry.
-	valid_table := [?]Requestable_Service_Entry{sound_entry, date_entry, wide_entry}
+	valid_table := Requestable_Service_Entry.[sound_entry, date_entry, wide_entry]
 	found_entry, found := requestable_service_table_find(valid_table[:], test_text_bytes("sound"))
 	testing.expect(t, found && found_entry.requires_consent)
 	_, wide_found := requestable_service_table_find(valid_table[:], test_text_bytes("display"))
@@ -270,7 +270,7 @@ test_console_missing_handle_request_enforces_single_call_edges :: proc(t: ^testi
 	testing.expect_value(t, r, Powerbox_Persistent_Refusal.Bad_Rights)
 
 	// Any persistence wider than Once refused.
-	for wider in ([?]Powerbox_Choice_Persistence{.This_Run, .Always_For_Module, .Never_Ask_Again}) {
+	for wider in (Powerbox_Choice_Persistence.[.This_Run, .Always_For_Module, .Never_Ask_Again]) {
 		_, r = console_missing_handle_request(1, 3, 1, service, export_name, 1, u64(Request_Item_Kind.Store_Share), store_ro, u64(wider))
 		testing.expect_value(t, r, Powerbox_Persistent_Refusal.Non_Once_Console_Ask)
 	}

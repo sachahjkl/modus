@@ -372,7 +372,7 @@ outline_paint :: proc(canvas: []u32, coverage: []u8, paint: u32) {
 		// the coverage leaves. A channel never passes its alpha, as a
 		// premultiplied pixel needs.
 		result: u32 = 0
-		for shift in ([?]u32{0, 8, 16, 24}) {
+		for shift in (u32.[0, 8, 16, 24]) {
 			source := (paint >> shift) & 0xFF
 			before := (pixel >> shift) & 0xFF
 			result |= ((source * covered + before * kept + 127) / 255) << shift

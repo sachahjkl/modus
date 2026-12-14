@@ -92,7 +92,7 @@ Start_Grant_Set_Row :: struct {
 // holds no grant: the log and a window, or the handles of the process that
 // starts them.
 @(rodata)
-start_grant_sets := [?]Start_Grant_Set_Row {
+start_grant_sets := Start_Grant_Set_Row .[
 	// The console is the shell of the machine, and its commands need
 	// each grant:
 	// - **Root_Ring**: `start`, `stop`, `grants`, `revoke`, `connect`
@@ -728,7 +728,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// and needs no grant.
 	{name = "stops_refused", scope = .Session},
 	{name = "stops_failed", scope = .Session},
-}
+]
 
 // The processes that this service starts itself, each in its own way and
 // with its own handles: a command Start does not start them, and a disk
@@ -739,7 +739,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 // (tools/modustool/build/start_grant_sets_check.odin), because the debug access to
 // a process reads that grant. The names are strings that the tool reads.
 @(rodata)
-system_part_names := [?]string{"root", "input", "compositor", "terminal", "serial_terminal", "grid_terminal", "dom_terminal", "block", "frame", "iommu_device", "tpm", "entropy", "sound", "gpu_device", "intel_wifi", "usb_xhci", "usb_hid", "wiring", "powerbox", "disk_processes", "devices", "principals"}
+system_part_names := string.["root", "input", "compositor", "terminal", "serial_terminal", "grid_terminal", "dom_terminal", "block", "frame", "iommu_device", "tpm", "entropy", "sound", "gpu_device", "intel_wifi", "usb_xhci", "usb_hid", "wiring", "powerbox", "disk_processes", "devices", "principals"]
 
 // name_is_a_system_part says if a name is one of system_part_names.
 name_is_a_system_part :: proc "contextless" (name: string) -> bool {
@@ -755,7 +755,7 @@ name_is_a_system_part :: proc "contextless" (name: string) -> bool {
 // named principal (src/md/features/several_principals.md, "The services that
 // keep data"). Every other service is session-scoped.
 @(rodata)
-joint_process_names := [?]string{
+joint_process_names := string.[
 	"storage",
 	"log",
 	"scheduler",
@@ -771,7 +771,7 @@ joint_process_names := [?]string{
 	"remote",
 	"remote_display",
 	"date",
-}
+]
 
 // name_is_a_joint_process reports whether `name` is in the closed list of
 // machine-scope processes permitted to serve named principals.
@@ -789,7 +789,7 @@ name_is_a_joint_process :: proc "contextless" (name: string) -> bool {
 // services and headless tests are excluded so they never hold an unclosed
 // startup storage connection.
 @(rodata)
-font_consumer_names := [?]string{
+font_consumer_names := string.[
 	"address_space",
 	"assistant",
 	"boot",
@@ -861,7 +861,7 @@ font_consumer_names := [?]string{
 	"unlock",
 	"vector_glyphs",
 	"workers",
-}
+]
 
 // name_is_a_font_consumer reports whether name opens fonts and needs the
 // read-only "fonts" image-tree grant on its storage connection.

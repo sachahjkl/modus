@@ -64,7 +64,7 @@
 #import "modus:tcp"
 
 // The TCP connection buffer pool allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{BUFFER_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[BUFFER_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the start objects in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}

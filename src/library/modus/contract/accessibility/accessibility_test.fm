@@ -172,39 +172,39 @@ border_converters_refuse_unknown_words_and_bits :: proc(t: ^testing.T) {
 		kind, ok := element_detail_kind_of_word(word)
 		testing.expect(t, ok && u32(kind) == word, "valid detail kind refused")
 	}
-	bad_detail_kinds := [?]u32{u32(max(Element_Detail_Kind)) + 1, 255, 65535, max(u32)}
+	bad_detail_kinds := u32.[u32(max(Element_Detail_Kind)) + 1, 255, 65535, max(u32)]
 	for bad in bad_detail_kinds {
 		_, ok := element_detail_kind_of_word(bad)
 		testing.expect(t, !ok, "unknown detail kind accepted")
 	}
 
 	// Sub-enums: past max and max(u64) refused.
-	bad_orientations := [?]u64{u64(max(Element_Orientation)) + 1, max(u64)}
+	bad_orientations := u64.[u64(max(Element_Orientation)) + 1, max(u64)]
 	for bad in bad_orientations {
 		_, ok := element_orientation_of_word(bad)
 		testing.expect(t, !ok, "unknown orientation accepted")
 	}
-	bad_sorts := [?]u64{u64(max(Element_Sort)) + 1, max(u64)}
+	bad_sorts := u64.[u64(max(Element_Sort)) + 1, max(u64)]
 	for bad in bad_sorts {
 		_, ok := element_sort_of_word(bad)
 		testing.expect(t, !ok, "unknown sort accepted")
 	}
-	bad_currents := [?]u64{u64(max(Element_Current)) + 1, max(u64)}
+	bad_currents := u64.[u64(max(Element_Current)) + 1, max(u64)]
 	for bad in bad_currents {
 		_, ok := element_current_of_word(bad)
 		testing.expect(t, !ok, "unknown current accepted")
 	}
-	bad_popups := [?]u64{u64(max(Element_Popup)) + 1, max(u64)}
+	bad_popups := u64.[u64(max(Element_Popup)) + 1, max(u64)]
 	for bad in bad_popups {
 		_, ok := element_popup_of_word(bad)
 		testing.expect(t, !ok, "unknown popup accepted")
 	}
-	bad_auto_completes := [?]u64{u64(max(Element_Auto_Complete)) + 1, max(u64)}
+	bad_auto_completes := u64.[u64(max(Element_Auto_Complete)) + 1, max(u64)]
 	for bad in bad_auto_completes {
 		_, ok := element_auto_complete_of_word(bad)
 		testing.expect(t, !ok, "unknown auto_complete accepted")
 	}
-	bad_relevants := [?]u64{ELEMENT_RELEVANT_VALID_MASK + 1, 1 << 8, max(u64)}
+	bad_relevants := u64.[ELEMENT_RELEVANT_VALID_MASK + 1, 1 << 8, max(u64)]
 	for bad in bad_relevants {
 		_, ok := element_relevant_of_word(bad)
 		testing.expect(t, !ok, "unknown relevant bit accepted")
@@ -216,7 +216,7 @@ border_converters_refuse_unknown_words_and_bits :: proc(t: ^testing.T) {
 // targets (zero or non-zero high 32 bits).
 @(test)
 element_detail_read_refuses_hostile_records :: proc(t: ^testing.T) {
-	valid_bytes := [?]u8{'h', 'e', 'l', 'l', 'o', 0xFF, 0x00}
+	valid_bytes := u8.['h', 'e', 'l', 'l', 'o', 0xFF, 0x00]
 
 	// Zeroed detail record (kind == 0) is refused.
 	_, r := element_detail_read({}, valid_bytes[:])

@@ -64,7 +64,7 @@ the_decision_from_cpuid :: proc(t: ^testing.T) {
 @(private = "file")
 the_highest_leaf_of_kvm :: proc(t: ^testing.T) {
 	base := HYPERVISOR_LEAF_FIRST
-	refused := [?]u32{1, base - 1, base, base + KVM_FEATURES_LEAF_OFFSET - 1}
+	refused := u32.[1, base - 1, base, base + KVM_FEATURES_LEAF_OFFSET - 1]
 	for highest_leaf in refused {
 		testing.expect(t, !features_leaf_present(base, highest_leaf), "refused highest leaf was taken")
 		identification := Identification{hypervisor_present = true, kvm_leaves_found = true, kvm_base = base, kvm_highest_leaf = highest_leaf, kvm_features = KVM_FEATURE_STEAL_TIME_BIT}
@@ -75,7 +75,7 @@ the_highest_leaf_of_kvm :: proc(t: ^testing.T) {
 	testing.expect(t, !features_leaf_present(later, base + KVM_FEATURES_LEAF_OFFSET))
 	// A base at the largest value of the type does not wrap.
 	testing.expect(t, !features_leaf_present(max(u32), max(u32)))
-	accepted := [?]u32{0, base + KVM_FEATURES_LEAF_OFFSET, base + KVM_FEATURES_LEAF_OFFSET + 1, max(u32)}
+	accepted := u32.[0, base + KVM_FEATURES_LEAF_OFFSET, base + KVM_FEATURES_LEAF_OFFSET + 1, max(u32)]
 	for highest_leaf in accepted {
 		testing.expect(t, features_leaf_present(base, highest_leaf), "accepted highest leaf was refused")
 		identification := Identification{hypervisor_present = true, kvm_leaves_found = true, kvm_base = base, kvm_highest_leaf = highest_leaf, kvm_features = KVM_FEATURE_STEAL_TIME_BIT}
@@ -88,7 +88,7 @@ the_highest_leaf_of_kvm :: proc(t: ^testing.T) {
 // 0, and gets the enable bit; each address that is not aligned is refused.
 @(private = "file")
 the_word_of_the_register :: proc(t: ^testing.T) {
-	refused := [?]u64{0, 1, size_of(Record) - 1, size_of(Record) + 1, size_of(Record) / 2, 4096 + 8, max(u64), max(u64) &~ 1}
+	refused := u64.[0, 1, size_of(Record) - 1, size_of(Record) + 1, size_of(Record) / 2, 4096 + 8, max(u64), max(u64) &~ 1]
 	for address in refused {
 		value, ok := registration_value(address)
 		testing.expect(t, !ok && value == 0, "unaligned registration address accepted")
@@ -106,7 +106,7 @@ the_word_of_the_register :: proc(t: ^testing.T) {
 // two versions that differ are each a retry, at the edges of the type too.
 @(private = "file")
 the_version_protocol :: proc(t: ^testing.T) {
-	retries := [?][2]u32{{1, 1}, {1, 2}, {0, 2}, {2, 0}, {2, 3}, {3, 3}, {max(u32), max(u32)}, {max(u32) - 1, max(u32)}, {max(u32) - 1, 0}}
+	retries := ([2]u32).[{1, 1}, {1, 2}, {0, 2}, {2, 0}, {2, 3}, {3, 3}, {max(u32), max(u32)}, {max(u32) - 1, max(u32)}, {max(u32) - 1, 0}]
 	for pair in retries {
 		testing.expect(t, !read_is_whole(pair[0], pair[1]), "inconsistent versions accepted")
 	}
@@ -183,7 +183,7 @@ played_load :: proc "contextless" (source: rawptr, field: Record_Field) -> u64 {
 // more; the loads stop there.
 @(private = "file")
 a_read_that_never_holds :: proc(t: ^testing.T) {
-	odd := [?]u64{1}
+	odd := u64.[1]
 	played := Played_Loads{versions = odd[:], steal = 1234}
 	steal, whole := read_steal(&played, played_load)
 	testing.expect(t, !whole)
@@ -218,7 +218,7 @@ a_read_that_never_holds :: proc(t: ^testing.T) {
 	_, whole = read_steal(&played, played_load)
 	testing.expect(t, !whole)
 	// The successful case, last: an even version on the first attempt.
-	even := [?]u64{6}
+	even := u64.[6]
 	played = Played_Loads{versions = even[:], steal = max(u64)}
 	steal, whole = read_steal(&played, played_load)
 	testing.expect(t, whole)
@@ -232,7 +232,7 @@ a_read_that_never_holds :: proc(t: ^testing.T) {
 // next charge, which is then right.
 @(private = "file")
 a_counter_that_goes_back :: proc(t: ^testing.T) {
-	runs := [?]u64{0, 1, FREQUENCY, max(u64)}
+	runs := u64.[0, 1, FREQUENCY, max(u64)]
 	for run in runs {
 		charged, next_counted, outcome := charge_without_stolen(run, 1000, 999, FREQUENCY)
 		testing.expect_value(t, outcome, Charge_Outcome.Counter_Went_Back)
@@ -255,7 +255,7 @@ a_counter_that_goes_back :: proc(t: ^testing.T) {
 @(private = "file")
 the_stolen_time_is_at_most_the_run :: proc(t: ^testing.T) {
 	run := FREQUENCY / 1000 // 1 ms.
-	moves := [?]u64{1_000_000, 1_000_001, NANOSECONDS_PER_SECOND, max(u64)}
+	moves := u64.[1_000_000, 1_000_001, NANOSECONDS_PER_SECOND, max(u64)]
 	for move in moves {
 		charged, next_counted, outcome := charge_without_stolen(run, 0, move, FREQUENCY)
 		testing.expect_value(t, outcome, Charge_Outcome.Subtracted)

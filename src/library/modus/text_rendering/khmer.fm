@@ -108,7 +108,7 @@ khmer_syllable_match :: proc "contextless" (categories: ^Syllable_Categories) ->
 // The features of the first stage, and of the stage after the syllables:
 // the model of Khmer leaves out liga and asks for clig.
 @(rodata, private)
-khmer_basic_stage := [?]vector_font.Engine_Feature {
+khmer_basic_stage := vector_font.Engine_Feature .[
 	{{'l', 'o', 'c', 'l'}, SYLLABIC_GLOBAL},
 	{{'c', 'c', 'm', 'p'}, SYLLABIC_GLOBAL},
 	{{'p', 'r', 'e', 'f'}, SYLLABIC_PREF},
@@ -116,10 +116,10 @@ khmer_basic_stage := [?]vector_font.Engine_Feature {
 	{{'a', 'b', 'v', 'f'}, SYLLABIC_ABOVE},
 	{{'p', 's', 't', 'f'}, SYLLABIC_POST},
 	{{'c', 'f', 'a', 'r'}, SYLLABIC_CFAR},
-}
+]
 
 @(rodata, private)
-khmer_presentation_stage := [?]vector_font.Engine_Feature {
+khmer_presentation_stage := vector_font.Engine_Feature .[
 	{{'p', 'r', 'e', 's'}, SYLLABIC_GLOBAL},
 	{{'a', 'b', 'v', 's'}, SYLLABIC_GLOBAL},
 	{{'b', 'l', 'w', 's'}, SYLLABIC_GLOBAL},
@@ -128,7 +128,7 @@ khmer_presentation_stage := [?]vector_font.Engine_Feature {
 	{{'c', 'a', 'l', 't'}, SYLLABIC_GLOBAL},
 	{{'c', 'l', 'i', 'g'}, SYLLABIC_GLOBAL},
 	{{'r', 'c', 'l', 't'}, SYLLABIC_GLOBAL},
-}
+]
 
 // khmer_move moves the characters of a window from..from+count to the place
 // to, before them, with their categories and their masks.

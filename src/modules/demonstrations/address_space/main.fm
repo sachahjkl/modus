@@ -59,9 +59,9 @@ op :: #import "modus:contract/operation"
 
 CHILD_BUDGET_PAGES :: 2048
 // The 64 MiB large-pages test object allocated across the sequential cases.
-MODULE_START_OBJECTS :: [?]system.Start_Object{LARGE_OBJECT_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[LARGE_OBJECT_PAGES]
 // One child process at a time started during the sequential cases.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_BUDGET_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_BUDGET_PAGES]
 // The tool counts the module, its six threads, its window at the largest
 // scale, the large-pages object and the child budget.
 MODULE_BUDGET :: system.Stated_Budget{processes = 2, threads = 6, window_width = WIDTH, window_height = HEIGHT}
@@ -1155,7 +1155,7 @@ stop_word_refusals :: proc "contextless" (child: system.Handle) -> bool {
 		word:   u64,
 		limit:  i64,
 	}
-	refused := [?]Refused_Stop {
+	refused := Refused_Stop .[
 		{u64(child), u64(op.Stop_Outcome.Done), 0},
 		{u64(child), u64(op.Stop_Outcome.Stopped_On_Request), 0},
 		{u64(child), u64(max(op.Stop_Outcome)) + 1, 0},
@@ -1167,7 +1167,7 @@ stop_word_refusals :: proc "contextless" (child: system.Handle) -> bool {
 		{0, u64(max(op.Stop_Outcome)) + 1, i64(max(op.Stop_Outcome))},
 		{0, u64(max(u32)) + 1 + u64(op.Stop_Outcome.Done), i64(max(op.Stop_Outcome))},
 		{0, max(u64), i64(max(op.Stop_Outcome))},
-	}
+	]
 	wrong := 0
 	for item in refused {
 		commands := [1]ring.Record{{kind = u32(op.Operation.Process_Stop), values = {0 = item.target, 1 = item.word}}}

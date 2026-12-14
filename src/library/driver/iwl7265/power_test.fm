@@ -142,31 +142,31 @@ power_upload_checks_all_inputs_before_dma :: proc(t: ^testing.T) {
 	io, clock, page := model_power_setup(&m)
 	sections: iwl_firmware.Sections
 	testing.expect(t, upload_firmware(io, clock, page, nil) == .Bad_Sections)
-	counts := [?]int{-1, 0, 1, 4}
+	counts := int.[-1, 0, 1, 4]
 	for count in counts {
 		sections.count = count
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
 	sections.count = 2
 	sections.sections[0] = {0, m.code[:]}
-	destinations := [?]u32{0, 1, 0x40000, 0xffff_ffff}
+	destinations := u32.[0, 1, 0x40000, 0xffff_ffff]
 	for address in destinations {
 		sections.sections[1] = {address, m.data[:]}
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
-	lengths := [?]int{0, 1, 7}
+	lengths := int.[0, 1, 7]
 	for length in lengths {
 		sections.sections[1] = {0x800000, m.data[:length]}
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == .Bad_Sections)
 	}
 	sections.sections[1] = {0x800000, m.data[:]}
-	sources := [?]u64{0, 1, 0x10_0000_0000, max(u64)}
+	sources := u64.[0, 1, 0x10_0000_0000, max(u64)]
 	for address in sources {
 		bad := page
 		bad.phys = address
 		testing.expect(t, upload_firmware(io, clock, bad, &sections) == .Bad_Staging)
 	}
-	sizes := [?]u64{0, 4095, 4097, 8192}
+	sizes := u64.[0, 4095, 4097, 8192]
 	for size in sizes {
 		bad := page
 		bad.size = size
@@ -177,7 +177,7 @@ power_upload_checks_all_inputs_before_dma :: proc(t: ^testing.T) {
 
 @(test)
 power_transfer_requires_fresh_completion :: proc(t: ^testing.T) {
-	cases := [?]struct {interrupt: u32, flow: u32, refusal: Power_Refusal}{
+	cases := (struct {interrupt: u32, flow: u32, refusal: Power_Refusal}).[
 		{0, 0, .Transfer_Timeout},
 		{0, 0x0001_0000, .Transfer_Timeout},
 		{0x2800_0000, 0, .Device_Error},
@@ -188,7 +188,7 @@ power_transfer_requires_fresh_completion :: proc(t: ^testing.T) {
 		{0, 1, .None},
 		{0, 2, .None},
 		{0x0800_0000, 3, .None},
-	}
+	]
 	for item in cases {
 		m: Power_Model
 		io, clock, page := model_power_setup(&m)
@@ -219,8 +219,8 @@ power_upload_preserves_payload_and_bank :: proc(t: ^testing.T) {
 	m.bank = 0x80
 	code: [4100]u8
 	for index in 0 ..< len(code) do code[index] = u8(index % 251)
-	data := [?]u8{1, 2, 3, 4, 5, 6, 7, 8}
-	extra := [?]u8{9, 10, 11, 12}
+	data := u8.[1, 2, 3, 4, 5, 6, 7, 8]
+	extra := u8.[9, 10, 11, 12]
 	sections: iwl_firmware.Sections
 	sections.count = 3
 	sections.sections[0] = {0x800000, data[:]}

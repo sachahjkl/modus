@@ -67,16 +67,16 @@ a_short_or_foreign_pcm_info_gives_no_stream :: proc(t: ^testing.T) {
 	_, choice, _ = stream_of_answer(refused[:], answer_length(1), 1)
 	testing.expect_value(t, choice, Stream_Choice.Refused)
 
-	changes := [?]struct {
+	changes := (struct {
 		offset: int,
 		value:  u8,
-	} {
+	} ).[
 		{PCM_INFO_DIRECTION, DIRECTION_OUTPUT + 1},
 		{PCM_INFO_FORMATS, 0},
 		{PCM_INFO_RATES, 0},
 		{PCM_INFO_CHANNELS_MOST, timed_stream.CHANNELS - 1},
 		{PCM_INFO_CHANNELS_LEAST, timed_stream.CHANNELS + 1},
-	}
+	]
 	for change in changes {
 		changed := pcm_info_answer(1)
 		changed[ANSWER_CODE_BYTES + change.offset] = change.value
@@ -110,11 +110,11 @@ three_periods :: proc() -> (periods: Periods) {
 // refused, and the periods do not change.
 @(test)
 a_used_entry_that_the_device_must_not_give_is_refused :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		id:      u32,
 		status:  u32,
 		problem: Used_Problem,
-	} {
+	} ).[
 		{1, ANSWER_OK, .Not_A_Head},
 		{DESCRIPTORS_OF_A_PERIOD - 1, ANSWER_OK, .Not_A_Head},
 		{timed_stream.PERIODS_GIVEN * DESCRIPTORS_OF_A_PERIOD, ANSWER_OK, .Not_A_Head},
@@ -123,7 +123,7 @@ a_used_entry_that_the_device_must_not_give_is_refused :: proc(t: ^testing.T) {
 		{1 * DESCRIPTORS_OF_A_PERIOD, ANSWER_OK, .Out_Of_Order},
 		{0, 0, .Refused},
 		{0, ANSWER_OK + 1, .Refused},
-	}
+	]
 	for case_of in cases {
 		periods := three_periods()
 		before := periods
@@ -190,17 +190,17 @@ a_refused_attach_closes_the_handle_that_the_client_gave :: proc(t: ^testing.T) {
 	refusal, close := attach_decision(.Memory, true, false, false)
 	testing.expect_value(t, refusal, Attach_Refusal.Not_Through_The_Ring)
 	testing.expect(t, !close)
-	cases := [?]struct {
+	cases := (struct {
 		kind:     op.Object_Kind,
 		has_read: bool,
 		attached: bool,
 		refusal:  Attach_Refusal,
-	} {
+	} ).[
 		{.Memory, true, true, .Attached_Already},
 		{.Process, true, false, .Not_Memory},
 		{.None, true, false, .Not_Memory},
 		{.Memory, false, false, .No_Read},
-	}
+	]
 	for case_of in cases {
 		refusal, close = attach_decision(case_of.kind, case_of.has_read, true, case_of.attached)
 		testing.expect_value(t, refusal, case_of.refusal)

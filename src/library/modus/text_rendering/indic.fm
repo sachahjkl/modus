@@ -407,7 +407,7 @@ INDIC_INIT :: u32(1) << 7
 
 // The basic features, one stage each, in the order of the specification.
 @(rodata, private)
-indic_basic_stages := [?]vector_font.Engine_Feature {
+indic_basic_stages := vector_font.Engine_Feature .[
 	{{'n', 'u', 'k', 't'}, INDIC_GLOBAL},
 	{{'a', 'k', 'h', 'n'}, INDIC_GLOBAL},
 	{{'r', 'p', 'h', 'f'}, INDIC_REPH},
@@ -419,15 +419,15 @@ indic_basic_stages := [?]vector_font.Engine_Feature {
 	{{'p', 's', 't', 'f'}, INDIC_POST},
 	{{'v', 'a', 't', 'u'}, INDIC_GLOBAL},
 	{{'c', 'j', 'c', 't'}, INDIC_GLOBAL},
-}
+]
 
 @(rodata, private)
-indic_first_stage := [?]vector_font.Engine_Feature{{{'l', 'o', 'c', 'l'}, INDIC_GLOBAL}, {{'c', 'c', 'm', 'p'}, INDIC_GLOBAL}}
+indic_first_stage := vector_font.Engine_Feature.[{{'l', 'o', 'c', 'l'}, INDIC_GLOBAL}, {{'c', 'c', 'm', 'p'}, INDIC_GLOBAL}]
 
 // The presentation features, with the common features of a horizontal
 // text, in one stage.
 @(rodata, private)
-indic_presentation_stage := [?]vector_font.Engine_Feature {
+indic_presentation_stage := vector_font.Engine_Feature .[
 	{{'i', 'n', 'i', 't'}, INDIC_INIT},
 	{{'p', 'r', 'e', 's'}, INDIC_GLOBAL},
 	{{'a', 'b', 'v', 's'}, INDIC_GLOBAL},
@@ -439,17 +439,17 @@ indic_presentation_stage := [?]vector_font.Engine_Feature {
 	{{'c', 'l', 'i', 'g'}, INDIC_GLOBAL},
 	{{'l', 'i', 'g', 'a'}, INDIC_GLOBAL},
 	{{'r', 'c', 'l', 't'}, INDIC_GLOBAL},
-}
+]
 
 @(rodata, private)
-indic_position_stage := [?]vector_font.Engine_Feature {
+indic_position_stage := vector_font.Engine_Feature .[
 	{{'d', 'i', 's', 't'}, INDIC_GLOBAL},
 	{{'k', 'e', 'r', 'n'}, INDIC_GLOBAL},
 	{{'a', 'b', 'v', 'm'}, INDIC_GLOBAL},
 	{{'b', 'l', 'w', 'm'}, INDIC_GLOBAL},
 	{{'m', 'a', 'r', 'k'}, INDIC_GLOBAL},
 	{{'m', 'k', 'm', 'k'}, INDIC_GLOBAL},
-}
+]
 
 // The work of one syllable: its characters in the order of the first
 // reordering, with the kind, the position and the glyph of each. A glyph
@@ -1055,7 +1055,7 @@ indic_shaped :: #force_no_inline proc "contextless" (shaper: ^Shaper, shaped: ^S
 }
 // The positions between two syllables: dist and kern of GPOS.
 @(rodata, private)
-indic_pair_stage := [?]vector_font.Engine_Feature{{{'d', 'i', 's', 't'}, INDIC_GLOBAL}, {{'k', 'e', 'r', 'n'}, INDIC_GLOBAL}}
+indic_pair_stage := vector_font.Engine_Feature.[{{'d', 'i', 's', 't'}, INDIC_GLOBAL}, {{'k', 'e', 'r', 'n'}, INDIC_GLOBAL}]
 
 // indic_pair_units gives the change of the advance of the last glyph of a
 // syllable that the glyph after it, the first of the next syllable, makes

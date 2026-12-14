@@ -47,7 +47,7 @@ bar_with_value_stays_inside_its_area_at_each_edge :: proc(t: ^testing.T) {
 		full_width:     int, // The width of the full part; -1: no full part.
 		value_drawn:    bool,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{"an area of no width", {10, 10, 0, 24}, 200, 5, 10, -1, false},
 		{"a bar of no width", {10, 10, 120, 24}, 0, 5, 10, -1, true},
 		{"a bar wider than the area", {10, 10, 50, 24}, 200, 10, 10, 50, false},
@@ -58,7 +58,7 @@ bar_with_value_stays_inside_its_area_at_each_edge :: proc(t: ^testing.T) {
 		{"the largest value", {10, 10, 240, 24}, 40, max(u64), max(u64), 40, true},
 		{"the least value against the largest maximum", {10, 10, 120, 24}, 40, 1, max(u64), 2, true},
 		{"a bar of 1 pixel and a value", {10, 10, 120, 24}, 1, 1, 10, 1, true},
-	}
+	]
 	for test_case in cases {
 		memory: Bar_Frame
 		frame := bar_frame_begin(&memory)

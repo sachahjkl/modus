@@ -306,7 +306,7 @@ the_edges_of_a_place_and_of_a_work_row :: proc(t: ^testing.T) {
 		fits:          bool,
 	}
 	THIRD :: i64(SUBUNITS)
-	rows := [?]Row {
+	rows := Row .[
 		// 512 and 513 columns from the origin.
 		{0, 1523 * THIRD, true},
 		{0, 1526 * THIRD, false},
@@ -319,7 +319,7 @@ the_edges_of_a_place_and_of_a_work_row :: proc(t: ^testing.T) {
 		// The bound of a place on either side: far past an i16.
 		{PLACE_LIMIT - THIRD, PLACE_LIMIT, false},
 		{-PLACE_LIMIT, -PLACE_LIMIT + THIRD, false},
-	}
+	]
 	for row in rows {
 		columns, origin_column, fits := work_columns(row.low_x, row.high_x, 0)
 		testing.expect(t, fits == row.fits, "work_columns fits mismatch")

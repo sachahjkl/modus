@@ -36,7 +36,7 @@ a_home_is_read_at_its_border :: proc(t: ^testing.T) {
 	_, past_problem, _ := home_problem_of(past, room[:])
 	testing.expect_value(t, past_problem, Home_Problem.Too_Long)
 
-	for text in ([?]string{"modus://\xff", "http://a/\xc3", "\xed\xa0\x80"}) {
+	for text in (string.["modus://\xff", "http://a/\xc3", "\xed\xa0\x80"]) {
 		_, utf8_problem, _ := home_problem_of(text, room[:])
 		testing.expect(t, utf8_problem == .Not_Utf8, "non-utf8 text must be refused")
 	}
@@ -44,7 +44,7 @@ a_home_is_read_at_its_border :: proc(t: ^testing.T) {
 		text:    string,
 		address: Address_Problem,
 	}
-	for item in ([?]Refused{{"ftp://example.org", .Scheme_Unknown}, {"http://", .Host_Empty}, {"   ", .Empty}, {"http://a b", .Host_Byte_Refused}, {"http://a:0/", .Port_Refused}, {"http://a:65536/", .Port_Refused}}) {
+	for item in (Refused.[{"ftp://example.org", .Scheme_Unknown}, {"http://", .Host_Empty}, {"   ", .Empty}, {"http://a b", .Host_Byte_Refused}, {"http://a:0/", .Port_Refused}, {"http://a:65536/", .Port_Refused}]) {
 		_, problem, address_problem := home_problem_of(item.text, room[:])
 		testing.expect(t, problem == .Address_Refused && address_problem == item.address, "refused home address problem mismatch")
 	}
@@ -79,7 +79,7 @@ the_home_is_read_by_its_layer :: proc(t: ^testing.T) {
 	_, _ = strings.builder_write_repeated(&b_long, 'a', HOME_BYTES_MOST + 1)
 	too_long := strings.to_string(&b_long)
 
-	for text in ([?]string{"", "ftp://x", too_long}) {
+	for text in (string.["", "ftp://x", too_long]) {
 		bad := settings_record_of(&arena, text)
 		home, layer = home_of_record(bad, {defaults = bad, locks = bad}, room[:])
 		testing.expect(t, home == HOME_DEFAULT && layer == .Contract_Default, "refused home text must not be taken")

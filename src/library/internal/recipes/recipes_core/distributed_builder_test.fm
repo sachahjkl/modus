@@ -685,11 +685,11 @@ distributed_pool_refuses_unpaired_and_ungranted_machines :: proc(t: ^testing.T) 
 	no_objects := [1]Distributed_Peer{{identity = identity(world.c), purpose = .Builder, uses = {.Roles}}}
 	refusal, _ = distributed_builder_init(scheduler, peer, no_objects[:])
 	testing.expect_value(t, refusal, Distributed_Refusal.Peer_Lacks_Use)
-	bad := [?]Distributed_Peer{
+	bad := Distributed_Peer.[
 		{identity = {}, purpose = .Builder, uses = {.Roles, .Objects}},
 		{identity = identity(world.laptop), purpose = .Builder, uses = {.Roles, .Objects}},
 		{identity = identity(world.c), purpose = .None, uses = {.Roles, .Objects}},
-	}
+	]
 	for item in bad {
 		single := [1]Distributed_Peer{item}
 		refusal, _ = distributed_builder_init(scheduler, peer, single[:])

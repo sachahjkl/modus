@@ -23,7 +23,7 @@ the_pages_of_a_wait_room :: proc(t: ^testing.T) {
 	testing.expect_value(t, wait_room_words(0), u64(WORD_WAIT_INLINE))
 	// A room holds at least the words that it was asked for, and less than
 	// one page more.
-	for words in ([?]u64{1, WORD_WAIT_INLINE, WORD_WAIT_INLINE + 1, 1036, 4108, WORD_WAIT_MOST}) {
+	for words in (u64.[1, WORD_WAIT_INLINE, WORD_WAIT_INLINE + 1, 1036, 4108, WORD_WAIT_MOST]) {
 		held := wait_room_words(wait_room_pages(words))
 		testing.expect(t, held >= words && held < words + WAIT_ROOM_WORDS_OF_A_PAGE + WORD_WAIT_INLINE, "%d words hold %d")
 	}

@@ -445,7 +445,7 @@ device_identity_table_add :: proc "contextless" (table: ^Device_Identity_Table, 
 // Intel Ethernet controllers (I225-V, 82576 igb, 82574L e1000e), AMD Matisse,
 // Intel Sunrise Point-LP and QEMU xHCI controllers, and TPM 2.0.
 device_identity_table_default :: proc "contextless" () -> (table: Device_Identity_Table) {
-	defaults := [?]Device_Identity_Entry {
+	defaults := Device_Identity_Entry .[
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_BLOCK, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_NVME, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_SAMSUNG, pci_device_id = PCI_DEVICE_SAMSUNG_NVME_SM981, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
@@ -463,7 +463,7 @@ device_identity_table_default :: proc "contextless" () -> (table: Device_Identit
 		{pci_vendor_id = PCI_VENDOR_INTEL, pci_device_id = PCI_DEVICE_INTEL_7265, role = .Wireless_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_AMD, pci_device_id = PCI_DEVICE_AMD_MATISSE_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
-	}
+	]
 	for entry in defaults {
 		_ = device_identity_table_add(&table, entry)
 	}

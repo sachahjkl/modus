@@ -108,14 +108,14 @@ html_quirks_mode_of_word :: proc "contextless" (word: u64) -> (mode: Html_Quirks
 // ---- DOCTYPE quirks-mode classifier (WHATWG HTML 13.2.6.4.1).
 
 @(private = "file", rodata)
-QUIRKS_PUBLIC_EXACT := [?]string{
+QUIRKS_PUBLIC_EXACT := string.[
 	"-//W3O//DTD W3 HTML Strict 3.0//EN//",
 	"-/W3C/DTD HTML 4.0 Transitional/EN",
 	"HTML",
-}
+]
 
 @(private = "file", rodata)
-QUIRKS_PUBLIC_PREFIXES := [?]string{
+QUIRKS_PUBLIC_PREFIXES := string.[
 	"+//Silmaril//dtd html Pro v0r11 19970101//",
 	"-//AS//DTD HTML 3.0 asWedit + extensions//",
 	"-//AdvaSoft Ltd//DTD HTML 3.0 asWedit + extensions//",
@@ -171,19 +171,19 @@ QUIRKS_PUBLIC_PREFIXES := [?]string{
 	"-//W3O//DTD W3 HTML 3.0//",
 	"-//WebTechs//DTD Mozilla HTML 2.0//",
 	"-//WebTechs//DTD Mozilla HTML//",
-}
+]
 
 @(private = "file", rodata)
-LIMITED_QUIRKS_PUBLIC_PREFIXES := [?]string{
+LIMITED_QUIRKS_PUBLIC_PREFIXES := string.[
 	"-//W3C//DTD XHTML 1.0 Frameset//",
 	"-//W3C//DTD XHTML 1.0 Transitional//",
-}
+]
 
 @(private = "file", rodata)
-CONDITIONAL_QUIRKS_PUBLIC_PREFIXES := [?]string{
+CONDITIONAL_QUIRKS_PUBLIC_PREFIXES := string.[
 	"-//W3C//DTD HTML 4.01 Frameset//",
 	"-//W3C//DTD HTML 4.01 Transitional//",
-}
+]
 
 @(private = "file")
 QUIRKS_SYSTEM_EXACT :: "http://www.ibm.com/data/dtd/v11/ibmxhtml1-transitional.dtd"
@@ -515,7 +515,7 @@ script_data_scan_end :: proc "contextless" (
 
 // Sorted strictly ascending in ASCII byte order for binary search.
 @(rodata)
-NAMED_ENTITIES := [?]Named_Entity{
+NAMED_ENTITIES := Named_Entity.[
 	{"Alpha",   0x0391, 0},
 	{"Beta",    0x0392, 0},
 	{"Delta",   0x0394, 0},
@@ -594,7 +594,7 @@ NAMED_ENTITIES := [?]Named_Entity{
 	{"xi",      0x03BE, 0},
 	{"yen",     0x00A5, 0},
 	{"zeta",    0x03B6, 0},
-}
+]
 
 // decode_named_entity binary-searches NAMED_ENTITIES for `&name;`.
 decode_named_entity :: proc "contextless" (entity: string) -> (r1: rune, r2: rune, refusal: Html_Extension_Refusal) {

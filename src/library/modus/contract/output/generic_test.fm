@@ -17,7 +17,7 @@ op :: #import "modus:contract/operation"
 @(test)
 a_generic_record_output_takes_only_a_fixed_type :: proc(t: ^testing.T) {
 	for wirings in module.Wiring_Count {
-		for fixed in ([?]bool{false, true}) {
+		for fixed in (bool.[false, true]) {
 			testing.expect(t, generic_writer_step_of(0, .Paired, wirings, fixed) == .Paired_Source, "Paired with %v, fixed %v")
 		}
 	}
@@ -26,7 +26,7 @@ a_generic_record_output_takes_only_a_fixed_type :: proc(t: ^testing.T) {
 	testing.expect_value(t, generic_writer_step_of(0, .Unpaired, .Many_Types, false), Generic_Writer_Step.Not_Fixed)
 	testing.expect_value(t, generic_writer_step_of(0, .Unpaired, .Many_Types, true), Generic_Writer_Step.Not_Fixed)
 	// A record output of a record: its own record, whatever the rest says.
-	for record in ([?]u32{1, max(u32)}) {
+	for record in (u32.[1, max(u32)]) {
 		testing.expect_value(t, generic_writer_step_of(record, .Unpaired, .Many_Types, false), Generic_Writer_Step.Declared)
 	}
 	testing.expect_value(t, generic_writer_step_of(0, .Unpaired, .One, true), Generic_Writer_Step.Fixed_Type)

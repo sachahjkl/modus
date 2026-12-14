@@ -462,7 +462,7 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 	testing.expect(t, !bad_strict_ok)
 	_, bad_conflict_ok := commands.parse_default_plan_lex(arena, `owners = [ { owner = "linux", budget_pages = 100, budget_share_parts = 256 } ]`)
 	testing.expect(t, !bad_conflict_ok)
-	bad_endpoints := [?]string{
+	bad_endpoints := string.[
 		`owners = [{owner = "source", network_host = "a.test", network_port = 443, network_redirect_hosts = ["b.test"]}]`,
 		`owners = [{owner = "source", network_host = "a.test", network_port = 443, trust_store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", network_redirect_hosts = "a.test"}]`,
 		`owners = [{owner = "source", network_host = "a.test", network_port = 443, trust_store = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", network_redirect_hosts = []}]`,
@@ -485,7 +485,7 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 		`owners = [{owner = "source", network_host = "a.test", network_port = 65536}]`,
 		`owners = [{owner = "source", network_host = "a.test", network_host = "b.test", network_port = 443}]`,
 		`owners = [{owner = "source", network_host = "a.test", network_port = 1, network_port = 443}]`,
-	}
+	]
 	for bad_endpoint in bad_endpoints {
 		_, accepted := commands.parse_default_plan_lex(arena, bad_endpoint)
 		testing.expect(t, !accepted)
@@ -595,8 +595,8 @@ test_desktop_resources_and_image_tree :: proc(t: ^testing.T, arena: ^memory.Aren
 }
 
 test_integer_export :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	sources := [?]string{`@(export, link_name = "power")
-power :: proc "c" (base, exponent: i64) -> i64 { return base }`}
+	sources := string.[`@(export, link_name = "power")
+power :: proc "c" (base, exponent: i64) -> i64 { return base }`]
 	exports, _ := module_program.scan_module_exports_and_records(arena, sources[:], nil)
 	if !testing.expect(t, len(exports) == 1 && len(exports[0].param_types) == 2, "keep both arguments") do return
 	testing.expect(t, exports[0].param_names[0] == "base" && exports[0].param_names[1] == "exponent")
@@ -604,28 +604,28 @@ power :: proc "c" (base, exponent: i64) -> i64 { return base }`}
 }
 
 test_compact_process_floor :: proc(t: ^testing.T, arena: ^memory.Arena) {
-	decoys := [?]string{
+	decoys := string.[
 		`example :: "; entry :: proc() {}"; // ; entry :: proc() {}`,
 		`outer :: proc() { a := "}"; entry :: proc() {} }`,
 		`outer :: proc() {
 entry :: proc() {}
 MODULE_BUDGET :: system.Stated_Budget{threads = 99}
 }`,
-	}
+	]
 	empty, _ := module_program.scan_module_exports_and_records(arena, decoys[:], nil)
 	ignored := module_program.scan_module_floor_spec(arena, decoys[:], false)
 	testing.expect_value(t, len(empty), 0)
 	testing.expect_value(t, ignored.threads, u64(0))
 
-	nested := [?]string{`@(export) outer :: proc() { entry :: proc() -> int { return 1 } }`}
+	nested := string.[`@(export) outer :: proc() { entry :: proc() -> int { return 1 } }`]
 	outer, _ := module_program.scan_module_exports_and_records(arena, nested[:], nil)
 	testing.expect_value(t, len(outer), 1)
 	if len(outer) != 1 do return
 	testing.expect_value(t, outer[0].link_name, "outer")
 	testing.expect_value(t, outer[0].return_type, "")
 
-	layouts := [?]string{
-		`#module counter; #import "modus:system"; PAGES :: 17; MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = PAGES, threads = 3}; MODULE_START_OBJECTS :: [?]system.Start_Object{PAGES, 5}; MODULE_START_BUDGETS :: [?]u64{7, PAGES}; @(export, link_name = "entry") run :: proc "c" (ctx: ^system.Context) -> ! { system.stop(.Done); }`,
+	layouts := string.[
+		`#module counter; #import "modus:system"; PAGES :: 17; MODULE_BUDGET :: system.Stated_Budget{working_memory_pages = PAGES, threads = 3}; MODULE_START_OBJECTS :: system.Start_Object.[PAGES, 5]; MODULE_START_BUDGETS :: u64.[7, PAGES]; @(export, link_name = "entry") run :: proc "c" (ctx: ^system.Context) -> ! { system.stop(.Done); }`,
 		`#module counter
 #import "modus:system"
 PAGES :: 17
@@ -633,18 +633,21 @@ MODULE_BUDGET :: system.Stated_Budget{
 	working_memory_pages = PAGES, // start with the stated pages
 	threads = 3,
 }
-MODULE_START_OBJECTS :: [?]system.Start_Object{PAGES, 5}
-MODULE_START_BUDGETS :: [?]u64{7, PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[
+	PAGES, // first region
+	5,
+]
+MODULE_START_BUDGETS :: u64.[7, PAGES]
 @(export, link_name = "entry")
 run :: proc "c" (
 	ctx: ^system.Context,
 ) -> ! {
 	system.stop(.Done)
 }`,
-	}
+	]
 	compact := ""
 	for layout, index in layouts {
-		sources := [?]string{layout}
+		sources := string.[layout]
 		exports, records := module_program.scan_module_exports_and_records(arena, sources[:], nil)
 		testing.expect_value(t, len(exports), 1)
 		if len(exports) != 1 do return
@@ -673,7 +676,7 @@ test_floor_spec_scanner :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	comp_spec := commands.scan_module_floor_spec(arena, "src/modules/system/compositor", "compositor")
 	testing.expect_value(t, comp_spec.threads, u64(4))
 	testing.expect_value(t, comp_spec.screen_pictures, u64(2))
-	testing.expect_value(t, len(comp_spec.start_objects), 3)
+	if !testing.expect_value(t, len(comp_spec.start_objects), 3) do return
 	testing.expect_value(t, comp_spec.start_objects[0], u64(2026))
 	testing.expect_value(t, comp_spec.start_objects[1], u64(354))
 }

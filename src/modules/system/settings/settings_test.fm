@@ -51,7 +51,7 @@ settings_layout_refuses_each_size_out_of_range :: proc(t: ^testing.T) {
 	table: interface.Draw_Table
 	texts: Frame_Texts
 	frame_texts_of(&texts, settings.choice_default())
-	bad_sizes := [?][2]int{
+	bad_sizes := ([2]int).[
 		{0, HEIGHT},
 		{WIDTH, 0},
 		{-1, HEIGHT},
@@ -60,7 +60,7 @@ settings_layout_refuses_each_size_out_of_range :: proc(t: ^testing.T) {
 		{WIDTH, layout.LENGTH_LIMIT + 1},
 		{min(int), min(int)},
 		{max(int), max(int)},
-	}
+	]
 	for size in bad_sizes {
 		boxes, ok := settings_layout(&table, &texts, size[0], size[1], 0, tokens)
 		testing.expect(t, !ok, "out-of-range size was taken")
@@ -90,8 +90,8 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect_value(t, int(full.languages.count), len(common_languages))
-	choices := [?]settings.Choice{settings.choice_default(), full}
-	heights := [?]int{LEAST_HEIGHT, HEIGHT, LARGEST_HEIGHT}
+	choices := settings.Choice.[settings.choice_default(), full]
+	heights := int.[LEAST_HEIGHT, HEIGHT, LARGEST_HEIGHT]
 	for category in Navigation_Category {
 		for choice in choices {
 			texts: Frame_Texts
@@ -196,7 +196,7 @@ settings_layout_scrolls_inside_the_content :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	view := area_of(&layout_tree, boxes.view)
 	testing.expect(t, boxes.scroll_bar != layout.NO_BOX && boxes.content_height > view.height)
-	for scroll in ([?]int{-1, min(int), boxes.content_height, boxes.content_height + 1, layout.LENGTH_LIMIT + 1, max(int)}) {
+	for scroll in (int.[-1, min(int), boxes.content_height, boxes.content_height + 1, layout.LENGTH_LIMIT + 1, max(int)]) {
 		scrolled, scrolled_ok := settings_layout(&table, &texts, LEAST_WIDTH, LEAST_HEIGHT, scroll, tokens)
 		testing.expect(t, scrolled_ok)
 		testing.expect(t, scrolled.scroll >= 0 && scrolled.scroll <= boxes.content_height - view.height, "scroll out of range")
@@ -223,7 +223,7 @@ settings_labels_are_whole_and_distinct :: proc(t: ^testing.T) {
 		labels[count] = language.name
 		count += 1
 	}
-	for label in ([?]string{LANGUAGE_UP, LANGUAGE_REMOVE}) {
+	for label in (string.[LANGUAGE_UP, LANGUAGE_REMOVE]) {
 		labels[count] = label
 		count += 1
 	}
@@ -246,7 +246,7 @@ settings_zone_list :: proc(t: ^testing.T) {
 	testing.expect_value(t, zone_places[0].minutes, settings.ZONE_OFFSET_MINUTES_LEAST)
 	testing.expect_value(t, zone_places[len(zone_places) - 1].minutes, settings.ZONE_OFFSET_MINUTES_MOST)
 	choice := settings.choice_default()
-	for zone in ([?]i32{settings.ZONE_OFFSET_MINUTES_LEAST, 0, 330, settings.ZONE_OFFSET_MINUTES_MOST}) {
+	for zone in (i32.[settings.ZONE_OFFSET_MINUTES_LEAST, 0, 330, settings.ZONE_OFFSET_MINUTES_MOST]) {
 		choice.zone_offset_minutes = zone
 		texts: Frame_Texts
 		frame_texts_of(&texts, choice)
@@ -322,13 +322,13 @@ settings_declined_notice :: proc(t: ^testing.T) {
 	one := declined_notice_write(buffer[:], 1)
 	testing.expect(t, len(one) > 2 && one[:2] == "1 " && one[len(one) - 9:] == "it again.", "notice of one window mismatch")
 	ENDING :: "shows it again."
-	for count in ([?]int{2, 64, max(int)}) {
+	for count in (int.[2, 64, max(int)]) {
 		notice := declined_notice_write(buffer[:], count)
 		testing.expect(t, len(notice) >= len(ENDING) && notice[len(notice) - len(ENDING):] == ENDING, "notice of multiple windows is cut")
 	}
 	tokens, _ := layout.tokens_for(.Dark, .Standard)
 	table: interface.Draw_Table
-	for width in ([?]int{LEAST_WIDTH, LARGEST_WIDTH}) {
+	for width in (int.[LEAST_WIDTH, LARGEST_WIDTH]) {
 		texts: Frame_Texts
 		frame_texts_of(&texts, settings.choice_default(), 3)
 		boxes, ok := settings_layout(&table, &texts, width, LARGEST_HEIGHT, 0, tokens)
@@ -506,9 +506,9 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 	table: interface.Draw_Table
 	texts: Frame_Texts
 	frame_texts_of(&texts, settings.choice_default())
-	for appearance in ([?]graphics.Appearance{.Dark, .Light}) {
+	for appearance in (graphics.Appearance.[.Dark, .Light]) {
 		tokens, _ := layout.tokens_for(appearance, .Standard)
-		for width in ([?]int{LEAST_WIDTH, WIDTH, TWO_COLUMNS_WIDTH, LARGEST_WIDTH}) {
+		for width in (int.[LEAST_WIDTH, WIDTH, TWO_COLUMNS_WIDTH, LARGEST_WIDTH]) {
 			boxes, ok := settings_layout(&table, &texts, width, HEIGHT, 0, tokens, &set, .System)
 			testing.expect(t, ok, "settings_layout failed with discovered module")
 			tree := &layout_tree
@@ -589,14 +589,14 @@ settings_names_are_complete_words_and_menu_has_title :: proc(t: ^testing.T) {
 	testing.expect_value(t, discovered_title_format(buffer[:], ""), 0)
 	testing.expect_value(t, discovered_title_format(nil, "bar_edge"), 0)
 
-	cases := [?][2]string{
+	cases := ([2]string).[
 		{"bar_edge", "Bar edge"},
 		{"do_not_disturb", "Do not disturb"},
 		{"notification_show_milliseconds", "Notification show milliseconds"},
 		{"sample_interval", "Sample interval"},
 		{"delay_ms", "Delay milliseconds"},
 		{"__extra__sep__", "Extra sep"},
-	}
+	]
 	for entry in cases {
 		length := discovered_title_format(buffer[:], entry[0])
 		testing.expect_value(t, string(buffer[:length]), entry[1])
@@ -789,7 +789,7 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	table: interface.Draw_Table
 	texts: Frame_Texts
 	frame_texts_of(&texts, settings.choice_default())
-	resolutions := [?][2]int{{640, 480}, {900, 640}, {1280, 800}}
+	resolutions := ([2]int).[{640, 480}, {900, 640}, {1280, 800}]
 	for res in resolutions {
 		// Display: Font Picker fits inside Display card.
 		d_boxes, d_ok := settings_layout(&table, &texts, res[0], res[1], 0, tokens, nil, .Display)
@@ -849,10 +849,10 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 	testing.expect(t, !def_ok)
 	testing.expect(t, !apply_requested_category(), "default category must not trigger switch")
 
-	deep_cases := [?]struct {
+	deep_cases := (struct {
 		req: settings.Open_Category,
 		nav: Navigation_Category,
-	}{
+	}).[
 		{.Display, .Display},
 		{.Keyboard, .Keyboard},
 		{.Pointer, .Pointer_And_Input},
@@ -862,7 +862,7 @@ settings_phase2b_overhaul_tests :: proc(t: ^testing.T) {
 		{.Network, .Network},
 		{.Region, .Region_And_Language},
 		{.System, .System},
-	}
+	]
 	for tc in deep_cases {
 		search_length = 4
 		view_scroll = 120
@@ -1025,7 +1025,7 @@ settings_pending_volume :: proc(t: ^testing.T) {
 	state: interface.Interface_State
 	state.focus = interface.identity("master volume slider")
 	focus: interface.Area
-	volumes := [?]settings.Master_Volume{55, 60, 50}
+	volumes := settings.Master_Volume.[55, 60, 50]
 	for expected, step in volumes {
 		window_store_sync()
 		input: interface.Input
@@ -1070,7 +1070,7 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 	owner_put(&owner_queue, choice, 0, {master_volume = true})
 
 	// Both wakes can arrive before the next frame.
-	picture := [?]u8{1}
+	picture := u8.[1]
 	resources: Startup_Resources
 	resources.fonts.scripts.bytes = picture[:]
 	startup_fonts_check(&resources)
@@ -1080,7 +1080,7 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 	testing.expect(t, resources.outline_problem.kind == .Too_Short && len(resources.fonts.outlines.bytes) == 0)
 	buffer: [128]u64
 	bytes := ([^]u8)(&buffer[0])[:size_of(buffer)]
-	fonts := [?]font_outlines.Font_Input{{name = "test", bytes = picture[:]}}
+	fonts := font_outlines.Font_Input.[{name = "test", bytes = picture[:]}]
 	size, ok := font_outlines.resource_write(fonts[:], bytes)
 	testing.expect(t, ok)
 	resources.fonts.outlines.bytes = bytes[:size]
@@ -1107,7 +1107,7 @@ settings_startup_handoff :: proc(t: ^testing.T) {
 settings_keyboard_click :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&layout_tree_lock)
 	defer sync.spin_lock_release(&layout_tree_lock)
-	for word in ([?]u64{2, max(u64)}) {
+	for word in (u64.[2, max(u64)]) {
 		private_store, valid := private_store_of(word, true)
 		testing.expect(t, !valid && !private_store)
 	}
@@ -1217,11 +1217,11 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 }
 
 settings_repeat_controls :: proc(t: ^testing.T) {
-	for bad in ([?]string{"", "-1", "1.5", "12a", "1001", "42949672960"}) {
+	for bad in (string.["", "-1", "1.5", "12a", "1001", "42949672960"]) {
 		_, ok := repeat_number(.Repeat_Rate, bad)
 		testing.expect(t, !ok)
 	}
-	for bad in ([?]string{"0", "4294967296", "42949672960"}) {
+	for bad in (string.["0", "4294967296", "42949672960"]) {
 		_, ok := repeat_number(.Repeat_Delay, bad)
 		testing.expect(t, !ok)
 	}
@@ -1237,7 +1237,7 @@ settings_repeat_controls :: proc(t: ^testing.T) {
 	field := interface.identity_with(interface.identity("repeat number"), int(settings.Setting.Repeat_Rate))
 	rate_edit = {}
 	defer rate_edit = {}
-	for expected, step in ([?]u32{50, 51, 0, 50, 37, 50}) {
+	for expected, step in (u32.[50, 51, 0, 50, 37, 50]) {
 		input: interface.Input
 		state.focus = slider
 		switch step {

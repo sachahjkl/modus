@@ -13,8 +13,8 @@ _ft :: #import "std:testing"
 a_reserved_word_is_refused :: proc(t: ^testing.T) {
 	table: Table
 	testing.expect_value(t, mark(&table, 7), Mark_Result.Marked)
-	for index in ([?]int{0, 1, 2, 3, 5, 6}) {
-		for word in ([?]u64{1, max(u64)}) {
+	for index in (int.[0, 1, 2, 3, 5, 6]) {
+		for word in (u64.[1, max(u64)]) {
 			request: [7]u64
 			request[4] = 7
 			request[index] = word
@@ -81,13 +81,13 @@ the_marks_of_the_table :: proc(t: ^testing.T) {
 @(test)
 a_late_close_marks_nothing :: proc(t: ^testing.T) {
 	for first_ask in First_Stop_Ask {
-		for stopped in ([?]bool{false, true}) {
+		for stopped in (bool.[false, true]) {
 			testing.expect(t, close_marks(first_ask, stopped) == (first_ask == .None && !stopped), "%v, stopped %v")
 		}
 	}
 	for terminal_first_ask in First_Stop_Ask {
 		for writer_first_ask in First_Stop_Ask {
-			for writer_stopped in ([?]bool{false, true}) {
+			for writer_stopped in (bool.[false, true]) {
 				expected := terminal_first_ask == .Principal && writer_first_ask == .None && !writer_stopped
 				testing.expect_value(t, writer_close_marks(terminal_first_ask, writer_first_ask, writer_stopped), expected)
 			}

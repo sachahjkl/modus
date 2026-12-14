@@ -24,7 +24,7 @@ put_object_refusals :: proc(t: ^testing.T) {
 	defer _rt.heap_free(ledger)
 	big := ([^]u8)(_rt.heap_alloc(PUT_OBJECT_BYTES_MOST + 1))[:PUT_OBJECT_BYTES_MOST + 1]
 	defer _rt.heap_free(raw_data(big))
-	not_a_tree := [?]u8{'M', 'O', 'D', 'T', 'R', 'E', 'E', '1', 9, 9}
+	not_a_tree := u8.['M', 'O', 'D', 'T', 'R', 'E', 'E', '1', 9, 9]
 	one_byte := [1]u8{1}
 	Refusal_Case :: struct {
 		kind:      i64,
@@ -32,7 +32,7 @@ put_object_refusals :: proc(t: ^testing.T) {
 		principal: u64,
 		refusal:   pr.Recipe_Refusal,
 	}
-	cases := [?]Refusal_Case{
+	cases := Refusal_Case.[
 		{-1, one_byte[:], 7, .Bad_Input_Kind},
 		{min(i64), one_byte[:], 7, .Bad_Input_Kind},
 		{0, one_byte[:], 7, .Bad_Input_Kind},
@@ -42,7 +42,7 @@ put_object_refusals :: proc(t: ^testing.T) {
 		{1, big, 7, .Arguments_Too_Large},
 		{2, not_a_tree[:], 7, .Malformed_Output},
 		{1, one_byte[:], max(u64), .Bad_Head_Value},
-	}
+	]
 	for each in cases {
 		_, refusal := put_object(state, ledger, each.principal, NOW, each.kind, each.bytes)
 		testing.expect(t, refusal == each.refusal, "put_object returns expected refusal")

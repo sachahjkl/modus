@@ -63,7 +63,7 @@ the_edges_of_a_text_view_are_written :: proc(t: ^testing.T) {
 		area:    int, // The bytes of the area after the write.
 		records: int, // The records of the fact.
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{0, 0, 1},
 		{1, 0, 1},
 		{4, 0, 1},
@@ -73,7 +73,7 @@ the_edges_of_a_text_view_are_written :: proc(t: ^testing.T) {
 		{room_in_first + 1, room_in_first + 1, 2},
 		// A record of 24 bytes and the full area: 1048 bytes, 8 records.
 		{op.LOG_FACT_TEXT_AREA_BYTES_MOST, op.LOG_FACT_TEXT_AREA_BYTES_MOST, op.LOG_FACT_RECORDS_MOST - 1},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		text := repeat_byte(&arena, 'a', item.length)

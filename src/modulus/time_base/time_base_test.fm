@@ -174,7 +174,7 @@ the_bound_of_a_wait :: proc(t: ^testing.T) {
 	testing.expect_value(t, bound_cycles(seconds * MICROSECONDS_IN_A_SECOND, FREQUENCY_MOST), seconds * FREQUENCY_MOST)
 	// An unknown frequency gives a bound that is never shorter than the
 	// bound of a frequency that the kernel takes.
-	for frequency in ([?]u64{FREQUENCY_LEAST, 3_800_000_000, FREQUENCY_MOST}) {
+	for frequency in (u64.[FREQUENCY_LEAST, 3_800_000_000, FREQUENCY_MOST]) {
 		testing.expect(t, bound_cycles(10_000, 0) >= bound_cycles(10_000, frequency), "unknown frequency bound too short")
 	}
 }

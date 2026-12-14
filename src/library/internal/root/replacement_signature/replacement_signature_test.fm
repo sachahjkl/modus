@@ -120,18 +120,18 @@ test_the_decision_of_the_root_service :: proc(t: ^testing.T) {
 	defer ed25519.private_key_clear(&key)
 	other, _ := key_of(t, OTHER_SEED)
 	defer ed25519.private_key_clear(&other)
-	rows := [?]replacement_list.Row {
+	rows := replacement_list.Row .[
 		signed_row(&key, 1, 2), // Signed by the signing key of the system.
 		signed_row(&other, 1, 4), // Signed by another key.
 		{from = hash_filled(1), to = hash_filled(5), scope = u32(replacement_list.Scope.System)}, // No signature.
-	}
+	]
 	list := list_encode(&arena, rows[:])
 
 	Case :: struct {
 		to:       u8,
 		decision: Decision,
 	}
-	cases := [?]Case{{2, .Accepted}, {4, .Not_Authentic}, {5, .Not_Authentic}, {3, .No_Row}}
+	cases := Case.[{2, .Accepted}, {4, .Not_Authentic}, {5, .Not_Authentic}, {3, .No_Row}]
 	for item in cases {
 		decision, problem := system_decision(list, hash_filled(1), hash_filled(item.to), public_key)
 		testing.expect_value(t, decision, item.decision)

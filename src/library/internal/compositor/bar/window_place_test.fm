@@ -39,15 +39,15 @@ kept_on_screen :: proc(x, y: int, frame: Window_Frame, screen_width, screen_heig
 // (not a multiple of 8), the heights 768 and 765, and the reference screen.
 @(test)
 dragged_window_stays_on_screen :: proc(t: ^testing.T) {
-	sizes := [?][2]int{{1280, 768}, {1366, 765}, {1024, 768}, {reference_screen.WIDTH, reference_screen.HEIGHT}}
+	sizes := ([2]int).[{1280, 768}, {1366, 765}, {1024, 768}, {reference_screen.WIDTH, reference_screen.HEIGHT}]
 	for size in sizes {
 		screen_width, screen_height := size[0], size[1]
-		surface_widths := [?]int{100, 480, screen_width - 4, screen_width + 300}
+		surface_widths := int.[100, 480, screen_width - 4, screen_width + 300]
 		for surface_width in surface_widths {
 			frame := frame_of(surface_width)
 			for held_x := 0; held_x < frame.outer_width - frame.border; held_x += 1 {
 				for held_y in 0 ..< 24 {
-					pointers := [?][2]int{{0, 0}, {screen_width - 1, 0}, {0, screen_height - 1}, {screen_width - 1, screen_height - 1}, {screen_width / 2, screen_height / 2}}
+					pointers := ([2]int).[{0, 0}, {screen_width - 1, 0}, {0, screen_height - 1}, {screen_width - 1, screen_height - 1}, {screen_width / 2, screen_height / 2}]
 					for pointer in pointers {
 						x, y := dragged_window_place(pointer[0], pointer[1], held_x, held_y, frame, top_bar_work(screen_width, screen_height))
 						if !kept_on_screen(x, y, frame, screen_width, screen_height) {

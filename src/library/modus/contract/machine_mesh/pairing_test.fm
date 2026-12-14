@@ -113,7 +113,7 @@ pairing_code_text_round_trips_and_refuses_each_bad_text :: proc(t: ^testing.T) {
 	testing.expect_value(t, again_status, Pairing_Status.Ok)
 	testing.expect_value(t, again, secret)
 
-	refused_texts := [?]string{"", "K", "K7QM2ZX4R", "K7QM2ZX4RAA", "K7QM2ZX4R0", "K7QM2ZX4R1", "K7QM2ZX4R8", "K7QM2-X4RA", "K7QM2 X4RA", "K7QM2ZX4R\x00", "K7QM2ZX4R\xff"}
+	refused_texts := string.["", "K", "K7QM2ZX4R", "K7QM2ZX4RAA", "K7QM2ZX4R0", "K7QM2ZX4R1", "K7QM2ZX4R8", "K7QM2-X4RA", "K7QM2 X4RA", "K7QM2ZX4R\x00", "K7QM2ZX4R\xff"]
 	for text in refused_texts {
 		_, status := pairing_code_of_text(transmute([]u8)text)
 		testing.expect_value(t, status, Pairing_Status.Refused_Bad_Code_Text)
@@ -338,14 +338,14 @@ Expiry_Case :: struct {
 pairing_code_ends_ten_minutes_after_its_start_and_never_before_it :: proc(t: ^testing.T) {
 	binding := pairing_test_binding(7)
 	random_bytes := [8]u8{9, 9, 9, 9, 9, 9, 0, 0}
-	cases := [?]Expiry_Case {
+	cases := Expiry_Case .[
 		{START_MS, false},
 		{START_MS + PAIRING_CODE_LIFETIME_MS - 1, false},
 		{START_MS + PAIRING_CODE_LIFETIME_MS, true},
 		{START_MS + PAIRING_CODE_LIFETIME_MS + 1, true},
 		{START_MS - 1, true}, // A clock that went back.
 		{max(u64), true},
-	}
+	]
 	for item in cases {
 		session: Pairing_Session
 		ledger: Pairing_Code_Ledger

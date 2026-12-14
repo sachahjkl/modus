@@ -247,7 +247,7 @@ pin_version :: proc "contextless" (pin: ^Pin) -> string {
 // of Lex, which this contract cannot import; a host test of the tool
 // compares the two.
 @(rodata)
-WORDS_OF_LEX := [?]string{"_", "let", "in", "with", "if", "then", "else", "true", "false", "match"}
+WORDS_OF_LEX := string.["_", "let", "in", "with", "if", "then", "else", "true", "false", "match"]
 
 // name_valid keeps a name that a Lex literal and the Nix reader both read:
 // lower case letters, digits and _, from a letter, and no word of Lex.

@@ -64,7 +64,7 @@ snapshot_domain_equal :: proc(a, b: ^Principals_State) -> bool {
 
 @(test)
 action_enum_borders_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
-	for bad in ([?]u32{0, u32(max(rd.Session_Action)) + 1, max(u32)}) {
+	for bad in (u32.[0, u32(max(rd.Session_Action)) + 1, max(u32)]) {
 		_, ok := rd.session_action_from_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -76,7 +76,7 @@ action_enum_borders_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok && got == a)
 	}
 
-	for bad in ([?]u32{0, u32(max(rd.Client_Key_Action)) + 1, max(u32)}) {
+	for bad in (u32.[0, u32(max(rd.Client_Key_Action)) + 1, max(u32)]) {
 		_, ok := rd.client_key_action_from_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -88,7 +88,7 @@ action_enum_borders_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok && got == a)
 	}
 
-	for bad in ([?]u32{0, u32(max(rd.Start_Policy_Action)) + 1, max(u32)}) {
+	for bad in (u32.[0, u32(max(rd.Start_Policy_Action)) + 1, max(u32)]) {
 		_, ok := rd.start_policy_action_from_word(bad)
 		testing.expect(t, !ok)
 	}
@@ -141,7 +141,7 @@ principal_registration_refusals_and_capacity_overflow_keep_state_intact :: proc(
 	testing.expect(t, snapshot_domain_equal(&state, &before))
 
 	// Refused: empty, a space, a slash, a byte past ASCII, a zero byte.
-	for bad_name in ([?]string{"", "alice bob", "alice/bob", "al\xffce", "al\x00ce"}) {
+	for bad_name in (string.["", "alice bob", "alice/bob", "al\xffce", "al\x00ce"]) {
 		before = state
 		inp := rd.Register_Principal_Input{principal_id = 1, public_key = make_key(1)}
 		inp.name, inp.name_length = fill_name(bad_name)
@@ -162,7 +162,7 @@ principal_registration_refusals_and_capacity_overflow_keep_state_intact :: proc(
 
 	// Each name that the core takes is taken: a capital letter, a first
 	// digit, a dot, one byte and the whole capacity.
-	for good_name, index in ([?]string{"Alice", "1alice", "a.b", "z", "abcdefghijklmnopqrstuvw"}) {
+	for good_name, index in (string.["Alice", "1alice", "a.b", "z", "abcdefghijklmnopqrstuvw"]) {
 		probe: Principals_State
 		state_init(&probe)
 		inp := rd.Register_Principal_Input{principal_id = 1, public_key = make_key(u8(40 + index))}
@@ -211,14 +211,14 @@ principal_registration_refusals_and_capacity_overflow_keep_state_intact :: proc(
 
 	// Register remaining named principals up to MAX_PRINCIPALS - 1; once full,
 	// any slot past capacity is refused without mutating state.
-	extra_names := [?]string{"bob", "carol", "dave", "erin", "frank", "grace"}
+	extra_names := string.["bob", "carol", "dave", "erin", "frank", "grace"]
 	for idx in u64(2) ..< MAX_PRINCIPALS {
 		inp := rd.Register_Principal_Input{principal_id = idx, public_key = make_key(u8(20 + idx))}
 		inp.name, inp.name_length = fill_name(extra_names[idx - 2])
 		testing.expect_value(t, register_principal(&state, &inp), Principals_Refusal.None)
 	}
 	testing.expect_value(t, state.counters.principal_count, u64(MAX_PRINCIPALS))
-	for past in ([?]u64{MAX_PRINCIPALS, 99, max(u64)}) {
+	for past in (u64.[MAX_PRINCIPALS, 99, max(u64)]) {
 		before = state
 		overflow := rd.Register_Principal_Input{principal_id = past, public_key = make_key(99)}
 		overflow.name, overflow.name_length = fill_name("overflow")
@@ -244,14 +244,14 @@ session_lifecycle_protects_machine_and_updates_client_keys :: proc(t: ^testing.T
 	testing.expect(t, snapshot_domain_equal(&state, &before))
 
 	// Principal 0 cannot be locked, unlocked, or stopped.
-	for protected_act in ([?]rd.Session_Action{.Unlock, .Lock, .Stop_Session}) {
+	for protected_act in (rd.Session_Action.[.Unlock, .Lock, .Stop_Session]) {
 		before = state
 		testing.expect_value(t, session_transition(&state, &rd.Session_Transition_Input{principal_id = 0, action_word = u32(protected_act)}), Principals_Refusal.Machine_Principal_Protected)
 		testing.expect(t, snapshot_domain_equal(&state, &before))
 	}
 
 	// Locked principal cannot be locked, stopped, or brought to front.
-	for conflict_act in ([?]rd.Session_Action{.Lock, .Stop_Session, .Bring_To_Front}) {
+	for conflict_act in (rd.Session_Action.[.Lock, .Stop_Session, .Bring_To_Front]) {
 		before = state
 		testing.expect_value(t, session_transition(&state, &rd.Session_Transition_Input{principal_id = 1, action_word = u32(conflict_act)}), Principals_Refusal.Session_State_Conflict)
 		testing.expect(t, snapshot_domain_equal(&state, &before))
@@ -419,7 +419,7 @@ client_keys_and_start_policy_refuse_every_invalid_edge :: proc(t: ^testing.T) {
 	before := state
 	_, r_zero := client_key_command(&state, &rd.Client_Key_Input{principal_id = 0, action_word = u32(rd.Client_Key_Action.Allow), client_uses_word = remote.client_uses_word({.Calls})})
 	testing.expect_value(t, r_zero, Principals_Refusal.Zero_Client_Key)
-	for bad_uses in ([?]u64{0, remote.client_uses_word({.Input}), remote.client_uses_word({.Calls, .Input}), u64(1) << 3, max(u64)}) {
+	for bad_uses in (u64.[0, remote.client_uses_word({.Input}), remote.client_uses_word({.Calls, .Input}), u64(1) << 3, max(u64)]) {
 		_, r_uses := client_key_command(&state, &rd.Client_Key_Input{principal_id = 0, action_word = u32(rd.Client_Key_Action.Allow), client_key = make_key(70), client_uses_word = bad_uses})
 		testing.expect_value(t, r_uses, Principals_Refusal.Bad_Client_Uses)
 	}

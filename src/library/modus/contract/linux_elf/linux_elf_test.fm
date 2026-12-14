@@ -116,7 +116,7 @@ test_syscall_abi_layouts_and_borders :: proc(t: ^testing.T) {
 		num:  u64,
 		want: Linux_Syscall,
 	}
-	cases := [?]Syscall_Case{
+	cases := Syscall_Case.[
 		{0, .Read},
 		{1, .Write},
 		{2, .Open},
@@ -174,7 +174,7 @@ test_syscall_abi_layouts_and_borders :: proc(t: ^testing.T) {
 		{316, .Renameat2},
 		{318, .Getrandom},
 		{332, .Statx},
-	}
+	]
 	for c in cases {
 		call, ok := linux_syscall_of_word(c.num)
 		testing.expect(t, ok && call == c.want, "syscall number mapping mismatch")
@@ -461,8 +461,8 @@ test_sysv_stack_build_layout_and_alignment :: proc(t: ^testing.T) {
 	target := Flat_Target{base = stack_base, mem = stack_mem[:]}
 	ops := Elf64_Memory_Ops{user_data = &target, write_bytes = flat_write_bytes}
 
-	argv := [?]string{"/bin/hello", "--flag"}
-	envp := [?]string{"HOME=/", "PATH=/bin"}
+	argv := string.["/bin/hello", "--flag"]
+	envp := string.["HOME=/", "PATH=/bin"]
 	rand_bytes := [16]u8{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
 
 	rsp, err := sysv_stack_build(

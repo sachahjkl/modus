@@ -156,7 +156,7 @@ test_workspace_path_rejection :: proc(t: ^testing.T) {
 	owner := test_owner('P')
 	testing.expect(t, workspace_engine_create(&test_ws_engine, owner, "work") == .Ok)
 
-	bad_paths := [?]string{
+	bad_paths := string.[
 		"",
 		"..",
 		".",
@@ -167,7 +167,7 @@ test_workspace_path_rejection :: proc(t: ^testing.T) {
 		"a/./b",
 		"has\x00nul",
 		"has\nnewline",
-	}
+	]
 	for p in bad_paths {
 		_, ms := workspace_engine_mkdir(&test_ws_engine, owner, "work", p, false)
 		testing.expectf(t, ms == .Invalid_Path, "mkdir should reject %q, got %v", p, ms)

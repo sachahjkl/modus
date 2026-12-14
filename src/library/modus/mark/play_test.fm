@@ -11,7 +11,7 @@ _ft :: #import "std:testing"
 // start of the next one; the order is not the same in each round.
 @(test)
 choice_plays_each_animation_once_in_a_round :: proc(t: ^testing.T) {
-	seeds := [?]u32{1, 2, 3, 20261114, 0xFFFFFFFF}
+	seeds := u32.[1, 2, 3, 20261114, 0xFFFFFFFF]
 	for seed in seeds {
 		memory := ORDER_MEMORY_EMPTY
 		generator := Number_Generator{seed}
@@ -52,7 +52,7 @@ choice_plays_each_animation_once_in_a_round :: proc(t: ^testing.T) {
 // exists and that the memory did not hold.
 @(test)
 choice_takes_any_number_of_chance :: proc(t: ^testing.T) {
-	chances := [?]u32{0, 1, 14, 15, 16, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFE, 0xFFFFFFFF}
+	chances := u32.[0, 1, 14, 15, 16, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFE, 0xFFFFFFFF]
 	for first_chance in chances {
 		memory := ORDER_MEMORY_EMPTY
 		previous := -1
@@ -118,7 +118,7 @@ heron_is_still_for_its_share :: proc(t: ^testing.T) {
 		still := still_time(chance)
 		testing.expect(t, still >= least && still <= most, "the number %d gives a still time of %d ms")
 	}
-	seeds := [?]u32{1, 2, 3, 20261114}
+	seeds := u32.[1, 2, 3, 20261114]
 	for seed in seeds {
 		memory := ORDER_MEMORY_EMPTY
 		generator := Number_Generator{seed}

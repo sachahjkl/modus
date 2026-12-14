@@ -84,7 +84,7 @@ a_release_names_its_growth :: proc(t: ^testing.T) {
 	second := grow_take(&table, 9, 20, 11, 20, 3000)
 	release(&table, .Service, first)
 	before := table
-	for growth in ([?]u64{0, second + 1, max(u64)}) {
+	for growth in (u64.[0, second + 1, max(u64)]) {
 		_, ok := release(&table, .Compositor, growth)
 		testing.expect(t, !ok, "the release of growth %d was taken")
 	}

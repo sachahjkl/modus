@@ -117,7 +117,7 @@ a_text_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	_, _ = strings.builder_write_repeated(&past_b, 'a', MEMBER_TEXT_CAPACITY + 1)
 	past_bound := strings.to_string(&past_b)
 
-	cases := [?]Case {
+	cases := Case .[
 		// No enum: 0, one past the table, the largest index.
 		{{{0, 0, "en", "1.25", 0, 0}, {}}, 1, 1, .No_Enum},
 		{{{3, 0, "en", "1.25", 0, 0}, {}}, 1, 1, .No_Enum},
@@ -162,7 +162,7 @@ a_text_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{{{2, 0, "fr", "1,25", 0, 0}, {2, 0, "en", "1.25", 0, 0}}, 2, 2, .Out_Of_Order},
 		{{{2, 1, "en", "1.375", 0, 0}, {2, 0, "en", "1.25", 0, 0}}, 2, 2, .Out_Of_Order},
 		{{{2, 0, "en", "1.25", 0, 0}, {1, 1, "en", "spleen", 0, 0}}, 2, 2, .Out_Of_Order},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		rows := item.rows

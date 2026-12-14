@@ -175,7 +175,7 @@ an_enum_set_of_values_past_a_word_is_refused :: proc(t: ^testing.T) {
 		problem:   Enum_Problem,
 		parameter: int,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{{set_setter_of(2, 0), {}}, 1, .Bad_Member_Value, 0},
 		{{set_setter_of(3, 0), {}}, 1, .Bad_Member_Value, 0},
 		{{set_getter_of(2), {}}, 1, .Bad_Member_Value, -1},
@@ -185,7 +185,7 @@ an_enum_set_of_values_past_a_word_is_refused :: proc(t: ^testing.T) {
 		{{set_setter_of(1, 2), set_getter_of(4)}, 2, .Getter_Type, 0},
 		{{set_setter_of(0, 0), {}}, 1, .No_Enum, 0},
 		{{set_setter_of(5, 0), {}}, 1, .No_Enum, 0},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		fns := item.functions
@@ -255,7 +255,7 @@ an_enum_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	m_u32_hi := [1]Test_Member{{"vector", 1 << 32}}
 	m_dup_val := [2]Test_Member{{"vector", 1}, {"spleen", 1}}
 
-	cases := [?]Case {
+	cases := Case .[
 		{{"Font", 0, true, font_members[:], {}}, .Bad_Size},
 		{{"Font", 3, true, font_members[:], {}}, .Bad_Size},
 		{{"Font", 16, true, font_members[:], {}}, .Bad_Size},
@@ -279,7 +279,7 @@ an_enum_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{{"Font", 1, false, m_i8_lo[:], {}}, .Bad_Member_Value},
 		{{"Font", 4, true, m_u32_hi[:], {}}, .Bad_Member_Value},
 		{{"Font", 4, true, m_dup_val[:], {}}, .Bad_Member_Value},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		one := [1]Test_Enum{item.item}
@@ -302,7 +302,7 @@ an_enum_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	Range :: struct {
 		first, count: u32,
 	}
-	for item in ([?]Range{{2, 2}, {3, 1}, {max(u32), 1}, {max(u32), max(u32)}, {0, 1}, {0, 2}}) {
+	for item in (Range.[{2, 2}, {3, 1}, {max(u32), 1}, {max(u32), max(u32)}, {0, 1}, {0, 2}]) {
 		mark := memory.arena_mark(&arena)
 		ranged := file_of(&arena, nil, font_one[:])
 		described := enum_record_in(ranged, 1)
@@ -319,14 +319,14 @@ an_enum_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	t_u32 := [1]Test_Member{{"a", 0xFFFF_FFFF}}
 	t_u64 := [3]Test_Member{{"a", 0}, {"b", max(i64)}, {"c", min(i64)}}
 	t_maxname := [1]Test_Member{{"abcdefghijklmnopqrstuvwxyzabcde", 0}}
-	taken := [?]Test_Enum {
+	taken := Test_Enum .[
 		{"Font", 1, true, t_u8[:], {}},
 		{"Font", 1, false, t_i8[:], {}},
 		{"Font", 4, true, t_u32[:], {}},
 		{"Font", 8, true, t_u64[:], {}},
 		{"Font", 4, true, t_maxname[:], {}},
 		{"Font", 4, true, too_many[:ENUM_MEMBER_CAPACITY], {}},
-	}
+	]
 	for item in taken {
 		mark := memory.arena_mark(&arena)
 		one := [1]Test_Enum{item}
@@ -362,7 +362,7 @@ a_getter_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	}
 	getter_bits_on_result := getter_of(1)
 	getter_bits_on_result.result_detail, _ = enum_detail_make(1, 1)
-	cases := [?]Case {
+	cases := Case .[
 		{{setter_of(1, 2, false), {}}, 1, .No_Getter, 0},
 		{{setter_of(1, ENUM_DETAIL_INDEX_MOST, false), {}}, 1, .No_Getter, 0},
 		{{setter_of(1, 2, false), with_parameter}, 2, .Bad_Getter, 0},
@@ -374,7 +374,7 @@ a_getter_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{{setter_of(3, 0, false), {}}, 1, .No_Enum, 0},
 		{{getter_bits_on_result, {}}, 1, .No_Enum, -1},
 		{{getter_of(0), {}}, 1, .No_Enum, -1},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		fns := item.functions
@@ -426,11 +426,11 @@ a_name_of_no_member_or_of_another_enum_gives_no_value :: proc(t: ^testing.T) {
 	layout, layout_problem := enum_type(file, 1)
 	font, font_problem := enum_type(file, 2)
 	testing.expect(t, layout_problem == .None && font_problem == .None)
-	for name in ([?]string{"", "germany", "French", "spleen", ".french", "french "}) {
+	for name in (string.["", "germany", "French", "spleen", ".french", "french "]) {
 		_, found := enum_value_of_name(file, layout, name)
 		testing.expect(t, !found, "unknown member name matched")
 	}
-	for value in ([?]i64{-1, 2, max(i64), min(i64)}) {
+	for value in (i64.[-1, 2, max(i64), min(i64)]) {
 		_, found := enum_name_of_value(file, layout, value)
 		testing.expect(t, !found, "unknown member value matched")
 	}

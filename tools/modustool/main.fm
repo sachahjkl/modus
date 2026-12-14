@@ -33,7 +33,7 @@ run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> in
 
 	target_dir := len(opts.out_dir) > 0 ? opts.out_dir : commands.SITE_DEFAULT_OUT
 	target_addr := len(opts.site_address) > 0 ? opts.site_address : site_pkg.SITE_ADDRESS
-	cmds := [?]site_foundation.Command{
+	cmds := site_foundation.Command.[
 		{name = "help", about = "show the commands of modustool"},
 		{name = "version", about = "show modustool and system release version"},
 		{name = "check", about = "run static repository checks"},
@@ -71,7 +71,7 @@ run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> in
 		{name = "site", about = "build the static site of modus"},
 		{name = "bench", about = "run speed, size, and boot benchmarks"},
 		{name = "self-test", about = "show how to run modustool unit tests"},
-	}
+	]
 	if !site_pkg.site_build_to_folder(target_dir, target_addr, cmds[:]) {
 		return commands.EXIT_FAILURE
 	}

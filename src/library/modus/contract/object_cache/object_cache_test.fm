@@ -132,7 +132,7 @@ signing_bytes_domain_separation_and_edges :: proc(t: ^testing.T) {
 @(test)
 enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 	// Edges: 0, valid members, one past max, 255, max u64.
-	bad_req_kinds := [?]u64{0, 10, 11, 255, max(u64)}
+	bad_req_kinds := u64.[0, 10, 11, 255, max(u64)]
 	for bad in bad_req_kinds {
 		_, ok := cache_request_kind_of_word(bad)
 		testing.expect(t, !ok)
@@ -143,7 +143,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, got, member)
 	}
 
-	bad_statuses := [?]u64{0, 10, 11, 255, max(u64)}
+	bad_statuses := u64.[0, 10, 11, 255, max(u64)]
 	for bad in bad_statuses {
 		_, ok := cache_response_status_of_word(bad)
 		testing.expect(t, !ok)
@@ -154,7 +154,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, got, member)
 	}
 
-	bad_put_states := [?]u64{0, 3, 255, max(u64)}
+	bad_put_states := u64.[0, 3, 255, max(u64)]
 	for bad in bad_put_states {
 		_, ok := put_object_state_of_word(bad)
 		testing.expect(t, !ok)
@@ -165,7 +165,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, got, member)
 	}
 
-	bad_obj_kinds := [?]u64{0, 3, 255, max(u64)}
+	bad_obj_kinds := u64.[0, 3, 255, max(u64)]
 	for bad in bad_obj_kinds {
 		_, ok := cache_object_kind_of_word(bad)
 		testing.expect(t, !ok)
@@ -176,7 +176,7 @@ enum_borders_refuse_unknown_words :: proc(t: ^testing.T) {
 		testing.expect_value(t, got, member)
 	}
 
-	bad_modes := [?]u64{0, 5, 255, max(u64)}
+	bad_modes := u64.[0, 5, 255, max(u64)]
 	for bad in bad_modes {
 		_, ok := substitution_mode_of_word(bad)
 		testing.expect(t, !ok)
@@ -440,7 +440,7 @@ request_and_response_roundtrips :: proc(t: ^testing.T) {
 	Busy_Case :: struct {
 		built, count: u64,
 	}
-	bad_busy_cases := [?]Busy_Case{{0, 2}, {2, 2}, {3, 2}, {1, 1}, {0, 0}, {1, MAX_FRAME_COUNT + 1}, {max(u64), max(u64)}}
+	bad_busy_cases := Busy_Case.[{0, 2}, {2, 2}, {3, 2}, {1, 1}, {0, 0}, {1, MAX_FRAME_COUNT + 1}, {max(u64), max(u64)}]
 	for bad in bad_busy_cases {
 		bad_busy := Cache_Response{request_kind = .Get_Object, status = .Busy, frames_built = bad.built, frame_count = bad.count}
 		_, bad_busy_ref := encode_response(&bad_busy, buffer[:])
@@ -501,7 +501,7 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 
 	// Unsupported version: 0, the version before, the next one, the largest u32.
 	request_version := format_header.identity(.Object_Cache_Request).version
-	bad_versions := [?]u32{0, request_version - 1, request_version + 1, max(u32)}
+	bad_versions := u32.[0, request_version - 1, request_version + 1, max(u32)]
 	for bad_ver in bad_versions {
 		byte_order.write_u32_little_endian(bad_magic, format_header.VERSION_OFFSET, bad_ver)
 		_, ver_ref := decode_request(bad_magic)
@@ -510,7 +510,7 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	byte_order.write_u32_little_endian(bad_magic, format_header.VERSION_OFFSET, request_version)
 
 	// Unknown request kind words: 0, one past the last kind, 255.
-	bad_req_kinds := [?]u8{0, 10, 255}
+	bad_req_kinds := u8.[0, 10, 255]
 	for bad_kind in bad_req_kinds {
 		bad_magic[12] = bad_kind
 		_, kind_ref := decode_request(bad_magic)
@@ -529,7 +529,7 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	bad_magic[15] = 0
 
 	// Oversized request header body_length (MAX_REQUEST_BODY_BYTES + 1 and max u32).
-	bad_lens := [?]u32{u32(MAX_REQUEST_BODY_BYTES) + 1, max(u32)}
+	bad_lens := u32.[u32(MAX_REQUEST_BODY_BYTES) + 1, max(u32)]
 	for bad_len in bad_lens {
 		byte_order.write_u32_little_endian(bad_magic, 16, bad_len)
 		_, big_ref := decode_request(bad_magic)
@@ -538,7 +538,7 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	byte_order.write_u32_little_endian(bad_magic, 16, u32(GET_OBJECT_BODY_SIZE))
 
 	// Unknown object kind inside Get_Object body: 0, 3, 255.
-	bad_obj_kinds := [?]u8{0, 3, 255}
+	bad_obj_kinds := u8.[0, 3, 255]
 	for bad_obj in bad_obj_kinds {
 		bad_magic[FRAME_HEADER_SIZE + 32] = bad_obj
 		_, obj_ref := decode_request(bad_magic)
@@ -562,7 +562,7 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	testing.expect_value(t, zh_ref, Wire_Refusal.Zero_Hash)
 
 	// Has count edges: 0, 65, 255 refused on both encode and decode.
-	bad_counts := [?]u8{0, MAX_HAS_HASHES + 1, 255}
+	bad_counts := u8.[0, MAX_HAS_HASHES + 1, 255]
 	for bad_count in bad_counts {
 		bad_has := Cache_Request{
 			kind       = .Has,
@@ -581,7 +581,7 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	}
 
 	// An unaligned offset in Get_Object is refused on encode and decode.
-	bad_offs := [?]u64{1, 1024, FRAME_PAYLOAD_BYTES - 1, FRAME_PAYLOAD_BYTES + 1}
+	bad_offs := u64.[1, 1024, FRAME_PAYLOAD_BYTES - 1, FRAME_PAYLOAD_BYTES + 1]
 	for bad_off in bad_offs {
 		unaligned_get := valid_req
 		unaligned_get.offset = bad_off
@@ -658,14 +658,14 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	}
 	rn, rr := encode_response(&resp_ok, buffer[:])
 	testing.expect_value(t, rr, Wire_Refusal.None)
-	bad_resp_statuses := [?]u8{0, 10, 255}
+	bad_resp_statuses := u8.[0, 10, 255]
 	for bad_status in bad_resp_statuses {
 		buffer[13] = bad_status
 		_, st_ref := decode_response(buffer[:rn])
 		testing.expect_value(t, st_ref, Wire_Refusal.Bad_Response_Status)
 	}
 	// Put_Object Ok response refuses unknown state, non-zero offset for Already_Present, and unaligned offset for Accept_Frames.
-	bad_put_states := [?]u8{0, 3, 255}
+	bad_put_states := u8.[0, 3, 255]
 	for bad_state in bad_put_states {
 		raw_po_resp: [FRAME_HEADER_SIZE + PUT_OBJECT_RESPONSE_BODY_SIZE]u8
 		format_header.header_write(raw_po_resp[:], .Object_Cache_Response)
@@ -730,7 +730,7 @@ substitution_policy_verifies_blobs_and_trees_by_hash_without_signer :: proc(t: ^
 	)
 
 	// Single tampered bit in blob (first, middle, last byte) -> Refuse_Hash_Mismatch.
-	tamper_pos := [?]int{0, len(blob) / 2, len(blob) - 1}
+	tamper_pos := int.[0, len(blob) / 2, len(blob) - 1]
 	for pos in tamper_pos {
 		blob[pos] ~= 0x01
 		testing.expect_value(
@@ -824,7 +824,7 @@ substitution_policy_enforces_trusted_signers_and_signatures_for_realisations :: 
 	valid_rec := make_signed_realisation(recipe_h, output_h, .Tree, trusted_priv, trusted_pub)
 
 	// Valid realisation trusted in Prefer_Cache, Cache_Only, and Verify modes.
-	trust_modes := [?]Substitution_Mode{.Prefer_Cache, .Cache_Only, .Verify}
+	trust_modes := Substitution_Mode.[.Prefer_Cache, .Cache_Only, .Verify]
 	for mode in trust_modes {
 		mode_policy := policy
 		mode_policy.mode = mode
@@ -853,7 +853,7 @@ substitution_policy_enforces_trusted_signers_and_signatures_for_realisations :: 
 	)
 
 	// Flipped signature bit at first, middle, and last byte -> Refuse_Bad_Signature.
-	sig_positions := [?]int{0, 31, 63}
+	sig_positions := int.[0, 31, 63]
 	for pos in sig_positions {
 		bad_sig_rec := valid_rec
 		bad_sig_rec.signature[pos] ~= 0x01

@@ -286,7 +286,7 @@ a_lost_or_older_slot_map_refuses_the_start :: proc(t: ^testing.T) {
 a_closed_audit_space_ends_after_its_retention :: proc(t: ^testing.T) {
 	RETENTION :: i64(10_000)
 	CLOSED_AT :: i64(1_000_000)
-	for stopped in ([?]bool{false, true}) {
+	for stopped in (bool.[false, true]) {
 		fixture := new_fixture()
 		defer free_fixture(fixture)
 		restart(fixture)
@@ -314,7 +314,7 @@ a_closed_audit_space_ends_after_its_retention :: proc(t: ^testing.T) {
 		due, dated_due, at_once, _ := space_closed_next_due(&fixture.store, RETENTION)
 		testing.expect(t, dated_due && !at_once && due == CLOSED_AT + RETENTION, "the end of the retention is due")
 		// A date that goes back, and one millisecond before the end: kept.
-		for date in ([?]i64{CLOSED_AT - 1, 1, CLOSED_AT + RETENTION - 1}) {
+		for date in (i64.[CLOSED_AT - 1, 1, CLOSED_AT + RETENTION - 1]) {
 			removed, _ = space_closed_pass(&fixture.store, date, true, RETENTION)
 			testing.expect_value(t, removed, 0)
 			count, read := records_read(&fixture.store, old, -1, 1, &reader, heads[:], bytes[:])
@@ -419,7 +419,7 @@ a_removed_rotated_space_leaves_no_slot :: proc(t: ^testing.T) {
 // the close, never before it.
 @(test)
 a_retention_of_zero_ends_at_the_close :: proc(t: ^testing.T) {
-	for retention in ([?]i64{0, -1, min(i64)}) {
+	for retention in (i64.[0, -1, min(i64)]) {
 		fixture := new_fixture()
 		defer free_fixture(fixture)
 		restart(fixture)
@@ -455,16 +455,16 @@ a_row_of_the_index_with_a_bad_state_refuses_the_start :: proc(t: ^testing.T) {
 		index_hash := blake3.derive_key(SPACE_INDEX_HASH_DOMAIN, index.bytes[:hash_at])
 		copy(index.bytes[hash_at:][:blake3.HASH_SIZE], index_hash[:])
 	}
-	cases := [?]struct {
+	cases := (struct {
 		at:   int,
 		word: u64,
-	} {
+	} ).[
 		{SPACE_INDEX_ROW_STATE_AT, 0},
 		{SPACE_INDEX_ROW_STATE_AT, 5},
 		{SPACE_INDEX_ROW_STATE_AT, max(u64)},
 		{SPACE_INDEX_ROW_NEXT_SERIAL_AT, 1},
 		{SPACE_INDEX_ROW_LAST_LINK_AT, 1},
-	}
+	]
 	for item in cases {
 		index^ = saved
 		rewrite(index, item.at, item.word)
@@ -551,7 +551,7 @@ segment_object_names_are_exact :: proc(t: ^testing.T) {
 // again. Each record costs one write.
 @(test)
 records_survive_a_restart_at_each_segment_boundary :: proc(t: ^testing.T) {
-	counts := [?]u64{0, 1, SPACE_SEGMENT_RECORDS - 1, SPACE_SEGMENT_RECORDS, SPACE_SEGMENT_RECORDS + 1, 2 * SPACE_SEGMENT_RECORDS, SPACE_RECORDS_MOST - 1, SPACE_RECORDS_MOST}
+	counts := u64.[0, 1, SPACE_SEGMENT_RECORDS - 1, SPACE_SEGMENT_RECORDS, SPACE_SEGMENT_RECORDS + 1, 2 * SPACE_SEGMENT_RECORDS, SPACE_RECORDS_MOST - 1, SPACE_RECORDS_MOST]
 	for count in counts {
 		fixture := new_fixture()
 		defer free_fixture(fixture)
@@ -903,7 +903,7 @@ a_refused_write_keeps_and_forwards_nothing :: proc(t: ^testing.T) {
 
 	space_number, opened := space_open(&fixture.store, name_bytes("server"), name_bytes("orders"), terms_audit(SPACE_RECORDS_MOST, .Forward))
 	testing.expect_value(t, opened, Space_Refusal.None)
-	for refused_serial in ([?]u64{0, 5, SPACE_SEGMENT_RECORDS}) {
+	for refused_serial in (u64.[0, 5, SPACE_SEGMENT_RECORDS]) {
 		count := space_of(&fixture.store, space_number).count
 		append_records(t, &fixture.store, space_number, u64(count), refused_serial - u64(count))
 		for fixture.store.forward_count > 0 {

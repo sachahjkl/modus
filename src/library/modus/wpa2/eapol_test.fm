@@ -62,7 +62,7 @@ eapol_exchange :: proc(t: ^testing.T) {
 		state, ok := wpa2_second(pmk, snonce, station, peer, bad[:], second[:])
 		testing.expect(t, !ok && state == (Four_Way{}) && second == before_second)
 	}
-	addresses := [?][6]u8{{}, {1, 0, 0, 0, 0, 0}, station}
+	addresses := ([6]u8).[{}, {1, 0, 0, 0, 0, 0}, station]
 	for address in addresses {
 		_, accepted := wpa2_second(pmk, snonce, station, address, first[:], second[:])
 		testing.expect(t, !accepted && second == before_second)
@@ -197,7 +197,7 @@ passphrase_key :: proc(t: ^testing.T) {
 
 @(test)
 announcement_management_cipher :: proc(t: ^testing.T) {
-	element := [?]u8{48,30,1,0,0,15,172,4,1,0,0,15,172,4,2,0,0,15,172,2,0,15,172,8,140,0,0,0,0,15,172,6}
+	element := u8.[48,30,1,0,0,15,172,4,1,0,0,15,172,4,2,0,0,15,172,2,0,15,172,8,140,0,0,0,0,15,172,6]
 	for index in ([]int{26,27,28,29,30,31}) {
 		bad := element
 		bad[index] ~= 1

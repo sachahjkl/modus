@@ -36,7 +36,7 @@ format_none_and_zero_reading_are_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !accepted(zero_reading))
 	buf: [REFUSAL_TEXT_CAPACITY]u8
 	testing.expect_value(t, refusal_text(zero_reading, buf[:]), "The format header is not read: no format is named")
-	for bad in ([?]Format{Format(0), .None, Format(u16(max(Format)) + 1), Format(max(u16))}) {
+	for bad in (Format.[Format(0), .None, Format(u16(max(Format)) + 1), Format(max(u16))]) {
 		testing.expect_value(t, identity(bad), Format_Identity{})
 		testing.expect_value(t, header_of(bad), Header{})
 		out: [HEADER_SIZE]u8

@@ -391,7 +391,7 @@ message_write :: proc "contextless" (out: []u8, client: ^Client, kind: Message_T
 		be32_put(out, at + 2, client.offer.server)
 		at += 6
 	}
-	parameters := [?]u8{u8(Option.Subnet_Mask), u8(Option.Router), u8(Option.Name_Servers), u8(Option.Lease_Time), u8(Option.Server), u8(Option.Renew_Time), u8(Option.Rebind_Time)}
+	parameters := u8.[u8(Option.Subnet_Mask), u8(Option.Router), u8(Option.Name_Servers), u8(Option.Lease_Time), u8(Option.Server), u8(Option.Renew_Time), u8(Option.Rebind_Time)]
 	out[at], out[at + 1] = u8(Option.Parameters), u8(len(parameters))
 	copy(out[at + 2:], parameters[:])
 	at += 2 + len(parameters)

@@ -88,7 +88,7 @@ data_table_of_no_row_draws_no_cell :: proc(t: ^testing.T) {
 data_table_reads_the_cells_of_the_view_only :: proc(t: ^testing.T) {
 	h: Table_Harness
 	state := Data_Table_State{scroll_row = 1000}
-	cells := [?]string{"row 1000", "text 1000", "row 1001", "text 1001", "row 1002", "text 1002"}
+	cells := string.["row 1000", "text 1000", "row 1001", "text 1001", "row 1002", "text 1002"]
 	result, text := table_frame(&h, &state, 100_000, cells[:], {cells_first_row = 1000, columns_drawn_by_caller = {1}, chosen_is_active = true})
 	testing.expect_value(t, result.first_row, 1000)
 	testing.expect_value(t, result.visible_rows, 4)

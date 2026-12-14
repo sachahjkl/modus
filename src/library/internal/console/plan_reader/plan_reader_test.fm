@@ -245,7 +245,7 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 	_, _ = strings.builder_write_string(&long_home_b, "\" } } }")
 	long_home := strings.to_string(&long_home_b)
 
-	cases := [?]Case {
+	cases := Case .[
 		{"plan { value = { display = { bar_edge = .top } } }", .Plan_Field_Unknown, "the plan has no field value: its fields are roles, stores, values and locks"},
 		{"plan { roles = { displays = module(blake3:HASH) } }", .Role_Unknown, "the plan names the role displays, which no role contract has"},
 		{"plan { roles = { display = 4 } }", .Role_Not_A_Module, "the role display is given no module: write display = module(blake3:…)"},
@@ -285,7 +285,7 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		{"plan { values = { display = { Bar = .top } } }", .Name_Not_Valid, ""},
 		// The other holder of Display that the plan names has no magnifier.
 		{"plan { roles = { display = module(blake3:OTHER) }, values = { display = { magnifier_eighths = 16 } } }", .Field_Unknown, "the owner display has no value magnifier_eighths: its values are bar_edge, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_strict, budget_processor, budget_log_records, budget_screen_pages"},
-	}
+	]
 	other_hex_b := strings.builder_make(0, memory.arena_allocator(&arena))
 	_, _ = strings.builder_write_string(&other_hex_b, "ab")
 	for _ in 0 ..< 31 {
@@ -315,13 +315,13 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		text:    string,
 		refusal: lex_evaluator.Refusal,
 	}
-	evaluation_cases := [?]Evaluation_Case {
+	evaluation_cases := Evaluation_Case .[
 		{"plan { stores = [store(\"notes\", .Read | .Read)] }", .Set_Member_Twice},
 		{"plan { stores = [store(\"notes\")] }", .Host_Refused},
 		{"plan { stores = [store(\"notes\", .Read, .Write)] }", .Host_Refused},
 		{"plan { stores = [store(\"notes\", 3)] }", .Host_Refused},
 		{"plan { stores = [store(\"notes\", .Read || .Write)] }", .Condition_Not_Boolean},
-	}
+	]
 	for item in evaluation_cases {
 		run := read_text(image, item.text)
 		testing.expect(t, !run.evaluated && run.evaluation.refusal.refusal == item.refusal, item.text)
@@ -382,12 +382,12 @@ a_plan_converts_and_checks_units :: proc(t: ^testing.T) {
 	testing.expect(t, found_pages && found_us && found_blocks && found_headroom && found_mag)
 
 	// Refusals: non-exact bytes->pages, time->pages, unit on dimensionless field, blocks->pages.
-	bad_cases := [?]string {
+	bad_cases := string .[
 		`plan { values = { display = { budget_pages = 100 bytes } } }`,
 		`plan { values = { display = { budget_pages = 5 ms } } }`,
 		`plan { values = { display = { budget_pages = 4 blocks } } }`,
 		`plan { values = { display = { magnifier_eighths = 16 MiB } } }`,
-	}
+	]
 	for text in bad_cases {
 		bad := read_text(image, text)
 		testing.expect(t, bad.evaluated && bad.refusal.problem == .Unit_Mismatch, text)
@@ -565,7 +565,7 @@ the_rows_of_a_plan_are_typed_at_the_border_of_plans :: proc(t: ^testing.T) {
 	WORD :: u64(chosen_values.Entry_Kind.Word)
 	TEXT :: u64(chosen_values.Entry_Kind.Text)
 	long_text := pr_repeat(&arena, "a", 41)
-	cases := [?]Case {
+	cases := Case .[
 		{"display", "notification_show_milliseconds", 999, "", WORD, .Out_Of_Range},
 		{"display", "notification_show_milliseconds", 60001, "", WORD, .Out_Of_Range},
 		{"display", "notification_show_milliseconds", max(u64), "", WORD, .Out_Of_Range},
@@ -581,7 +581,7 @@ the_rows_of_a_plan_are_typed_at_the_border_of_plans :: proc(t: ^testing.T) {
 		{"compositor", "bar_edge", 0, "", WORD, .Owner_Is_A_Holder},
 		{"root", "store_blocks", 4, "", WORD, .Field_Unknown},
 		{"display", "nothing", 1, "", WORD, .Field_Unknown},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		// A copy in memory of its own: each case changes one entry of its
@@ -626,7 +626,7 @@ budget_policy_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 		problem:  Problem,
 		sentence: string,
 	}
-	refusals := [?]Refusal_Case {
+	refusals := Refusal_Case .[
 		{`plan { values = { display = { budget_pages = .unbounded } } }`, .Value_Kind, "display.budget_pages takes a number"},
 		{`plan { values = { display = { budget_pages = "unbounded" } } }`, .Value_Kind, "display.budget_pages takes a number"},
 		{`plan { values = { display = { budget_pages = 0 } } }`, .Out_Of_Range, ""},
@@ -636,7 +636,7 @@ budget_policy_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 		{`plan { values = { root = { system_headroom_parts = 513 } } }`, .Out_Of_Range, ""},
 		{`plan { values = { display = { budget_pages = 4096, budget_share_parts = 128 } } }`, .Budget_Size_Conflict, "display cannot set both budget_pages and budget_share_parts"},
 		{`plan { values = { display = { budget_pages = 4096 } }, locks = { display = { budget_share_parts = 128 } } }`, .Budget_Size_Conflict, "display cannot set both budget_pages and budget_share_parts"},
-	}
+	]
 	sent_buf: [512]u8
 	for item in refusals {
 		run := read_text(image, item.text)

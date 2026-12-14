@@ -63,7 +63,7 @@ expect_row_refused :: proc(t: ^testing.T, row: Wiring, form: Wiring_List_Form, f
 // word name none; the asker never writes; a Wire has no child.
 @(test)
 a_writer_end_that_names_no_writer_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u32{0, u32(Wiring_End.Asker), u32(max(Wiring_End)) + 1, max(u32)}) {
+	for word in (u32.[0, u32(Wiring_End.Asker), u32(max(Wiring_End)) + 1, max(u32)]) {
 		row := good_row()
 		row.writer_end = word
 		expect_row_refused(t, row, .Start, .Writer_End, u64(word))
@@ -77,7 +77,7 @@ a_writer_end_that_names_no_writer_is_refused :: proc(t: ^testing.T) {
 // place for the child, which needs none.
 @(test)
 a_handle_place_out_of_the_lent_handles_is_refused :: proc(t: ^testing.T) {
-	for place in ([?]u32{0, HANDLE_COUNT + 1, max(u32)}) {
+	for place in (u32.[0, HANDLE_COUNT + 1, max(u32)]) {
 		row := good_row()
 		row.writer_handle = place
 		expect_row_refused(t, row, .Start, .Writer_Handle, u64(place))
@@ -116,7 +116,7 @@ a_handle_place_out_of_the_lent_handles_is_refused :: proc(t: ^testing.T) {
 // name different things.
 @(test)
 a_connection_number_is_not_a_place_of_the_lent_handles :: proc(t: ^testing.T) {
-	for number in ([?]u32{1, HANDLE_COUNT + 1, max(u32)}) {
+	for number in (u32.[1, HANDLE_COUNT + 1, max(u32)]) {
 		row := good_row()
 		row.writer_end, row.writer_handle = u32(Wiring_End.Connected), number
 		row.reader_handle = 1
@@ -132,7 +132,7 @@ a_connection_number_is_not_a_place_of_the_lent_handles :: proc(t: ^testing.T) {
 // past 16 bits for a record output.
 @(test)
 a_writer_stream_or_index_that_names_nothing_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u32{0, u32(max(Writer_Stream)) + 1, max(u32)}) {
+	for word in (u32.[0, u32(max(Writer_Stream)) + 1, max(u32)]) {
 		row := good_row()
 		row.writer_stream = word
 		expect_row_refused(t, row, .Start, .Writer_Stream, u64(word))
@@ -143,7 +143,7 @@ a_writer_stream_or_index_that_names_nothing_is_refused :: proc(t: ^testing.T) {
 	row = good_row()
 	row.writer_end, row.writer_handle, row.writer_stream = u32(Wiring_End.Child), 0, u32(Writer_Stream.Log)
 	expect_row_refused(t, row, .Start, .Writer_Index, 1)
-	for index in ([?]u32{0, module.RECORD_STREAM_INDEX_MOST + 1, max(u32)}) {
+	for index in (u32.[0, module.RECORD_STREAM_INDEX_MOST + 1, max(u32)]) {
 		row = good_row()
 		row.writer_index = index
 		expect_row_refused(t, row, .Start, .Writer_Index, u64(index))
@@ -158,7 +158,7 @@ a_writer_stream_or_index_that_names_nothing_is_refused :: proc(t: ^testing.T) {
 // record input.
 @(test)
 a_reader_end_that_names_no_reader_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u32{0, u32(max(Wiring_End)) + 1, max(u32)}) {
+	for word in (u32.[0, u32(max(Wiring_End)) + 1, max(u32)]) {
 		row := good_row()
 		row.reader_end = word
 		expect_row_refused(t, row, .Start, .Reader_End, u64(word))
@@ -180,12 +180,12 @@ a_reader_end_that_names_no_reader_is_refused :: proc(t: ^testing.T) {
 // largest word.
 @(test)
 a_pace_or_capacity_out_of_its_range_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u32{u32(max(Wiring_Pace)) + 1, max(u32)}) {
+	for word in (u32.[u32(max(Wiring_Pace)) + 1, max(u32)]) {
 		row := good_row()
 		row.pace = word
 		expect_row_refused(t, row, .Start, .Pace, u64(word))
 	}
-	for capacity in ([?]u32{1, WIRING_CAPACITY_LEAST / 2, WIRING_CAPACITY_LEAST - 1, WIRING_CAPACITY_LEAST + 1, 48, WIRING_CAPACITY_MOST + 1, WIRING_CAPACITY_MOST * 2, max(u32)}) {
+	for capacity in (u32.[1, WIRING_CAPACITY_LEAST / 2, WIRING_CAPACITY_LEAST - 1, WIRING_CAPACITY_LEAST + 1, 48, WIRING_CAPACITY_MOST + 1, WIRING_CAPACITY_MOST * 2, max(u32)]) {
 		row := good_row()
 		row.capacity = capacity
 		expect_row_refused(t, row, .Start, .Capacity, u64(capacity))
@@ -244,12 +244,12 @@ a_condition_out_of_its_place_or_of_another_size_is_refused :: proc(t: ^testing.T
 	row = good_row()
 	row.condition_offset = TERMS_START
 	expect_condition_refused(t, row, .Condition_Count, 0)
-	for count in ([?]u32{size_of(Condition_Terms) - 1, size_of(Condition_Terms) + 1, max(u32)}) {
+	for count in (u32.[size_of(Condition_Terms) - 1, size_of(Condition_Terms) + 1, max(u32)]) {
 		row = good_row()
 		row.condition_offset, row.condition_count = TERMS_START, count
 		expect_condition_refused(t, row, .Condition_Count, u64(count))
 	}
-	for offset in ([?]u32{TERMS_START - 1, TERMS_START + 1, max(u32)}) {
+	for offset in (u32.[TERMS_START - 1, TERMS_START + 1, max(u32)]) {
 		row = good_row()
 		row.condition_offset, row.condition_count = offset, size_of(Condition_Terms)
 		expect_condition_refused(t, row, .Condition_Offset, u64(offset))
@@ -268,7 +268,7 @@ a_condition_out_of_its_place_or_of_another_size_is_refused :: proc(t: ^testing.T
 // paired row comes through the border.
 @(test)
 a_paired_row_that_is_no_earlier_row_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u32{3, 4, max(u32)}) {
+	for word in (u32.[3, 4, max(u32)]) {
 		row := good_row()
 		row.paired_row = word
 		expect_row_refused(t, row, .Start, .Paired_Row, u64(word))
@@ -283,7 +283,7 @@ a_paired_row_that_is_no_earlier_row_is_refused :: proc(t: ^testing.T) {
 	_, wire_refusal, wire_ok := wiring_row_check(wire_row, 1, .Wire, HANDLE_COUNT, TERMS_START, LIST_SIZE)
 	testing.expect(t, !wire_ok)
 	testing.expect_value(t, wire_refusal.argument, i64(Wiring_Field.Paired_Row))
-	for word in ([?]u32{1, 2}) {
+	for word in (u32.[1, 2]) {
 		row := good_row()
 		row.paired_row = word
 		checked, _, ok := wiring_row_check(row, 3, .Start, HANDLE_COUNT, TERMS_START, LIST_SIZE)
@@ -296,7 +296,7 @@ a_paired_row_that_is_no_earlier_row_is_refused :: proc(t: ^testing.T) {
 @(test)
 a_reserved_word_of_a_row_that_is_not_zero_is_refused :: proc(t: ^testing.T) {
 	for index in 0 ..< len(Wiring{}.reserved) {
-		for word in ([?]u32{1, max(u32)}) {
+		for word in (u32.[1, max(u32)]) {
 			row := good_row()
 			row.reserved[index] = word
 			expect_row_refused(t, row, .Start, .Reserved, u64(word))
@@ -328,14 +328,14 @@ the_border_takes_each_valid_row :: proc(t: ^testing.T) {
 	asker.reader_end, asker.reader_handle, asker.reader_index = u32(Wiring_End.Asker), 0, 0
 	child_reader := good_row()
 	child_reader.reader_end, child_reader.reader_handle = u32(Wiring_End.Child), 0
-	cases := [?]Case {
+	cases := Case .[
 		{good_row(), .Wire, WIRING_CAPACITY_DEFAULT},
 		{edges, .Start, WIRING_CAPACITY_MOST},
 		{least, .Wire, WIRING_CAPACITY_LEAST},
 		{log, .Start, WIRING_CAPACITY_DEFAULT},
 		{asker, .Wire, WIRING_CAPACITY_DEFAULT},
 		{child_reader, .Start, WIRING_CAPACITY_DEFAULT},
-	}
+	]
 	for item in cases {
 		checked, _, ok := wiring_row_check(item.row, 1, item.form, HANDLE_COUNT, TERMS_START, LIST_SIZE)
 		testing.expect(t, ok, "valid row was refused")
@@ -420,7 +420,7 @@ a_list_with_a_refused_row_is_refused_with_its_number :: proc(t: ^testing.T) {
 a_repeated_lent_handle_is_refused :: proc(t: ^testing.T) {
 	wl_arena = memory.arena_make(wl_arena_backing[:])
 	rows := [1]Wiring{good_row()}
-	for handles in ([?][3]u32{{5, 5, 6}, {5, 6, 5}, {max(u32), 1, max(u32)}}) {
+	for handles in (([3]u32).[{5, 5, 6}, {5, 6, 5}, {max(u32), 1, max(u32)}]) {
 		copied := handles
 		bytes := list_bytes(rows[:], copied[:])
 		list: Checked_Wiring_List

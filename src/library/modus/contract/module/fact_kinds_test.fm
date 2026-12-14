@@ -159,7 +159,7 @@ the_edges_of_each_new_kind_are_written :: proc(t: ^testing.T) {
 		text: string,
 		kind: value_kinds.Value_Kind,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// As system.Hex: 16 digits with no "0x", whatever the value.
 		{ADDRESS_FIELD, 0, "0000000000000000", .Number},
 		{ADDRESS_FIELD, 1, "0000000000000001", .Number},
@@ -204,7 +204,7 @@ the_edges_of_each_new_kind_are_written :: proc(t: ^testing.T) {
 		{TIME_OF_DAY_FIELD, 86_399, "23:59", .Time},
 		{TIME_OF_DAY_FIELD, 86_400, "24:00", .Time},
 		{TIME_OF_DAY_FIELD, 360_000, "100:00", .Time},
-	}
+	]
 	for item in cases {
 		buffer: [64]u8
 		text, value_kind, ok := kind_text(buffer[:], item.item, item.word)
@@ -244,12 +244,12 @@ the_edges_of_each_new_kind_are_written :: proc(t: ^testing.T) {
 field_kind_text_refuses_what_it_does_not_write :: proc(t: ^testing.T) {
 	record: [8]u8
 	put_word(record[:], 0, 105)
-	others := [?]Field {
+	others := Field .[
 		{type = u8(Type.Integer)},
 		{type = u8(Type.Integer), unsigned = true, kind = u8(value_kinds.Field_Kind.Hexadecimal)},
 		{type = u8(Type.Integer), unsigned = true, kind = u8(value_kinds.Field_Kind.Status), contract_enum = u8(value_kinds.Contract_Enum.Error_Kind)},
 		{type = u8(Type.Integer), kind = u8(max(value_kinds.Field_Kind)) + 1},
-	}
+	]
 	buffer: [64]u8
 	for item in others {
 		text, _, ok := field_kind_text(buffer[:], record[:], item)

@@ -28,11 +28,11 @@ expect_refusal :: proc(t: ^testing.T, layout: Touchpad_Layout, raw: []u8, expect
 @(test)
 reject_damaged_reports :: proc(t: ^testing.T) {
 	layout := test_layout()
-	raw := [?]u8{14, 0, 4, 7, 0, 0, 0, 0, 11, 0, 0, 0, 0, 1}
+	raw := u8.[14, 0, 4, 7, 0, 0, 0, 0, 11, 0, 0, 0, 0, 1]
 	for i in 0..<len(raw) {
 		expect_refusal(t, layout, raw[:i], .Short_Transfer)
 	}
-	lengths := [?]u8{0, 1, 2, 13}
+	lengths := u8.[0, 1, 2, 13]
 	for length in lengths {
 		raw[0] = length
 		expect_refusal(t, layout, raw[:], .Wrong_Length)
@@ -70,7 +70,7 @@ reject_damaged_reports :: proc(t: ^testing.T) {
 track_one_finger :: proc(t: ^testing.T) {
 	layout := test_layout()
 	state: Touchpad_State
-	raw := [?]u8{14, 0, 4, 7, 208, 7, 0, 0, 11, 0, 0, 0, 0, 1, 255}
+	raw := u8.[14, 0, 4, 7, 208, 7, 0, 0, 11, 0, 0, 0, 0, 1, 255]
 	start, first := decode_touchpad(&state, layout, raw[:])
 	testing.expect(t, first == .None && start == Pointer_Update{} && state.tracking)
 	raw[4], raw[5] = 0, 0

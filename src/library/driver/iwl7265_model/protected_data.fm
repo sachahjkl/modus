@@ -65,7 +65,7 @@ encrypted_uplink :: proc "contextless" (m: ^Adapter, frame: []u8) -> bool {
 @(private)
 data_pages_clear :: proc "contextless" (m: ^Adapter) -> bool {
 	// Each ring has 256 TFDs of 128 bytes before its single body page.
-	for offset in ([?]int{iwl7265.RECEIVE_PAGES, iwl7265.RECEIVE_PAGES + iwl7265.COMMAND_PAGES}) {
+	for offset in (int.[iwl7265.RECEIVE_PAGES, iwl7265.RECEIVE_PAGES + iwl7265.COMMAND_PAGES]) {
 		page := ([^]u8)(m.dma.virt + uintptr(offset * 4096 + 256 * 128))[:4096]
 		for value in page do if value != 0 do return false
 	}

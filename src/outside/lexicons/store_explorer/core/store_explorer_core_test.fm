@@ -217,7 +217,7 @@ stores_listing_parser_and_formatters_work :: proc(t: ^testing.T) {
 	testing.expect_value(t, parse_stores_listing(transmute([]u8)overlong, stores[:]), 1)
 	testing.expect_value(t, string(stores[0].name[:stores[0].name_len]), "ok")
 
-	bad_utf8_listing := [?]u8{'d', '\n', 0xFF, 0xFE, ':', ' ', '1', '\n', 'a', ':', ' ', '2', '\n'}
+	bad_utf8_listing := u8.['d', '\n', 0xFF, 0xFE, ':', ' ', '1', '\n', 'a', ':', ' ', '2', '\n']
 	testing.expect_value(t, parse_stores_listing(bad_utf8_listing[:], stores[:]), 1)
 	testing.expect_value(t, string(stores[0].name[:stores[0].name_len]), "a")
 
@@ -359,7 +359,7 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 	testing.expect(t, !session_prompt_push_rune(&s, 'x'), "256th byte refused")
 
 	// docs/WRITING.md audit on every Problem_Kind sentence.
-	forbidden := [?]string{"invalid", "illegal", "fatal", "please", "sorry", "failed", "Error", "n't", "can't", "won't"}
+	forbidden := string.["invalid", "illegal", "fatal", "please", "sorry", "failed", "Error", "n't", "can't", "won't"]
 	for kind in Problem_Kind {
 		sentence := PROBLEM_SENTENCES[kind]
 		lower := ascii_lower(&arena, sentence)

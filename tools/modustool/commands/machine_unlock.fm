@@ -42,7 +42,7 @@ unlock_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64)
 	if !qmp_type_ascii_line(arena, sess, `principal_create("orchard")`) do return false
 	cursor = qemu_session_wait_for(arena, sess, window, cursor, timeout_ms) or { return false }
 	// A mismatched confirmation must return to the first field.
-	for line in ([?]string{"notthesame", "different", "applepie", "applepie"}) {
+	for line in (string.["notthesame", "different", "applepie", "applepie"]) {
 		if !qmp_type_ascii_line(arena, sess, line) do return false
 	}
 	cursor = machine_fact(arena, sess, "[root] #", principal, cursor, timeout_ms) or { return false }

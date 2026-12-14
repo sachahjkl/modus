@@ -11,12 +11,12 @@ _ft :: #import "std:testing"
 // edges: one past the last member, shifted past u8, and max(u64).
 @(test)
 thread_control_state_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
-	refused := [?]u64{
+	refused := u64.[
 		u64(max(Thread_Control_State_Refusal)) + 1,
 		u64(max(u8)) + 1,
 		u64(max(u8)) + 1 + u64(Thread_Control_State_Refusal.Thread_Absent),
 		max(u64),
-	}
+	]
 	for word in refused {
 		member, ok := thread_control_state_refusal_of_word(word)
 		testing.expect(t, !ok, "word %d must be refused")
@@ -47,7 +47,7 @@ thread_control_state_error_maps_every_refusal :: proc(t: ^testing.T) {
 		expected_unit:  errors.Unit,
 		expected_limit: u64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{.Thread_Absent, 2, 99, THREAD_CAPACITY - 1, 0, .Absent, .Threads, THREAD_CAPACITY - 1},
 		{.Process_Absent, 2, 0x10000_0001, 0, 0, .Absent, .Processes, 0},
 		{.Thread_Ended, 1, 0x10005, 0, u64(Process_State.Stopped), .State, .Threads, 0},
@@ -64,7 +64,7 @@ thread_control_state_error_maps_every_refusal :: proc(t: ^testing.T) {
 		{.History_In_Use, 2, 0x1000A, 0, 0, .Object_Shared, .Memory, 0},
 		{.No_Pinned_Processor, 1, 0x1000B, 0, u64(Process_State.Created), .State, .Processes, 0},
 		{.Not_Recording, 1, 0x1000C, 0, u64(Process_State.Ready), .State, .Processes, 0},
-	}
+	]
 	covered: [Thread_Control_State_Refusal]bool
 	covered[.None] = true
 	for item in cases {

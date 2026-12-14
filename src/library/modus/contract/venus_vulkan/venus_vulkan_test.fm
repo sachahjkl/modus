@@ -219,7 +219,7 @@ every_command_decodes_to_its_type_objects_and_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, validate_problem, Venus_Problem.None)
 	testing.expect_value(t, validated, count)
 
-	expected_types := [?]Command_Type{
+	expected_types := Command_Type.[
 		.Set_Reply_Command_Stream, .Create_Ring, .Create_Instance, .Enumerate_Physical_Devices, .Enumerate_Physical_Devices,
 		.Get_Physical_Device_Properties, .Create_Device, .Get_Device_Queue_2, .Create_Buffer, .Allocate_Memory,
 		.Bind_Buffer_Memory, .Create_Command_Pool, .Allocate_Command_Buffers, .Begin_Command_Buffer, .Cmd_Copy_Buffer,
@@ -227,7 +227,7 @@ every_command_decodes_to_its_type_objects_and_values :: proc(t: ^testing.T) {
 		.Cmd_Bind_Vertex_Buffers, .Cmd_Bind_Index_Buffer, .Cmd_Bind_Descriptor_Sets, .Cmd_Draw, .Cmd_Draw_Indexed,
 		.Cmd_End_Render_Pass, .End_Command_Buffer, .Queue_Submit, .Queue_Wait_Idle, .Seek_Reply_Command_Stream,
 		.Notify_Ring, .Destroy_Ring,
-	}
+	]
 	decoder := decoder_init(bytes)
 	commands: [len(expected_types)]Decoded_Command
 	for expected, index in expected_types {
@@ -410,11 +410,11 @@ decoder_refuses_malformed_commands :: proc(t: ^testing.T) {
 	// The words of vkCreateBuffer: 0 type, 4 flags, 8 device, 16 pointer,
 	// 24 sType, 28 pNext, 36 flags, 40 size, 48 usage, 52 sharing mode,
 	// 56 family count, 60 families, 68 pAllocator, 76 pBuffer, 84 id.
-	cases := [?]struct {
+	cases := (struct {
 		offset: int,
 		value:  u32,
 		want:   Venus_Problem,
-	}{
+	}).[
 		{16, 2, .Pointer_Invalid},
 		{16, 0, .Pointer_Invalid},
 		{24, 13, .Structure_Type_Mismatch},
@@ -428,7 +428,7 @@ decoder_refuses_malformed_commands :: proc(t: ^testing.T) {
 		{60, 3, .Array_Size_Mismatch},
 		{68, 1, .Pointer_Invalid},
 		{76, 0, .Pointer_Invalid},
-	}
+	]
 	for entry in cases {
 		corrupt: [128]u8
 		copy(corrupt[:], buffer[:length])

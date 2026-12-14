@@ -14,7 +14,7 @@ a_module_header_of_another_format_or_version_is_refused :: proc(t: ^testing.T) {
 	good: Header = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	bytes := transmute([size_of(Header)]u8)good
 
-	for length in ([?]int{0, 1, format_header.HEADER_SIZE - 1, size_of(Header) - 1}) {
+	for length in (int.[0, 1, format_header.HEADER_SIZE - 1, size_of(Header) - 1]) {
 		_, error := header(bytes[:length])
 		testing.expect(t, error == .Too_Small, "short module header not refused as Too_Small")
 	}
@@ -24,7 +24,7 @@ a_module_header_of_another_format_or_version_is_refused :: proc(t: ^testing.T) {
 		_, error := header(changed[:])
 		testing.expect(t, error == .Bad_Magic, "corrupted magic byte not refused as Bad_Magic")
 	}
-	for version in ([?]u32{0, file_format_header().version + 1, max(u32)}) {
+	for version in (u32.[0, file_format_header().version + 1, max(u32)]) {
 		changed := good
 		changed.format.version = version
 		changed_bytes := transmute([size_of(Header)]u8)changed

@@ -222,7 +222,7 @@ check_exchange :: proc(t: ^testing.T, stream: ^Stream, server: ^tls.Server_State
 		return
 	}
 
-	hosts := [?]string{host}
+	hosts := string.[host]
 	target: [len("/source")]u8
 	request, made := http_client.request_make(target[:], hosts[:], "https://SOURCE.test/source", .Get)
 	testing.expect(t, made == .None && request.host == host)

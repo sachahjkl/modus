@@ -195,7 +195,7 @@ Processor :: struct {
 }
 
 @(rodata)
-thread_counts := [?]u32{1, 2, 4}
+thread_counts := u32.[1, 2, 4]
 
 job: Job
 workers: [WORKER_COUNT]Worker

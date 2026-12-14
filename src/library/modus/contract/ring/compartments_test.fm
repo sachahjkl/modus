@@ -45,14 +45,14 @@ compartment_open_refuses_each_size_that_no_ring_of_compartments_has :: proc(t: ^
 	memory := compartment_memory(compartment_pages(CAPACITY, COMPARTMENT_SIZE_LIMIT))
 	defer _rt.heap_free(raw_data(memory))
 	address := raw_data(memory)
-	for size in ([?]u32{0, 1, size_of(Record) - 1, size_of(Record) + 8, LOG_COMPARTMENT_SIZE - 1, COMPARTMENT_SIZE_LIMIT + size_of(Record), max(u32)}) {
+	for size in (u32.[0, 1, size_of(Record) - 1, size_of(Record) + 8, LOG_COMPARTMENT_SIZE - 1, COMPARTMENT_SIZE_LIMIT + size_of(Record), max(u32)]) {
 		_, ok := compartment_open(address, compartment_pages(CAPACITY, size_of(Record)), size)
 		testing.expect(t, !ok, "invalid compartment size was taken")
 	}
 	_, nil_ok := compartment_open(nil, compartment_pages(CAPACITY, LOG_COMPARTMENT_SIZE), LOG_COMPARTMENT_SIZE)
 	testing.expect(t, !nil_ok)
 	smallest := compartment_pages(CAPACITY, LOG_COMPARTMENT_SIZE)
-	for page_count in ([?]u64{0, 1, smallest - 1, smallest + 1, compartment_pages(CAPACITY_LIMIT, LOG_COMPARTMENT_SIZE) + 1, max(u64)}) {
+	for page_count in (u64.[0, 1, smallest - 1, smallest + 1, compartment_pages(CAPACITY_LIMIT, LOG_COMPARTMENT_SIZE) + 1, max(u64)]) {
 		_, ok := compartment_open(address, page_count, LOG_COMPARTMENT_SIZE)
 		testing.expect(t, !ok, "invalid page count was taken for compartments")
 	}

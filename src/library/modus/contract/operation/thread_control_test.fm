@@ -38,7 +38,7 @@ the_registers_that_a_process_cannot_hold_are_refused :: proc(t: ^testing.T) {
 		refusal: Thread_Write_Refusal,
 		value:   u64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{proc(registers: ^Thread_Registers) {registers.cs = 0x08}, .Code_Selector, 0x08}, // The code selector of the kernel.
 		{proc(registers: ^Thread_Registers) {registers.ss = 0x10}, .Stack_Selector, 0x10},
 		{proc(registers: ^Thread_Registers) {registers.rflags |= 0x3000}, .Flags, 0x3202}, // The I/O privilege level 3.
@@ -48,7 +48,7 @@ the_registers_that_a_process_cannot_hold_are_refused :: proc(t: ^testing.T) {
 		{proc(registers: ^Thread_Registers) {registers.rip = USER_END}, .Instruction_Address, USER_END},
 		{proc(registers: ^Thread_Registers) {registers.rip = 0xFFFF_8000_0000_0000}, .Instruction_Address, 0xFFFF_8000_0000_0000}, // An address of the kernel.
 		{proc(registers: ^Thread_Registers) {registers.rsp = 0x8000_0000_0000_0000}, .Stack_Address, 0x8000_0000_0000_0000},
-	}
+	]
 	for item in cases {
 		registers := registers_of_a_process()
 		item.change(&registers)
@@ -194,11 +194,11 @@ FOUR_PROCESSORS :: u64(0b1111)
 @(test)
 a_process_only_narrows_a_placement :: proc(t: ^testing.T) {
 	whole := Thread_Placement{processors = FOUR_PROCESSORS, processors_limit = FOUR_PROCESSORS}
-	cases := [?]struct {
+	cases := (struct {
 		written: Thread_Placement,
 		held:    Thread_Placement,
 		after:   Thread_Placement,
-	} {
+	} ).[
 		// One processor of the four.
 		{{processors = 0b0100}, whole, {0b0100, FOUR_PROCESSORS}},
 		// 0 keeps the set.
@@ -210,7 +210,7 @@ a_process_only_narrows_a_placement :: proc(t: ^testing.T) {
 		// The limit of the record is not read: the thread keeps its limit.
 		{{processors = 0b0001, processors_limit = max(u64)}, {0b0011, 0b0011}, {0b0001, 0b0011}},
 		{{processors_limit = max(u64)}, {0b0011, 0b0011}, {0b0011, 0b0011}},
-	}
+	]
 	for item in cases {
 		after, refusal, _ := thread_placement_after_write(item.written, item.held, FOUR_PROCESSORS, false)
 		testing.expect_value(t, refusal, Thread_Write_Refusal.None)
@@ -224,11 +224,11 @@ a_process_only_narrows_a_placement :: proc(t: ^testing.T) {
 // to stay inside.
 @(test)
 the_placements_that_a_process_cannot_write :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		written: u64,
 		held:    Thread_Placement,
 		most:    u64,
-	} {
+	} ).[
 		// A wider set.
 		{0b0011, {0b0001, FOUR_PROCESSORS}, 0b0001},
 		// Another processor, also inside the limit of the thread.
@@ -238,7 +238,7 @@ the_placements_that_a_process_cannot_write :: proc(t: ^testing.T) {
 		// Only processors that the machine does not have.
 		{0b1_0000, {FOUR_PROCESSORS, FOUR_PROCESSORS}, FOUR_PROCESSORS},
 		{u64(1) << 63, {0b0001, 0b0001}, FOUR_PROCESSORS},
-	}
+	]
 	for item in cases {
 		after, refusal, most := thread_placement_after_write({processors = item.written}, item.held, FOUR_PROCESSORS, false)
 		testing.expect_value(t, refusal, Thread_Write_Refusal.Processors)
@@ -253,10 +253,10 @@ the_placements_that_a_process_cannot_write :: proc(t: ^testing.T) {
 @(test)
 the_machine_handle_writes_any_placement :: proc(t: ^testing.T) {
 	narrow := Thread_Placement{processors = 0b0001, processors_limit = 0b0001}
-	cases := [?]struct {
+	cases := (struct {
 		written: Thread_Placement,
 		after:   Thread_Placement,
-	} {
+	} ).[
 		// The zero record: every processor, also for a thread that was narrowed.
 		{{}, {FOUR_PROCESSORS, FOUR_PROCESSORS}},
 		// A set wider than the set of the thread, and another limit.
@@ -269,7 +269,7 @@ the_machine_handle_writes_any_placement :: proc(t: ^testing.T) {
 		{{processors = 0b0111, processors_limit = 0b0110}, {0b0110, 0b0110}},
 		// All ones for both.
 		{{processors = max(u64), processors_limit = max(u64)}, {FOUR_PROCESSORS, FOUR_PROCESSORS}},
-	}
+	]
 	for item in cases {
 		after, refusal, _ := thread_placement_after_write(item.written, narrow, FOUR_PROCESSORS, true)
 		testing.expect_value(t, refusal, Thread_Write_Refusal.None)
@@ -284,18 +284,18 @@ the_machine_handle_writes_any_placement :: proc(t: ^testing.T) {
 @(test)
 the_placements_that_the_machine_handle_cannot_write :: proc(t: ^testing.T) {
 	held := Thread_Placement{processors = 0b0011, processors_limit = 0b0111}
-	cases := [?]struct {
+	cases := (struct {
 		written: Thread_Placement,
 		refusal: Thread_Write_Refusal,
 		most:    u64,
-	} {
+	} ).[
 		{{processors_limit = 0b1_0000}, .Processors_Limit, FOUR_PROCESSORS},
 		{{processors = 0b0001, processors_limit = u64(1) << 40}, .Processors_Limit, FOUR_PROCESSORS},
 		{{processors = 0b1_0000}, .Processors, FOUR_PROCESSORS},
 		{{processors = 0b1_0000, processors_limit = 0b0011}, .Processors, FOUR_PROCESSORS},
 		{{processors = 0b1000, processors_limit = 0b0011}, .Processors, 0b0011},
 		{{processors = 0b0100, processors_limit = 0b1011}, .Processors, 0b1011},
-	}
+	]
 	for item in cases {
 		after, refusal, most := thread_placement_after_write(item.written, held, FOUR_PROCESSORS, true)
 		testing.expect_value(t, refusal, item.refusal)
@@ -310,8 +310,8 @@ the_placements_that_the_machine_handle_cannot_write :: proc(t: ^testing.T) {
 // machines of 1, 4 and 64 processors.
 @(test)
 no_write_leaves_a_placement_outside_its_bounds :: proc(t: ^testing.T) {
-	machines := [?]u64{0b1, FOUR_PROCESSORS, max(u64)}
-	writers := [?]bool{false, true}
+	machines := u64.[0b1, FOUR_PROCESSORS, max(u64)]
+	writers := bool.[false, true]
 	for machine in machines {
 		for held_set in u64(1) ..< 16 {
 			for held_limit in u64(1) ..< 16 {
@@ -364,11 +364,11 @@ the_breakpoints_that_a_thread_can_have :: proc(t: ^testing.T) {
 	// 24); breakpoint 3: read or write, 4 bytes (1111 at bit 28).
 	testing.expect_value(t, thread_breakpoints_control(&breakpoints), u64(0x400 | 0b0101_0001 | 0b1001 << 24 | 0b1111 << 28))
 
-	refused := [?]struct {
+	refused := (struct {
 		breakpoint: Thread_Breakpoint,
 		refusal:    Thread_Write_Refusal,
 		value:      u64,
-	} {
+	} ).[
 		{{address = USER_END, kind = .Execute}, .Breakpoint_Address, USER_END},
 		{{address = 0xFFFF_8000_0000_0000, kind = .Write, length = 1}, .Breakpoint_Address, 0xFFFF_8000_0000_0000},
 		{{address = USER_END - 4, kind = .Write, length = 8}, .Breakpoint_Address, USER_END - 4},
@@ -378,7 +378,7 @@ the_breakpoints_that_a_thread_can_have :: proc(t: ^testing.T) {
 		{{address = 0x1000, kind = .Execute, length = 1}, .Breakpoint_Length, 1},
 		{{address = 0x1000}, .Breakpoint_Address, 0x1000},
 		{{address = 0x1000, kind = Thread_Breakpoint_Kind(4)}, .Breakpoint_Kind, 4},
-	}
+	]
 	for item in refused {
 		one: Thread_Breakpoints
 		one.breakpoints[1] = item.breakpoint

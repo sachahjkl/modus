@@ -65,7 +65,7 @@ program_tree_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
-	for bad in ([?]u64{11, 255, max(u64)}) {
+	for bad in (u64.[11, 255, max(u64)]) {
 		_, ok := program_tree_refusal_of_word(bad)
 		testing.expect(t, !ok, "unknown word must not map to Program_Tree_Refusal")
 	}
@@ -242,7 +242,7 @@ program_tree_lookup_asset_walks_nested_trees_and_refuses_bad_paths_or_tamper :: 
 	store.count = 2
 
 	// Bad paths refused before any callback invocation.
-	for bad in ([?]string{"", "/", "/icon.png", "icon.png/", "ui//fonts", ".", "..", "ui/../icon.png", "ui/./fonts"}) {
+	for bad in (string.["", "/", "/icon.png", "icon.png/", "ui//fonts", ".", "..", "ui/../icon.png", "ui/./fonts"]) {
 		_, _, ref := program_tree_lookup_asset(assets_bytes, bad, test_read_subtree, scratch[:], &store)
 		testing.expect_value(t, ref, Program_Tree_Refusal.Invalid_Asset_Path)
 	}

@@ -22,7 +22,7 @@ test_usb_kit :: proc(t: ^testing.T) {
 	storage := os.arena_reserve(8 << 20) or { testing.expect(t, false); return }
 	defer os.arena_release(storage)
 	arena := &storage
-	bad := [?]string{"usb-kit", "replace", "kit"}
+	bad := string.["usb-kit", "replace", "kit"]
 	for count in 1 ..= len(bad) {
 		opts := commands.parse_cli_args(arena, bad[:count])
 		testing.expect(t, len(opts.error_message) > 0)

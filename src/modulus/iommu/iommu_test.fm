@@ -98,7 +98,7 @@ Test_Bridge :: struct {
 }
 
 @(private = "file", rodata)
-TEST_BRIDGES := [?]Test_Bridge{{0, 0x1C, 0, 1, 1}, {0, 0x1E, 0, 2, 3}, {2, 0, 0, 3, 3}, {0, 0x1D, 0, 0, 0}}
+TEST_BRIDGES := Test_Bridge.[{0, 0x1C, 0, 1, 1}, {0, 0x1E, 0, 2, 3}, {2, 0, 0, 3, 3}, {0, 0x1D, 0, 0, 0}]
 
 @(private = "file")
 test_bridge_read :: proc "contextless" (bus, device, function: u32) -> (secondary: u32, subordinate: u32, found: bool) {
@@ -130,7 +130,7 @@ one_unit_that_covers_every_device :: proc(t: ^testing.T) {
 	testing.expect_value(t, dmar.units[0].register_base, u64(0xFED9_0000))
 	testing.expect_value(t, dmar.reserved_range_count, u32(0))
 	resolved := resolve_all(&dmar)
-	identifiers := [?]u16{requester(0, 2, 0), requester(1, 0, 0), requester(200, 31, 7)}
+	identifiers := u16.[requester(0, 2, 0), requester(1, 0, 0), requester(200, 31, 7)]
 	for identifier in identifiers {
 		unit, covered := unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, covered)
@@ -164,12 +164,12 @@ one_unit_that_lists_its_functions :: proc(t: ^testing.T) {
 	testing.expect(t, resolved[2].found && resolved[2].requester == requester(1, 0, 0))
 	testing.expect(t, !resolved[3].found)
 	testing.expect(t, !resolved[4].found)
-	covered_requesters := [?]u16{requester(0, 2, 0), requester(0, 0x1E, 0), requester(2, 0, 0), requester(3, 4, 1), requester(1, 0, 0)}
+	covered_requesters := u16.[requester(0, 2, 0), requester(0, 0x1E, 0), requester(2, 0, 0), requester(3, 4, 1), requester(1, 0, 0)]
 	for identifier in covered_requesters {
 		_, covered := unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, covered)
 	}
-	uncovered_requesters := [?]u16{requester(0, 3, 0), requester(0, 2, 1), requester(1, 3, 0), requester(4, 0, 0)}
+	uncovered_requesters := u16.[requester(0, 3, 0), requester(0, 2, 1), requester(1, 3, 0), requester(4, 0, 0)]
 	for identifier in uncovered_requesters {
 		_, covered := unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, !covered)
@@ -208,7 +208,7 @@ two_units_and_reserved_ranges :: proc(t: ^testing.T) {
 	unit, covered := unit_of(&dmar, &resolved, requester(0, 2, 0))
 	testing.expect(t, covered)
 	testing.expect_value(t, unit, u32(0))
-	others := [?]u16{requester(0, 0x14, 0), requester(1, 0, 0), requester(0, 2, 1)}
+	others := u16.[requester(0, 0x14, 0), requester(1, 0, 0), requester(0, 2, 1)]
 	for identifier in others {
 		unit, covered = unit_of(&dmar, &resolved, identifier)
 		testing.expect(t, covered)
@@ -707,7 +707,7 @@ hardware_iommu_group_coalescing :: proc(t: ^testing.T) {
 
 	_ = add_topo_fn(&topo, {requester = requester(0, 0x15, 0)})
 	_ = add_topo_fn(&topo, {requester = requester(0, 0x16, 0)})
-	aliases := [?]Alias_Pair{{source = requester(0, 0x16, 0), target = requester(0, 0x15, 0)}}
+	aliases := Alias_Pair.[{source = requester(0, 0x16, 0), target = requester(0, 0x15, 0)}]
 
 	groups := groups_compute(&topo, aliases[:])
 
@@ -717,7 +717,7 @@ hardware_iommu_group_coalescing :: proc(t: ^testing.T) {
 	testing.expect_value(t, nvme_g.endpoint_count, u16(1))
 	testing.expect(t, !nvme_g.shared)
 
-	chipset_reqs := [?]u16{requester(2, 0, 0), requester(2, 0, 1), requester(6, 0, 0), requester(8, 0, 0), requester(0x0A, 0, 0)}
+	chipset_reqs := u16.[requester(2, 0, 0), requester(2, 0, 1), requester(6, 0, 0), requester(8, 0, 0), requester(0x0A, 0, 0)]
 	chip_g, chip_ok := group_lookup(&groups, chipset_reqs[0])
 	testing.expect(t, chip_ok)
 	testing.expect(t, chip_g.group_id != nvme_g.group_id)

@@ -54,8 +54,8 @@ framed_pixels :: proc(memory: ^[(FRAMED_SIDE + 2) * (FRAMED_SIDE + 2)]Color) -> 
 blend_fill_of_an_opaque_color_is_fill :: proc(t: ^testing.T) {
 	table: [4096]u8
 	square_root_table_fill(&table)
-	places := [?]int{-30, -1, 0, 1, 7, FRAMED_SIDE - 1, FRAMED_SIDE, 40}
-	sizes := [?]int{0, 1, 2, 63, 64, 65, 200}
+	places := int.[-30, -1, 0, 1, 7, FRAMED_SIDE - 1, FRAMED_SIDE, 40]
+	sizes := int.[0, 1, 2, 63, 64, 65, 200]
 	transparent := [3]u32{0, 0x00FFFFFF, 0x00123456}
 	for x in places {
 		for width in sizes {
@@ -82,7 +82,7 @@ blend_of_a_negative_size_draws_nothing :: proc(t: ^testing.T) {
 	square_root_table_fill(&table)
 	source: [4]u32 = {0x80FFFFFF, 0xFF000000, 0x01020304, 0xFE808080}
 	places := [3]int{-3, 0, 5}
-	sizes := [?]int{0, -1, -2, -64, -65, -1000}
+	sizes := int.[0, -1, -2, -64, -65, -1000]
 	colors := [2]u32{0xFFABCDEF, 0x80ABCDEF}
 	for x in places {
 		for size in sizes {
@@ -158,7 +158,7 @@ blend_copy_is_blend_fill_for_one_color :: proc(t: ^testing.T) {
 	square_root_table_fill(&table)
 	SOURCE :: 5
 	colors := [4]u32{0, 0x01000000, 0x80336699, 0xFF336699}
-	places := [?]int{-6, -1, 0, 3, FRAMED_SIDE - 2, FRAMED_SIDE + 1}
+	places := int.[-6, -1, 0, 3, FRAMED_SIDE - 2, FRAMED_SIDE + 1]
 	for color in colors {
 		source: [SOURCE * SOURCE]u32
 		for &value in source {

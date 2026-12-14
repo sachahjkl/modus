@@ -121,7 +121,7 @@ missing_hashes_page_over_lists_of_any_length :: proc(t: ^testing.T) {
 	for index in 0 ..< len(local) {
 		local[index] = hash_of(index * 3)
 	}
-	page_sizes := [?]int{1, 64, REMOTE}
+	page_sizes := int.[1, 64, REMOTE]
 	for page_size in page_sizes {
 		page := ([^][HASH_BYTES]u8)(_rt.heap_alloc(size_of([HASH_BYTES]u8) * page_size))[:page_size]
 		seen := 0

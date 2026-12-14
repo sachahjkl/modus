@@ -43,7 +43,7 @@ HELP_PLANS_APPLY :: "plans.apply(\"evening\", plan { locks = { settings = { appe
 HELP_PLANS_ROLLBACK :: "plans.rollback() opens the trusted display consent dialog to restore the previous plan generation, waits for your decision, and returns the generation row. Pass a generation number such as plans.rollback(2) to select a specific generation."
 
 @(rodata)
-HELP_TOPICS := [?]Help_Topic {
+HELP_TOPICS := Help_Topic .[
 	{"let", HELP_LET},
 	{"in", HELP_LET},
 	{"with", HELP_WITH},
@@ -78,7 +78,7 @@ HELP_TOPICS := [?]Help_Topic {
 	{"plans.difference", HELP_PLANS_DIFFERENCE},
 	{"plans.apply", HELP_PLANS_APPLY},
 	{"plans.rollback", HELP_PLANS_ROLLBACK},
-}
+]
 
 // help_topic gives the text of describe(name) and help(name), or fails the
 // line with the names near the name.

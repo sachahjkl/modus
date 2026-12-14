@@ -16,7 +16,7 @@ Vector :: struct {
 }
 
 @(private = "file")
-vectors := [?]Vector {
+vectors := Vector .[
 	{0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"},
 	{1, "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"},
 	{2, "7b7015bb92cf0b318037702a6cdd81dee41224f734684c2c122cd6359cb1ee63"},
@@ -52,7 +52,7 @@ vectors := [?]Vector {
 	{16384, "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4"},
 	{31744, "62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e7abc4fb4c6cdcce94895c47"},
 	{102400, "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085"},
-}
+]
 
 @(test)
 official_vectors :: proc(t: ^testing.T) {
@@ -78,13 +78,13 @@ official_vectors :: proc(t: ^testing.T) {
 // The keyed vectors of the same official file: key is the 32 bytes of
 // "whats the Elvish word for friend".
 @(private = "file")
-keyed_vectors := [?]Vector {
+keyed_vectors := Vector .[
 	{0, "92b2b75604ed3c761f9d6f62392c8a9227ad0ea3f09573e783f1498a4ed60d26"},
 	{1, "6d7878dfff2f485635d39013278ae14f1454b8c0a3a2d34bc1ab38228a80c95b"},
 	{1023, "c951ecdf03288d0fcc96ee3413563d8a6d3589547f2c2fb36d9786470f1b9d6e"},
 	{1025, "357dc55de0c7e382c900fd6e320acc04146be01db6a8ce7210b7189bd664ea69"},
 	{3073, "68dede9bef00ba89e43f31a6825f4cf433389fedae75c04ee9f0cf16a427c95a"},
-}
+]
 
 @(test)
 official_keyed_vectors :: proc(t: ^testing.T) {
@@ -115,7 +115,7 @@ official_keyed_vectors :: proc(t: ^testing.T) {
 
 @(test)
 derive_key_domain_separation :: proc(t: ^testing.T) {
-	sizes := [?]int{0, 1, 63, 64, 65, 1024, 1025, 4096, 8193}
+	sizes := int.[0, 1, 63, 64, 65, 1024, 1025, 4096, 8193]
 	input := ([^]u8)(_rt.heap_alloc(8193))[:8193]
 	defer _rt.heap_free(raw_data(input))
 	for &b, i in input {

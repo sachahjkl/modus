@@ -516,7 +516,7 @@ evaluation_refusals :: proc(t: ^testing.T) {
 		right_kind: Kind,
 		effects:    []string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// Kinds that the operator does not take.
 		{"\"a\" - 1", .Operator_Kinds, 5, .Subtract, .Text, .Integer, nil},
 		{"1 + \"a\"", .Operator_Kinds, 3, .Add, .Integer, .Text, nil},
@@ -548,7 +548,7 @@ evaluation_refusals :: proc(t: ^testing.T) {
 		{"f(g(), 1 +", .Text, 11, .None, .None, .None, {"g"}},
 		{"f(g()) 2", .Text, 8, .None, .None, .None, {"g", "f"}},
 		{"(g() + 1", .Text, 9, .None, .None, .None, {"g"}},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		record := run.evaluation.refusal
@@ -673,7 +673,7 @@ evaluation_values :: proc(t: ^testing.T) {
 		text:    string,
 		integer: i64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"42", 42},
 		{"1 + 2 * 3", 7},
 		{"(1 + 2) * 3", 9},
@@ -688,7 +688,7 @@ evaluation_values :: proc(t: ^testing.T) {
 		{"-x", -7},
 		{"x * x", 49},
 		{"9223372036854775807", max(i64)},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		testing.expect(t, run.ok && run.value.kind == .Integer && run.value.integer == item.integer, "value mismatch")
@@ -736,7 +736,7 @@ evaluation_refusals_of_the_forms :: proc(t: ^testing.T) {
 		right_kind: Kind,
 		effects:    []string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// A literal against its record: an unknown field, a missing one,
 		// before any argument runs.
 		{"area({x = 1, y = 2, widht = 3, height = 4})", .Literal_Field_Unknown, 21, "widht", .None, .None, nil},
@@ -781,7 +781,7 @@ evaluation_refusals_of_the_forms :: proc(t: ^testing.T) {
 		{"let s = rect in s.z", .Field_Unknown, 17, "z", .Record, .None, nil},
 		{"let s = {x = 1} in s.y", .Field_Unknown, 20, "y", .Record_Literal, .None, nil},
 		{"let n = g() in n.x", .Field_Unknown, 16, "x", .Integer, .None, {"g"}},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		record := run.evaluation.refusal
@@ -830,7 +830,7 @@ evaluation_of_members :: proc(t: ^testing.T) {
 		left_kind:  Kind,
 		right_kind: Kind,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"set(layout = .germany)", .Member_Unknown, 14, "germany", .None, .None},
 		{"set(font = g(), layout = .germany)", .Member_Unknown, 26, "germany", .None, .None},
 		{"set(layout = .spleen)", .Member_Unknown, 14, "spleen", .None, .None},
@@ -850,7 +850,7 @@ evaluation_of_members :: proc(t: ^testing.T) {
 		{"set(layout = .french, layout = .french)", .Text, 23, "", .None, .None},
 		{"set(.french, layout = .french)", .Argument_Twice, 14, "layout", .None, .None},
 		{"set(layout = .)", .Text, 14, "", .None, .None},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		record := run.evaluation.refusal
@@ -870,7 +870,7 @@ evaluation_of_members :: proc(t: ^testing.T) {
 		text:    string,
 		integer: i64,
 	}
-	values := [?]Value_Case {
+	values := Value_Case .[
 		{"set(layout = .french)", 19},
 		{"set(font = .spleen)", 91},
 		{"set(font = .vector, layout = .united_states)", 0},
@@ -879,7 +879,7 @@ evaluation_of_members :: proc(t: ^testing.T) {
 		{"set()", 99},
 		{"set(.french, font = .spleen)", 11},
 		{"let l = .french in set(layout = l)", 19},
-	}
+	]
 	for item in values {
 		value_run := run_of(item.text)
 		testing.expect(t, value_run.ok && value_run.value.integer == item.integer, "member value mismatch")
@@ -902,7 +902,7 @@ evaluation_of_flag_sets :: proc(t: ^testing.T) {
 		left_kind:  Kind,
 		right_kind: Kind,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"allow(.read | .read)", .Set_Member_Twice, 15, "read", .None, .None},
 		{"allow(.read | .write | .read)", .Set_Member_Twice, 24, "read", .None, .None},
 		{"allow(.read | .execute)", .Member_Unknown, 15, "execute", .None, .None},
@@ -930,7 +930,7 @@ evaluation_of_flag_sets :: proc(t: ^testing.T) {
 		{".read | .write = .read", .Operator_Kinds, 16, "", .Flag_Set, .Member},
 		{"rights() = .read | .run", .Operator_Kinds, 10, "", .Enum_Set, .Flag_Set},
 		{"\"${.read | .write}\"", .Interpolation_Kind, 10, "", .Flag_Set, .None},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		record := run.evaluation.refusal
@@ -948,7 +948,7 @@ evaluation_of_flag_sets :: proc(t: ^testing.T) {
 		text:    string,
 		integer: i64,
 	}
-	values := [?]Value_Case {
+	values := Value_Case .[
 		{"allow(.read | .write)", 0b011},
 		{"allow(.write | .read)", 0b011},
 		{"allow(.read|.write)", 0b011},
@@ -964,7 +964,7 @@ evaluation_of_flag_sets :: proc(t: ^testing.T) {
 		{"allow(rights() | right())", 0b111},
 		{"allow(rights = .read, extra = .write | .run)", 0b001 + 1000 * 0b110},
 		{"wide(.low)", 1},
-	}
+	]
 	for item in values {
 		value_run := run_of(item.text)
 		testing.expect(t, value_run.ok && value_run.value.integer == item.integer, "flag set value mismatch")
@@ -975,7 +975,7 @@ evaluation_of_flag_sets :: proc(t: ^testing.T) {
 		text:  string,
 		equal: bool,
 	}
-	equals := [?]Equal_Case {
+	equals := Equal_Case .[
 		{".read | .write = .write | .read", true},
 		{".read | .write != .write | .read", false},
 		{".read | .write = .read | .run", false},
@@ -983,7 +983,7 @@ evaluation_of_flag_sets :: proc(t: ^testing.T) {
 		{"rights() = rights()", true},
 		{"rights() = right() | .read", false},
 		{"match .write | .read { _ => true }", true},
-	}
+	]
 	for item in equals {
 		equal_run := run_of(item.text)
 		testing.expect(t, equal_run.ok && equal_run.value.kind == .Boolean && (equal_run.value.integer != 0) == item.equal, "flag set equality mismatch")
@@ -1026,11 +1026,11 @@ evaluation_order_of_the_forms :: proc(t: ^testing.T) {
 		text:    string,
 		effects: []string,
 	}
-	piped := [?]Piped {
+	piped := Piped .[
 		{"g() |> pair(h(), _)", {"h", "g", "pair"}},
 		{"g() |> pair(_, h())", {"g", "h", "pair"}},
 		{"g() |> pair(second = _, first = h())", {"g", "h", "pair"}},
-	}
+	]
 	for item in piped {
 		run = run_of(item.text)
 		testing.expect(t, run.ok, "piped form failed")
@@ -1045,7 +1045,7 @@ evaluation_values_of_the_forms :: proc(t: ^testing.T) {
 		text:    string,
 		integer: i64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// Literals typed by the parameter, in any order of their fields.
 		{"area({x = 1, y = 2, width = 30, height = 4})", 120},
 		{"area({height = 4, width = 30, y = 0, x = 0})", 120},
@@ -1073,7 +1073,7 @@ evaluation_values_of_the_forms :: proc(t: ^testing.T) {
 		{"let s = {x = 5} in s.x", 5},
 		{"area(let w = 3 in {x = 0, y = 0, width = w, height = w})", 9},
 		{"let a = 1 in let a = 2 in a", 2},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		testing.expect(t, run.ok && run.value.kind == .Integer && run.value.integer == item.integer, "form value mismatch")
@@ -1123,7 +1123,7 @@ evaluation_refusals_of_functions :: proc(t: ^testing.T) {
 		left_kind: Kind,
 		effects:   []string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// A wrong count of arguments, before any argument runs.
 		{"let f = (x) => x in f(1, 2)", .Function_Arguments, 21, .None, nil},
 		{"let f = (x, y) => x in f(g())", .Function_Arguments, 24, .None, nil},
@@ -1168,7 +1168,7 @@ evaluation_refusals_of_functions :: proc(t: ^testing.T) {
 		{"(x, x) => 1", .Text, 5, .None, nil},
 		{"let f = (in) => 1 in 2", .Text, 10, .None, nil},
 		{"pair(g(), (x) => 1 +", .Text, 21, .None, {"g"}},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		record := run.evaluation.refusal
@@ -1253,13 +1253,13 @@ evaluation_refused_argument_of_a_function :: proc(t: ^testing.T) {
 		text_refusal: lex_parser.Refusal,
 		column:       u32,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"pair(g(), ", .Line_Ends_Too_Soon, 11},
 		{"let f = (a, b) => a in f(g(), ", .Line_Ends_Too_Soon, 31},
 		{"let f = (a, b) => a in f(a = g(), ", .Positional_After_Named, 35},
 		{"map([1], g(), ", .Line_Ends_Too_Soon, 15},
 		{"map(g(), ", .Line_Ends_Too_Soon, 10},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		record := run.evaluation.refusal
@@ -1279,12 +1279,12 @@ evaluation_hostile_values_of_functions :: proc(t: ^testing.T) {
 		column:    u32,
 		left_kind: Kind,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"let f = (a) => let b = b in b in f(1)", .Cycle, 24, .None},
 		{"area({x = (y) => y, y = 0, width = 1, height = 1})", .Literal_Field_Kind, 7, .Function},
 		{"area({x = [1], y = 0, width = 1, height = 1})", .Literal_Field_Kind, 7, .List},
 		{"let mk = (w) => {x = [w], y = 0, width = 1, height = 1} in area(mk(1))", .Literal_Field_Kind, 18, .List},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		record := run.evaluation.refusal
@@ -1310,14 +1310,14 @@ evaluation_order_of_functions :: proc(t: ^testing.T) {
 		effects: []string,
 		integer: i64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"let f = (x) => pair(x, h()) in f(g())", {"g", "h", "pair"}, 12},
 		{"let f = (a, b) => pair(b, a) in f(g(), h())", {"g", "h", "pair"}, 21},
 		{"let f = (a, b) => pair(a, b) in f(b = g(), a = h())", {"g", "h", "pair"}, 21},
 		{"let n = g(), f = (x) => n in pair(f(1), f(2))", {"g", "pair"}, 11},
 		{"let f = (x) => g() in 1", {}, 1},
 		{"let f = (x) => let y = pair(x, x) in y + y in f(1) + f(2)", {"pair", "pair"}, 66},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		testing.expect(t, run.ok && run.value.integer == item.integer, "function order value mismatch")
@@ -1365,7 +1365,7 @@ evaluation_values_of_functions :: proc(t: ^testing.T) {
 		text:    string,
 		integer: i64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"let f = () => 7 in f()", 7},
 		{"let f = (a, b, c, d, e, o, p, q, i, j, k, l) => a + l in f(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12)", 13},
 		{"let f = (x) => x * 2 in f(21)", 42},
@@ -1379,7 +1379,7 @@ evaluation_values_of_functions :: proc(t: ^testing.T) {
 		{"let f = (x) => (x) => x in let g = f(1) in g(2)", 2},
 		{"let f = (r) => area(r) in f({x = 0, y = 0, width = 3, height = 3})", 9},
 		{"let f = (x) => x in set(f(.french))", 19},
-	}
+	]
 	for item in cases {
 		run := run_of(item.text)
 		testing.expect(t, run.ok && run.value.kind == .Integer && run.value.integer == item.integer, "function value mismatch")
@@ -1483,11 +1483,11 @@ evaluation_takes_back_the_items_of_a_kept_list :: proc(t: ^testing.T) {
 @(test)
 evaluation_stack_measure :: proc(t: ^testing.T) {
 	_ = le_arena_reset()
-	lines := [?]string {
+	lines := string .[
 		le_concat({le_repeat("1+", 99), "1"}),
 		le_concat({le_repeat("-", 199), "1"}),
 		le_concat({le_repeat("f(", 66), le_repeat(")", 66)}),
-	}
+	]
 	for line in lines {
 		run := run_of(line)
 		testing.expect(t, run.ok, "deep line evaluation failed")

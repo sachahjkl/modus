@@ -620,7 +620,7 @@ test_cache_serve_tcp_quic_and_http_live :: proc(t: ^testing.T, arena: ^memory.Ar
 		testing.expect(t, strings.has_prefix(css_resp, "HTTP/1.1 200 OK"))
 
 		address := running.status_running.bound_address
-		bad_queries := [?]string{"/search?q=%", "/search?q=%0A", "/search?q=db&q=audio"}
+		bad_queries := string.["/search?q=%", "/search?q=%0A", "/search?q=db&q=audio"]
 		for bad in bad_queries {
 			page, got := test_http_get(arena, address, bad)
 			testing.expect(t, got && strings.has_prefix(page, "HTTP/1.1 400"))

@@ -56,7 +56,7 @@ stage_build_end :: proc "contextless" () {
 	if stage_build.output_address != nil {
 		system.memory_unmap(stage_build.output_address)
 	}
-	for handle in ([?]system.Handle{stage_build.stage_memory, stage_build.text_memory, stage_build.work_memory, stage_build.output_memory}) {
+	for handle in (system.Handle.[stage_build.stage_memory, stage_build.text_memory, stage_build.work_memory, stage_build.output_memory]) {
 		if handle != 0 {
 			system.close(handle)
 		}
@@ -282,7 +282,7 @@ stage_call :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, host_file: 
 	// The loader copies all segments, including the zero-filled globals.
 	head, _ := module.header(stage_file)
 	pages := u64(system.CALL_HOST_PAGES) + head.memory_size / system.PAGE_SIZE
-	for size in ([?]int{len(text), len(output), len(work)}) {
+	for size in (int.[len(text), len(output), len(work)]) {
 		span := u64(system.PAGE_SIZE * 512)
 		pages += (u64(size) + span - 1) / span
 	}

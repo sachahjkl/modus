@@ -105,7 +105,7 @@ window_snapping_saves_and_restores_floating_geometry :: proc(t: ^testing.T) {
 // corner before the screen, is refused with nothing changed.
 @(test)
 work_area_at_each_edge_holds_the_zones_and_the_notifications :: proc(t: ^testing.T) {
-	refused := [?]Work_Area{{0, 0, 0, 768}, {0, 0, 1024, 0}, {-1, 0, 1024, 768}, {0, -1, 1024, 768}, {0, 0, -5, 768}, {0, 0, 1024, min(i32)}}
+	refused := Work_Area.[{0, 0, 0, 768}, {0, 0, 1024, 0}, {-1, 0, 1024, 768}, {0, -1, 1024, 768}, {0, 0, -5, 768}, {0, 0, 1024, min(i32)}]
 	for area in refused {
 		testing.expect(t, !work_area_valid(area))
 		_, zone_ok := snap_zone_rect(area, .Maximized)

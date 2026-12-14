@@ -34,7 +34,7 @@ use_classify_all_eight_scripts :: proc(t: ^testing.T) {
 		sc:  Use_Script,
 		cat: Use_Category,
 	}
-	cases := [?]Check{
+	cases := Check.[
 		{0x0D9A, .Sinhala,   .Base},      // Sinhala KA
 		{0x0DD9, .Sinhala,   .Vowel_Pre}, // Sinhala kombuva
 		{0x0DCA, .Sinhala,   .Halant},    // Sinhala al-lakuna
@@ -60,7 +60,7 @@ use_classify_all_eight_scripts :: proc(t: ^testing.T) {
 		{0x1820, .Mongolian, .Base},      // Mongolian A
 		{0xA840, .Mongolian, .Base},      // Phags-Pa KA
 		{0x200D, .None,      .Joiner},    // ZWJ
-	}
+	]
 	for c in cases {
 		sc, cat := use_classify_codepoint(c.cp)
 		testing.expect_value(t, sc, c.sc)

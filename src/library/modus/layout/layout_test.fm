@@ -70,7 +70,7 @@ wrong_descriptions_are_refused_and_change_nothing :: proc(t: ^testing.T) {
 	before := (^Box_Tree)(_rt.heap_alloc(size_of(Box_Tree)))
 	defer _rt.heap_free(before)
 	row_root(tree, 100, 100)
-	cases := [?]Wrong_Description_Case{
+	cases := Wrong_Description_Case.[
 		{{size = {.X = px(-1), .Y = px(1)}}, .Size_Refused},
 		{{size = {.X = px(LENGTH_LIMIT + 1), .Y = px(1)}}, .Size_Refused},
 		{{size = {.X = px(max(i32)), .Y = px(1)}}, .Size_Refused},
@@ -100,7 +100,7 @@ wrong_descriptions_are_refused_and_change_nothing :: proc(t: ^testing.T) {
 		{{scroll = {.X = 0, .Y = -1}}, .Length_Refused},
 		{{scroll = {.X = LENGTH_LIMIT + 1, .Y = 0}}, .Length_Refused},
 		{{minimum = {.X = 50, .Y = 0}, maximum = {.X = 49, .Y = 0}}, .Bounds_Refused},
-	}
+	]
 	for test_case in cases {
 		before^ = tree^
 		index, status := box_add(tree, test_case.description)
@@ -359,7 +359,7 @@ least_and_minimum_bound_the_shrink :: proc(t: ^testing.T) {
 snapped_edges_touch_and_fill_the_row :: proc(t: ^testing.T) {
 	tree := (^Box_Tree)(_rt.heap_alloc(size_of(Box_Tree)))
 	defer _rt.heap_free(tree)
-	widths := [?]i32{100, 101, 7, 1, 0, 997}
+	widths := i32.[100, 101, 7, 1, 0, 997]
 	for width in widths {
 		row_root(tree, width, 10)
 		boxes: [3]^Box
@@ -406,7 +406,7 @@ scroll_keeps_children_and_clamps_the_offset :: proc(t: ^testing.T) {
 clip_and_visible_overflow :: proc(t: ^testing.T) {
 	tree := (^Box_Tree)(_rt.heap_alloc(size_of(Box_Tree)))
 	defer _rt.heap_free(tree)
-	modes := [?]Overflow_Mode{.Clip, .Visible}
+	modes := Overflow_Mode.[.Clip, .Visible]
 	for mode in modes {
 		row_root(tree, 300, 300)
 		box_open(tree, {size = {.X = px(100), .Y = px(100)}, child_axis = .X, overflow = {.X = mode, .Y = mode}})
@@ -507,11 +507,11 @@ split_pane_clamps_and_drags :: proc(t: ^testing.T) {
 	pane, _ = split_pane({10, 20, 300, 1010}, .Y, 0, 10)
 	testing.expect_value(t, pane.first, Rect{10, 20, 300, 100})
 	testing.expect_value(t, pane.second, Rect{10, 130, 300, 900})
-	low_ratios := [?]i32{min(i32), -1, 0, 999}
+	low_ratios := i32.[min(i32), -1, 0, 999]
 	for ratio in low_ratios {
 		testing.expect_value(t, split_ratio_clamp(ratio), i32(SPLIT_RATIO_LEAST))
 	}
-	high_ratios := [?]i32{9_001, RATIO_WHOLE, max(i32)}
+	high_ratios := i32.[9_001, RATIO_WHOLE, max(i32)]
 	for ratio in high_ratios {
 		testing.expect_value(t, split_ratio_clamp(ratio), i32(SPLIT_RATIO_MOST))
 	}
@@ -540,7 +540,7 @@ split_pane_clamps_and_drags :: proc(t: ^testing.T) {
 // table keeps the least of each column; wrong columns are refused.
 @(test)
 table_columns_share_the_room :: proc(t: ^testing.T) {
-	columns := [?]Table_Column{{width = 100}, {weight = 1}, {weight = 2}, {width = 50}}
+	columns := Table_Column.[{width = 100}, {weight = 1}, {weight = 2}, {width = 50}]
 	places: [4]Table_Column_Place
 	testing.expect_value(t, table_columns(columns[:], places[:], {0, 0, 450, 30}, 4), Box_Status.Done)
 	testing.expect_value(t, places[0], Table_Column_Place{0, 100, {98, 0, 4, 30}})
@@ -549,19 +549,19 @@ table_columns_share_the_room :: proc(t: ^testing.T) {
 	testing.expect_value(t, places[2].width, i32(200))
 	testing.expect_value(t, places[3], Table_Column_Place{400, 50, {448, 0, 4, 30}})
 
-	thirds := [?]Table_Column{{weight = 1}, {weight = 1}, {weight = 1}}
+	thirds := Table_Column.[{weight = 1}, {weight = 1}, {weight = 1}]
 	testing.expect_value(t, table_columns(thirds[:], places[:], {0, 0, 100, 30}, 0), Box_Status.Done)
 	testing.expect_value(t, places[0].width + places[1].width + places[2].width, i32(100))
 
-	narrow := [?]Table_Column{{width = 100}, {weight = 1, least = 30}}
+	narrow := Table_Column.[{width = 100}, {weight = 1, least = 30}]
 	testing.expect_value(t, table_columns(narrow[:], places[:], {0, 0, 80, 30}, 0), Box_Status.Done)
 	testing.expect_value(t, places[1], Table_Column_Place{100, 30, {130, 0, 0, 30}})
 
 	before := places
 	testing.expect_value(t, table_columns(columns[:], places[:3], {0, 0, 450, 30}, 4), Box_Status.Places_Too_Few)
-	bad_width := [?]Table_Column{{width = -1}}
-	bad_weight := [?]Table_Column{{weight = -1}}
-	bad_least := [?]Table_Column{{weight = 1, least = -1}}
+	bad_width := Table_Column.[{width = -1}]
+	bad_weight := Table_Column.[{weight = -1}]
+	bad_least := Table_Column.[{weight = 1, least = -1}]
 	testing.expect_value(t, table_columns(bad_width[:], places[:], {0, 0, 10, 10}, 0), Box_Status.Length_Refused)
 	testing.expect_value(t, table_columns(bad_weight[:], places[:], {0, 0, 10, 10}, 0), Box_Status.Length_Refused)
 	testing.expect_value(t, table_columns(bad_least[:], places[:], {0, 0, 10, 10}, 0), Box_Status.Length_Refused)
@@ -834,12 +834,12 @@ add_contrast_pair :: proc(pairs: []Contrast_Pair, count: ^int, pair: Contrast_Pa
 // line, and 7 to 1 for each in a forced high contrast mode.
 @(test)
 element_tokens_keep_their_contrast :: proc(t: ^testing.T) {
-	modes := [?]graphics.Color_Contrast_Mode{.Standard, .Forced_High_Contrast_Dark, .Forced_High_Contrast_Light}
+	modes := graphics.Color_Contrast_Mode.[.Standard, .Forced_High_Contrast_Dark, .Forced_High_Contrast_Light]
 	for appearance in graphics.Appearance {
 		for mode in modes {
 			tokens, ok := tokens_for(appearance, mode)
 			testing.expect(t, ok)
-			surfaces := [?]graphics.Color{tokens.surface_background, tokens.surface_card, tokens.surface_recess}
+			surfaces := graphics.Color.[tokens.surface_background, tokens.surface_card, tokens.surface_recess]
 			pairs: [32]Contrast_Pair
 			pair_count := 0
 			for surface in surfaces {

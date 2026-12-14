@@ -91,7 +91,7 @@ the_kept_reports_by_principal_and_nickname :: proc(t: ^testing.T) {
 	// The reports of another principal, before eight faults of principal 0.
 	testing.expect(t, kept_stop_report_keep(&table, 1, "x", hash, &report))
 	testing.expect(t, kept_stop_report_keep(&table, 1, "y", hash, &report))
-	names := [?]string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	names := string.["a", "b", "c", "d", "e", "f", "g", "h"]
 	for name in names {
 		testing.expect(t, kept_stop_report_keep(&table, 0, name, hash, &report))
 	}

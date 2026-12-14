@@ -51,7 +51,7 @@ BOOT_BUILD_FM :: `#module build
 
 #run build()
 
-BOOT_JUMP :: [?]u8{
+BOOT_JUMP :: u8.[
 	0xFA,
 	0x49, 0x89, 0xCA,
 	0x49, 0x89, 0xD3,
@@ -68,9 +68,9 @@ BOOT_JUMP :: [?]u8{
 	0x4C, 0x89, 0xC7,
 	0x6A, 0x00,
 	0x41, 0xFF, 0xE3,
-}
+]
 
-ERASE_SECRET_BYTES :: [?]u8{
+ERASE_SECRET_BYTES :: u8.[
 	0x48, 0x89, 0xF8,
 	0x48, 0x85, 0xF6,
 	0x74, 0x0B,
@@ -79,9 +79,9 @@ ERASE_SECRET_BYTES :: [?]u8{
 	0x48, 0xFF, 0xCE,
 	0x75, 0xF5,
 	0xC3,
-}
+]
 
-ERASE_STACK :: [?]u8{
+ERASE_STACK :: u8.[
 	0x48, 0x8D, 0x7C, 0x24, 0xF8,
 	0x48, 0x8D, 0x8C, 0x24, 0x00, 0xC0, 0xFF, 0xFF,
 	0x31, 0xC0,
@@ -90,7 +90,7 @@ ERASE_STACK :: [?]u8{
 	0x48, 0x39, 0xCF,
 	0x73, 0xF4,
 	0xC3,
-}
+]
 
 build :: proc() {
 	w := compiler.workspace_create()
@@ -130,7 +130,7 @@ FOREIGN_GLOBALS :: [8]Foreign_Global{
 	{"ap_start_end", 1},
 }
 
-KERNEL_SHSTRTAB :: [?]u8{
+KERNEL_SHSTRTAB :: u8.[
 	0,
 	'.', 't', 'e', 'x', 't', 0,
 	'.', 'd', 'a', 't', 'a', '.', 'r', 'e', 'l', '.', 'r', 'o', 0,
@@ -144,7 +144,7 @@ KERNEL_SHSTRTAB :: [?]u8{
 	'.', 's', 'y', 'm', 't', 'a', 'b', 0,
 	'.', 's', 't', 'r', 't', 'a', 'b', 0,
 	'.', 's', 'h', 's', 't', 'r', 't', 'a', 'b', 0,
-}
+]
 
 decode_prologue_frame :: proc(image: []u8, start: int, size: int) -> int {
 	pos := start
@@ -876,7 +876,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	// 4. Disassemble and prove 0 forbidden x87/MMX/SSE/AVX/AMX/opmask instructions.
 	t_simd := os.monotonic_nanoseconds()
 	simd_mark := memory.arena_mark(arena)
-	names := [?]string{"kernel.check", "processor.check"}
+	names := string.["kernel.check", "processor.check"]
 	paths: [len(names)]string
 	for name, index in names {
 		paths[index] = join_path(arena, kern_dir, name) or { return stats }

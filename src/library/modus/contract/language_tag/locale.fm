@@ -434,8 +434,8 @@ tag_read :: proc "contextless" (text: string) -> (locale: Locale, problem: Local
 // says why the record names no locale in its canonical form, or None.
 locale_valid :: proc "contextless" (locale: Locale) -> Locale_Problem {
 	record := locale
-	text_fields := [?][]u8{record.language[:], record.script[:], record.region[:], record.variant_first[:], record.variant_second[:], record.region_override[:]}
-	text_problems := [?]Locale_Problem{.Bad_Language, .Bad_Script, .Bad_Region, .Bad_Variant, .Bad_Variant, .Bad_Region_Override}
+	text_fields := ([]u8).[record.language[:], record.script[:], record.region[:], record.variant_first[:], record.variant_second[:], record.region_override[:]]
+	text_problems := Locale_Problem.[.Bad_Language, .Bad_Script, .Bad_Region, .Bad_Variant, .Bad_Variant, .Bad_Region_Override]
 	for field, index in text_fields {
 		if !field_tail_zero(field) {
 			return text_problems[index]
@@ -542,7 +542,7 @@ tag_write :: proc "contextless" (locale: Locale, buffer: []u8) -> (text: string,
 	writer := Text_Writer{buffer = buffer, fits = true}
 	language := field_text(record.language[:])
 	text_put(&writer, language == "" ? "und" : language)
-	subtags := [?]string{field_text(record.script[:]), field_text(record.region[:]), field_text(record.variant_first[:]), field_text(record.variant_second[:])}
+	subtags := string.[field_text(record.script[:]), field_text(record.region[:]), field_text(record.variant_first[:]), field_text(record.variant_second[:])]
 	for subtag in subtags {
 		if subtag != "" {
 			text_put(&writer, "-")

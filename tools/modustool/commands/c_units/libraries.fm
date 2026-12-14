@@ -21,12 +21,12 @@ library_of :: proc(name: string) -> (Library, bool) {
 }
 
 // Both machines give each source the same logical path and translation order.
-common_headers :: [?]string{
+common_headers :: string.[
 	"lexpkgs_glue.h", "modus_types.h", "modus_errors.h", "modus_module.h", "modus_call_outcome.h",
 	"modus_thin_libc.h", "libc/include/limits.h", "libc/include/stdarg.h",
 	"libc/include/stddef.h", "libc/include/stdint.h", "libc/include/stdbool.h",
 	"libc/include/string.h", "libc/include/stdlib.h",
-}
+]
 
 library_files :: proc(arena: ^memory.Arena, library: Library) -> ([]string, bool) {
 	sources := library_sources(library)
@@ -57,16 +57,16 @@ library_sources :: proc(library: Library) -> []string {
 	}
 }
 
-byte_runtime :: [?]string{"bytes.c"}
-image_runtime :: [?]string{
+byte_runtime :: string.["bytes.c"]
+image_runtime :: string.[
 	"modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "include/math.h",
-}
+]
 
-dxt_files :: [?]string{"stb_dxt_entry.c", "stb_dxt.h"}
-image_files :: [?]string{"stb_image_conf.h", "stb_image_entry.c", "stb_image.h"}
-image_write_files :: [?]string{"stb_image_write_conf.h", "stb_image_write_entry.c", "stb_image_write.h"}
+dxt_files :: string.["stb_dxt_entry.c", "stb_dxt.h"]
+image_files :: string.["stb_image_conf.h", "stb_image_entry.c", "stb_image.h"]
+image_write_files :: string.["stb_image_write_conf.h", "stb_image_write_entry.c", "stb_image_write.h"]
 
-full_runtime :: [?]string{
+full_runtime :: string.[
 	"modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "modus_thin_libc_math.c",
 	"include/assert.h", "include/ctype.h", "include/errno.h", "include/float.h",
 	"include/limits.h", "include/locale.h", "include/setjmp.h", "include/signal.h",
@@ -74,14 +74,14 @@ full_runtime :: [?]string{
 	"include/stdbool.h", "include/stdint.h",
 	"include/stdio.h", "include/stdlib.h", "include/string.h", "include/strings.h",
 	"include/time.h", "include/math.h",
-}
+]
 
-stb_truetype_files :: [?]string{"stb_truetype_conf.h", "stb_truetype_entry.c"}
-stb_vorbis_files :: [?]string{"stb_vorbis_conf.h", "stb_vorbis_entry.c"}
-miniaudio_files :: [?]string{"miniaudio_conf.h", "miniaudio_entry.c"}
-zstd_files :: [?]string{"zstd_conf.h", "zstd_entry.c"}
-lua_files :: [?]string{"lua_conf.h", "lua_entry.c", "lua_output.c", "lua_output.h"}
-sqlite_files :: [?]string{"sqlite_entry.c", "sqlite_vfs.c", "sqlite_vfs.h"}
+stb_truetype_files :: string.["stb_truetype_conf.h", "stb_truetype_entry.c"]
+stb_vorbis_files :: string.["stb_vorbis_conf.h", "stb_vorbis_entry.c"]
+miniaudio_files :: string.["miniaudio_conf.h", "miniaudio_entry.c"]
+zstd_files :: string.["zstd_conf.h", "zstd_entry.c"]
+lua_files :: string.["lua_conf.h", "lua_entry.c", "lua_output.c", "lua_output.h"]
+sqlite_files :: string.["sqlite_entry.c", "sqlite_vfs.c", "sqlite_vfs.h"]
 
 // The list and the content digests share one pin. Only paths relative to
 // the package are allowed before the host opens a source file.

@@ -20,8 +20,8 @@ provider_bounds :: proc(t: ^testing.T) {
 	testing.expect(t, !attach_provider(&provider, &s, &calls, region[:frame.FRAME_LIMIT-1]))
 	testing.expect(t, attach_provider(&provider, &s, &calls, region[:]))
 	testing.expect(t, !attach_provider(&other, &s, &calls, region[:]))
-	for kind in ([?]frame.Command{.Send,.Receive}) {
-		for offset, index in ([?]u64{max(u64),frame.PLACE_SIZE-1}) {
+	for kind in (frame.Command.[.Send,.Receive]) {
+		for offset, index in (u64.[max(u64),frame.PLACE_SIZE-1]) {
 			command := ring.Record{kind = u32(kind), tag = 42, values = {offset,max(u64)}}
 			testing.expect(t, frame_request(&provider, command) == .None)
 			reply, found := ring.pop(&calls.completions)

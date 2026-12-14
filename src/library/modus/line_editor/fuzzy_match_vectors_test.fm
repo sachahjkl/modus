@@ -60,7 +60,7 @@ vector_form_at_the_edges :: proc(t: ^testing.T) {
 	expect_match(t, "a", "a", true, "one byte")
 	expect_match(t, "A", "a", true, "one byte in upper case")
 	expect_match(t, "b", "a", false, "one byte that differs")
-	for length in ([?]int{15, 16, 17, 31, 32, 33}) {
+	for length in (int.[15, 16, 17, 31, 32, 33]) {
 		expect_match(t, "xq", name_of_length(buffer[:], length, "q"), true, "a name at a block border, match at last byte")
 		expect_match(t, "qx", name_of_length(buffer[:], length, "q"), false, "a name at a block border, no match at last byte")
 	}
@@ -125,7 +125,7 @@ generator_below :: proc(generator: ^Generator, bound: int) -> int {
 // the separators of the score, a digit, characters past ASCII, an invalid
 // byte, a zero byte, a control byte.
 @(private = "file")
-FUZZ_PIECES := [?]string{"a", "b", "c", "m", "n", "o", "t", "x", "z", "A", "M", "Z", ".", "_", "/", " ", "0", "9", "@", "[", "`", "{", "é", "É", "\xff", "\x00", "\x7f", "\x01"}
+FUZZ_PIECES := string.["a", "b", "c", "m", "n", "o", "t", "x", "z", "A", "M", "Z", ".", "_", "/", " ", "0", "9", "@", "[", "`", "{", "é", "É", "\xff", "\x00", "\x7f", "\x01"]
 
 @(private = "file")
 FUZZ_SEED :: 0x9E37_79B9_7F4A_7C15
@@ -196,11 +196,11 @@ vector_form_gives_the_result_of_the_scalar_form :: proc(t: ^testing.T) {
 // ---- The measure: names matched per second, scalar against vector.
 
 @(private = "file")
-SERVICE_WORDS := [?]string{"monitor", "storage", "manual", "compositor", "settings", "date", "network", "console", "debugger", "scheduler", "remote", "processes", "cryptography", "drawing", "sound"}
+SERVICE_WORDS := string.["monitor", "storage", "manual", "compositor", "settings", "date", "network", "console", "debugger", "scheduler", "remote", "processes", "cryptography", "drawing", "sound"]
 @(private = "file")
-EXPORT_WORDS := [?]string{"count", "counts", "named", "write", "read", "restore", "objects", "segments", "modules", "show", "about", "signature", "set", "font", "now", "pointer", "windows", "versions", "clone", "compare", "served", "processes", "hash", "expand", "memory", "watch", "strategy", "stores", "size"}
+EXPORT_WORDS := string.["count", "counts", "named", "write", "read", "restore", "objects", "segments", "modules", "show", "about", "signature", "set", "font", "now", "pointer", "windows", "versions", "clone", "compare", "served", "processes", "hash", "expand", "memory", "watch", "strategy", "stores", "size"]
 @(private = "file")
-FOLDER_WORDS := [?]string{"src", "library", "support", "contract", "private", "modules", "system", "line_editor", "graphics", "palette", "compositor", "console", "kernel", "md", "features", "docs", "tools", "modustool", "machine", "storage"}
+FOLDER_WORDS := string.["src", "library", "support", "contract", "private", "modules", "system", "line_editor", "graphics", "palette", "compositor", "console", "kernel", "md", "features", "docs", "tools", "modustool", "machine", "storage"]
 
 // realistic_names writes `count` names: one third exports
 // (`service.export_word`), one third module names (`word_word`), one third
@@ -258,9 +258,9 @@ fuzzy_match_speed_of_each_form :: proc(t: ^testing.T) {
 	backing := ([^]u8)(_rt.heap_alloc(ARENA_BYTES))[:ARENA_BYTES]
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
-	QUERIES := [?]string{"mcnt", "stwr", "srclinedit", "zqj"}
+	QUERIES := string.["mcnt", "stwr", "srclinedit", "zqj"]
 	MATCHES_PER_MEASURE :: 300_000
-	for count in ([?]int{100, 10_000, 100_000}) {
+	for count in (int.[100, 10_000, 100_000]) {
 		memory.arena_clear(&arena)
 		bytes := strings.builder_make(0, memory.arena_allocator(&arena))
 		names := collections.array_make(string, 0, memory.arena_allocator(&arena))

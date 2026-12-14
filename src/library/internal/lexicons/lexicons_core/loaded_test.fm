@@ -176,7 +176,7 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 		hash:      blake3.Hash,
 		refusal:   pr.Lexicon_Refusal,
 	}
-	cases := [?]Refusal_Case{
+	cases := Refusal_Case.[
 		{2, "kernel", "odin", loaded_hash(9), .Unknown_Lexicon},
 		{1, "other", "odin", loaded_hash(9), .Unknown_Lexicon},
 		{1, "kernel", "nasm", loaded_hash(9), .Pin_Not_Found},
@@ -185,7 +185,7 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 		{1, "kernel", "odin", {}, .Zero_Hash},
 		{1, "kernel", "kernel", loaded_hash(9), .Pins_Refused},
 		{1, "kernel", "kernel", loaded_hash(2), .Pins_Refused},
-	}
+	]
 	for item in cases {
 		_, refusal := update_pin(table, state, item.principal, transmute([]u8)item.lexicon, transmute([]u8)item.input, item.hash, old_text[:], new_text[:])
 		testing.expect_value(t, refusal, item.refusal)
@@ -193,16 +193,16 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 	_, refusal := update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:10], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Buffer_Too_Small)
 	address :: "https://example.org/kernel.tar"
-	lookup_cases := [?]struct {
+	lookup_cases := (struct {
 		principal: u64,
 		input: string,
 		refusal: pr.Lexicon_Refusal,
-	}{
+	}).[
 		{2, "kernel", .Unknown_Lexicon},
 		{1, "", .Invalid_Pin_Name},
 		{1, "other", .Pin_Not_Found},
 		{1, "odin", .Pins_Refused},
-	}
+	]
 	for item in lookup_cases {
 		source, problem := archive_pin_address(table, state, item.principal, kernel, transmute([]u8)item.input)
 		testing.expect_value(t, problem, item.refusal)
@@ -216,13 +216,13 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 		bytes, tree:    blake3.Hash,
 		refusal:        pr.Lexicon_Refusal,
 	}
-	archive_cases := [?]Archive_Case{
+	archive_cases := Archive_Case.[
 		{"kernel", address, {}, loaded_hash(9), .Zero_Hash},
 		{"kernel", address, loaded_hash(8), {}, .Zero_Hash},
 		{"kernel", "", loaded_hash(8), loaded_hash(9), .Pins_Refused},
 		{"kernel", "https://example.org/other.tar", loaded_hash(8), loaded_hash(9), .Pins_Refused},
 		{"odin", "https://github.com/sachahjkl/odin", loaded_hash(8), loaded_hash(9), .Pins_Refused},
-	}
+	]
 	writes := store.writes
 	for item in archive_cases {
 		_, refusal = update_archive_pin(table, state, 1, kernel, transmute([]u8)item.input, item.address, item.bytes, item.tree, old_text[:], new_text[:])
@@ -258,11 +258,11 @@ check_archive_updates :: proc(t: ^testing.T, table: ^Loaded_Lexicons, state: ^Le
 		bytes, tree: blake3.Hash,
 		count, line: int,
 	}
-	changes := [?]Change{
+	changes := Change.[
 		{loaded_hash(8), loaded_hash(2), 1, 4},
 		{loaded_hash(8), loaded_hash(9), 1, 5},
 		{loaded_hash(3), loaded_hash(6), 2, 0},
-	}
+	]
 	for change in changes {
 		writes := store.writes
 		result, refusal := update_archive_pin(table, state, 1, kernel, kernel, address, change.bytes, change.tree, old_text, new_text)
@@ -361,7 +361,7 @@ first_archive_pin_requires_the_declared_source :: proc(t: ^testing.T) {
 	lexicon := find_loaded(table, 1, name)
 	before := lexicon.pins
 	writes := store.writes
-refused := [?]string{"kernel", "odin", "upstream"}
+refused := string.["kernel", "odin", "upstream"]
 	for item in refused {
 		key := transmute([]u8)item
 		source, problem := archive_pin_address(table, state, 1, name, key)
@@ -460,23 +460,23 @@ git_pins_follow_only_the_declared_branch :: proc(t: ^testing.T) {
 	writes := store.writes
 	_, changed := update_pin(table, state, 1, name, transmute([]u8)string("odin"), loaded_hash(7), old_text[:], new_text[:])
 	testing.expect(t, changed == .Pins_Refused && store.writes == writes && same_loaded_pins(lexicon.pins[:2], before[:2]))
-	for input in ([?]string{"kernel", "odin", "other", "unsafe", "query", "short", "extra", "nested", "empty_path", "implicit", "empty", "bad"}) {
+	for input in (string.["kernel", "odin", "other", "unsafe", "query", "short", "extra", "nested", "empty_path", "implicit", "empty", "bad"]) {
 		source, problem := git_pin_source(table, state, 1, name, transmute([]u8)input)
 		testing.expect(t, source == {} && problem == .Pins_Refused, input)
 	}
-	for item in ([?]struct {
+	for item in ((struct {
 		principal: u64,
 		address, branch, commit: string,
 		tree: blake3.Hash,
 		problem: pr.Lexicon_Refusal,
-	}{
+	}).[
 		{2, address, "main", LOADED_TEST_COMMIT, loaded_hash(5), .Unknown_Lexicon},
 		{1, "https://example.org/repo", "main", LOADED_TEST_COMMIT, loaded_hash(5), .Pins_Refused},
 		{1, address, "main2", LOADED_TEST_COMMIT, loaded_hash(5), .Pins_Refused},
 		{1, address, "main", "bad", loaded_hash(5), .Pins_Refused},
 		{1, address, "main", "0000000000000000000000000000000000000000", loaded_hash(5), .Pins_Refused},
 		{1, address, "main", LOADED_TEST_COMMIT, {}, .Zero_Hash},
-	}) {
+	]) {
 		_, problem := update_git_pin(table, state, item.principal, name, key, item.address, .Branch, item.branch, item.commit, item.tree, old_text[:], new_text[:])
 		testing.expect_value(t, problem, item.problem)
 	}
@@ -595,14 +595,14 @@ updates_require_declared_paths :: proc(t: ^testing.T) {
 	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	// A root replacement must not carry a stale or unrelated child to disk.
 	prefix :: `lexicon { about = "Checks paths.", license = "MIT", source = here(), inputs = { middle = `
-	for source in ([?]string{
+	for source in (string.[
 		prefix + `archive("https://example.org/root.tar", provenance = .Source)` + " } }",
 		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.other = github("a/lib", branch = "main") }` + " } }",
 		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.dep = github("b/lib", branch = "main") }` + " } }",
 		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.dep = github("a/lib", branch = "other") }` + " } }",
 		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.dep = github("a/lib", tag = "main") }` + " } }",
 		prefix + `archive("https://example.org/root.tar", provenance = .Source) with { inputs.gt.inputs.dep = github("a/lib", branch = "main") }` + " } }",
-	}) {
+	]) {
 		evaluation := eval_lexicon_source(t, source, buffer[:])
 		n, problem := lexicon_pins.pins_write_output([]lexicon_pins.Pin{root}, output[:])
 		testing.expect(t, problem.refusal == .None)

@@ -702,7 +702,7 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 		}
 		// The scale of time, under the tube.
 		if boot.stage_count != 0 {
-			steps := [?]u64{100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000, 2_000_000, 5_000_000}
+			steps := u64.[100, 200, 500, 1000, 2000, 5000, 10_000, 20_000, 50_000, 100_000, 200_000, 500_000, 1_000_000, 2_000_000, 5_000_000]
 			step := steps[len(steps) - 1]
 			for candidate in steps {
 				if span / candidate <= 9 {

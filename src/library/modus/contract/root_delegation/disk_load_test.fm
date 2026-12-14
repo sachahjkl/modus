@@ -28,11 +28,11 @@ valid_load_request :: proc() -> (request: Load_Request) {
 // refused; each member is read back.
 @(test)
 the_words_of_the_ring_refuse_zero_and_each_word_past_the_members :: proc(t: ^testing.T) {
-	for word in ([?]u32{0, u32(max(Disk_Load_Command)) + 1, 0xFFFF, max(u32)}) {
+	for word in (u32.[0, u32(max(Disk_Load_Command)) + 1, 0xFFFF, max(u32)]) {
 		_, ok := disk_load_command_of_word(word)
 		testing.expect(t, !ok, "the command word %d is taken")
 	}
-	for word in ([?]u32{0, u32(max(Disk_Load_Event)) + 1, 0xFFFF, max(u32)}) {
+	for word in (u32.[0, u32(max(Disk_Load_Event)) + 1, 0xFFFF, max(u32)]) {
 		_, ok := disk_load_event_of_word(word)
 		testing.expect(t, !ok, "the event word %d is taken")
 	}
@@ -87,7 +87,7 @@ a_load_request_refuses_each_field_out_of_its_bounds :: proc(t: ^testing.T) {
 	_, _, _, ok = load_request_check(&request)
 	testing.expect(t, !ok)
 
-	for count in ([?]u32{LOAD_REPLACEMENT_CAPACITY + 1, max(u32)}) {
+	for count in (u32.[LOAD_REPLACEMENT_CAPACITY + 1, max(u32)]) {
 		request = valid_load_request()
 		request.replacement_count = count
 		_, _, _, ok = load_request_check(&request)
@@ -146,11 +146,11 @@ each_event_is_taken_at_its_step_only :: proc(t: ^testing.T) {
 // is refused; the edges of the size are taken.
 @(test)
 a_memory_wanted_refuses_each_size_and_place_out_of_its_bounds :: proc(t: ^testing.T) {
-	for place in ([?]u32{u32(File_Place.None), u32(max(File_Place)) + 1, max(u32)}) {
+	for place in (u32.[u32(File_Place.None), u32(max(File_Place)) + 1, max(u32)]) {
 		report := Event_Report{place = place, byte_count = 1}
 		testing.expect(t, !event_report_check(.Module, .Module_Asked, .Memory_Wanted, &report, 0, 0), "the place %d is taken")
 	}
-	for size in ([?]u64{0, MODULE_BYTES_LIMIT + 1, max(u64)}) {
+	for size in (u64.[0, MODULE_BYTES_LIMIT + 1, max(u64)]) {
 		report := Event_Report{place = u32(File_Place.Module), byte_count = size}
 		testing.expect(t, !event_report_check(.Module, .Module_Asked, .Memory_Wanted, &report, 0, 0), "%d bytes are taken")
 	}
@@ -165,10 +165,10 @@ a_memory_wanted_refuses_each_size_and_place_out_of_its_bounds :: proc(t: ^testin
 	// The loans of the scan are bounded: the last one is taken, one more is
 	// refused, whatever the kept files.
 	testing.expect(t, event_report_check(.Module, .Scan, .Memory_Wanted, &candidate, 0, LOAD_CANDIDATE_LOAN_LIMIT - 1))
-	for loans in ([?]int{LOAD_CANDIDATE_LOAN_LIMIT, LOAD_CANDIDATE_LOAN_LIMIT + 1, max(int)}) {
+	for loans in (int.[LOAD_CANDIDATE_LOAN_LIMIT, LOAD_CANDIDATE_LOAN_LIMIT + 1, max(int)]) {
 		testing.expect(t, !event_report_check(.Module, .Scan, .Memory_Wanted, &candidate, 0, loans), "the loan %d is taken")
 	}
-	for size in ([?]u64{1, MODULE_BYTES_LIMIT}) {
+	for size in (u64.[1, MODULE_BYTES_LIMIT]) {
 		report := Event_Report{place = u32(File_Place.Module), byte_count = size}
 		testing.expect(t, event_report_check(.Module, .Module_Asked, .Memory_Wanted, &report, 0, 0), "%d bytes are refused")
 	}
@@ -179,11 +179,11 @@ a_memory_wanted_refuses_each_size_and_place_out_of_its_bounds :: proc(t: ^testin
 // a name, or past the kept files, are refused.
 @(test)
 the_events_of_the_scan_refuse_each_count_and_name_out_of_its_bounds :: proc(t: ^testing.T) {
-	for count in ([?]u64{0, LOAD_IMPORT_CAPACITY + 1, max(u64)}) {
+	for count in (u64.[0, LOAD_IMPORT_CAPACITY + 1, max(u64)]) {
 		report := Event_Report{import_count = count}
 		testing.expect(t, !event_report_check(.Module, .Module_Checked, .Scan_Started, &report, 0, 0), "%d imports are taken")
 	}
-	for count in ([?]u64{1, LOAD_IMPORT_CAPACITY}) {
+	for count in (u64.[1, LOAD_IMPORT_CAPACITY]) {
 		report := Event_Report{import_count = count}
 		testing.expect(t, event_report_check(.Module, .Module_Checked, .Scan_Started, &report, 0, 0))
 	}
@@ -196,7 +196,7 @@ the_events_of_the_scan_refuse_each_count_and_name_out_of_its_bounds :: proc(t: ^
 	no_name := found
 	no_name.file_name_length = 0
 	testing.expect(t, !event_report_check(.Module, .Candidate_Lent, .Import_Found, &no_name, 0, 0))
-	for length in ([?]u32{LOAD_FILE_NAME_CAPACITY + 1, max(u32)}) {
+	for length in (u32.[LOAD_FILE_NAME_CAPACITY + 1, max(u32)]) {
 		long := found
 		long.file_name_length = length
 		testing.expect(t, !event_report_check(.Module, .Candidate_Lent, .Import_Found, &long, 0, 0), "a file name of %d bytes is taken")
@@ -226,7 +226,7 @@ the_events_of_the_scan_refuse_each_count_and_name_out_of_its_bounds :: proc(t: ^
 // is refused; each refusal is taken at its own step.
 @(test)
 a_refused_event_names_a_refusal_of_its_step :: proc(t: ^testing.T) {
-	for word in ([?]u32{u32(Disk_Load_Refusal.None), u32(max(Disk_Load_Refusal)) + 1, max(u32)}) {
+	for word in (u32.[u32(Disk_Load_Refusal.None), u32(max(Disk_Load_Refusal)) + 1, max(u32)]) {
 		report := Event_Report{refusal = word}
 		for step in Disk_Load_Step {
 			testing.expect(t, !event_report_check(.Module, step, .Refused, &report, 0, 0), "the refusal word %d is taken at %v")
@@ -234,7 +234,7 @@ a_refused_event_names_a_refusal_of_its_step :: proc(t: ^testing.T) {
 	}
 	module_report := Event_Report{refusal = u32(Disk_Load_Refusal.Object_Empty)}
 	testing.expect(t, event_report_check(.Module, .Module_Asked, .Refused, &module_report, 0, 0))
-	for step in ([?]Disk_Load_Step{.Idle, .Module_Lent, .Module_Checked, .Scan, .Candidate_Lent}) {
+	for step in (Disk_Load_Step.[.Idle, .Module_Lent, .Module_Checked, .Scan, .Candidate_Lent]) {
 		testing.expect(t, !event_report_check(.Module, step, .Refused, &module_report, 0, 0), "Object_Empty is taken at %v")
 	}
 	bounds := Event_Report{refusal = u32(Disk_Load_Refusal.Import_Bounds)}
@@ -304,19 +304,19 @@ a_start_from_bytes_names_the_load_of_the_core :: proc(t: ^testing.T) {
 	request.module_hash = hash_of_tag(4)
 	testing.expect_value(t, check(&request, kept[:]), Start_From_Bytes_Refusal.Other_Module_Hash)
 
-	for count in ([?]u64{0, 4095, 4097, max(u64)}) {
+	for count in (u64.[0, 4095, 4097, max(u64)]) {
 		request = valid(kept[:])
 		request.module_byte_count = count
 		testing.expect_value(t, check(&request, kept[:]), Start_From_Bytes_Refusal.Other_Byte_Count)
 	}
 
-	for count in ([?]u32{LOAD_IMPORT_CAPACITY + 1, max(u32)}) {
+	for count in (u32.[LOAD_IMPORT_CAPACITY + 1, max(u32)]) {
 		request = valid(kept[:])
 		request.import_count = count
 		testing.expect_value(t, check(&request, kept[:]), Start_From_Bytes_Refusal.Too_Many_Imports)
 	}
 
-	for count in ([?]u32{0, 1, 3}) {
+	for count in (u32.[0, 1, 3]) {
 		request = valid(kept[:])
 		request.import_count = count
 		testing.expect_value(t, check(&request, kept[:]), Start_From_Bytes_Refusal.Other_Import_Count)
@@ -373,7 +373,7 @@ each_refusal_bounds_both_of_its_names :: proc(t: ^testing.T) {
 			valid.importer_name[index] = 'i'
 		}
 		testing.expect(t, event_report_check(kind, step, .Refused, &valid, 0, 0), "the refusal %v with valid names is refused")
-		for length in ([?]u32{LOAD_FILE_NAME_CAPACITY + 1, max(u32)}) {
+		for length in (u32.[LOAD_FILE_NAME_CAPACITY + 1, max(u32)]) {
 			long_file := valid
 			long_file.file_name_length = length
 			testing.expect(t, !event_report_check(kind, step, .Refused, &long_file, 0, 0), "the refusal %v takes a file name of %d bytes")
@@ -392,7 +392,7 @@ each_refusal_bounds_both_of_its_names :: proc(t: ^testing.T) {
 // takes an entry of a scan.
 @(test)
 the_kind_of_a_load_bounds_its_file :: proc(t: ^testing.T) {
-	for word in ([?]u8{0, u8(max(Load_Kind)) + 1, 0x7F, max(u8)}) {
+	for word in (u8.[0, u8(max(Load_Kind)) + 1, 0x7F, max(u8)]) {
 		request := valid_load_request()
 		request.kind = word
 		_, _, _, ok := load_request_check(&request)
@@ -408,7 +408,7 @@ the_kind_of_a_load_bounds_its_file :: proc(t: ^testing.T) {
 		bytes: u64,
 		taken: bool,
 	}
-	edges := [?]Edge {
+	edges := Edge .[
 		{.Module, MODULE_BYTES_LIMIT, true},
 		{.Module, MODULE_BYTES_LIMIT + 1, false},
 		{.Script_Fonts, load_bytes_limit(.Script_Fonts), true},
@@ -416,7 +416,7 @@ the_kind_of_a_load_bounds_its_file :: proc(t: ^testing.T) {
 		{.Script_Fonts, max(u64), false},
 		{.Script_Fonts, 0, false},
 		{.None, 1, false},
-	}
+	]
 	for edge in edges {
 		report := Event_Report{place = u32(File_Place.Module), byte_count = edge.bytes}
 		testing.expect(t, event_report_check(edge.kind, .Module_Asked, .Memory_Wanted, &report, 0, 0) == edge.taken, "%v: a file of %d bytes")

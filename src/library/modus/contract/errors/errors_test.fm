@@ -53,7 +53,7 @@ a_word_of_an_error_record_that_names_no_member_is_refused :: proc(t: ^testing.T)
 // seven values in the order of the record.
 @(test)
 the_fields_of_an_error_record_keep_each_word :: proc(t: ^testing.T) {
-	words := [?]i64{-1, i64(max(Kind)) + 1, i64(max(Unit)) + 1, max(i64), min(i64), 0}
+	words := i64.[-1, i64(max(Kind)) + 1, i64(max(Unit)) + 1, max(i64), min(i64), 0]
 	for word in words {
 		fields := error_record_fact_fields({kind = word, unit = word, operation = word, argument = word, value = word, limit = word, found = word})
 		testing.expect_value(t, u64(fields.kind), u64(word))
@@ -83,13 +83,13 @@ the_fields_of_an_error_record_keep_each_word :: proc(t: ^testing.T) {
 // word, and the zero record. Each other value passes as it is.
 @(test)
 a_refusal_record_that_names_no_kind_is_refused :: proc(t: ^testing.T) {
-	bad_words := [?]i64{-1, i64(max(Kind)) + 1, max(i64), min(i64)}
+	bad_words := i64.[-1, i64(max(Kind)) + 1, max(i64), min(i64)]
 	for word in bad_words {
 		record, ok := refusal_record_of_values(completion_values({kind = word, unit = i64(Unit.Bytes)}))
 		testing.expect(t, !ok, "the kind word %d names no member, and it is taken")
 		testing.expect_value(t, record, Error_Record{})
 	}
-	bad_unit_words := [?]i64{-1, i64(max(Unit)) + 1, max(i64), min(i64)}
+	bad_unit_words := i64.[-1, i64(max(Unit)) + 1, max(i64), min(i64)]
 	for word in bad_unit_words {
 		_, ok := refusal_record_of_values(completion_values({kind = i64(Kind.Device), unit = word}))
 		testing.expect(t, !ok, "the unit word %d names no member, and it is taken")

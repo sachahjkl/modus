@@ -109,7 +109,7 @@ a_fact_that_cannot_be_joined_is_refused :: proc(t: ^testing.T) {
 	// part past its count.
 	{
 		join: Log_Fact_Join
-		bad_counts := [?]int{0, LOG_FACT_RECORDS_MOST + 1, max(int)}
+		bad_counts := int.[0, LOG_FACT_RECORDS_MOST + 1, max(int)]
 		for part_count in bad_counts {
 			record := join_part(&values, COUNT, 0, 10)
 			record.part_count = part_count
@@ -228,7 +228,7 @@ a_fact_after_a_broken_fact_is_joined :: proc(t: ^testing.T) {
 // LOG_FACT_RECORDS_MOST records, whose values come back in their order.
 @(test)
 the_records_of_a_fact_are_joined_in_order :: proc(t: ^testing.T) {
-	counts := [?]int{0, 1, LOG_FACT_VALUE_CAPACITY, LOG_FACT_VALUE_CAPACITY + 1, LOG_FACT_VALUES_MOST - 1, LOG_FACT_VALUES_MOST}
+	counts := int.[0, 1, LOG_FACT_VALUE_CAPACITY, LOG_FACT_VALUE_CAPACITY + 1, LOG_FACT_VALUES_MOST - 1, LOG_FACT_VALUES_MOST]
 	for count in counts {
 		values := join_values(count)
 		join: Log_Fact_Join

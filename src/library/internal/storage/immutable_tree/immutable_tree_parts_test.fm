@@ -279,7 +279,7 @@ large_freeze :: proc(t: ^testing.T, env: ^Large_Env, shape: tree_hash.Folder_Sha
 @(private = "file")
 large_lookups :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, scratch: []u8, shape: tree_hash.Folder_Shape, label: string) {
 	name_buf: [13]u8
-	for number in ([?]int{0, 1, shape.node_entries - 1, shape.node_entries, env.count / 2, env.count - 1}) {
+	for number in (int.[0, 1, shape.node_entries - 1, shape.node_entries, env.count / 2, env.count - 1]) {
 		if number >= env.count {
 			continue
 		}
@@ -287,7 +287,7 @@ large_lookups :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, scratch
 		entry, status := tree_entry(&env.backend, root, name, scratch, shape)
 		testing.expect(t, status == .Ok && entry.kind == .Object && tree_hash.tree_entry_name(&entry) == name, label)
 	}
-	for absent in ([?]string{"a", "entry-0000000x", "entry-9999999", "z"}) {
+	for absent in (string.["a", "entry-0000000x", "entry-9999999", "z"]) {
 		_, status := tree_entry(&env.backend, root, absent, scratch, shape)
 		testing.expect(t, status == .Absent, label)
 	}
@@ -377,7 +377,7 @@ a_shape_out_of_the_format_is_refused :: proc(t: ^testing.T) {
 	env := large_env_make()
 	defer large_env_free(env)
 	scratch: [1024]u8
-	refused := [?]tree_hash.Folder_Shape{{0, 8}, {1, 8}, {8, 1}, {8, 0}, {tree_hash.MAX_TREE_ENTRIES + 1, 8}, {8, tree_hash.PART_FANOUT + 1}, {-1, -1}}
+	refused := tree_hash.Folder_Shape.[{0, 8}, {1, 8}, {8, 1}, {8, 0}, {tree_hash.MAX_TREE_ENTRIES + 1, 8}, {8, tree_hash.PART_FANOUT + 1}, {-1, -1}]
 	for shape in refused {
 		_, status := freeze_tree(&env.work, &env.source, &env.pool, env.root, &env.backend, shape = shape)
 		testing.expect(t, status == .Damaged, "an invalid shape must be refused at freeze")

@@ -128,7 +128,7 @@ a_wait_on_the_stack_is_small :: proc(t: ^testing.T) {
 @(test)
 reader_wait_set_fits_all_rings_and_fixed_words :: proc(t: ^testing.T) {
 	word, flag: u32
-	for rings in ([?]int{1, 2, 20, 30}) {
+	for rings in (int.[1, 2, 20, 30]) {
 		total := output.reader_wait_words(rings)
 		words := ([^]op.Word)(_rt.heap_alloc(size_of(op.Word) * int(total)))[:int(total)]
 		parts := ([^]Wait_Part)(_rt.heap_alloc(size_of(Wait_Part) * int(total)))[:int(total)]

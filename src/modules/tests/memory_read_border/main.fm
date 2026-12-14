@@ -22,7 +22,7 @@ UNTOUCHED :: 0xAA
 
 // The small test object and two 1 MiB objects created during the test; the
 // tool counts the module, its 1 MiB buffer, its load and its thread.
-MODULE_START_OBJECTS :: [?]system.Start_Object{OBJECT_PAGES, LARGE_PAGES, LARGE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[OBJECT_PAGES, LARGE_PAGES, LARGE_PAGES]
 
 buffer: [op.MEMORY_READ_LIMIT]u8
 

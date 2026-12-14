@@ -22,7 +22,7 @@ Nickname_Refusal :: enum u8 {
 // Reserved names that a disk process cannot claim as its nickname because they
 // collide with system stores, grant tables, or privileged system parts.
 @(private = "file", rodata)
-reserved_disk_nicknames := [?]string {
+reserved_disk_nicknames := string .[
 	"module_files",
 	"grant_table",
 	"root",
@@ -37,7 +37,7 @@ reserved_disk_nicknames := [?]string {
 	"lexicons",
 	"settings",
 	"start_policy",
-}
+]
 
 // validate_nickname checks that a disk process nickname is non-empty, within
 // NICKNAME_CAPACITY, composed solely of ASCII letters, digits, '-', and '_',

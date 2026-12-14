@@ -18,10 +18,10 @@ check_round_trip :: proc(space: ^system.Module_Space, file: []u8, base: uintptr,
 	decode := transmute(Decode_Image)library_export(file, base, "stb_image_decode")
 
 	// Unequal rows expose inversion. Adjacent equal pixels exercise TGA runs.
-	source := [?]u8{
+	source := u8.[
 		12, 34, 56, 78, 12, 34, 56, 78, 0, 255, 0, 255,
 		9, 8, 7, 0, 255, 0, 128, 1, 200, 201, 202, 203,
-	}
+	]
 	original := source
 	pixels := module.Table_Place{address = u64(uintptr(&source[0])), count = len(source), capacity = len(source)}
 	// Match the encoder and decoder budgets in the lexpkgs package tests.

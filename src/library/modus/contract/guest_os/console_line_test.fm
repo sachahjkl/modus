@@ -44,7 +44,7 @@ console_line_refuses_hostile_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, text_of(&line), "")
 	// A byte of 128 or more becomes '?': a sequence of UTF-8 of the guest
 	// reaches no reader whole.
-	for value in ([?]u8{0x80, 0xC3, 0xA9, 0xFF}) {
+	for value in (u8.[0x80, 0xC3, 0xA9, 0xFF]) {
 		testing.expect_value(t, console_line_put(&line, value), Console_Change.Changed)
 	}
 	testing.expect_value(t, text_of(&line), "????")
@@ -215,7 +215,7 @@ machine_waiting_guest_follows_the_time_of_the_machine :: proc(t: ^testing.T) {
 	out :: proc(machine: ^Linux_Machine, registers: ^op.Guest_Registers, port: u16, value: u8) {
 		linux_machine_handle_exit(machine, registers, {kind = .Port_Write, a = u64(port), b = 1, c = u64(value), next = registers.rip + 1})
 	}
-	for pair in ([?][2]u16{{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFF}, {0xA1, 0xFF}}) {
+	for pair in (([2]u16).[{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFF}, {0xA1, 0xFF}]) {
 		out(machine, &registers, pair[0], u8(pair[1]))
 	}
 	// hlt with the interrupts off: the guest stopped, whatever the setting.
@@ -245,7 +245,7 @@ machine_waiting_guest_follows_the_time_of_the_machine :: proc(t: ^testing.T) {
 	linux_machine_start(machine2, {}, nil, nil)
 	machine2.waits_for_input = true
 	registers = op.Guest_Registers{rflags = 0x2, rip = 0x100}
-	for pair in ([?][2]u16{{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFE}, {0xA1, 0xFF}}) {
+	for pair in (([2]u16).[{0x20, 0x11}, {0x21, 0x30}, {0x21, 0x04}, {0x21, 0x01}, {0xA0, 0x11}, {0xA1, 0x38}, {0xA1, 0x02}, {0xA1, 0x01}, {0x21, 0xFE}, {0xA1, 0xFF}]) {
 		out(machine2, &registers, pair[0], u8(pair[1]))
 	}
 	out(machine2, &registers, 0x43, 0x34)
@@ -296,17 +296,17 @@ machine_debug_registers_edges :: proc(t: ^testing.T) {
 	registers := op.Guest_Registers{cr0 = 1}
 	// 0F 23 F8: mov dr7, eax. The exit names DR6: refused. 0F 0B: ud2.
 	// 0F 23 38: a memory operand. 44 0F 23 C0 (REX.R): dr8 in long mode.
-	refused := [?]struct {
+	refused := (struct {
 		code:      []u8,
 		exit_code: u64,
 		long:      bool,
-	} {
+	} ).[
 		{{0x0F, 0x23, 0xF8}, 0x36, false},
 		{{0x0F, 0x0B, 0x00}, 0x37, false},
 		{{0x0F, 0x23, 0x38}, 0x37, false},
 		{{0x0F, 0x21, 0xF8}, 0x37, false},
 		{{0x44, 0x0F, 0x23, 0xC0}, 0x38, true},
-	}
+	]
 	for case_of in refused {
 		machine.failure = .None
 		registers = op.Guest_Registers{cr0 = 1, rax = 0x55}
@@ -362,7 +362,7 @@ timer_strobe_mode_fires_once_for_each_count :: proc(t: ^testing.T) {
 	deadline, armed = timer_deadline(&timer)
 	testing.expect(t, armed && deadline == 2_000_000 + 0x20)
 	// Modes 1 and 5 give no deadline.
-	for control in ([?]u8{0x32, 0x3A}) {
+	for control in (u8.[0x32, 0x3A]) {
 		gated: Interval_Timer
 		timer_write(&gated, TIMER_CONTROL_PORT, control, 0)
 		timer_write(&gated, TIMER_PORT_BASE, 0x10, 0)
@@ -379,7 +379,7 @@ timer_strobe_mode_fires_once_for_each_count :: proc(t: ^testing.T) {
 console_line_columns_follow_the_window :: proc(t: ^testing.T) {
 	line: Console_Line
 	testing.expect_value(t, console_line_limit(&line), CONSOLE_LINE_BYTES)
-	for columns in ([?]int{0, -1, CONSOLE_LINE_BYTES + 1, max(int)}) {
+	for columns in (int.[0, -1, CONSOLE_LINE_BYTES + 1, max(int)]) {
 		testing.expect(t, !console_line_set_columns(&line, columns), "invalid width was accepted")
 		testing.expect_value(t, console_line_limit(&line), CONSOLE_LINE_BYTES)
 	}

@@ -105,13 +105,13 @@ wallpaper_zero_size_and_nil_safety :: proc(t: ^testing.T) {
 @(test)
 wallpaper_gradient_matches_exact_division_formula :: proc(t: ^testing.T) {
 	// Verify fixed-point stepping and row caching match exact 64-bit division bit-for-bit.
-	cases := [?][3]int{
+	cases := ([3]int).[
 		{1, 1, 1},
 		{1, 7, 1},
 		{7, 1, 7},
 		{64, 48, 72}, // stride > width
 		{300, 120, 300},
-	}
+	]
 	buf: [300 * 120]graphics.Color
 	state := wallpaper_default_state(false)
 	top := state.gradient_top & 0x00FFFFFF

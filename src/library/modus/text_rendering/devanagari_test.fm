@@ -27,7 +27,7 @@ Expected_Word :: struct {
 }
 
 @(private = "file")
-expected_words := [?]Expected_Word {
+expected_words := Expected_Word .[
 	{"क", {{56, 768, 0, 0}}},
 	{"कि", {{545, 259, 0, 0}, {56, 768, 0, 0}}},
 	{"का", {{56, 768, 0, 0}, {31, 259, 0, 0}}},
@@ -62,7 +62,7 @@ expected_words := [?]Expected_Word {
 	{"्", {{789, 510, 0, 0}, {103, 0, -5, -21}}},
 	{"हिंदी", {{559, 259, 0, 0}, {88, 531, 0, 0}, {785, 0, 0, 0}, {73, 531, 0, 0}, {33, 259, 0, 0}}},
 	{"प्रिं", {{561, 259, 0, 0}, {309, 569, 0, 0}, {785, 0, 0, 0}}},
-}
+]
 
 // Each word, shaped syllable by syllable, gives the glyphs, the advances
 // and the offsets of HarfBuzz.

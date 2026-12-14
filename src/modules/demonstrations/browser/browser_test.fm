@@ -77,7 +77,7 @@ address_parse_refuses_each_broken_address :: proc(t: ^testing.T) {
 		text:    string,
 		problem: Address_Problem,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"", .Empty},
 		{"   \t ", .Empty},
 		{too_long, .Too_Long},
@@ -99,7 +99,7 @@ address_parse_refuses_each_broken_address :: proc(t: ^testing.T) {
 		{"http://example.org:-1", .Port_Refused},
 		{long_path, .Path_Too_Long},
 		{long_query, .Query_Too_Long},
-	}
+	]
 	for item in cases {
 		address, problem := address_parse(item.text)
 		testing.expect(t, problem == item.problem, "broken address problem mismatch")
@@ -166,13 +166,13 @@ address_write_and_resolve :: proc(t: ^testing.T) {
 	Case :: struct {
 		reference, resolved: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"modus://guide", "modus://guide"},
 		{"/result", "http://example.org:8080/result"},
 		{"result", "http://example.org:8080/result"},
 		{"?q=1", "http://example.org:8080?q=1"},
 		{"", "http://example.org:8080/a/b"},
-	}
+	]
 	for item in cases {
 		writer = {bytes = buffer[:]}
 		address_resolve(&writer, &base, item.reference)
@@ -260,7 +260,7 @@ origin_state_is_refused_to_each_other_origin :: proc(t: ^testing.T) {
 	owner := origin_of(&forms)
 	testing.expect_value(t, origin_storage_write(&owner, QUERY_STORAGE_KEY, "kept"), Origin_Reply_Status.Done)
 	buffer: [ORIGIN_VALUE_CAPACITY]u8
-	others := [?]string{"modus://welcome", "https://forms", "modus://forms:1", "modus://form"}
+	others := string.["modus://welcome", "https://forms", "modus://forms:1", "modus://form"]
 	for text in others {
 		address, _ := address_parse(text)
 		reader := origin_of(&address)

@@ -12,23 +12,23 @@ station_commands_check_selection :: proc(t: ^testing.T) {
 	network := Network{bssid = {4, 6, 7, 8, 9, 10}, length = 1, infrastructure = true, channel = 36, beacon_interval = 0x1234}
 	network.ssid[0] = 65
 	empty := Station_Commands{}
-	for address in ([?][6]u8{{}, {1, 0, 0, 0, 0, 0}, network.bssid}) {
+	for address in (([6]u8).[{}, {1, 0, 0, 0, 0, 0}, network.bssid]) {
 		result, ok := station_commands(address, network, 3, 0x330018)
 		testing.expect(t, !ok && result == empty)
 	}
-	for address in ([?][6]u8{{}, {1, 0, 0, 0, 0, 0}, local}) {
+	for address in (([6]u8).[{}, {1, 0, 0, 0, 0, 0}, local]) {
 		bad := network
 		bad.bssid = address
 		result, ok := station_commands(local, bad, 3, 0x330018)
 		testing.expect(t, !ok && result == empty)
 	}
-	for channel in ([?]u16{0, 14, 15, 35, 37, 68, 96, 101, 145, 148, 150, 166, 255, 256, max(u16)}) {
+	for channel in (u16.[0, 14, 15, 35, 37, 68, 96, 101, 145, 148, 150, 166, 255, 256, max(u16)]) {
 		bad := network
 		bad.channel = channel
 		result, ok := station_commands(local, bad, 3, 0x330018)
 		testing.expect(t, !ok && result == empty)
 	}
-	for phy in ([?]u32{0, 0x030018, 0x300018, 0x380018, 0x830018, max(u32)}) {
+	for phy in (u32.[0, 0x030018, 0x300018, 0x380018, 0x830018, max(u32)]) {
 		result, ok := station_commands(local, network, 3, phy)
 		testing.expect(t, !ok && result == empty)
 	}
@@ -38,7 +38,7 @@ station_commands_check_selection :: proc(t: ^testing.T) {
 	adhoc.infrastructure = false
 	hidden := network
 	hidden.ssid[0] = 0
-	for bad in ([?]Network{protected, adhoc, hidden}) {
+	for bad in (Network.[protected, adhoc, hidden]) {
 		result, ok := station_commands(local, bad, 3, 0x330018)
 		testing.expect(t, !ok && result == empty)
 	}
@@ -49,7 +49,7 @@ station_commands_check_selection :: proc(t: ^testing.T) {
 	refused, accepted = station_commands(local, network, 1, 0x330018)
 	testing.expect(t, !accepted && refused == empty)
 
-	for channel in ([?]u16{1, 13, 36, 64, 100, 144, 149, 165}) {
+	for channel in (u16.[1, 13, 36, 64, 100, 144, 149, 165]) {
 		network.channel = channel
 		result, ok := station_commands(local, network, 3, 0x210018)
 		testing.expect(t, ok && result.station_id == 0)

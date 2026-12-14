@@ -173,7 +173,7 @@ wire_server_log_and_malformed_wire_refusals :: proc(t: ^testing.T) {
 	log_reader_file := lf_build_typed_log_reader_file(&arena)
 
 	// Malformed wire(...) expressions are refused cleanly.
-	bad_exprs := [?]string {
+	bad_exprs := string .[
 		"",
 		"wire()",
 		"wire(server.log)",
@@ -189,7 +189,7 @@ wire_server_log_and_malformed_wire_refusals :: proc(t: ^testing.T) {
 		"wire(server..log, collector.sources)",
 		"wire(server.log, collector..sources)",
 		"wire(\"server.log\", collector.sources)",
-	}
+	]
 	for expr in bad_exprs {
 		row, ref := wire_expression_lower(expr, nil, collector_file)
 		testing.expect(t, ref == .Invalid_Target && row.source_owner == "", expr)
@@ -238,7 +238,7 @@ wire_server_log_and_malformed_wire_refusals :: proc(t: ^testing.T) {
 @(test)
 log_follow_pipe_lowering_and_refusals :: proc(t: ^testing.T) {
 	// Negative own_process_slot refused.
-	for bad_slot in ([?]i64{min(i64), -1}) {
+	for bad_slot in (i64.[min(i64), -1]) {
 		_, ref := log_follow_lower("log.follow", bad_slot)
 		testing.expect_value(t, ref, Log_Follow_Refusal.Bad_Own_Slot)
 	}
@@ -248,7 +248,7 @@ log_follow_pipe_lowering_and_refusals :: proc(t: ^testing.T) {
 		expr:    string,
 		refusal: Log_Follow_Refusal,
 	}
-	bad_cases := [?]Refusal_Case {
+	bad_cases := Refusal_Case .[
 		{"", .Not_Log_Follow},
 		{"server.requests", .Not_Log_Follow},
 		{"server.requests |> where(level = Warning)", .Not_Log_Follow},
@@ -279,7 +279,7 @@ log_follow_pipe_lowering_and_refusals :: proc(t: ^testing.T) {
 		{"log.follow |> where(level = Warning extra)", .Trailing_Tokens},
 		{"log.follow extra", .Trailing_Tokens},
 		{"log.follow |> where(slot = 1) |> where(slot = 2) |> where(slot = 3) |> where(slot = 4) |> where(slot = 5)", .Too_Many_Conditions},
-	}
+	]
 	for item in bad_cases {
 		_, ref := log_follow_lower(item.expr, 7)
 		testing.expect_value(t, ref, item.refusal)
@@ -458,7 +458,7 @@ wire_log_owner_names_at_their_bounds :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(owner_bound), op.PROCESS_NAME_BYTES_MOST)
 	testing.expect_value(t, len(owner_past), op.PROCESS_NAME_BYTES_MOST + 1)
 
-	refused := [?]string {
+	refused := string .[
 		"wire(.log, collector.sources)",
 		"wire(server., collector.sources)",
 		"wire(server.log, .sources)",
@@ -468,12 +468,12 @@ wire_log_owner_names_at_their_bounds :: proc(t: ^testing.T) {
 		"wire(server.log.extra, collector.sources)",
 		"wire(abcdefghijklmnopqrstuvwxyz012345.log, collector.sources)",
 		"wire(server.log, abcdefghijklmnopqrstuvwxyz012345.sources)",
-	}
+	]
 	for expr in refused {
 		row, refusal := wire_expression_lower(expr, nil, collector_file)
 		testing.expect(t, refusal == .Invalid_Target && row.source_owner == "" && row.target_owner == "", expr)
 	}
-	for owner in ([?]string{owner_past, "", "1server", "ser-ver"}) {
+	for owner in (string.[owner_past, "", "1server", "ser-ver"]) {
 		testing.expect(t, !is_log_output_name(owner, "log"), "invalid owner is not a log output")
 		testing.expect(t, !short_form_owner_valid(owner), "invalid owner refused")
 	}
@@ -532,7 +532,7 @@ start_rows_that_repeat_a_row_are_found :: proc(t: ^testing.T) {
 
 	// A full list of distinct rows passes; its last row made equal to its
 	// first is found at the bound.
-	writers := [?]string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "aa", "ab", "ac", "ad", "ae", "af"}
+	writers := string.["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z", "aa", "ab", "ac", "ad", "ae", "af"]
 	testing.expect(t, output.WIRING_LIST_ROW_LIMIT <= len(writers), "the test has a writer for each row")
 	full: [output.WIRING_LIST_ROW_LIMIT]Start_Row_Edge
 	for &edge, index in full {
@@ -706,7 +706,7 @@ log_follow_fifty_mixed_rows_draw_each_once :: proc(t: ^testing.T) {
 	}
 
 	// The edges of the count: first(0) reads nothing, and a negative count too.
-	for wanted in ([?]int{0, -1, min(int)}) {
+	for wanted in (int.[0, -1, min(int)]) {
 		testing.expect_value(t, collect_step_of(0, wanted, FOLLOW_ROW_SIZE, ROWS * FOLLOW_ROW_SIZE), Collect_Step.Done)
 	}
 }

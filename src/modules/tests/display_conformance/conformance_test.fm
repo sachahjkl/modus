@@ -335,7 +335,7 @@ conformance_suite_catches_every_behavioral_non_compliance :: proc(t: ^testing.T)
 		expected_case: Conformance_Case,
 		expected_fail: Conformance_Failure,
 	}
-	expectations := [?]Fault_Expectation {
+	expectations := Fault_Expectation .[
 		{.Accept_Invalid_Surface_Size, .Surface_Lifecycle, .Invalid_Surface_Accepted},
 		{.Allow_Unprivileged_Inspection, .Surface_Lifecycle, .Unprivileged_Inspection_Allowed},
 		{.Accept_Invalid_Present_Picture, .Present_And_Frame, .Invalid_Present_Accepted},
@@ -343,7 +343,7 @@ conformance_suite_catches_every_behavioral_non_compliance :: proc(t: ^testing.T)
 		{.Accept_Cross_Client_Serial, .Two_Client_Isolation, .Cross_Client_State_Corrupted},
 		{.Leak_Key_To_Unfocused_Client, .Two_Client_Isolation, .Key_Delivered_To_Unfocused_Client},
 		{.Corrupt_Other_Client_On_Close, .Two_Client_Isolation, .Cross_Client_State_Corrupted},
-	}
+	]
 
 	for item in expectations {
 		mock := Mock_Display{faults = {item.fault}}

@@ -106,7 +106,7 @@ GLYPH_CACHE_PAGES :: 354
 // The three canvases of the screen, the four window surfaces, the two picture
 // canvases, and the drawing glyph cache allocated before the measure rounds;
 // the tool counts the module, its load and its thread.
-MODULE_START_OBJECTS :: [?]system.Start_Object{SCREEN_PAGES, SCREEN_PAGES, SCREEN_PAGES, WINDOW_PAGES, PICTURE_PAGES, GLYPH_CACHE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[SCREEN_PAGES, SCREEN_PAGES, SCREEN_PAGES, WINDOW_PAGES, PICTURE_PAGES, GLYPH_CACHE_PAGES]
 
 // The frame of a window and the bar, in the form of the compositor
 // (src/modules/system/compositor/main.odin, frame_records).

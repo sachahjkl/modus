@@ -80,7 +80,7 @@ a_procedure_and_its_line_are_found_by_offset :: proc(t: ^testing.T) {
 @(test)
 an_offset_outside_each_procedure_has_no_name :: proc(t: ^testing.T) {
 	object := sample_object()
-	offsets := [?]u64{0, 0x146F, 0x1488, 0x14CF, 0x1543, 0xFFFF_FFFF, 1 << 40}
+	offsets := u64.[0, 0x146F, 0x1488, 0x14CF, 0x1543, 0xFFFF_FFFF, 1 << 40]
 	for offset in offsets {
 		place := place_of(object, offset)
 		testing.expect(t, place.procedure == "" && place.file == "", "offset outside procedures has no procedure and no line")
@@ -115,7 +115,7 @@ a_hostile_object_is_refused :: proc(t: ^testing.T) {
 	procedures_at := size_of(Header)
 	files_at := procedures_at + 2 * size_of(Procedure)
 	lines_at := files_at + 3 * size_of(File)
-	cases := [?]Hostile_Case {
+	cases := Hostile_Case .[
 		{object[:size_of(Header) - 1], .Too_Small},
 		{object[:len(object) - 1], .Size_Differs},
 		{object[:0], .Too_Small},
@@ -139,7 +139,7 @@ a_hostile_object_is_refused :: proc(t: ^testing.T) {
 		{changed_word(object, lines_at + 4, row_place(3, 14)), .Line_File}, // A file that the table does not have.
 		{changed_word(object, lines_at + size_of(Line) * 2 + 4, 7), .Line_File}, // A line with the file 0.
 		{changed_word(object, lines_at + size_of(Line) * 4 + 4, row_place(1, 0)), .Line_File}, // The last row with a file and the line 0.
-	}
+	]
 	for item in cases {
 		testing.expect_value(t, check(item.object), item.fault)
 		// A reader that did not check reads inside the object: no fault.
@@ -174,7 +174,7 @@ a_name_or_a_path_with_a_control_byte_is_refused :: proc(t: ^testing.T) {
 	b_bel := [1]u8{0x07}
 	b_dot1 := [3]u8{'.', '.', '/'}
 	b_dot2 := [6]u8{'.', '.', '/', '.', '.', '/'}
-	cases := [?]Hostile_Case {
+	cases := Hostile_Case .[
 		{with_bytes(object, strings_at + 3, b_cr[:]), .Procedure_Name}, // "fau\rt::three"
 		{with_bytes(object, strings_at + 12, b_esc[:]), .Procedure_Name}, // An escape at the start of "entry".
 		{with_bytes(object, strings_at + 13, b_del[:]), .Procedure_Name},
@@ -184,7 +184,7 @@ a_name_or_a_path_with_a_control_byte_is_refused :: proc(t: ^testing.T) {
 		{with_bytes(object, strings_at + 41 + 4, b_bel[:]), .File_Path},
 		{with_bytes(object, strings_at + 17, b_dot1[:]), .File_Path}, // "../grams/fault/main.odin"
 		{with_bytes(object, strings_at + 17 + 9, b_dot2[:]), .File_Path}, // "programs/../../main.odin"
-	}
+	]
 	for item in cases {
 		testing.expect_value(t, check(item.object), item.fault)
 	}

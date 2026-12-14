@@ -131,7 +131,7 @@ Register_Name :: struct {
 // The registers of x86-64. The number is the one of the Intel manual: its
 // low 3 bits go in the ModRM or SIB byte, its bit 3 in the prefix REX.
 @(private, rodata)
-REGISTER_NAMES := [?]Register_Name {
+REGISTER_NAMES := Register_Name .[
 	{"rax", {0, .Bits_64, .Standard, .General}}, {"rcx", {1, .Bits_64, .Standard, .General}}, {"rdx", {2, .Bits_64, .Standard, .General}}, {"rbx", {3, .Bits_64, .Standard, .General}},
 	{"rsp", {4, .Bits_64, .Standard, .General}}, {"rbp", {5, .Bits_64, .Standard, .General}}, {"rsi", {6, .Bits_64, .Standard, .General}}, {"rdi", {7, .Bits_64, .Standard, .General}},
 	{"r8", {8, .Bits_64, .Standard, .General}}, {"r9", {9, .Bits_64, .Standard, .General}}, {"r10", {10, .Bits_64, .Standard, .General}}, {"r11", {11, .Bits_64, .Standard, .General}},
@@ -153,7 +153,7 @@ REGISTER_NAMES := [?]Register_Name {
 	{"xmm4", {4, .Unknown, .Standard, .Vector}}, {"xmm5", {5, .Unknown, .Standard, .Vector}}, {"xmm6", {6, .Unknown, .Standard, .Vector}}, {"xmm7", {7, .Unknown, .Standard, .Vector}},
 	{"xmm8", {8, .Unknown, .Standard, .Vector}}, {"xmm9", {9, .Unknown, .Standard, .Vector}}, {"xmm10", {10, .Unknown, .Standard, .Vector}}, {"xmm11", {11, .Unknown, .Standard, .Vector}},
 	{"xmm12", {12, .Unknown, .Standard, .Vector}}, {"xmm13", {13, .Unknown, .Standard, .Vector}}, {"xmm14", {14, .Unknown, .Standard, .Vector}}, {"xmm15", {15, .Unknown, .Standard, .Vector}},
-}
+]
 
 @(private)
 Mnemonic :: struct {
@@ -170,7 +170,7 @@ Mnemonic :: struct {
 }
 
 @(private, rodata)
-MNEMONICS := [?]Mnemonic {
+MNEMONICS := Mnemonic .[
 	{name = "mov", operation = .Move, suffixable = true},
 	{name = "add", operation = .Add, suffixable = true},
 	{name = "sub", operation = .Subtract, suffixable = true},
@@ -340,7 +340,7 @@ MNEMONICS := [?]Mnemonic {
 	{name = "setng", operation = .Set_If, condition = .Less_Or_Equal},
 	{name = "setg", operation = .Set_If, condition = .Greater},
 	{name = "setnle", operation = .Set_If, condition = .Greater},
-}
+]
 
 // mnemonic_of_word reads a mnemonic, with its suffix of size when it has
 // one: `movq` is `mov` of 64 bits, `addl` is `add` of 32 bits, `movw` of

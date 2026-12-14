@@ -399,14 +399,14 @@ venus_context_blob_and_submit_3d_framing :: proc(t: ^testing.T) {
 // refused so u64 multiplication never wraps.
 @(test)
 the_present_list_is_the_page_after_the_pixels :: proc(t: ^testing.T) {
-	refused_dims := [?][2]u32{
+	refused_dims := ([2]u32).[
 		{0, 1},
 		{1, 0},
 		{0, 0},
 		{MAX_RESOURCE_DIMENSION + 1, 1},
 		{1, MAX_RESOURCE_DIMENSION + 1},
 		{max(u32), max(u32)},
-	}
+	]
 	for pair in refused_dims {
 		off, off_ok := present_list_offset(pair[0], pair[1])
 		testing.expect(t, !off_ok && off == 0)

@@ -29,9 +29,9 @@ screen_pictures_follow_the_screen_and_a_plan_lowers_them :: proc(t: ^testing.T) 
 	testing.expect(t, empty_ok && empty.pages == 100)
 	_, wraps := floor_of_screen({pages = max(u64) - 10, screen_pictures = 1}, 1920, 1080)
 	testing.expect(t, !wraps, "a sum past 64 bits was taken")
-	screens := [?]struct {
+	screens := (struct {
 		width, height, pages: u64,
-	}{{1920, 1080, 2025}, {2560, 1440, 3600}, {3840, 2160, 8100}, {5120, 2880, 14400}, {7680, 4320, 32400}}
+	}).[{1920, 1080, 2025}, {2560, 1440, 3600}, {3840, 2160, 8100}, {5120, 2880, 14400}, {7680, 4320, 32400}]
 	for screen in screens {
 		testing.expect_value(t, screen_picture_pages(screen.width, screen.height), screen.pages)
 		with, ok := floor_of_screen({pages = 500, processes = 1, threads = 1, screen_pictures = 3}, screen.width, screen.height)

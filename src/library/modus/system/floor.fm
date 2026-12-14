@@ -67,9 +67,9 @@ Stated_Budget :: struct {
 //
 // ```odin
 // // The two rings of its loop and the page that it lends.
-// MODULE_START_OBJECTS :: [?]system.Start_Object{RING_PAGES, RING_PAGES, LENT_PAGES}
+// MODULE_START_OBJECTS :: system.Start_Object.[RING_PAGES, RING_PAGES, LENT_PAGES]
 // // In a package: what it makes for each process that imports it.
-// PACKAGE_START_OBJECTS :: [?]system.Start_Object{TEXT_MEMORY_PAGES}
+// PACKAGE_START_OBJECTS :: system.Start_Object.[TEXT_MEMORY_PAGES]
 // ```
 //
 // The tool prices each object as the kernel charges it: its pages, its
@@ -84,7 +84,7 @@ Start_Object :: distinct u64
 //
 // ```odin
 // // Each node of the ring starts with this budget.
-// MODULE_START_BUDGETS :: [?]system.Start_Budget{NODE_PAGES, NODE_PAGES}
+// MODULE_START_BUDGETS :: system.Start_Budget.[NODE_PAGES, NODE_PAGES]
 // ```
 //
 // The tool takes each one at its pages, as the parent carves them. A child

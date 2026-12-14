@@ -74,7 +74,7 @@ a_syllable_meets_its_bounds :: proc(t: ^testing.T) {
 	first, _ := indic_syllable_read(transmute([]u8)split, 0)
 	second, second_read := indic_syllable_read(transmute([]u8)split, first.end)
 	testing.expect(t, second_read && second.count == 2 && second.characters[0] == 0x0915 && second.characters[1] == 0x093C, "split nukta consonant mismatch")
-	for text in ([?]string{"कर्", "र्‍", "र्‌", "र्"}) {
+	for text in (string.["कर्", "र्‍", "र्‌", "र्"]) {
 		syllable, read = indic_syllable_read(transmute([]u8)text, 0)
 		testing.expect(t, read)
 		testing.expect(t, syllables_cover(t, transmute([]u8)text) >= 1, "trailing ra-virama must cover at least one syllable")
@@ -109,13 +109,13 @@ hostile_text_of_the_scripts_of_india :: proc(t: ^testing.T) {
 		length := text_encoding.character_encode(character, bytes[:])
 		_, _ = strings.builder_write_bytes(&mixed_b, bytes[:length])
 	}
-	texts := [?]string{
+	texts := string.[
 		build_repeated(&arena, "क", "्", 10_000),
 		build_repeated(&arena, "क", "ं", 10_000),
 		build_repeated(&arena, "क्", "‍", 10_000),
 		build_repeated(&arena, "త", "్ర", 5_000),
 		strings.to_string(&mixed_b),
-	}
+	]
 	placed, ok_placed := memory.arena_allocate_slice(&arena, Placed_Glyph, 1 << 17)
 	testing.expect(t, ok_placed)
 	if !ok_placed {

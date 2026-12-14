@@ -123,7 +123,7 @@ the_outline_of_a_list_is_outside_its_clip :: proc(t: ^testing.T) {
 	input: Input
 	state.focus = identity("list")
 	state.focus_origin = .Keyboard
-	names := [?]string{"one", "two", "three", "four"}
+	names := string.["one", "two", "three", "four"]
 	choice := 0
 	frame := frame_begin(&table, &state, &input)
 	result := list_with_choice(&frame, AREA, identity("list"), names[:], &choice)

@@ -142,7 +142,7 @@ tables_take :: proc "contextless" () {
 	if slots == 0 {
 		return
 	}
-	sizes := [?]u64{u64(slots) * size_of(Entry), u64(slots) * size_of(int), u64(slots + 1) * size_of(int)}
+	sizes := u64.[u64(slots) * size_of(Entry), u64(slots) * size_of(int), u64(slots + 1) * size_of(int)]
 	status: call_outcome.Call_Outcome
 	if tables, status = system.arena_create(system.arena_take_pages(sizes[:])); status != .Succeeded {
 		return

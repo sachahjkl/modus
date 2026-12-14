@@ -133,7 +133,7 @@ build :: proc "c" (inputs: ^system.Table_To_Read(pr.Recipe_Input_Row), arguments
 		}
 		// Each way out of the root of the store "out": the names ".." and
 		// "a/b", which name no entry under it, and the place of "..".
-		for name in ([?]string{"..", "a/b"}) {
+		for name in (string.["..", "a/b"]) {
 			above_error: errors.Error_Record
 			if _, status := storage.write(&output, storage.ROOT, name, transmute([]u8)written, &above_error); status == .Ok {
 				system.log_fact(.Error, Above_Out_Taken{}, name)

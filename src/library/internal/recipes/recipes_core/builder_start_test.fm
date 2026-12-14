@@ -346,7 +346,7 @@ a_refused_freeze_names_its_cause :: proc(t: ^testing.T) {
 	testing.expect_value(t, freeze_refusal(i64(errors.Kind.Too_Long)), pr.Recipe_Refusal.Malformed_Output)
 	testing.expect_value(t, freeze_refusal(i64(errors.Kind.Over_Limit)), pr.Recipe_Refusal.Store_Full)
 	testing.expect_value(t, freeze_refusal(i64(errors.Kind.Full)), pr.Recipe_Refusal.Store_Full)
-	for word in ([?]i64{i64(errors.Kind.None), i64(errors.Kind.No_Grant), i64(errors.Kind.Device), i64(errors.Kind.Bad_Value), -1, i64(max(errors.Kind)) + 1, max(i64)}) {
+	for word in (i64.[i64(errors.Kind.None), i64(errors.Kind.No_Grant), i64(errors.Kind.Device), i64(errors.Kind.Bad_Value), -1, i64(max(errors.Kind)) + 1, max(i64)]) {
 		testing.expect(t, freeze_refusal(word) == .Store_Failed, "unrecognised freeze kind maps to Store_Failed")
 	}
 }
@@ -402,7 +402,7 @@ a_refused_build_names_its_cause_and_keeps_nothing :: proc(t: ^testing.T) {
 	memory := (^Memory_Start)(_rt.heap_alloc(size_of(Memory_Start)))
 	defer _rt.heap_free(memory)
 	start := Builder_Start{invoke = memory_invoke, data = memory}
-	for cause, index in ([?]pr.Recipe_Refusal{.Builder_Timed_Out, .Builder_Absent, .Input_Absent, .Sandbox_Violation, .Builder_Failed}) {
+	for cause, index in (pr.Recipe_Refusal.[.Builder_Timed_Out, .Builder_Absent, .Input_Absent, .Sandbox_Violation, .Builder_Failed]) {
 		memory.refusal = cause
 		recipe := builder_recipe(registry, u8(index))
 		result := build_registered(state, registry, recipe, .Build_Only, &start)

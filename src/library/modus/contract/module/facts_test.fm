@@ -127,7 +127,7 @@ the_own_hash_place_is_in_writable_data :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(backing))
 	arena := memory.arena_make(backing)
 
-	refused := [?]u64{0, 64, PAGE_SIZE - HASH_SIZE, 2 * PAGE_SIZE - HASH_SIZE + 1, 2 * PAGE_SIZE - 1, 2 * PAGE_SIZE, max(u64) - HASH_SIZE + 1, max(u64)}
+	refused := u64.[0, 64, PAGE_SIZE - HASH_SIZE, 2 * PAGE_SIZE - HASH_SIZE + 1, 2 * PAGE_SIZE - 1, 2 * PAGE_SIZE, max(u64) - HASH_SIZE + 1, max(u64)]
 	for place in refused {
 		mark := memory.arena_mark(&arena)
 		parts := facts_file_parts(&arena)
@@ -202,7 +202,7 @@ a_fact_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		name:   string,
 		change: proc(parts: ^Facts_File),
 	}
-	changes := [?]Change {
+	changes := Change .[
 		{"the key 0", proc(parts: ^Facts_File) {parts.facts.data[1].key = 0}},
 		{"a reserved word", proc(parts: ^Facts_File) {parts.facts.data[1].reserved = 1}},
 		{"the record 0", proc(parts: ^Facts_File) {parts.facts.data[1].record = 0}},
@@ -219,7 +219,7 @@ a_fact_row_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 				parts.records.data[1].field_count = 1
 				parts.fields.data[1] = {name_offset = parts.fields.data[1].name_offset, name_count = parts.fields.data[1].name_count, type = u8(Type.Text), detail = op.LOG_FACT_VALUE_CAPACITY + 1}
 			}},
-	}
+	]
 	for item in changes {
 		mark := memory.arena_mark(&arena)
 		parts := facts_file_parts(&arena)
@@ -282,7 +282,7 @@ fact_find_gives_the_row_of_a_key :: proc(t: ^testing.T) {
 
 	base_parts := facts_file_parts(&arena)
 	file := facts_file(&arena, &base_parts)
-	for key in ([?]u64{0, 1, FIRST_KEY - 1, FIRST_KEY + 1, SECOND_KEY - 1, SECOND_KEY + 1, max(u64)}) {
+	for key in (u64.[0, 1, FIRST_KEY - 1, FIRST_KEY + 1, SECOND_KEY - 1, SECOND_KEY + 1, max(u64)]) {
 		_, _, _, found := fact_find(file, key)
 		testing.expect(t, !found, "absent key was found")
 	}
@@ -312,7 +312,7 @@ a_template_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		fault:    Fact_Template_Fault,
 		place:    int,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"", .Field_Not_Named, 0},
 		{"the block {block}", .Field_Not_Named, 1},
 		{"the block {block", .Unclosed_Brace, 10},
@@ -328,7 +328,7 @@ a_template_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{"{block} {block} {check}", .Field_Twice, 9},
 		{"a\nb {block} {check}", .Not_Text, 1},
 		{"\xff {block} {check}", .Not_Text, 0},
-	}
+	]
 	for item in cases {
 		fault, place := fact_template_check(item.template, names[:])
 		testing.expect(t, fault == item.fault && place == item.place, "unexpected template check result")
@@ -405,7 +405,7 @@ fact_fields_write_refuses_what_the_sentence_refuses :: proc(t: ^testing.T) {
 		fields:  []Fact_Field_Text,
 		refusal: Fact_Render_Refusal,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"an unknown key", FIRST_KEY + 1, values[:], buffer[:], fields[:], .No_Fact_Type},
 		{"the key 0", 0, values[:], buffer[:], fields[:], .No_Fact_Type},
 		{"one value byte too few", FIRST_KEY, values[:15], buffer[:], fields[:], .Value_Count},
@@ -415,7 +415,7 @@ fact_fields_write_refuses_what_the_sentence_refuses :: proc(t: ^testing.T) {
 		{"one field place too few", FIRST_KEY, values[:], buffer[:], fields[:1], .Too_Long},
 		{"one buffer byte too few", FIRST_KEY, values[:], buffer[:1], fields[:], .Too_Long},
 		{"no buffer", FIRST_KEY, values[:], nil, fields[:], .Too_Long},
-	}
+	]
 	for item in cases {
 		template, count, refusal := fact_fields_write(file, item.key, item.values, item.buffer, item.fields)
 		testing.expect(t, refusal == item.refusal && count == 0 && template == "", item.name)

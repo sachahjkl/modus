@@ -214,7 +214,7 @@ Request :: struct {
 // The names of the fields of a Request, for the sentence of a refusal: the
 // argument of the error record is the index, from 1.
 @(rodata)
-REQUEST_FIELD_NAMES := [?]string{"format", "kind", "export", "service", "hash", "arguments", "record_size", "result_start", "result_count", "result_unit", "details_end"}
+REQUEST_FIELD_NAMES := string.["format", "kind", "export", "service", "hash", "arguments", "record_size", "result_start", "result_count", "result_unit", "details_end"]
 
 // The header of a call answer. The bytes of the result follow it: total
 // bytes, then the end of the stream (src/md/api/call_outcome.md, "The

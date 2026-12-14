@@ -233,7 +233,7 @@ a_proportional_text_outside_its_limits :: proc(t: ^testing.T) {
 	pixels: [64 * 32]Color
 	canvas := Canvas{pixels = raw_data(pixels[:]), width = 64, height = 32, stride = 64}
 	placed := [3]text_rendering.Placed_Glyph{{glyph = 'A' - font_characters.ASCII_FIRST, x = 0}, {glyph = font_characters.CHARACTER_COUNT, x = 640}, {glyph = 'W' - font_characters.ASCII_FIRST, x = max(i32)}}
-	places := [?]i64{-(1 << 40), 1 << 40, -64 * 70, 64 * 70}
+	places := i64.[-(1 << 40), 1 << 40, -64 * 70, 64 * 70]
 	for place in places {
 		text_proportional_with(.Interface, &square_root, tables, .Red_Green_Blue, canvas, place, 0, placed[:], text_rendering.TEXT_SIZE_OF_SCALE_ONE, DARK_TEXT)
 	}

@@ -82,7 +82,7 @@ advance_of_cells :: proc() -> int {
 a_control_character_and_a_key_with_control_or_alt_are_refused_and_left_untaken :: proc(t: ^testing.T) {
 	h := harness_new("ab")
 	defer harness_free(h)
-	refused := [?]Key_Press{
+	refused := Key_Press.[
 		{character = 0x07}, // Bell.
 		{character = 0x0D}, // A carriage return with no code of Enter.
 		{character = 0x1B}, // Escape as a character.
@@ -93,7 +93,7 @@ a_control_character_and_a_key_with_control_or_alt_are_refused_and_left_untaken :
 		{character = -1},
 		{character = 'x', modifiers = display.MODIFIER_CONTROL},
 		{character = 'x', modifiers = display.MODIFIER_ALT},
-	}
+	]
 	for press in refused {
 		keys_give(h, press)
 		frame := frame_begin(&h.table, &h.state, &h.input)
@@ -265,7 +265,7 @@ a_press_places_the_caret_by_the_cells_of_the_font :: proc(t: ^testing.T) {
 		column, row: int,
 		place:       int,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{0, 0, 0},
 		{1, 0, 1}, // After a.
 		{2, 0, 3}, // After é: two bytes.
@@ -273,7 +273,7 @@ a_press_places_the_caret_by_the_cells_of_the_font :: proc(t: ^testing.T) {
 		{4, 0, 7}, // The end of the line.
 		{40, 0, 7}, // Past the end: the end of the line.
 		{3, 1, 11},
-	}
+	]
 	for item in cases {
 		h.state.click_count = 0
 		h.input = {pointer_x = text_x + item.column * advance + 1, pointer_y = text_y + item.row * TEXT_AREA_ROW_HEIGHT + 2, pointer_known = true, pressed = true, button_held = true}
@@ -372,7 +372,7 @@ a_copy_gives_the_selection_or_nothing_and_a_cut_waits_for_its_copy :: proc(t: ^t
 a_set_refuses_what_is_not_text_and_keeps_the_text :: proc(t: ^testing.T) {
 	h := harness_new("kept")
 	defer harness_free(h)
-	bad_inputs := [?]string{"\r\n", "a\x00", "\xff", "\xc3", "\x1b[2J"}
+	bad_inputs := string.["\r\n", "a\x00", "\xff", "\xc3", "\x1b[2J"]
 	for bytes in bad_inputs {
 		testing.expect_value(t, text_area_set(h.area, transmute([]u8)bytes), text_model.Edit_Problem.Not_Text)
 		testing.expect_value(t, text_area_text(h.area), "kept")
@@ -395,7 +395,7 @@ the_wheel_moves_the_view_inside_its_rows :: proc(t: ^testing.T) {
 	frame_run(h)
 	visible := max((AREA.height - 8) / TEXT_AREA_ROW_HEIGHT, 1)
 	top_most := h.area.layout.row_count - visible
-	wheels := [?]int{-1, min(int) / 2}
+	wheels := int.[-1, min(int) / 2]
 	for wheel in wheels {
 		h.input = {pointer_x = 20, pointer_y = 20, pointer_known = true, wheel = wheel}
 		frame_run(h)

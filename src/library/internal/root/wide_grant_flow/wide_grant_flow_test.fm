@@ -49,13 +49,13 @@ active_flow :: proc(t: ^testing.T, flow: ^Flow, now: u64) {
 an_ask_that_breaks_a_rule_opens_no_flow :: proc(t: ^testing.T) {
 	flow: Flow
 	view := wide_grants.wide_authorities_to_word({.View_Screen})
-	cases := [?]struct {
+	cases := (struct {
 		principal: u64,
 		key:       [32]u8,
 		scopes:    u64,
 		duration:  u64,
 		refusal:   Flow_Refusal,
-	} {
+	} ).[
 		{1, {}, view, 1000, .Zero_Key},
 		{PRINCIPALS_MOST, KEY, view, 1000, .Other_Principal},
 		{max(u64), KEY, view, 1000, .Other_Principal},
@@ -65,7 +65,7 @@ an_ask_that_breaks_a_rule_opens_no_flow :: proc(t: ^testing.T) {
 		{1, KEY, wide_grants.wide_authorities_to_word({.View_Screen, .Read_Semantic_Tree}), 1000, .Bad_Scopes},
 		{1, KEY, view, 0, .Bad_Duration},
 		{1, KEY, view, wide_grants.MAX_WIDE_GRANT_DURATION_MS + 1, .Bad_Duration},
-	}
+	]
 	for case_of in cases {
 		_, refusal := flow_ask(&flow, case_of.principal, case_of.key, case_of.scopes, case_of.duration, 0)
 		testing.expect_value(t, refusal, case_of.refusal)

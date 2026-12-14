@@ -67,7 +67,7 @@ order :: proc "contextless" (arguments: []u8, inputs: []pr.Recipe_Input_Row, ind
 		return 0, 0, false
 	}
 	written := 0
-	for field in ([?]string{"modules", "resources"}) {
+	for field in (string.["modules", "resources"]) {
 		key, key_refusal := de.output_read_string(&reader)
 		if key_refusal != .None || key != field do return 0, 0, false
 		count, list_ok := list_count(&reader)

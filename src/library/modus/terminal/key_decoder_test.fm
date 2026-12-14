@@ -24,7 +24,7 @@ Typed_Key :: struct {
 // three and four bytes.
 @(test)
 vt_decoder_gives_one_key_for_each_sequence_of_a_terminal :: proc(t: ^testing.T) {
-	keys := [?]Typed_Key {
+	keys := Typed_Key .[
 		{"\x1b[A", display.KEY_UP, 0, 0},
 		{"\x1b[B", display.KEY_DOWN, 0, 0},
 		{"\x1b[C", display.KEY_RIGHT, 0, 0},
@@ -50,7 +50,7 @@ vt_decoder_gives_one_key_for_each_sequence_of_a_terminal :: proc(t: ^testing.T) 
 		{"é", 0, 'é', 0},
 		{"€", 0, '€', 0},
 		{"😀", 0, '😀', 0},
-	}
+	]
 	for typed in keys {
 		decoder: Vt_Decoder
 		bytes := transmute([]u8)typed.bytes
@@ -74,7 +74,7 @@ vt_decoder_gives_one_key_for_each_sequence_of_a_terminal :: proc(t: ^testing.T) 
 // and the bytes 0xF8 to 0xFF give no key.
 @(test)
 vt_decoder_refuses_malformed_sequences :: proc(t: ^testing.T) {
-	refused := [?]string{"\x1b[Q", "\x1b[9~", "\x1b[33~", "\x1b[\x07", "\x00", "\x80", "\xbf", "\xf8", "\xff"}
+	refused := string.["\x1b[Q", "\x1b[9~", "\x1b[33~", "\x1b[\x07", "\x00", "\x80", "\xbf", "\xf8", "\xff"]
 	for sequence in refused {
 		decoder: Vt_Decoder
 		for b in transmute([]u8)sequence {
@@ -109,7 +109,7 @@ vt_decoder_refuses_malformed_sequences :: proc(t: ^testing.T) {
 // its key.
 @(test)
 vt_decoder_refuses_overlong_and_surrogate_utf8 :: proc(t: ^testing.T) {
-	refused := [?]string{"\xc0\x80", "\xc0\xaf", "\xe0\x9f\xbf", "\xf0\x8f\xbf\xbf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf7\xbf\xbf\xbf"}
+	refused := string.["\xc0\x80", "\xc0\xaf", "\xe0\x9f\xbf", "\xf0\x8f\xbf\xbf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf7\xbf\xbf\xbf"]
 	for sequence in refused {
 		decoder: Vt_Decoder
 		bytes := transmute([]u8)sequence

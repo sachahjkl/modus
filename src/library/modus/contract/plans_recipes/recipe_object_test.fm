@@ -76,7 +76,7 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	no_magic[0] = 'X'
 	_, magic_refusal := recipe_object_decode(no_magic, decoded)
 	testing.expect_value(t, magic_refusal, Recipe_Refusal.Damaged_Recipe)
-	for version in ([?]u32{0, format_header.identity(.Recipe_Object).version - 1, format_header.identity(.Recipe_Object).version + 1, max(u32)}) {
+	for version in (u32.[0, format_header.identity(.Recipe_Object).version - 1, format_header.identity(.Recipe_Object).version + 1, max(u32)]) {
 		copy(no_magic, object)
 		byte_order.write_u32_little_endian(no_magic, format_header.VERSION_OFFSET, version)
 		_, version_refusal := recipe_object_decode(no_magic, decoded)
@@ -201,7 +201,7 @@ hash_of_hexadecimal_refusals_then_round_trip :: proc(t: ^testing.T) {
 		digits[2 * index] = hex_digits[value >> 4]
 		digits[2 * index + 1] = hex_digits[value & 15]
 	}
-	for length in ([?]int{0, 1, 63}) {
+	for length in (int.[0, 1, 63]) {
 		_, ok := hash_of_hexadecimal(digits[:length])
 		testing.expect(t, !ok)
 	}
@@ -209,7 +209,7 @@ hash_of_hexadecimal_refusals_then_round_trip :: proc(t: ^testing.T) {
 	copy(longer[:], digits[:])
 	_, long_ok := hash_of_hexadecimal(longer[:])
 	testing.expect(t, !long_ok)
-	for bad in ([?]u8{'A', 'g', ' ', 0}) {
+	for bad in (u8.['A', 'g', ' ', 0]) {
 		wrong := digits
 		wrong[10] = bad
 		_, ok := hash_of_hexadecimal(wrong[:])

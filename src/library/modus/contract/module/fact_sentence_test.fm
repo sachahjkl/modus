@@ -130,7 +130,7 @@ a_fact_that_cannot_be_written_is_refused :: proc(t: ^testing.T) {
 		count:   int,
 		refusal: Fact_Render_Refusal,
 	}
-	refused := [?]Refused {
+	refused := Refused .[
 		{0, SENTENCE_RECORD_SIZE, .No_Fact_Type},
 		{SENTENCE_KEY + 2, SENTENCE_RECORD_SIZE, .No_Fact_Type},
 		{max(u64), SENTENCE_RECORD_SIZE, .No_Fact_Type},
@@ -138,7 +138,7 @@ a_fact_that_cannot_be_written_is_refused :: proc(t: ^testing.T) {
 		{SENTENCE_KEY, SENTENCE_RECORD_SIZE - 1, .Value_Count},
 		{SENTENCE_KEY, SENTENCE_RECORD_SIZE + 1, .Value_Count},
 		{BROKEN_KEY, SENTENCE_RECORD_SIZE, .Template},
-	}
+	]
 	longer: [SENTENCE_RECORD_SIZE + 1]u8
 	copy(longer[:], values[:])
 	// The bytes that the caller had: a refusal leaves each of them.
@@ -234,7 +234,7 @@ a_fact_is_written_with_its_values :: proc(t: ^testing.T) {
 		value: string,
 		kind:  value_kinds.Value_Kind,
 	}
-	expected := [?]Expected{{"12", .Number}, {"1500 ms", .Time}, {"dead0001", .Version}, {"0x0000231a", .Number}, {"Warning", .Status}, {"-5", .Number}, {"storage", .Module}}
+	expected := Expected.[{"12", .Number}, {"1500 ms", .Time}, {"dead0001", .Version}, {"0x0000231a", .Number}, {"Warning", .Status}, {"-5", .Number}, {"storage", .Module}]
 	testing.expect_value(t, run_count, len(expected))
 	for item, index in expected[:min(run_count, len(expected))] {
 		run := runs[index]

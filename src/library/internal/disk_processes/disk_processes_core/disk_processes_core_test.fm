@@ -279,7 +279,7 @@ a_module_with_imports_of_the_boot_image_starts_with_no_scan :: proc(t: ^testing.
 
 	imports := [2]blake3.Hash{image_hash(1), image_hash(2)}
 	file := module_file(&arena, imports[:])
-	entries := [?]Store_Entry{{name = "visitor", bytes = file, class = .Object}}
+	entries := Store_Entry.[{name = "visitor", bytes = file, class = .Object}]
 	store := Store{entries = entries[:]}
 	machine_setup(machine)
 	request := request_of("visitor", blake3.hash(file))
@@ -314,13 +314,13 @@ the_import_scan_keeps_each_file_that_an_import_names :: proc(t: ^testing.T) {
 	other := module_file(&arena, nil, 200, 11)
 	file_imports := [1]blake3.Hash{blake3.hash(library)}
 	file := module_file(&arena, file_imports[:])
-	entries := [?]Store_Entry {
+	entries := Store_Entry .[
 		{name = "a_tree", class = .Other},
 		{name = "other", bytes = other, class = .Object},
 		{name = "visitor", bytes = file, class = .Object},
 		{name = "library", bytes = library, class = .Object},
 		{name = "leaf", bytes = leaf, class = .Object},
-	}
+	]
 	store := Store{entries = entries[:]}
 	machine_setup(machine)
 	request := request_of("visitor", blake3.hash(file))
@@ -359,8 +359,8 @@ the_size_of_a_module_file_is_checked_once_at_its_edges :: proc(t: ^testing.T) {
 	result := (^Run)(_rt.heap_alloc(size_of(Run)))
 	defer _rt.heap_free(result)
 
-	sizes := [?]i64{0, rd.MODULE_BYTES_LIMIT + 1, max(i64)}
-	refusals := [?]rd.Disk_Load_Refusal{.Object_Empty, .Object_Too_Large, .Object_Too_Large}
+	sizes := i64.[0, rd.MODULE_BYTES_LIMIT + 1, max(i64)]
+	refusals := rd.Disk_Load_Refusal.[.Object_Empty, .Object_Too_Large, .Object_Too_Large]
 	for size, index in sizes {
 		g_asked_size = size
 		store := Store{hostile = proc(action: Action, answer: ^Storage_Answer, calls: int) -> bool {
@@ -409,12 +409,12 @@ a_hostile_store_ends_the_load_with_its_cause :: proc(t: ^testing.T) {
 	defer _rt.heap_free(result)
 
 	file := module_file(&arena, nil)
-	entries := [?]Store_Entry{{name = "visitor", bytes = file, class = .Object}}
+	entries := Store_Entry.[{name = "visitor", bytes = file, class = .Object}]
 	Case :: struct {
 		hostile: proc(action: Action, answer: ^Storage_Answer, calls: int) -> bool,
 		refusal: rd.Disk_Load_Refusal,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{proc(action: Action, answer: ^Storage_Answer, calls: int) -> bool {
 			_ = calls
 			if action.kind != .Ask_Read {return false}
@@ -451,7 +451,7 @@ a_hostile_store_ends_the_load_with_its_cause :: proc(t: ^testing.T) {
 			answer^ = {kind = .Failed, value = -3, damaged = true, error = {kind = 5, argument = 2}}
 			return true
 		}, .Read_Refused},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		store := Store{entries = entries[:], hostile = item.hostile}
@@ -487,10 +487,10 @@ a_missing_import_and_a_changed_file_are_refused_with_the_missing_hash :: proc(t:
 	changed := module_file(&arena, nil, 400, 4)
 	file_imports := [1]blake3.Hash{blake3.hash(library)}
 	file := module_file(&arena, file_imports[:])
-	entries := [?]Store_Entry {
+	entries := Store_Entry .[
 		{name = "visitor", bytes = file, class = .Object},
 		{name = "library", bytes = changed, class = .Object},
-	}
+	]
 	store := Store{entries = entries[:]}
 	machine_setup(machine)
 	request := request_of("visitor", blake3.hash(file))
@@ -519,7 +519,7 @@ a_program_with_the_most_imports_of_the_store_loads :: proc(t: ^testing.T) {
 	result := (^Run)(_rt.heap_alloc(size_of(Run)))
 	defer _rt.heap_free(result)
 
-	for count in ([?]int{9, disk_process.SCAN_WANTED_CAPACITY}) {
+	for count in (int.[9, disk_process.SCAN_WANTED_CAPACITY]) {
 		mark := memory.arena_mark(&arena)
 		libraries, _ := memory.arena_allocate_slice(&arena, blake3.Hash, count)
 		entries, _ := memory.arena_allocate_slice(&arena, Store_Entry, count + 1)
@@ -569,7 +569,7 @@ imports_past_the_bounds_and_a_loop_through_a_replacement_end :: proc(t: ^testing
 		hash[0] = u8(index + 1)
 	}
 	file := module_file(&arena, wide[:])
-	entries := [?]Store_Entry{{name = "visitor", bytes = file, class = .Object}}
+	entries := Store_Entry.[{name = "visitor", bytes = file, class = .Object}]
 	store := Store{entries = entries[:]}
 	machine_setup(machine)
 	request := request_of("visitor", blake3.hash(file))
@@ -607,7 +607,7 @@ imports_past_the_bounds_and_a_loop_through_a_replacement_end :: proc(t: ^testing
 	rep_imp := [1]blake3.Hash{replaced_hash}
 	library := module_file(&arena, rep_imp[:], 100, 5)
 	loop_file := module_file(&arena, rep_imp[:])
-	loop_entries := [?]Store_Entry{{name = "visitor", bytes = loop_file, class = .Object}, {name = "library", bytes = library, class = .Object}}
+	loop_entries := Store_Entry.[{name = "visitor", bytes = loop_file, class = .Object}, {name = "library", bytes = library, class = .Object}]
 	loop_store := Store{entries = loop_entries[:]}
 	machine_setup(machine)
 	replacements := [2]blake3.Hash{replaced_hash, blake3.hash(library)}
@@ -636,12 +636,12 @@ a_hostile_list_ends_the_scan_and_a_vanished_entry_is_skipped :: proc(t: ^testing
 	library := module_file(&arena, nil, 100, 1)
 	file_imp := [1]blake3.Hash{blake3.hash(library)}
 	file := module_file(&arena, file_imp[:])
-	entries := [?]Store_Entry{{name = "visitor", bytes = file, class = .Object}, {name = "gone", bytes = library, class = .Object}, {name = "library", bytes = library, class = .Object}}
+	entries := Store_Entry.[{name = "visitor", bytes = file, class = .Object}, {name = "gone", bytes = library, class = .Object}, {name = "library", bytes = library, class = .Object}]
 	Case :: struct {
 		hostile: proc(action: Action, answer: ^Storage_Answer, calls: int) -> bool,
 		refusal: rd.Disk_Load_Refusal,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{proc(action: Action, answer: ^Storage_Answer, calls: int) -> bool {
 			_ = calls
 			if action.kind != .Ask_List {return false}
@@ -664,7 +664,7 @@ a_hostile_list_ends_the_scan_and_a_vanished_entry_is_skipped :: proc(t: ^testing
 			answer^ = {kind = .Value, value = 1, rows = g_list_rows[:], names = g_list_names[:]}
 			return true
 		}, .Import_Entry_Kind_Unknown},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		store := Store{entries = entries[:], hostile = item.hostile}
@@ -725,7 +725,7 @@ commands_out_of_order_and_short_lent_memory_are_refused :: proc(t: ^testing.T) {
 	testing.expect_value(t, machine.stage, Stage.Ended)
 
 	file := module_file(&arena, nil)
-	entries := [?]Store_Entry{{name = "visitor", bytes = file, class = .Object}}
+	entries := Store_Entry.[{name = "visitor", bytes = file, class = .Object}]
 	store := Store{entries = entries[:]}
 	machine_setup(short_machine)
 	request := request_of("visitor", blake3.hash(file))
@@ -753,7 +753,7 @@ a_load_of_the_script_font_set_reads_one_object_and_scans_nothing :: proc(t: ^tes
 
 	fake_imp := [1]blake3.Hash{blake3.Hash{1 = 1}}
 	file := module_file(&arena, fake_imp[:])
-	entries := [?]Store_Entry{{name = "script_fonts", bytes = file, class = .Object}}
+	entries := Store_Entry.[{name = "script_fonts", bytes = file, class = .Object}]
 	store := Store{entries = entries[:]}
 	machine_setup(machine)
 	request := request_of("script_fonts", blake3.hash(file))
@@ -772,7 +772,7 @@ a_load_of_the_script_font_set_reads_one_object_and_scans_nothing :: proc(t: ^tes
 		refused: bool,
 	}
 	limit := rd.load_bytes_limit(.Script_Fonts)
-	for edge in ([?]Edge{{limit, false}, {limit + 1, true}}) {
+	for edge in (Edge.[{limit, false}, {limit + 1, true}]) {
 		sized := Store{hostile = proc(action: Action, answer: ^Storage_Answer, calls: int) -> bool {
 			if action.kind != .Ask_Size {
 				return false

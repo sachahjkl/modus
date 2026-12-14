@@ -109,12 +109,12 @@ fetch_request_lines :: proc(t: ^testing.T) {
 	Case :: struct {
 		address, cookie, request: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"http://example.org:8080/a?b=c#frag", "", "GET /a?b=c HTTP/1.1\r\nHost: example.org:8080\r\nAccept: text/html\r\nConnection: close\r\n\r\n"},
 		{"https://example.org", "", "GET / HTTP/1.1\r\nHost: example.org\r\nAccept: text/html\r\nConnection: close\r\n\r\n"},
 		{"https://example.org:443/x", "sid=1; b=2", "GET /x HTTP/1.1\r\nHost: example.org\r\nAccept: text/html\r\nConnection: close\r\nCookie: sid=1; b=2\r\n\r\n"},
 		{"http://example.org:443/", "", "GET / HTTP/1.1\r\nHost: example.org:443\r\nAccept: text/html\r\nConnection: close\r\n\r\n"},
-	}
+	]
 	for item in cases {
 		address := address_of(item.address)
 		count, problem := fetch_request_write(&address, item.cookie, output[:])
@@ -126,7 +126,7 @@ fetch_request_lines :: proc(t: ^testing.T) {
 	modus := address_of("modus://guide")
 	count, problem := fetch_request_write(&modus, "", output[:])
 	testing.expect(t, count == 0 && problem == .Scheme_Not_Fetched)
-	for text in ([?]string{"http://h/a b", "http://h/a\r\nX: y", "http://h/\x7f", "http://h/\xff"}) {
+	for text in (string.["http://h/a b", "http://h/a\r\nX: y", "http://h/\x7f", "http://h/\xff"]) {
 		address := address_of(text)
 		count, problem = fetch_request_write(&address, "", output[:])
 		testing.expect(t, count == 0 && problem == .Request_Refused, "refused request byte mismatch")
@@ -249,7 +249,7 @@ fetch_chunked_edge_cases :: proc(t: ^testing.T) {
 	_, _ = strings.builder_write_string(&b_split, "\r\n1\r\nb\r\n0\r\n\r\n")
 	split_over_cap := strings.to_string(&b_split)
 
-	cases := [?]Case {
+	cases := Case .[
 		{"", .Response_Incomplete},
 		{"5\r\nhel", .Response_Incomplete},
 		{"5\r\nhello\r\n", .Response_Incomplete},
@@ -263,7 +263,7 @@ fetch_chunked_edge_cases :: proc(t: ^testing.T) {
 		{"5\nhello\r\n0\r\n\r\n", .Response_Malformed},
 		{over_cap, .Body_Too_Large},
 		{split_over_cap, .Body_Too_Large},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		b := strings.builder_make(0, memory.arena_allocator(&arena))
@@ -317,7 +317,7 @@ fetch_refuses_heads :: proc(t: ^testing.T) {
 		raw:     string,
 		problem: Fetch_Problem,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"", .Response_Incomplete},
 		{"HTTP/1.1 200 OK\r\n", .Response_Incomplete},
 		{"HTTP/2 200 OK\r\n\r\n", .Response_Malformed},
@@ -332,7 +332,7 @@ fetch_refuses_heads :: proc(t: ^testing.T) {
 		{"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=iso-8859-1\r\nContent-Length: 0\r\n\r\n", .Charset_Refused},
 		{"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=\r\nContent-Length: 0\r\n\r\n", .Charset_Refused},
 		{"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-16\r\nContent-Length: 0\r\n\r\n", .Charset_Refused},
-	}
+	]
 	for item in cases {
 		result, body := answer_read(&bufs, "http://h", item.raw)
 		testing.expect(t, result.outcome == .Refused && result.problem == item.problem, "refused head problem mismatch")
@@ -364,7 +364,7 @@ fetch_redirects :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.next.scheme, html_css.Document_Scheme.Https)
 	result, _ = answer_read(&bufs, "http://a.example", fetch_redirect_raw(&arena, "https://b.example"))
 	testing.expect_value(t, result.outcome, Fetch_Outcome.Redirect)
-	for status in ([?]string{"301", "303", "307", "308"}) {
+	for status in (string.["301", "303", "307", "308"]) {
 		mark := memory.arena_mark(&arena)
 		b := strings.builder_make(0, memory.arena_allocator(&arena))
 		_, _ = strings.builder_write_string(&b, "HTTP/1.1 ")
@@ -389,7 +389,7 @@ fetch_redirects :: proc(t: ^testing.T) {
 		base, raw: string,
 		problem:   Fetch_Problem,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"http://a.example", "HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n", .Redirect_Without_Location},
 		{"http://a.example", fetch_redirect_raw(&arena, ""), .Redirect_Without_Location},
 		{"http://a.example", fetch_redirect_raw(&arena, "modus://welcome"), .Redirect_Scheme_Refused},
@@ -397,7 +397,7 @@ fetch_redirects :: proc(t: ^testing.T) {
 		{"https://a.example", fetch_redirect_raw(&arena, "ftp://a.example"), .Redirect_Location_Refused},
 		{"https://a.example", fetch_redirect_raw(&arena, "https://a b"), .Redirect_Location_Refused},
 		{"https://a.example", long_host_redirect, .Redirect_Location_Refused},
-	}
+	]
 	for item in cases {
 		result, _ = answer_read(&bufs, item.base, item.raw)
 		testing.expect(t, result.outcome == .Refused && result.problem == item.problem, "redirect refusal problem mismatch")
@@ -419,7 +419,7 @@ fetch_body_utf8_replacement :: proc(t: ^testing.T) {
 		source, text: string,
 		replaced:     int,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"plain \xC3\xA9 \xF0\x9F\x98\x80", "plain \xC3\xA9 \xF0\x9F\x98\x80", 0},
 		{"\xFF", "\xEF\xBF\xBD", 1},
 		{"\x80", "\xEF\xBF\xBD", 1},
@@ -430,7 +430,7 @@ fetch_body_utf8_replacement :: proc(t: ^testing.T) {
 		{"\xE2\x82", "\xEF\xBF\xBD\xEF\xBF\xBD", 2},
 		{"a\xC3", "a\xEF\xBF\xBD", 1},
 		{"\xF4\x8F\xBF\xBF", "\xF4\x8F\xBF\xBF", 0},
-	}
+	]
 	for item in cases {
 		count, replaced := utf8_replace_invalid(transmute([]u8)item.source, output[:])
 		testing.expect(t, string(output[:count]) == item.text && replaced == item.replaced, "utf8 replacement mismatch")

@@ -15,19 +15,19 @@ snap_frame_borders :: proc(t: ^testing.T) {
 	copy(frame[6:12], station[:])
 	frame[12], frame[14] = 8, 0x45
 	msdu: [1509]u8
-	header := [?]u8{0xaa, 0xaa, 3, 0, 0, 0, 8, 0, 0x45}
+	header := u8.[0xaa, 0xaa, 3, 0, 0, 0, 8, 0, 0x45]
 	copy(msdu[:], header[:])
 	output: [1514]u8
 	output[0] = 0xcc
 	before := output
 
-	for size in ([?]int{0, 1, 11, 12, 13, 14, 1515}) {
+	for size in (int.[0, 1, 11, 12, 13, 14, 1515]) {
 		testing.expect(t, ethernet_to_snap(frame[:size], output[:], station) == 0 && output == before)
 	}
-	for size in ([?]int{0, 1, 6, 7, 8, 1509}) {
+	for size in (int.[0, 1, 6, 7, 8, 1509]) {
 		testing.expect(t, snap_to_ethernet(msdu[:size], output[:], group, station) == 0 && output == before)
 	}
-	for size in ([?]int{0, 1, 1507}) {
+	for size in (int.[0, 1, 1507]) {
 		testing.expect(t, ethernet_to_snap(frame[:1514], output[:size], station) == 0 && output == before)
 		testing.expect(t, snap_to_ethernet(msdu[:1508], output[:size+6], group, station) == 0 && output == before)
 	}
@@ -40,7 +40,7 @@ snap_frame_borders :: proc(t: ^testing.T) {
 		testing.expect(t, ethernet_to_snap(bad_frame[:15], output[:], station) == 0 && output == before)
 	}
 	zero: [6]u8
-	for source in ([?][6]u8{zero, group}) {
+	for source in (([6]u8).[zero, group]) {
 		bad := frame
 		copy(bad[6:12], source[:])
 		testing.expect(t, ethernet_to_snap(bad[:15], output[:], source) == 0 && output == before)
@@ -56,9 +56,9 @@ snap_frame_borders :: proc(t: ^testing.T) {
 	alias := frame
 	testing.expect(t, snap_to_ethernet(frame[14:23], frame[:15], group, station) == 0 && frame == alias)
 
-	for destination in ([?][6]u8{group, {2, 6, 7, 8, 9, 10}}) {
-		for kind in ([?]u8{0, 6}) {
-			for size in ([?]int{1, 1500}) {
+	for destination in (([6]u8).[group, {2, 6, 7, 8, 9, 10}]) {
+		for kind in (u8.[0, 6]) {
+			for size in (int.[1, 1500]) {
 				packet: [1514]u8
 				copy(packet[:6], destination[:])
 				copy(packet[6:12], station[:])

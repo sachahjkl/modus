@@ -148,7 +148,7 @@ aliased_entries_open_no_console :: proc(t: ^testing.T) {
 	state_init(state)
 	decl := make_lexicon_decl("aliases", 1, true)
 	decl.development_module_count = 2
-	for name, index in ([?]string{"first", "other"}) {
+	for name, index in (string.["first", "other"]) {
 		reference := &decl.development_modules[index]
 		reference.kind = .Entry_Ref
 		reference.hash = make_hash(2)

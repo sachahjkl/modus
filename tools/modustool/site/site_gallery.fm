@@ -90,7 +90,7 @@ Site_Gallery_Row :: struct {
 	film:    string, // A film of docs/films, or "".
 }
 
-site_gallery_rows := [?]Site_Gallery_Row {
+site_gallery_rows := Site_Gallery_Row .[
 	// The desktop and the palette.
 	{file = "desktop.png", group = .Desktop, home = true, guide = "docs/INTERFACE.md", caption = "The desktop: the console, life, monitor and plasma in windows, under the bar with the mark, the two menus and the clock."},
 	{file = "desktop_moved.png", group = .Desktop, guide = "docs/INTERFACE.md", caption = "Windows after a move with the pointer: plasma, paint, life and monitor where the pointer put them."},
@@ -262,7 +262,7 @@ site_gallery_rows := [?]Site_Gallery_Row {
 	{file = "boot_fails_changed_module.png", group = .Boot, guide = "docs/TRUSTED_BOOT.md", caption = "A start that fails: the boot display names the changed file and its two hashes."},
 	{file = "boot_fails_changed_kernel.png", group = .Boot, guide = "docs/TRUSTED_BOOT.md", caption = "A start that fails at the kernel module: its hash is not the hash that the system description expects."},
 	{file = "boot_fails_wrong_signature.png", group = .Boot, guide = "docs/TRUSTED_BOOT.md", caption = "A start that fails at the boot image: the signature of the system description is wrong, and no file is verified."},
-}
+]
 
 // A picture of docs/screenshots that the site does not show, with the
 // reason. The list is short: a picture is in the table, or it has its
@@ -273,10 +273,10 @@ Site_Gallery_Excluded :: struct {
 	not_in_the_repository: bool, // git ignores the file: the folder of a developer can hold it, and a clean copy of the repository does not.
 }
 
-site_gallery_excluded := [?]Site_Gallery_Excluded {
+site_gallery_excluded := Site_Gallery_Excluded .[
 	{"public_object_cache.png", "A page of a host that runs modustool cache-serve, not a picture of the screen of the system: the news entry of the page of a public object cache shows it.", false},
 	{"pointers.png", "The repository does not hold this picture, and git ignores it: it shows a pointer theme whose license allows no commercial use. The folder of a developer has it after a test; the picture pointers_system shows the theme of the system.", true},
-}
+]
 
 // One picture of the table as the pages show it.
 Site_Gallery_Picture :: struct {

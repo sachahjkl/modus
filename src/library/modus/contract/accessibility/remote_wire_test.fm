@@ -156,7 +156,7 @@ remote_tree_wire_round_trip_strips_protected_and_refuses_corruption :: proc(t: ^
 	_, dec_r = remote_tree_decode(bad_magic, &decoded)
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Bad_Magic)
 
-	bad_versions := [?]u32{0, format_header.identity(.Remote_Semantic_Tree).version - 1, format_header.identity(.Remote_Semantic_Tree).version + 1, max(u32)}
+	bad_versions := u32.[0, format_header.identity(.Remote_Semantic_Tree).version - 1, format_header.identity(.Remote_Semantic_Tree).version + 1, max(u32)]
 	for version in bad_versions {
 		bad_ver := ([^]u8)(_rt.heap_alloc(needed))[:needed]
 		copy(bad_ver, wire)

@@ -67,7 +67,7 @@ lookup_checks_each_object :: proc(t: ^testing.T) {
 		_, wire_refusal := object_cache.encode_realisation_record(&record, wire[:])
 		testing.expect(t, wire_refusal == .None)
 		record_hash := blake3.hash(wire[:])
-		index := [?]modus_source.Realisation_Entry{{recipe_hash = recipe, module_hash = record_hash}}
+		index := modus_source.Realisation_Entry.[{recipe_hash = recipe, module_hash = record_hash}]
 		objects: [3]modus_source.Object_Entry
 		count := 0
 		if scenario != .Missing_Tree {

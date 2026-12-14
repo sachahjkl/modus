@@ -46,7 +46,7 @@
 HAND_PICTURE_PAGES :: 693
 #assert(HAND_PICTURE_PAGES == (WIDTH * HEIGHT * 4 + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 // The hand-drawn window picture allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{HAND_PICTURE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[HAND_PICTURE_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the hand picture in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
@@ -64,7 +64,7 @@ Candidate :: struct {
 
 // The subsets that `modustool vector_fonts` writes, with their licenses
 // beside them in resources/fonts.
-candidates := [?]Candidate {
+candidates := Candidate .[
 	{"Paper Mono (default)", #load("../../../../resources/fonts/paper_mono.ttf")},
 	{"JetBrains Mono", #load("../../../../resources/fonts/jetbrains_mono.ttf")},
 	{"DejaVu Sans Mono", #load("../../../../resources/fonts/dejavu_sans_mono.ttf")},
@@ -72,7 +72,7 @@ candidates := [?]Candidate {
 	{"Fira Mono", #load("../../../../resources/fonts/fira_mono.ttf")},
 	{"Commit Mono", #load("../../../../resources/fonts/commit_mono.ttf")},
 	{"Iosevka", #load("../../../../resources/fonts/iosevka.ttf")},
-}
+]
 
 SAMPLE :: "compositor  12.4 ms  2 418 pages {fill} [rings] gi Rb 0O 1lI"
 ENLARGED_WORD :: "Rag{0}%"

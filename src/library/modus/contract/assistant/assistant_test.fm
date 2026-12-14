@@ -16,11 +16,11 @@ repeat_byte :: proc(buf: []u8, ch: u8, count: int) -> string {
 // largest and a negative word are refused; each member passes.
 @(test)
 the_words_of_a_kind_and_a_state_name_a_member :: proc(t: ^testing.T) {
-	for word in ([?]i64{0, -1, 7, max(i64), min(i64)}) {
+	for word in (i64.[0, -1, 7, max(i64), min(i64)]) {
 		_, ok := act_kind_of_word(word)
 		testing.expect(t, !ok, "invalid kind word accepted")
 	}
-	for word in ([?]i64{0, -1, 8, 255, max(i64)}) {
+	for word in (i64.[0, -1, 8, 255, max(i64)]) {
 		_, ok := act_state_of_word(word)
 		testing.expect(t, !ok, "invalid state word accepted")
 	}
@@ -34,7 +34,7 @@ the_words_of_a_kind_and_a_state_name_a_member :: proc(t: ^testing.T) {
 		got, ok := act_state_of_word(i64(state))
 		testing.expect(t, ok && got == state)
 	}
-	for word in ([?]i64{0, -1, 8, 255, max(i64), min(i64)}) {
+	for word in (i64.[0, -1, 8, 255, max(i64), min(i64)]) {
 		_, ok := agent_loop_end_of_word(word)
 		testing.expect(t, !ok, "invalid loop end word accepted")
 	}
@@ -42,7 +42,7 @@ the_words_of_a_kind_and_a_state_name_a_member :: proc(t: ^testing.T) {
 		got, ok := agent_loop_end_of_word(i64(cause))
 		testing.expect(t, ok && got == cause)
 	}
-	for name in ([?]string{"", "Eval_Lex", "eval_lex ", "evallex", "unknown_act"}) {
+	for name in (string.["", "Eval_Lex", "eval_lex ", "evallex", "unknown_act"]) {
 		_, ok := act_kind_of_name(name)
 		testing.expect(t, !ok, "invalid act kind name accepted")
 	}
@@ -88,7 +88,7 @@ a_text_crosses_with_its_bound_and_no_control :: proc(t: ^testing.T) {
 an_act_name_is_one_identifier_within_its_bound :: proc(t: ^testing.T) {
 	buf: [ACT_NAME_BYTES + 1]u8
 	too_long := repeat_byte(buf[:], 'a', ACT_NAME_BYTES + 1)
-	for name in ([?]string{"", "Plans", "1plans", "plans.apply", "plans apply", "apply(1)", "_x", too_long}) {
+	for name in (string.["", "Plans", "1plans", "plans.apply", "plans apply", "apply(1)", "_x", too_long]) {
 		testing.expect(t, !act_name_valid(name), "invalid act name accepted")
 	}
 	testing.expect(t, act_name_valid("a"))
@@ -102,7 +102,7 @@ an_act_name_is_one_identifier_within_its_bound :: proc(t: ^testing.T) {
 // full to its last byte and a text with its zeros pass.
 @(test)
 a_shape_and_a_fixed_text_cross_their_border :: proc(t: ^testing.T) {
-	for word in ([?]i64{0, -1, 3, max(i64), min(i64)}) {
+	for word in (i64.[0, -1, 3, max(i64), min(i64)]) {
 		_, ok := act_table_shape_of_word(word)
 		testing.expect(t, !ok, "invalid shape word accepted")
 	}
@@ -110,7 +110,7 @@ a_shape_and_a_fixed_text_cross_their_border :: proc(t: ^testing.T) {
 		got, ok := act_table_shape_of_word(i64(shape))
 		testing.expect(t, ok && got == shape)
 	}
-	refused := [?][4]u8{{'a', 0, 'b', 0}, {'a', '\n', 0, 0}, {0xC3, 0, 0, 0}, {0, 0, 0, 1}, {0x7F, 0, 0, 0}}
+	refused := ([4]u8).[{'a', 0, 'b', 0}, {'a', '\n', 0, 0}, {0xC3, 0, 0, 0}, {0, 0, 0, 1}, {0x7F, 0, 0, 0}]
 	for field in refused {
 		f := field
 		_, ok := fixed_text(f[:])

@@ -57,7 +57,7 @@ build_source_builder :: proc(arena: ^memory.Arena, tc: Toolchain, work_dir: stri
 		_ = sb_append_str(&b, ",")
 	}
 	_ = sb_append_str(&b, "}\n")
-	files := [?]Boot_Image_File{{name = "pins.fm", data = transmute([]u8)strings.to_string(&b)}}
+	files := Boot_Image_File.[{name = "pins.fm", data = transmute([]u8)strings.to_string(&b)}]
 	built := build_outside_module(arena, tc, "tools/modustool/machine/source_builder", work_dir, ".", true, "vendor/formula_compiler", files[:])
 	if !built.ok {
 		err_str(built.error_text)

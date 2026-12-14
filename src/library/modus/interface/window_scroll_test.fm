@@ -125,7 +125,7 @@ a_press_reaches_the_element_that_a_scrolled_view_shows :: proc(t: ^testing.T) {
 	BACKGROUND :: graphics.Color(0x101010)
 	pixels := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (SURFACE_LIMIT * SURFACE_LIMIT)))[:SURFACE_LIMIT * SURFACE_LIMIT]
 	defer _rt.heap_free(raw_data(pixels))
-	scales := [?]scale_factor.Scale{.Ten_Eighths, .Sixteen_Eighths}
+	scales := scale_factor.Scale.[.Ten_Eighths, .Sixteen_Eighths]
 	for scale in scales {
 		test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 		defer _rt.heap_free(test)
@@ -169,7 +169,7 @@ the_pointer_over_a_bar_strip_belongs_to_the_bar :: proc(t: ^testing.T) {
 	pixels := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (SURFACE_LIMIT * SURFACE_LIMIT)))[:SURFACE_LIMIT * SURFACE_LIMIT]
 	defer _rt.heap_free(raw_data(pixels))
 	view := window_scroll_view_of(LAYOUT_WIDTH, LAYOUT_HEIGHT, VIEW_WIDTH, VIEW_HEIGHT)
-	xs := [?]int{view.inner_width, VIEW_WIDTH - 1, view.inner_width - 1}
+	xs := int.[view.inner_width, VIEW_WIDTH - 1, view.inner_width - 1]
 	for x in xs {
 		test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 		defer _rt.heap_free(test)
@@ -373,14 +373,14 @@ the_move_of_a_frame_hides_each_record_past_the_limit :: proc(t: ^testing.T) {
 	table := &drawing.now
 	draw_table_clear(table)
 	LIMIT :: draw_record.COORDINATE_UNIT_LIMIT
-	records := [?]Draw_Record{
+	records := Draw_Record.[
 		draw_record.record_of(draw_record.Draw_Rectangle{color = 0xFF102030}, 0, 0, 6400, 640, 7040),
 		draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, 0, -LIMIT + 64, 640, 640),
 		draw_record.record_of(draw_record.Draw_Rectangle{color = 0xFF102030}, 0, 0, -LIMIT + 64, 640, 640),
 		draw_record.record_of(draw_record.Draw_Clip_Pop{}, 0, 0, 0, 0, 0),
 		draw_record.record_of(draw_record.Draw_Path{first = 0, count = 2 * draw_record.PATH_POINT_SIZE, fill_color = 0xFF102030}, 0, 0, 0, 640, 640),
 		draw_record.record_of(draw_record.Draw_Rectangle{color = 0xFF405060}, 0, 0, 0, 640, 640),
-	}
+	]
 	copy(table.records, records[:])
 	table.record_count = len(records)
 	points := [2]draw_record.Path_Point_Record{{command = 0, x = 0, y = 640}, {command = 1, x = 640, y = -LIMIT + 64}}
@@ -435,7 +435,7 @@ a_drag_from_the_layout_ends_in_the_layout_over_a_bar :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(pixels))
 	view := window_scroll_view_of(LAYOUT_WIDTH, LAYOUT_HEIGHT, VIEW_WIDTH, VIEW_HEIGHT)
 	BAR_X :: VIEW_WIDTH - 5
-	buttons := [?]u32{display.BUTTON_RIGHT, display.BUTTON_LEFT}
+	buttons := u32.[display.BUTTON_RIGHT, display.BUTTON_LEFT]
 	for button in buttons {
 		test := (^Scroll_Test_Window)(_rt.heap_alloc(size_of(Scroll_Test_Window)))
 		defer _rt.heap_free(test)

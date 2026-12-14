@@ -48,16 +48,16 @@ test_parse :: proc(image: []u8, memory_bytes: u64 = TEST_MEMORY_BYTES) -> Linux_
 bz_image_refusals :: proc(t: ^testing.T) {
 	image: [TEST_BZ_IMAGE_BYTES]u8
 	test_bz_image(image[:])
-	for length in ([?]int{0, 1, 0x1FE, 0x200, 0x205, 0x263, 0x3FF, 0x400}) {
+	for length in (int.[0, 1, 0x1FE, 0x200, 0x205, 0x263, 0x3FF, 0x400]) {
 		refusal := test_parse(image[:length])
 		testing.expect(t, refusal == .Truncated || refusal == .Unknown_Format, "a cut at %v is refused, got %v")
 	}
 	testing.expect_value(t, test_parse(image[:0x400]), Linux_Boot_Refusal.Truncated)
-	cases := [?]struct {
+	cases := (struct {
 		offset: int,
 		value:  u8,
 		want:   Linux_Boot_Refusal,
-	} {
+	} ).[
 		{SETUP_BOOT_FLAG, 0x00, .Unknown_Format},
 		{SETUP_HEADER_MAGIC, 'X', .Unknown_Format},
 		{SETUP_VERSION, 0x0B, .Old_Protocol}, // 2.11
@@ -66,7 +66,7 @@ bz_image_refusals :: proc(t: ^testing.T) {
 		{SETUP_KERNEL_ALIGNMENT + 2, 0x30, .Bad_Alignment}, // 0x30_0000: not a power of two.
 		{SETUP_JUMP + 1, 0x10, .Truncated}, // The header ends before the initial size.
 		{SETUP_SECTORS, 15, .Truncated}, // A setup part past the end of the image.
-	}
+	]
 	for entry in cases {
 		changed := image
 		changed[entry.offset] = entry.value
@@ -87,7 +87,7 @@ bz_image_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, test_parse(far[:]), Linux_Boot_Refusal.Memory_Too_Small)
 	// The round up of a relocatable kernel near the top of the addresses
 	// wraps to 0: refused, not loaded at 0.
-	for preferred in ([?]u64{0xFFFF_FFFF_FFE0_0001, 0xFFFF_FFFF_FFFF_F000, max(u64)}) {
+	for preferred in (u64.[0xFFFF_FFFF_FFE0_0001, 0xFFFF_FFFF_FFFF_F000, max(u64)]) {
 		wrapping := image
 		byte_order.write_u64_little_endian(wrapping[:], SETUP_PREFERRED_ADDRESS, preferred)
 		testing.expect(t, test_parse(wrapping[:]) == .Bad_Alignment, "preferred %x gives %v")
@@ -170,7 +170,7 @@ bz_image_boot_prepare :: proc(t: ^testing.T) {
 	testing.expect_value(t, line[len(EXPECTED_START):][:len(command)], command)
 	testing.expect_value(t, line[len(EXPECTED_START) + len(command)], 0)
 	// The page table.
-	for address in ([?]u64{0, 0x7000, 0x100_0200, 0xD000_0000, 0xFEE0_0000, 0xFFFF_FFFF}) {
+	for address in (u64.[0, 0x7000, 0x100_0200, 0xD000_0000, 0xFEE0_0000, 0xFFFF_FFFF]) {
 		physical, mapped := guest_linear_to_physical(memory, registers, address)
 		testing.expect(t, mapped && physical == address, "%x maps at its own address")
 	}
@@ -191,7 +191,7 @@ bz_image_boot_prepare :: proc(t: ^testing.T) {
 command_line_refusals :: proc(t: ^testing.T) {
 	places := linux_machine_places()
 	out: [LINUX_COMMAND_LINE_BYTES_MOST]u8
-	for command in ([?]string{"echo\x00", "a\nb", "tab\there", "del\x7f", "\xff\xfe"}) {
+	for command in (string.["echo\x00", "a\nb", "tab\there", "del\x7f", "\xff\xfe"]) {
 		_, refusal := linux_command_line_write(out[:], places[:], transmute([]u8)command, 2047)
 		testing.expect(t, refusal == .Command_Line_Not_Text, "%q is refused")
 	}
@@ -256,12 +256,12 @@ elf_refusals_and_load :: proc(t: ^testing.T) {
 	image: [TEST_ELF_BYTES]u8
 	test_elf(image[:])
 	testing.expect_value(t, test_parse(image[:63]), Linux_Boot_Refusal.Truncated)
-	edits := [?]struct {
+	edits := (struct {
 		offset: int,
 		value:  u64,
 		bytes:  int,
 		want:   Linux_Boot_Refusal,
-	} {
+	} ).[
 		{4, 1, 1, .Unknown_Format}, // 32-bit.
 		{5, 2, 1, .Unknown_Format}, // Big-endian.
 		{18, 0x03, 2, .Unknown_Format}, // i386.
@@ -280,7 +280,7 @@ elf_refusals_and_load :: proc(t: ^testing.T) {
 		{0x18, 0x120_0900, 8, .Entry_Outside}, // In the bss: not a loaded byte.
 		{0x18, 0xFFFF_FFFF_8100_0000, 8, .Entry_Outside}, // A virtual address.
 		{0x40, 2, 4, .Bad_Segment}, // The text is no more loaded: then the entry is in nothing.
-	}
+	]
 	for edit in edits {
 		changed := image
 		for index in 0 ..< edit.bytes {
@@ -334,16 +334,16 @@ initial_archive_place_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, parsed.initial_archive_address_most, u64(0x37FF_FFFF))
 	// The kernel and its working space end at 0x110_0000.
 	room := u64(TEST_MEMORY_BYTES) - parsed.load_end
-	refusals := [?]struct {
+	refusals := (struct {
 		bytes:   u64,
 		ceiling: u64,
-	} {
+	} ).[
 		{room + 1, TEST_MEMORY_BYTES}, // One byte past the room.
 		{max(u64), TEST_MEMORY_BYTES},
 		{1, parsed.load_end}, // No room under the ceiling.
 		{1, 0},
 		{0x1000, parsed.load_end + 0xFFF}, // The page-aligned place falls inside the kernel.
-	}
+	]
 	for entry in refusals {
 		_, refusal := linux_initial_archive_place(parsed, entry.bytes, entry.ceiling)
 		testing.expect(t, refusal == .Initial_Archive_Too_Large, "%x bytes under %x give %v")
@@ -369,7 +369,7 @@ initial_archive_place_and_refusals :: proc(t: ^testing.T) {
 	bytes := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(TEST_MEMORY_BYTES)))[:int(TEST_MEMORY_BYTES)]
 	defer _rt.heap_free(raw_data(bytes))
 	places := linux_machine_places()
-	initial_archive := [?]u8{'0', '7', '0', '7', '0', '1'}
+	initial_archive := u8.['0', '7', '0', '7', '0', '1']
 	_, prepare_refusal := linux_boot_prepare({bytes}, none[:], parsed_none, places[:], nil, initial_archive[:], TEST_MEMORY_BYTES)
 	testing.expect_value(t, prepare_refusal, Linux_Boot_Refusal.Initial_Archive_Too_Large)
 	for value in bytes {

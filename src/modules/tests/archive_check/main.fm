@@ -14,7 +14,7 @@ pr :: #import "modus:contract/plans_recipes"
 #import "modus:system"
 
 // The same boot image and service connection mappings as build_check.
-MODULE_START_OBJECTS :: [?]system.Start_Object{32}
+MODULE_START_OBJECTS :: system.Start_Object.[32]
 
 requests: ring.Ring
 connection: system.Call_Connection
@@ -77,7 +77,7 @@ fixture_pin :: proc "contextless" () -> pr.Pin_Row {
 check_pins :: proc "contextless" () -> bool {
 	// A second row exposes excess results even when the caller truncates the table.
 	rows: [2]pr.Pin_Row
-	arguments := [?]isolated.Argument{text_argument("archive_fixture")}
+	arguments := isolated.Argument.[text_argument("archive_fixture")]
 	if !call("pins", arguments[:], ([^]u8)(&rows)[:size_of(rows)]) do return false
 	if rows[0] != fixture_pin() do wrong("unexpected source pin")
 	return true
@@ -163,11 +163,11 @@ load_fixture :: proc "contextless" (unused := false) {
 	declaration_eval.output_write_string(&writer, "source")
 	declaration_eval.output_write_tree(&writer, tree)
 	if writer.overflow do wrong("cannot encode lexicon")
-	arguments := [?]isolated.Argument{
+	arguments := isolated.Argument.[
 		text_argument("archive_fixture"),
 		{table = {records = evaluation[:writer.written], count = u64(writer.written)}},
 		{table = {records = output[:length], count = u64(length)}},
-	}
+	]
 	call("load", arguments[:])
 }
 
@@ -199,7 +199,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_fact(.Info, Restored{})
 		system.stop(.Done)
 	}
-	arguments := [?]isolated.Argument{text_argument("archive_fixture"), text_argument("source")}
+	arguments := isolated.Argument.[text_argument("archive_fixture"), text_argument("source")]
 	rows: [2]pr.Pin_Resolution
 	if tag_fixture {
 		// The peer counts every exchange. The rejected update must not reach it.

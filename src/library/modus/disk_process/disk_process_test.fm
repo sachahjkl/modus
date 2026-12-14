@@ -10,11 +10,11 @@ _ft :: #import "std:testing"
 // most, and never the name of the store of the module files.
 @(test)
 names_that_are_refused :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		name:    string,
 		problem: Name_Problem,
 		offset:  int,
-	} {
+	} ).[
 		{"visitor", .None, 0},
 		{"a", .None, 0},
 		{"twenty_three_bytes_long", .None, 0},
@@ -28,7 +28,7 @@ names_that_are_refused :: proc(t: ^testing.T) {
 		{"..", .Bad_Byte, 0},
 		{"module_files", .Store_Name, 0},
 		{"grant_table", .Table_Name, 0},
-	}
+	]
 	for item in cases {
 		problem, offset := name_problem(item.name)
 		testing.expect(t, problem == item.problem && offset == item.offset, "the name %q: %v at %d, expected %v at %d")

@@ -76,7 +76,7 @@ retention_keeps_what_is_named_and_removes_the_rest :: proc(t: ^testing.T) {
 	hash_of :: proc(bytes: []u8) -> blake3.Hash {
 		return blake3.hash(bytes)
 	}
-	for bytes in ([?][]u8{a, b, c, k, p, z}) {
+	for bytes in (([]u8).[a, b, c, k, p, z]) {
 		ret_put_object(test, bytes)
 	}
 	// The output tree of a realisation: a, and the tree sub that names b.
@@ -122,7 +122,7 @@ retention_keeps_what_is_named_and_removes_the_rest :: proc(t: ^testing.T) {
 	result := retention_collect(test.state, test.registry, extra[:], test.workspace)
 	testing.expect_value(t, result.refusal, Retention_Refusal.None)
 	testing.expect_value(t, result.removed, 2)
-	for kept in ([?]blake3.Hash{hash_of(a), hash_of(b), hash_of(c), hash_of(k), hash_of(p), sub_hash, root_hash}) {
+	for kept in (blake3.Hash.[hash_of(a), hash_of(b), hash_of(c), hash_of(k), hash_of(p), sub_hash, root_hash]) {
 		testing.expect(t, ret_has_blob(test, kept), "a named object stays")
 	}
 	testing.expect(t, !ret_has_blob(test, hash_of(z)), "an orphan blob goes")
@@ -230,7 +230,7 @@ retention_removes_nothing_when_it_cannot_see_all :: proc(t: ^testing.T) {
 // the time of the put.
 @(test)
 retention_walks_a_put_tree_that_a_recipe_names :: proc(t: ^testing.T) {
-	for named in ([?]bool{true, false}) {
+	for named in (bool.[true, false]) {
 		test := retention_test_make()
 		defer retention_test_end(test)
 		child := []u8{'c', 'h', 'i', 'l', 'd'}
@@ -263,7 +263,7 @@ retention_walks_a_put_tree_that_a_recipe_names :: proc(t: ^testing.T) {
 // queue, the pass removes them.
 @(test)
 retention_keeps_what_the_queue_will_read :: proc(t: ^testing.T) {
-	for with_queue in ([?]bool{true, false}) {
+	for with_queue in (bool.[true, false]) {
 		test := retention_test_make()
 		defer retention_test_end(test)
 		input, kernel := []u8{'i', 'n'}, []u8{'k', 'e'}

@@ -145,21 +145,21 @@ myanmar_syllable_match :: proc "contextless" (categories: ^Syllable_Categories) 
 }
 
 @(rodata, private)
-myanmar_first_stage := [?]vector_font.Engine_Feature{{{'l', 'o', 'c', 'l'}, SYLLABIC_GLOBAL}, {{'c', 'c', 'm', 'p'}, SYLLABIC_GLOBAL}}
+myanmar_first_stage := vector_font.Engine_Feature.[{{'l', 'o', 'c', 'l'}, SYLLABIC_GLOBAL}, {{'c', 'c', 'm', 'p'}, SYLLABIC_GLOBAL}]
 
 // The basic features, one stage each, after the reordering.
 @(rodata, private)
-myanmar_basic_stages := [?]vector_font.Engine_Feature {
+myanmar_basic_stages := vector_font.Engine_Feature .[
 	{{'r', 'p', 'h', 'f'}, SYLLABIC_GLOBAL},
 	{{'p', 'r', 'e', 'f'}, SYLLABIC_GLOBAL},
 	{{'b', 'l', 'w', 'f'}, SYLLABIC_GLOBAL},
 	{{'p', 's', 't', 'f'}, SYLLABIC_GLOBAL},
-}
+]
 
 // The presentation features, with the common features of a horizontal
 // text.
 @(rodata, private)
-myanmar_presentation_stage := [?]vector_font.Engine_Feature {
+myanmar_presentation_stage := vector_font.Engine_Feature .[
 	{{'p', 'r', 'e', 's'}, SYLLABIC_GLOBAL},
 	{{'a', 'b', 'v', 's'}, SYLLABIC_GLOBAL},
 	{{'b', 'l', 'w', 's'}, SYLLABIC_GLOBAL},
@@ -169,7 +169,7 @@ myanmar_presentation_stage := [?]vector_font.Engine_Feature {
 	{{'c', 'l', 'i', 'g'}, SYLLABIC_GLOBAL},
 	{{'l', 'i', 'g', 'a'}, SYLLABIC_GLOBAL},
 	{{'r', 'c', 'l', 't'}, SYLLABIC_GLOBAL},
-}
+]
 
 @(private)
 myanmar_category_at :: #force_inline proc "contextless" (window: ^Syllabic_Text, glyph: vector_font.Engine_Glyph) -> Myanmar_Category {

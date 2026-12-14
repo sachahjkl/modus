@@ -146,7 +146,7 @@ op :: #import "modus:contract/operation"
 #import "modus:system"
 
 // One child at a time, started with CHILD_PAGES before ready.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_PAGES]
 // One child at a time (20 threads) and one spinning thread of its own; the
 // tool counts the module, its threads, its window at the largest scale and
 // the child budget.
@@ -265,7 +265,7 @@ DIVIDE_RESULT :: 42 // Case 27: the rax that the handler writes.
 SINGLE_STEP_RECORDS :: 6 // Case 32: nop, nop, nop, pushfq, and, popfq.
 INT_FOURTEEN_ERROR_CODE :: 14 << 3 | 2 // The gate 14, from the interrupt table.
 // Case 19: each one with the page faults, so that only the vector is wrong.
-NEVER_DELIVERED_VECTORS :: [?]u64{2, 4, 5, 7, 8, 9, 10, 15, 18, 20, 21, 31, 32, 63}
+NEVER_DELIVERED_VECTORS :: u64.[2, 4, 5, 7, 8, 9, 10, 15, 18, 20, 21, 31, 32, 63]
 FULL_RING_THREADS :: op.FAULT_RECORD_CAPACITY + 1
 // The budget of each child. The largest child needs about 300 pages (17
 // threads with their stacks and thread areas, its own stack of 64 pages,

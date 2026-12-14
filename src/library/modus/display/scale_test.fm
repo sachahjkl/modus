@@ -69,12 +69,12 @@ the_scale_in_force_of_a_page :: proc(t: ^testing.T) {
 	testing.expect_value(t, scale_in_force(), scale_factor.Scale.Eleven_Eighths)
 	// The ends of the range are taken; a word one past each end is refused
 	// with the page.
-	for scale in ([?]scale_factor.Scale{.Eight_Eighths, .Sixteen_Eighths}) {
+	for scale in (scale_factor.Scale.[.Eight_Eighths, .Sixteen_Eighths]) {
 		choice.scale = scale
 		settings.write(&page, choice, 0, .Dark)
 		testing.expect_value(t, scale_in_force(), scale)
 	}
-	for word in ([?]u32{scale_factor.EIGHTHS_OF_ONE - 1, u32(scale_factor.Scale.Sixteen_Eighths) + 1}) {
+	for word in (u32.[scale_factor.EIGHTHS_OF_ONE - 1, u32(scale_factor.Scale.Sixteen_Eighths) + 1]) {
 		page.values[settings.Setting.Scale] = word
 		testing.expect_value(t, scale_in_force(), scale_factor.DEFAULT)
 	}
@@ -114,7 +114,7 @@ one_change_of_the_scale :: proc(t: ^testing.T) {
 	testing.expect_value(t, machine.phase, Rescale_Phase.Releasing)
 	testing.expect(t, !rescale_draws(&machine))
 	// Answers of other serials: older requests.
-	for serial in ([?]u64{0, 3, 5, max(u64)}) {
+	for serial in (u64.[0, 3, 5, max(u64)]) {
 		before := machine
 		stale, _ := rescale_step(&machine, {kind = .Released, serial = serial})
 		testing.expect(t, stale == .None && machine == before)
@@ -219,8 +219,8 @@ the_window_and_the_compositor_at_two_scales :: proc(t: ^testing.T) {
 // still shows the picture of the surface before it.
 @(test)
 the_picture_that_a_window_owes :: proc(t: ^testing.T) {
-	for phase in ([?]Rescale_Phase{.Releasing, .Released, .Offered, .Resizing}) {
-		for presented in ([?]u64{0, 4, 5, max(u64)}) {
+	for phase in (Rescale_Phase.[.Releasing, .Released, .Offered, .Resizing]) {
+		for presented in (u64.[0, 4, 5, max(u64)]) {
 			testing.expect(t, !picture_owed_of({phase = phase, scale = .Ten_Eighths, wanted = .Ten_Eighths, serial = 5}, presented), "a picture is owed in %v")
 		}
 	}
@@ -263,9 +263,9 @@ the_picture_that_a_window_owes :: proc(t: ^testing.T) {
 // it, of the serial that the compositor then holds. The taken resize last.
 @(test)
 the_answers_of_a_resize :: proc(t: ^testing.T) {
-	for phase in ([?]Rescale_Phase{.Steady, .Releasing, .Released, .Offered}) {
+	for phase in (Rescale_Phase.[.Steady, .Releasing, .Released, .Offered]) {
 		machine := Rescale_Machine{phase = phase, scale = .Ten_Eighths, wanted = .Ten_Eighths, serial = 3}
-		for kind in ([?]Rescale_Input_Kind{.Resize_Taken, .Resize_Refused}) {
+		for kind in (Rescale_Input_Kind.[.Resize_Taken, .Resize_Refused]) {
 			before := machine
 			input := Rescale_Input{kind = kind, serial = 3}
 			testing.expect_value(t, resize_end_of(before, input), Resize_End.None)
@@ -283,7 +283,7 @@ the_answers_of_a_resize :: proc(t: ^testing.T) {
 	testing.expect_value(t, machine, Rescale_Machine{phase = .Resizing, scale = .Ten_Eighths, wanted = .Ten_Eighths, serial = 4})
 	// The new surface comes with the answer: the window draws nothing until then.
 	testing.expect(t, !rescale_draws(&machine))
-	for serial in ([?]u64{0, 3, 5, max(u64)}) {
+	for serial in (u64.[0, 3, 5, max(u64)]) {
 		before := machine
 		input := Rescale_Input{kind = .Resize_Refused, serial = serial}
 		testing.expect_value(t, resize_end_of(before, input), Resize_End.None)
@@ -291,7 +291,7 @@ the_answers_of_a_resize :: proc(t: ^testing.T) {
 		testing.expect(t, machine == before)
 	}
 	// The answers of a rescale change nothing in Resizing.
-	for kind in ([?]Rescale_Input_Kind{.Released, .Taken, .Refused}) {
+	for kind in (Rescale_Input_Kind.[.Released, .Taken, .Refused]) {
 		before := machine
 		_, _ = rescale_step(&machine, {kind = kind, serial = 4})
 		testing.expect(t, machine == before)
@@ -365,7 +365,7 @@ a_declined_scale_waits_for_another_scale :: proc(t: ^testing.T) {
 	_, _ = rescale_step(&machine, {kind = .Taken, serial = 5})
 	action, _ = rescale_step(&machine, {kind = .Scale_Named, scale = .Sixteen_Eighths})
 	testing.expect_value(t, action, Rescale_Action.Release)
-	for phase in ([?]Rescale_Phase{.Steady, .Releasing, .Released, .Resizing}) {
+	for phase in (Rescale_Phase.[.Steady, .Releasing, .Released, .Resizing]) {
 		other := Rescale_Machine{phase = phase, scale = .Ten_Eighths, wanted = .Ten_Eighths, serial = 7}
 		before := other
 		rescale_declined_step(&other)
@@ -380,7 +380,7 @@ a_declined_scale_waits_for_another_scale :: proc(t: ^testing.T) {
 // release is the scale of the offer: one surface, at the new scale.
 @(test)
 a_clamp_releases_then_offers :: proc(t: ^testing.T) {
-	for phase in ([?]Rescale_Phase{.Releasing, .Released, .Offered, .Resizing}) {
+	for phase in (Rescale_Phase.[.Releasing, .Released, .Offered, .Resizing]) {
 		machine := Rescale_Machine{phase = phase, scale = .Sixteen_Eighths, wanted = .Sixteen_Eighths, serial = 3}
 		before := machine
 		action, refused := rescale_step(&machine, {kind = .Clamp_Asked})
@@ -428,10 +428,10 @@ a_clamp_releases_then_offers :: proc(t: ^testing.T) {
 @(test)
 a_fixed_window_refuses_each_clamp_that_is_none :: proc(t: ^testing.T) {
 	steady := steady_at(.Sixteen_Eighths, 1)
-	for size in ([?][2]int{{0, 482}, {816, 0}, {-1, 482}, {817, 482}, {816, 561}, {max(int), max(int)}}) {
+	for size in (([2]int).[{0, 482}, {816, 0}, {-1, 482}, {817, 482}, {816, 561}, {max(int), max(int)}]) {
 		testing.expect(t, clamp_refused(steady, size[0], size[1], 816, 560), "%v is taken")
 	}
-	for phase in ([?]Rescale_Phase{.Releasing, .Released, .Offered, .Resizing}) {
+	for phase in (Rescale_Phase.[.Releasing, .Released, .Offered, .Resizing]) {
 		machine := steady
 		machine.phase = phase
 		testing.expect(t, clamp_refused(machine, 816, 482, 816, 560), "a clamp in %v is taken")

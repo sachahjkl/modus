@@ -43,7 +43,7 @@ release_pointer_refuses_each_bad_field :: proc(t: ^testing.T) {
 		tree:   blake3.Hash,
 		want:   Wire_Refusal,
 	}
-	cases := [?]Bad_Case{
+	cases := Bad_Case.[
 		{"", 1, tree, .Bad_Name},
 		{string(long_name[:]), 1, tree, .Bad_Name},
 		{".", 1, tree, .Bad_Name},
@@ -53,7 +53,7 @@ release_pointer_refuses_each_bad_field :: proc(t: ^testing.T) {
 		{"line\nbreak", 1, tree, .Bad_Name},
 		{"release", 0, tree, .Zero_Number},
 		{"release", 1, {}, .Zero_Hash},
-	}
+	]
 	for item in cases {
 		_, refusal := release_pointer_make(public_bytes, item.name, item.number, item.tree)
 		testing.expect(t, refusal == item.want, "release pointer refusal mismatch")

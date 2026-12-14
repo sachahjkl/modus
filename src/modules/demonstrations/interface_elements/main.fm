@@ -80,7 +80,7 @@ Theme_Preset :: enum u8 {
 // Live demo state.
 active_tab: int
 presses: u64
-names := [?]string{"boot", "clock", "remote", "scheduler", "palette", "compositor"}
+names := string.["boot", "clock", "remote", "scheduler", "palette", "compositor"]
 choice: int
 typed: [32]u8
 typed_count: int
@@ -105,12 +105,12 @@ modal_open := false
 modal_last_action := "None yet"
 
 // Dropdown, searchable combobox, and multi-select state.
-role_labels := [?]string{"Compositor", "Storage", "Network", "Scheduler", "Debugger", "Assistant", "Manual", "Monitor"}
+role_labels := string.["Compositor", "Storage", "Network", "Scheduler", "Debugger", "Assistant", "Manual", "Monitor"]
 dropdown_choice := 0
 dropdown_state: interface.Dropdown_State
 combo_choice := 2
 combo_state: interface.Dropdown_State
-tag_labels := [?]string{"Freestanding", "Zero-Alloc", "Flexbox", "Stylable", "Keyboard", "Accessible"}
+tag_labels := string.["Freestanding", "Zero-Alloc", "Flexbox", "Stylable", "Keyboard", "Accessible"]
 tag_selected := [6]bool{true, true, true, false, true, false}
 multi_state: interface.Multi_Select_State
 
@@ -119,7 +119,7 @@ notes_area_state: interface.Text_Area_State
 notes_initialized := false
 
 // Drag-and-drop reorderable list state.
-mini_labels := [?]string{"Compositor", "Terminal", "Settings", "Editor"}
+mini_labels := string.["Compositor", "Terminal", "Settings", "Editor"]
 mini_order := [4]int{0, 1, 2, 3}
 mini_selected: int
 mini_drag: interface.Reorder_Drag_State
@@ -555,17 +555,17 @@ build :: proc "contextless" (frame: ^interface.Frame, number: u64, w, h: int) ->
 		number_area := interface.column_take(&rcol, number_height + interface.caption_height(frame.table, "frames", rcontent.width))
 		interface.large_number(frame, number_area.x, number_area.y, interface.number_text(&builder, number), graphics.colors.machine)
 		interface.draw_caption(frame, number_area.x, number_area.y + number_height, number_area.width, "frames")
-		facts := [?]struct {
+		facts := (struct {
 			name:  string,
 			value: u64,
 			unit:  string,
-		}{
+		}).[
 			{"records", u64(window_memory.drawing.before.record_count), ""},
 			{"damage rectangles", u64(last_damage.count), ""},
 			{"build", window_memory.drawing.build_time / 1000, " us"},
 			{"difference", window_memory.drawing.difference_time / 1000, " us"},
 			{"draw", window_memory.drawing.draw_time / 1000, " us"},
-		}
+		]
 		for fact in facts {
 			value: interface.Text_Builder
 			interface.text_put_number(&value, fact.value)
@@ -697,7 +697,7 @@ build :: proc "contextless" (frame: ^interface.Frame, number: u64, w, h: int) ->
 		flow_area := interface.column_take(&lcol, max(lcol.area.height - 20, 80))
 		interface.draw_rectangle(frame.table, flow_area.x, flow_area.y, flow_area.width, flow_area.height, theme.recess)
 		interface.draw_outline(frame.table, flow_area.x, flow_area.y, flow_area.width, flow_area.height, 1, theme.border)
-		chip_names := [?]string{"Box_Tree", "flex fill()", "children_sum()", "flow_wrap()", "split_pane()", "table_columns()", "Widget_Theme", "Toolbar Fold/Wrap", "Zero-Alloc", "Subpixel Snap"}
+		chip_names := string.["Box_Tree", "flex fill()", "children_sum()", "flow_wrap()", "split_pane()", "table_columns()", "Widget_Theme", "Toolbar Fold/Wrap", "Zero-Alloc", "Subpixel Snap"]
 		f_items: [10]layout.Flow_Item
 		f_places: [10]layout.Flow_Place
 		for name, i in chip_names {

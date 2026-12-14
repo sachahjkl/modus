@@ -35,7 +35,7 @@ a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, sample_history_start(&history, .Rounded_Up, TEST_BOX))
 	testing.expect(t, sample_history_push(&history, 7, 0))
 	kept := history
-	boxes := [?]Graph_Box {
+	boxes := Graph_Box .[
 		{0, 0, 0, 10},
 		{0, 0, 1, 10},
 		{0, 0, BOX_SIDE_LEAST - 1, 10},
@@ -50,7 +50,7 @@ a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 		{min(int), 0, 10, 10},
 		{draw_record.COORDINATE_LIMIT - 10 + 1, 0, 10, 10},
 		{0, draw_record.COORDINATE_LIMIT - 10 + 1, 10, 10},
-	}
+	]
 	for box in boxes {
 		testing.expect(t, !sample_history_start(&history, .Fixed, box), "the box %v is taken")
 		testing.expect(t, history == kept, "the refused box %v changed the history")
@@ -201,7 +201,7 @@ rounded_top_at_its_edges :: proc(t: ^testing.T) {
 	Case :: struct {
 		value, top: u64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{0, 1},
 		{1, 1},
 		{2, 2},
@@ -219,7 +219,7 @@ rounded_top_at_its_edges :: proc(t: ^testing.T) {
 		{ROUNDED_TOP_LARGEST, ROUNDED_TOP_LARGEST},
 		{ROUNDED_TOP_LARGEST + 1, ROUNDED_TOP_LARGEST},
 		{max(u64), ROUNDED_TOP_LARGEST},
-	}
+	]
 	for test_case in cases {
 		testing.expect(t, rounded_top(test_case.value) == test_case.top, "%d: the top %d, not %d")
 	}
@@ -283,7 +283,7 @@ compact_numbers_at_their_edges :: proc(t: ^testing.T) {
 		value: u64,
 		text:  string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{0, "0"},
 		{9, "9"},
 		{10, "10"},
@@ -295,7 +295,7 @@ compact_numbers_at_their_edges :: proc(t: ^testing.T) {
 		{10_000_000, "10M"},
 		{ROUNDED_TOP_LARGEST, "10E"},
 		{max(u64), "18E"},
-	}
+	]
 	for test_case in cases {
 		buffer: [COMPACT_TEXT_SIZE]u8
 		text := compact_number_text(&buffer, test_case.value)
@@ -317,7 +317,7 @@ a_move_to_a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, sample_history_push(&history, 3, 0))
 	testing.expect(t, sample_history_push(&history, 9, 0))
 	kept := history
-	boxes := [?]Graph_Box {
+	boxes := Graph_Box .[
 		{0, 0, 0, 10},
 		{0, 0, BOX_SIDE_LEAST - 1, 10},
 		{0, 0, 10, BOX_SIDE_LEAST - 1},
@@ -325,7 +325,7 @@ a_move_to_a_box_that_holds_no_graph_is_refused :: proc(t: ^testing.T) {
 		{0, -1, 10, 10},
 		{draw_record.COORDINATE_LIMIT - 9, 0, 10, 10},
 		{0, draw_record.COORDINATE_LIMIT - 9, 10, 10},
-	}
+	]
 	for box in boxes {
 		testing.expect(t, !sample_history_box_set(&history, box), "the box %v is taken")
 		testing.expect(t, history == kept, "the box %v changed the history")
@@ -341,7 +341,7 @@ a_move_places_the_kept_curve_in_the_new_box :: proc(t: ^testing.T) {
 	moved, direct: Sample_History
 	testing.expect(t, sample_history_start(&moved, .Rounded_Up, TEST_BOX))
 	testing.expect(t, sample_history_start(&direct, .Rounded_Up, moved_box))
-	for value in ([?]u64{4, 17, 0, 250}) {
+	for value in (u64.[4, 17, 0, 250]) {
 		testing.expect(t, sample_history_push(&moved, value, 0))
 		testing.expect(t, sample_history_push(&direct, value, 0))
 	}

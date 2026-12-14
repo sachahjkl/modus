@@ -390,7 +390,7 @@ file_tree :: proc "contextless" (hash: blake3.Hash) -> (blake3.Hash, bool) {
 	zero: blake3.Hash
 	if hash == zero do return {}, false
 	entry := tree_entry_make(.Object, FILE_NAME, hash) or { return {}, false }
-	entries := [?]Tree_Entry{entry}
+	entries := Tree_Entry.[entry]
 	buffer: [HEADER_SIZE + ENTRY_SIZE_MOST]u8
 	count := tree_encode(entries[:], buffer[:]) or { return {}, false }
 	tree := tree_hash(buffer[:count]) or { return {}, false }

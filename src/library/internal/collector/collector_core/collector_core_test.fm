@@ -223,7 +223,7 @@ test_wide_grant_manager_proofs_scopes_and_sensitive_blocks :: proc(t: ^testing.T
 	testing.expect_value(t, rec_oob.detail_word_0, u64(wide_grants.Wide_Grant_Refusal.Window_Not_In_Scope))
 
 	// All sensitive actions blocked with Act_Still_Requires_Principal AND recorded
-	sensitive_cases := [?]wide_grants.Sensitive_Action{
+	sensitive_cases := wide_grants.Sensitive_Action.[
 		.None,
 		.Plans_Apply_Adding_Grant,
 		.Passphrase_Or_Unlock_Dialog,
@@ -232,7 +232,7 @@ test_wide_grant_manager_proofs_scopes_and_sensitive_blocks :: proc(t: ^testing.T
 		.Principal_Management,
 		.Module_Replace_Or_Debug,
 		.Wide_Grant_Screen_Or_Mark,
-	}
+	]
 	for action, idx in sensitive_cases {
 		rec_block, e_block := manager_authorize_and_record_act(&manager, serial_1, 1050 + u64(idx), .Key_Injected, 101, action)
 		testing.expect_value(t, e_block, wide_grants.Wide_Grant_Refusal.Act_Still_Requires_Principal)
@@ -282,7 +282,7 @@ the_end_time_of_a_grant_is_the_one_of_the_root_service :: proc(t: ^testing.T) {
 	testing.expect(t, manager_init(&manager, 0, authority_key, host_key, 32))
 	terms := make_sealed_terms(0, "agent-end-time", {.View_Screen}, {7}, 500)
 	proof, _ := wide_grants.wide_grant_proof_make(authority_key, &terms, .Host_Key_Signed, .Local_Host_Key, 1, host_key, 1000)
-	for ends_at in ([?]u64{0, 999, 1000, 1501, max(u64)}) {
+	for ends_at in (u64.[0, 999, 1000, 1501, max(u64)]) {
 		serial, refusal := manager_create_grant(&manager, &terms, &proof, 1000, ends_at)
 		testing.expect(t, serial == 0 && refusal == .Duration_Past_Bound, "the end %d is taken")
 	}

@@ -36,7 +36,7 @@ a_move_past_the_coordinate_limit_is_refused :: proc(t: ^testing.T) {
 // gradient, the origin of a text. A move and the move back give the record.
 @(test)
 a_move_moves_the_box_and_each_place_of_each_kind :: proc(t: ^testing.T) {
-	for primitive in ([?]Draw_Primitive{Draw_Nothing{}, Draw_Clip_Pop{}, Draw_Element_Pop{}}) {
+	for primitive in (Draw_Primitive.[Draw_Nothing{}, Draw_Clip_Pop{}, Draw_Element_Pop{}]) {
 		record := record_of(primitive, 0, 0, 0, 0, 0)
 		moved, ok := record_moved(record, 64, STEP_UP)
 		testing.expect(t, ok && moved == record, "%v moved")
@@ -87,13 +87,13 @@ a_move_moves_the_box_alone_of_the_kinds_with_no_place_in_their_fields :: proc(t:
 		primitive: Draw_Primitive,
 		element:   u32,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{"clip push", Draw_Clip_Push{}, 0},
 		{"element push", Draw_Element_Push{name_first = 0, name_count = 4}, 9},
 		{"picture", Draw_Picture{memory = 0, format = .Opaque, first = 0, stride = 10, generation = 3}, 0},
 		{"text grid", Draw_Text_Grid{first = 0, count = 32, columns = 2, size = 1024}, 0},
 		{"path", Draw_Path{first = 0, count = 24, fill_color = 0xFF102030}, 0},
-	}
+	]
 	for each in cases {
 		record := record_of(each.primitive, each.element, 640, 19200, 1280, 20480)
 		_, read_problem := read(record)
@@ -125,7 +125,7 @@ a_hidden_record_draws_nothing_and_keeps_the_order_of_the_clips :: proc(t: ^testi
 	testing.expect(t, problem == .None && is_element && element.element == 9 && element.right == 0)
 	pop := record_of(Draw_Clip_Pop{}, 0, 0, 0, 0, 0)
 	testing.expect(t, record_hidden(pop) == pop)
-	for each in ([?]Draw_Primitive{Draw_Rectangle{color = 0xFF102030}, Draw_Text{first = 0, count = 1, color = 0xFFFFFFFF, origin_x = 640, font = .Cells_8x16, weight = .Regular, size = 1024}, Draw_Path{first = 0, count = 24, fill_color = 0xFF102030}}) {
+	for each in (Draw_Primitive.[Draw_Rectangle{color = 0xFF102030}, Draw_Text{first = 0, count = 1, color = 0xFFFFFFFF, origin_x = 640, font = .Cells_8x16, weight = .Regular, size = 1024}, Draw_Path{first = 0, count = 24, fill_color = 0xFF102030}]) {
 		hidden := record_hidden(record_of(each, 3, 640, 640, 1280, 1280))
 		testing.expect(t, hidden == record_of(Draw_Nothing{}, 0, 0, 0, 0, 0), "%v is not hidden")
 	}

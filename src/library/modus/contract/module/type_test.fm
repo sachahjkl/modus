@@ -13,7 +13,7 @@ _ft :: #import "std:testing"
 // type then reads back from its own byte.
 @(test)
 a_byte_that_names_no_type_is_refused :: proc(t: ^testing.T) {
-	refused_bytes := [?]u8{u8(max(Type)) + 1, 200, max(u8)}
+	refused_bytes := u8.[u8(max(Type)) + 1, 200, max(u8)]
 	for word in refused_bytes {
 		_, ok := type_of_word(word)
 		testing.expect(t, !ok, "the byte %d names no type, and it is taken")

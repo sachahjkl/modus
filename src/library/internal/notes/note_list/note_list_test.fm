@@ -31,13 +31,13 @@ a_title_is_the_first_line_cut_after_a_whole_character :: proc(t: ^testing.T) {
 	testing.expect_value(t, count, TITLE_BYTES)
 	// The first bytes of an object can end inside a character, or hold a
 	// byte that is not text: the title stops before it.
-	cut := [?]u8{'a', 'b', 0xC3}
+	cut := u8.['a', 'b', 0xC3]
 	title, count = title_of(cut[:])
 	testing.expect_value(t, string(title[:count]), "ab")
-	control := [?]u8{'a', 0x01, 'b'}
+	control := u8.['a', 0x01, 'b']
 	title, count = title_of(control[:])
 	testing.expect_value(t, string(title[:count]), "a")
-	invalid := [?]u8{0xFF, 'a'}
+	invalid := u8.[0xFF, 'a']
 	_, count = title_of(invalid[:])
 	testing.expect_value(t, count, 0)
 }
@@ -50,7 +50,7 @@ only_a_name_of_the_prefix_and_six_digits_has_a_serial :: proc(t: ^testing.T) {
 	serial, ok = serial_of_name("note_999999")
 	testing.expect(t, ok)
 	testing.expect_value(t, serial, u64(SERIAL_LIMIT))
-	refused := [?]string{"", "note_", "note_000000", "note_00001", "note_0000001", "note_00000a", "Note_000001", "copy", "note_-00001", "note_ 00001"}
+	refused := string.["", "note_", "note_000000", "note_00001", "note_0000001", "note_00000a", "Note_000001", "copy", "note_-00001", "note_ 00001"]
 	for name in refused {
 		_, ok = serial_of_name(name)
 		testing.expect(t, !ok, "the name has no serial")
@@ -66,7 +66,7 @@ a_serial_past_its_limit_or_zero_has_no_name :: proc(t: ^testing.T) {
 	count, ok = name_of_serial(SERIAL_LIMIT, &buffer)
 	testing.expect(t, ok)
 	testing.expect_value(t, string(buffer[:count]), "note_999999")
-	for serial in ([?]u64{0, SERIAL_LIMIT + 1, max(u64)}) {
+	for serial in (u64.[0, SERIAL_LIMIT + 1, max(u64)]) {
 		_, ok = name_of_serial(serial, &buffer)
 		testing.expect(t, !ok, "the serial has no name")
 	}
@@ -99,7 +99,7 @@ the_list_refuses_a_bad_name_a_full_list_and_a_place_out_of_it :: proc(t: ^testin
 	_, problem = list_add_stored(list, "copy", nil, 2)
 	testing.expect_value(t, problem, List_Problem.Full)
 	testing.expect_value(t, list.count, NOTE_CAPACITY)
-	for index in ([?]int{-1, NOTE_CAPACITY, max(int), min(int)}) {
+	for index in (int.[-1, NOTE_CAPACITY, max(int), min(int)]) {
 		_, problem = list_remove(list, index)
 		testing.expect_value(t, problem, List_Problem.No_Place)
 		testing.expect_value(t, note_name_take(list, index), List_Problem.No_Place)
@@ -221,7 +221,7 @@ write_refused_is_tracked_per_note :: proc(t: ^testing.T) {
 	list^ = {}
 	list_reset(list)
 	// Edges: empty list, empty name, unknown name, out-of-range indices.
-	for bad in ([?]int{-1, 0, 1, NOTE_CAPACITY, max(int), min(int)}) {
+	for bad in (int.[-1, 0, 1, NOTE_CAPACITY, max(int), min(int)]) {
 		testing.expect(t, !note_is_write_refused(list, bad))
 	}
 	index, found := note_write_done(list, "", false, 0)

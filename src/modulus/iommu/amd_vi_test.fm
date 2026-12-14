@@ -72,7 +72,7 @@ ivrs_table :: proc(builder: ^Ivrs_Builder) -> []u8 {
 
 @(private = "file")
 ivrs_entries_of_qemu :: proc(builder: ^Ivrs_Builder, block: int) {
-	functions := [?]u16{requester(0, 0, 0), requester(0, 1, 0), requester(0, 2, 0), requester(0, 0x10, 0), requester(0, 0x12, 0), requester(0, 0x1C, 0), requester(0, 0x1F, 0), requester(0, 0x1F, 2), requester(0, 0x1F, 3)}
+	functions := u16.[requester(0, 0, 0), requester(0, 1, 0), requester(0, 2, 0), requester(0, 0x10, 0), requester(0, 0x12, 0), requester(0, 0x1C, 0), requester(0, 0x1F, 0), requester(0, 0x1F, 2), requester(0, 0x1F, 3)]
 	for function in functions {
 		ivrs_entry_add(builder, block, AMD_ENTRY_SELECT, function)
 		if function == requester(0, 0x1C, 0) {
@@ -101,14 +101,14 @@ the_table_of_qemu :: proc(t: ^testing.T) {
 	testing.expect_value(t, ivrs.reserved_range_count, u32(0))
 	testing.expect_value(t, ivrs.ranges[0], Requester_Range{first = requester(0, 0, 0), last = requester(0, 0, 0)})
 	testing.expect_value(t, ivrs.ranges[1], Requester_Range{first = requester(0, 1, 0), last = requester(0, 1, 0)})
-	covered := [?]u16{requester(0, 0x10, 0), requester(0, 0x12, 0), requester(1, 0, 0), requester(1, 31, 7), requester(0, 0x1F, 3)}
+	covered := u16.[requester(0, 0x10, 0), requester(0, 0x12, 0), requester(1, 0, 0), requester(1, 31, 7), requester(0, 0x1F, 3)]
 	for identifier in covered {
 		unit, is_covered, aliased := amd_unit_of(&ivrs, identifier)
 		testing.expect(t, is_covered)
 		testing.expect(t, !aliased)
 		testing.expect_value(t, unit, u32(0))
 	}
-	not_covered := [?]u16{requester(2, 0, 0), requester(0, 0x11, 0)}
+	not_covered := u16.[requester(2, 0, 0), requester(0, 0x11, 0)]
 	for identifier in not_covered {
 		_, is_covered, _ := amd_unit_of(&ivrs, identifier)
 		testing.expect(t, !is_covered)
@@ -158,7 +158,7 @@ two_units_and_an_alias :: proc(t: ^testing.T) {
 	unit, covered, aliased = amd_unit_of(&ivrs, requester(0x42, 4, 0))
 	testing.expect(t, covered && aliased)
 	testing.expect_value(t, unit, u32(1))
-	aliased_requesters := [?]u16{requester(0x40, 8, 0), requester(0x43, 0, 0), requester(0x43, 0, 1)}
+	aliased_requesters := u16.[requester(0x40, 8, 0), requester(0x43, 0, 0), requester(0x43, 0, 1)]
 	for identifier in aliased_requesters {
 		_, covered, aliased = amd_unit_of(&ivrs, identifier)
 		testing.expect(t, covered && aliased)
@@ -190,7 +190,7 @@ the_alias_of_a_conventional_bridge_of_qemu :: proc(t: ^testing.T) {
 	ivrs, problem := ivrs_read(ivrs_table(&builder))
 	testing.expect_value(t, problem, Ivrs_Problem.None)
 	bridge := requester(0, 0x1C, 0)
-	members := [?]u16{requester(1, 0, 0), requester(1, 1, 0)}
+	members := u16.[requester(1, 0, 0), requester(1, 1, 0)]
 	for member in members {
 		_, covered, aliased := amd_unit_of(&ivrs, member)
 		testing.expect(t, covered && aliased)
@@ -328,12 +328,12 @@ reserved_memory_ranges :: proc(t: ^testing.T) {
 		start: u64,
 		size:  u64,
 	}
-	broken_cases := [?]Broken_Case{
+	broken_cases := Broken_Case.[
 		{AMD_BLOCK_RESERVED_ONE_DEVICE, 0x7D00_0001, 0x1000},
 		{AMD_BLOCK_RESERVED_ONE_DEVICE, 0x7D00_0000, 0},
 		{AMD_BLOCK_RESERVED_EVERY_DEVICE, 0x7D00_0000, 0x800},
 		{AMD_BLOCK_RESERVED_DEVICE_RANGE, 0x7D00_0000, max(u64) - 0xFFF},
-	}
+	]
 	for item in broken_cases {
 		broken: Ivrs_Builder
 		ivrs_builder_start(&broken)

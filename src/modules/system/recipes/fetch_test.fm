@@ -34,7 +34,7 @@ development_module :: proc(t: ^testing.T) {
 	testing.expect(t, error.kind == i64(errors.Kind.No_Grant) && error.unit == i64(errors.Unit.Connection))
 	grant := u64(pr.Recipe_Caller.Lexicon_Resolver)
 	caller: system.Connection
-	for wrong in ([?]u64{u64(pr.Recipe_Caller.Ordinary), grant | isolated.CALLER_READS_ONLY}) {
+	for wrong in (u64.[u64(pr.Recipe_Caller.Ordinary), grant | isolated.CALLER_READS_ONLY]) {
 		caller.grant = wrong
 		error = {}
 		outcome, count = development_request(&caller, &recipe, &entry, &result, &error)
@@ -42,13 +42,13 @@ development_module :: proc(t: ^testing.T) {
 		testing.expect(t, error.kind == i64(errors.Kind.No_Grant) && error.unit == i64(errors.Unit.Connection))
 	}
 	caller.grant = grant
-	for bad in ([?]string{"", "z9dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a", "0000000000000000000000000000000000000000000000000000000000000000"}) {
+	for bad in (string.["", "z9dc4015c5a6ff373810c7c56781eb1d33965fbf5422fc8024e012652c7f705a", "0000000000000000000000000000000000000000000000000000000000000000"]) {
 		error = {}
 		outcome, count = development_request(&caller, &bad, &entry, &result, &error)
 		testing.expect(t, outcome == .Argument_Refused && count == 0 && bytes == before)
 		testing.expect(t, error.kind == i64(errors.Kind.Bad_Value))
 	}
-	for bad in ([?]string{"", "..", "a/b"}) {
+	for bad in (string.["", "..", "a/b"]) {
 		error = {}
 		outcome, count = development_request(&caller, &recipe, &bad, &result, &error)
 		testing.expect(t, outcome == .Argument_Refused && count == 0 && bytes == before)

@@ -333,7 +333,7 @@ hash_of_known_vectors :: proc(t: ^testing.T) {
 		size: int,
 		hash: string,
 	}
-	vectors := [?]Vector {
+	vectors := Vector .[
 		{0, "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"},
 		{1, "2d3adedff11b61f14c886e35afa036736dcd87a74d27b5c1510225d0f592e213"},
 		{1024, "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7"},
@@ -345,7 +345,7 @@ hash_of_known_vectors :: proc(t: ^testing.T) {
 		{16384, "f875d6646de28985646f34ee13be9a576fd515f76b5b0a26bb324735041ddde4"},
 		{31744, "62b6960e1a44bcc1eb1a611a8d6235b6b4b78f32e7abc4fb4c6cdcce94895c47"},
 		{102400, "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085"},
-	}
+	]
 	for vector in vectors {
 		iter_tmp: Temp_Pool
 		defer temp_free_all(&iter_tmp)
@@ -775,7 +775,7 @@ slots_needed_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, slots_needed(1, format.OBJECT_BLOCKS_LIMIT), u64(4 * 2 + 1 + 12))
 	// More changes never need fewer slots.
 	before: u64
-	for changes in ([?]u64{0, 1, 63, 64, 65, 4095, 4096, 4097, 1 << 20}) {
+	for changes in (u64.[0, 1, 63, 64, 65, 4095, 4096, 4097, 1 << 20]) {
 		needed := slots_needed(changes, 1 << 26)
 		testing.expect(t, needed >= before, "slots_needed must be monotonic in change count")
 		before = needed
@@ -831,7 +831,7 @@ a_commit_of_many_changes_takes_its_slots :: proc(t: ^testing.T) {
 	state := State{root = finished.root, size = blocks * BLOCK_SIZE}
 	block := (^Block)(temp_alloc(&tmp, size_of(Block)))
 	node := (^Node)(temp_alloc(&tmp, size_of(Node)))
-	for place in ([?]int{0, 1, CHANGES / 2, CHANGES - 1}) {
+	for place in (int.[0, 1, CHANGES / 2, CHANGES - 1]) {
 		testing.expect(t, block_read(&disk.source, state, u64(place) * FANOUT, block, node) == .Good && block^ == changes[place].bytes^, "a block of the large commit reads back")
 	}
 }

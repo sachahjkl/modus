@@ -268,7 +268,7 @@ resolve_source :: proc "contextless" (address: string, source: ^pr.Git_Source, r
 		case .Tag: operation = "resolve_git_tag"
 		}
 	}
-	arguments := [?]isolated.Argument{{text = transmute([]u8)address}, {text = transmute([]u8)reference}}
+	arguments := isolated.Argument.[{text = transmute([]u8)address}, {text = transmute([]u8)reference}]
 	return resolve_call(operation, arguments[:2 if git else 1], rows, error)
 }
 
@@ -282,7 +282,7 @@ resolve_development_entry :: proc "contextless" (state: rawptr, recipe: blake3.H
 	hex: [64]u8
 	disk_process.hash_write(&hex, recipe)
 	rows: [2]pr.Development_Module_Row
-	arguments := [?]isolated.Argument{{text = hex[:]}, {text = transmute([]u8)entry}}
+	arguments := isolated.Argument.[{text = hex[:]}, {text = transmute([]u8)entry}]
 	request.outcome = resolve_call("resolve_development_module", arguments[:], ([^]u8)(&rows)[:size_of(rows)], request.error)
 	if request.outcome != .Succeeded do return {}, .Path_Absent
 	return blake3.Hash(rows[0].module_hash), .None
@@ -341,7 +341,7 @@ source_result_matches :: proc "contextless" (file: []u8, export: u32, operation:
 	git := operation == "resolve_git" || operation == "resolve_git_tag"
 	if !git && operation != "resolve_archive" do return false
 	size := size_of(pr.Git_Resolution) if git else size_of(pr.Archive_Reference)
-	names := [?]string{"commit" if git else "archive_hash", "tree_hash", "submodules", "lfs_pointers"}
+	names := string.["commit" if git else "archive_hash", "tree_hash", "submodules", "lfs_pointers"]
 	fields := len(names) if git else 2
 	if record.size != u32(size) || int(record.field_count) != fields do return false
 	offset: u32

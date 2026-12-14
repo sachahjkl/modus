@@ -28,14 +28,14 @@ matched_runs_count_characters_not_bytes :: proc(t: ^testing.T) {
 		b = 'a'
 	}
 	long := string(long_buf[:])
-	r_cafe := [?]Match_Run{{3, 5}}
-	r_euro := [?]Match_Run{{2, 5}}
-	r_ee := [?]Match_Run{{0, 4}}
-	r_exe := [?]Match_Run{{0, 2}, {3, 5}}
-	r_scale := [?]Match_Run{{22, 26}}
-	r_mon := [?]Match_Run{{0, 1}, {8, 9}, {10, 13}}
-	r_long := [?]Match_Run{{127, 128}}
-	cases := [?]Case{
+	r_cafe := Match_Run.[{3, 5}]
+	r_euro := Match_Run.[{2, 5}]
+	r_ee := Match_Run.[{0, 4}]
+	r_exe := Match_Run.[{0, 2}, {3, 5}]
+	r_scale := Match_Run.[{22, 26}]
+	r_mon := Match_Run.[{0, 1}, {8, 9}, {10, 13}]
+	r_long := Match_Run.[{127, 128}]
+	cases := Case.[
 		// No match: no bit, a bit inside é (its second byte), a bit past the
 		// name, a name past 128 bytes with no bit.
 		{"café", 0, nil},
@@ -52,7 +52,7 @@ matched_runs_count_characters_not_bytes :: proc(t: ^testing.T) {
 		{"settings.set scale to 1.75", bit(22, 23, 24, 25), r_scale[:]},
 		{"monitor.count", bit(0, 8, 10, 11, 12), r_mon[:]},
 		{long, bit(127), r_long[:]},
-	}
+	]
 	for item in cases {
 		runs := matched_runs(item.name, item.places)
 		count := 0

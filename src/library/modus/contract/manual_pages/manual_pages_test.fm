@@ -10,11 +10,11 @@ _rt :: #import "base:runtime"
 // targets.
 @(private = "file")
 sample_file :: proc() -> []u8 {
-	sources := [?]Page_Source {
+	sources := Page_Source .[
 		{target = "docs/ARCHITECTURE.md#the-fault-ring", title = "The fault ring", text = "A ring of **faults**.\n\n- one\n- two"},
 		{target = "term:handle", title = "Handle", text = "A handle names an object."},
 		{target = "term:ring", title = "Ring", text = ""},
-	}
+	]
 	size := encoded_size(sources[:])
 	file := ([^]u8)(_rt.heap_alloc(size))[:size]
 	if !encode(sources[:], file) {
@@ -94,7 +94,7 @@ a_hostile_file_is_refused :: proc(t: ^testing.T) {
 	changed[7] ~= 1
 	expect_problem(t, changed, .Magic)
 
-	for version in ([?]u32{0, format_header.identity(.Manual_Pages).version + 1, max(u32)}) {
+	for version in (u32.[0, format_header.identity(.Manual_Pages).version + 1, max(u32)]) {
 		copy(changed, file)
 		word(changed, 8, version)
 		expect_problem(t, changed, .Version)
@@ -166,13 +166,13 @@ a_hostile_file_is_refused :: proc(t: ^testing.T) {
 @(test)
 encode_refuses_what_validate_refuses :: proc(t: ^testing.T) {
 	buffer: [1024]u8
-	unordered := [?]Page_Source{{target = "term:ring", title = "Ring"}, {target = "term:handle", title = "Handle"}}
+	unordered := Page_Source.[{target = "term:ring", title = "Ring"}, {target = "term:handle", title = "Handle"}]
 	testing.expect(t, !encode(unordered[:], buffer[:]))
-	no_title := [?]Page_Source{{target = "term:ring"}}
+	no_title := Page_Source.[{target = "term:ring"}]
 	testing.expect(t, !encode(no_title[:], buffer[:]))
-	control := [?]Page_Source{{target = "term:ring", title = "Ring", text = "a\x01b"}}
+	control := Page_Source.[{target = "term:ring", title = "Ring", text = "a\x01b"}]
 	testing.expect(t, !encode(control[:], buffer[:]))
-	small := [?]Page_Source{{target = "term:ring", title = "Ring", text = "A ring."}}
+	small := Page_Source.[{target = "term:ring", title = "Ring", text = "A ring."}]
 	testing.expect(t, !encode(small[:], buffer[:HEADER_SIZE]))
 	testing.expect(t, encode(small[:], buffer[:]))
 }

@@ -24,11 +24,11 @@ SIZES_OF_TEST :: Size_Range{least_width = 160, least_height = 64, largest_width 
 // The steps of the arrows: a spacing token, and one pixel with Shift.
 @(test)
 the_arrows_step_by_the_token_and_by_one_pixel :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		arrow:  Arrow,
 		fine:   bool,
 		x, y:   int,
-	}{
+	}).[
 		{.Left, false, -KEYBOARD_STEP, 0},
 		{.Right, false, KEYBOARD_STEP, 0},
 		{.Up, false, 0, -KEYBOARD_STEP},
@@ -37,7 +37,7 @@ the_arrows_step_by_the_token_and_by_one_pixel :: proc(t: ^testing.T) {
 		{.Right, true, 1, 0},
 		{.Up, true, 0, -1},
 		{.Down, true, 0, 1},
-	}
+	]
 	for item in cases {
 		x, y := arrow_step(item.arrow, item.fine)
 		testing.expect(t, x == item.x && y == item.y, "%v fine %v steps %d,%d")

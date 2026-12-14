@@ -48,11 +48,11 @@ test_approved_act_never_bypasses_principal_proof :: proc(t: ^testing.T) {
 	now_ms: u64 = 10_000
 	policy := approved_test_policy(key, now_ms)
 
-	sensitive_lines := [?]struct {
+	sensitive_lines := (struct {
 		line:    string,
 		service: string,
 		export:  string,
-	}{
+	}).[
 		{`plans.apply("home")`, "plans", "apply"},
 		{`plans.apply_poll(1)`, "plans", "apply_poll"},
 		{`plans.rollback()`, "plans", "rollback"},
@@ -82,7 +82,7 @@ test_approved_act_never_bypasses_principal_proof :: proc(t: ^testing.T) {
 		{`root.disk_grant_set(1)`, "root", "disk_grant_set"},
 		{`root.replace("console")`, "root", "replace"},
 		{`debugger.attach(1)`, "debugger", "attach"},
-	}
+	]
 
 	for item in sensitive_lines {
 		action := classify_lex_sensitive_action(transmute([]u8)item.service, transmute([]u8)item.export)

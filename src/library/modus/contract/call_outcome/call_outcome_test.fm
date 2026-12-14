@@ -15,7 +15,7 @@ _ft :: #import "std:testing"
 // 0 to the last, comes back from its own word with no record.
 @(test)
 a_word_that_names_no_outcome_is_answer_unreadable :: proc(t: ^testing.T) {
-	refused := [?]u64{u64(max(Call_Outcome)) + 1, 17, 18, 1 << 32, 1 << 32 | 2, max(u64) - 1, max(u64), u64(max(u32))}
+	refused := u64.[u64(max(Call_Outcome)) + 1, 17, 18, 1 << 32, 1 << 32 | 2, max(u64) - 1, max(u64), u64(max(u32))]
 	for word in refused {
 		outcome, record := outcome_of_word(word)
 		testing.expect(t, outcome == .Answer_Unreadable, "the word %d names no outcome, and it gives %v")
@@ -269,7 +269,7 @@ the_border_of_a_completion_reads_its_outcome :: proc(t: ^testing.T) {
 		outcome, record := completion_outcome(word, {0 = 5})
 		testing.expect(t, outcome == .Answer_Unreadable && record.kind == i64(errors.Kind.Bad_Value), "the word %d gives %v")
 	}
-	bad_records := [?]errors.Error_Record{{}, {kind = i64(max(errors.Kind)) + 1}, {kind = -1}, {kind = i64(errors.Kind.Device), unit = i64(max(errors.Unit)) + 1}}
+	bad_records := errors.Error_Record.[{}, {kind = i64(max(errors.Kind)) + 1}, {kind = -1}, {kind = i64(errors.Kind.Device), unit = i64(max(errors.Unit)) + 1}]
 	for bad in bad_records {
 		outcome, record := completion_outcome(u32(Call_Outcome.Callee_Unavailable), errors.completion_values(bad))
 		testing.expect(t, outcome == .Answer_Unreadable && record.kind == i64(errors.Kind.Malformed), "the record %v gives %v")

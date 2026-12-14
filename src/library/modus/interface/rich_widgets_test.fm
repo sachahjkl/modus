@@ -68,7 +68,7 @@ toggle_switch_segmented_tabs_and_slider :: proc(t: ^testing.T) {
 	testing.expect(t, sw_res.activated && sw_res.changed && val)
 
 	// Segmented control click & keyboard Right stepping.
-	choices := [?]string{"Auto", "Dark", "Light"}
+	choices := string.["Auto", "Dark", "Light"]
 	chosen := 0
 	input_clear(&input)
 	_ = input_add(&input, {kind = .Pointer, x = 150, y = 12, buttons = display.BUTTON_LEFT})
@@ -85,7 +85,7 @@ toggle_switch_segmented_tabs_and_slider :: proc(t: ^testing.T) {
 	testing.expect(t, seg_res.changed && chosen == 2)
 
 	// Tab bar keyboard wrapping and click.
-	tabs := [?]string{"Controls", "Drag & Drop", "Frame"}
+	tabs := string.["Controls", "Drag & Drop", "Frame"]
 	active_tab := 0
 	state.focus = identity("tabs")
 	input_clear(&input)
@@ -133,7 +133,7 @@ reorder_list_drag_drop_and_keyboard :: proc(t: ^testing.T) {
 	state: Interface_State
 	input: Input
 
-	labels := [?]string{"Alpha", "Beta", "Gamma", "Delta"}
+	labels := string.["Alpha", "Beta", "Gamma", "Delta"]
 	order := [4]int{0, 1, 2, 3}
 	selected := 0
 	drag: Reorder_Drag_State
@@ -313,7 +313,7 @@ tab_bar_wheel_and_home_end :: proc(t: ^testing.T) {
 	state: Interface_State
 	input: Input
 
-	tabs := [?]string{"One", "Two", "Three"}
+	tabs := string.["One", "Two", "Three"]
 	active := 0
 	area := Area{0, 0, 300, 28}
 

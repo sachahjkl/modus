@@ -113,14 +113,14 @@ history_add_refuses_a_row_past_its_bounds :: proc(t: ^testing.T) {
 	defer _rt.heap_free(raw_data(runs_past))
 	values_past := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(op.LOG_FACT_VALUES_MOST + 1)))[:int(op.LOG_FACT_VALUES_MOST + 1)]
 	defer _rt.heap_free(raw_data(values_past))
-	refused := [?]Entry_Parts {
+	refused := Entry_Parts .[
 		{head = nil, text = transmute([]u8)string("text")},
 		{head = &record, text = long},
 		{head = &record, text = transmute([]u8)string("four"), runs = run_past[:]},
 		{head = &record, text = transmute([]u8)string("four"), runs = run_inverted[:]},
 		{head = &record, text = transmute([]u8)string("four"), runs = runs_past},
 		{head = &record, text = transmute([]u8)string("four"), values = values_past},
-	}
+	]
 	for parts, index in refused {
 		testing.expect(t, !history_add(&bench.history, parts, &bench.filter, &bench.view), "the parts %d are taken")
 	}

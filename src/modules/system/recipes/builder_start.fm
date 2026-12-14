@@ -259,7 +259,7 @@ build_places_open :: proc "contextless" (places: ^Build_Places) -> pr.Recipe_Ref
 @(private = "file")
 build_places_end :: proc "contextless" (places: ^Build_Places) {
 	error: errors.Error_Record
-	for place in ([?]storage.Place{places.input, places.output, places.build, places.objects}) {
+	for place in (storage.Place.[places.input, places.output, places.build, places.objects]) {
 		if place != storage.ROOT {
 			_ = storage.close_tree(places.client, place, &error)
 		}

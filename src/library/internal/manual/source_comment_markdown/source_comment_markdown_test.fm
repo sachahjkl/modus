@@ -220,7 +220,7 @@ a_very_long_word :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, read_into_table(word, &table))
 	testing.expect(t, table.block_count == 1 && table.span_count == 1 && spans[0].start == 0 && spans[0].end == 5000 && spans[0].styles == Styles{})
-	marks_list := [?]string{"*a ", "**", "[", "[a](", "`a` *b ", "](("}
+	marks_list := string.["*a ", "**", "[", "[a](", "`a` *b ", "](("]
 	for marks in marks_list {
 		mark := memory.arena_mark(&arena)
 		hostile := repeat_str(&arena, marks, 20000)

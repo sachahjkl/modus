@@ -12,7 +12,7 @@ mask_excluded_regions_refuses_bad_buffers_and_empty_rects :: proc(t: ^testing.T)
 		p = 0xFFAA5533
 	}
 	before := pixels
-	excluded := [?]Rect{{x = 0, y = 0, width = 4, height = 4}}
+	excluded := Rect.[{x = 0, y = 0, width = 4, height = 4}]
 
 	// Zero and negative dimensions, stride smaller than width, and short buffer.
 	testing.expect_value(t, mask_excluded_regions(pixels[:], 8, {0, 0, 0, 4}, excluded[:]), -1)
@@ -24,14 +24,14 @@ mask_excluded_regions_refuses_bad_buffers_and_empty_rects :: proc(t: ^testing.T)
 
 	// Empty excluded list or non-overlapping rectangles change nothing.
 	testing.expect_value(t, mask_excluded_regions(pixels[:], 8, {10, 10, 8, 8}, nil), 0)
-	non_overlapping := [?]Rect{
+	non_overlapping := Rect.[
 		{x = 2, y = 10, width = 8, height = 8},   // touches left edge
 		{x = 18, y = 10, width = 8, height = 8},  // touches right edge
 		{x = 10, y = 2, width = 8, height = 8},   // touches top edge
 		{x = 10, y = 18, width = 8, height = 8},  // touches bottom edge
 		{x = 12, y = 12, width = 0, height = 4},  // empty width
 		{x = 12, y = 12, width = 4, height = -1}, // negative height
-	}
+	]
 	testing.expect_value(t, mask_excluded_regions(pixels[:], 8, {10, 10, 8, 8}, non_overlapping[:]), 0)
 	testing.expect(t, pixels == before, "non-overlapping regions must not mutate pixels")
 }
@@ -60,7 +60,7 @@ mask_excluded_regions_clips_offscreen_partial_and_moving_unlock_windows :: proc(
 	unlock_offscreen := Rect{x = -3, y = -2, width = 6, height = 5}
 	captured := Rect{x = 0, y = 0, width = W, height = H}
 	fill_screen(pixels[:], BACKGROUND, SECRET, unlock_offscreen, 0, 0)
-	excluded := [?]Rect{unlock_offscreen}
+	excluded := Rect.[unlock_offscreen]
 	testing.expect_value(t, mask_excluded_regions(pixels[:], STRIDE, captured, excluded[:]), 1)
 	for row in 0 ..< H {
 		for col in 0 ..< W {

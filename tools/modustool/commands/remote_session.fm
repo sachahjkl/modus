@@ -9,13 +9,13 @@ cmd_remote_session :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return remote_session_viewer(arena, opts)
 	}
 	// This suite needs the same freestanding collections as the library tests.
-	cases := [?]Test_Case{{
+	cases := Test_Case.[{
 		file_path = "tools/modustool/commands/remote_session/check.fm",
 		dir_path = "tools/modustool/commands/remote_session",
 		entry_proc = "run_remote_session",
 		mode = .Formula_Run,
 		domain = .Library,
-	}}
+	}]
 	return run_test_cases(arena, opts, cases[:])
 }
 
@@ -40,7 +40,7 @@ remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qe
 		return EXIT_FAILURE
 	}
 	key := fmt_arena(arena, "-machine-key:{}", args[3]) or { return EXIT_FAILURE }
-	names := [?]string{"first.png", "reconnect.png"}
+	names := string.["first.png", "reconnect.png"]
 	for name, index in names {
 		endpoint := args[2]
 		if sess != nil && index != 0 {
@@ -51,7 +51,7 @@ remote_session_viewer :: proc(arena: ^memory.Arena, opts: Cli_Options, sess: ^Qe
 		path := join_path(arena, opts.out_dir, name) or { return EXIT_FAILURE }
 		screenshot := fmt_arena(arena, "-screenshot:{}", path) or { return EXIT_FAILURE }
 		control := sess != nil && opts.subcommand == "viewer_control" && index == 0
-		command := [?]string{args[1], "-headless", address, key, screenshot, "-input", "-check-control"}
+		command := string.[args[1], "-headless", address, key, screenshot, "-input", "-check-control"]
 		count := len(command) if control else len(command) - 2
 		if !machine_wait_viewer(arena, sess, command[:count]) {
 			err_fmt(arena, "The viewer did not finish the session for {}.\n", path)

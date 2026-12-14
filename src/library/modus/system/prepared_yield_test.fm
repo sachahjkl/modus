@@ -21,7 +21,7 @@ the_choice_closes_nothing_that_it_may_not :: proc(t: ^testing.T) {
 	testing.expect_value(t, prepared_drop_choose(held[:], 3, chosen[:]), 0)
 
 	free := [3]Prepared_Use{{held = true, last_use = 3}, {held = true, last_use = 1}, {held = true, last_use = 2}}
-	for needed in ([?]int{0, -1, min(int)}) {
+	for needed in (int.[0, -1, min(int)]) {
 		testing.expect(t, prepared_drop_choose(free[:], needed, chosen[:]) == 0, "a need of %d closes a part")
 	}
 	// Room for one choice: the one used least recently.

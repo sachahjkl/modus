@@ -23,12 +23,12 @@ the_sample_interval_is_read_at_its_border_and_by_its_layer :: proc(t: ^testing.T
 	}
 	milliseconds, layer := sample_interval_of_record({}, {})
 	testing.expect(t, milliseconds == SAMPLE_INTERVAL_DEFAULT && layer == .Contract_Default)
-	for word in ([?]u64{0, SAMPLE_INTERVAL_LEAST - 1, SAMPLE_INTERVAL_MOST + 1, max(u64)}) {
+	for word in (u64.[0, SAMPLE_INTERVAL_LEAST - 1, SAMPLE_INTERVAL_MOST + 1, max(u64)]) {
 		bad := record_of(&arena, word)
 		milliseconds, layer = sample_interval_of_record(bad, {defaults = bad, locks = bad})
 		testing.expect(t, milliseconds == SAMPLE_INTERVAL_DEFAULT && layer == .Contract_Default, "out-of-range word was taken")
 	}
-	for word in ([?]u64{SAMPLE_INTERVAL_LEAST, SAMPLE_INTERVAL_MOST}) {
+	for word in (u64.[SAMPLE_INTERVAL_LEAST, SAMPLE_INTERVAL_MOST]) {
 		milliseconds, layer = sample_interval_of_record(record_of(&arena, word), {})
 		testing.expect(t, milliseconds == word && layer == .Chosen)
 	}
@@ -53,7 +53,7 @@ set_refuses_a_presence_word_that_names_no_member :: proc(t: ^testing.T) {
 		interval: u64,
 		refusal:  Set_Refusal,
 	}
-	for item in ([?]Case {
+	for item in (Case .[
 		{module.Presence(2), 1000, 0, .Presence_Not_Member},
 		{module.Presence(max(u64)), 1000, 0, .Presence_Not_Member},
 		{.Absent, 1000, 0, .Absent},
@@ -66,7 +66,7 @@ set_refuses_a_presence_word_that_names_no_member :: proc(t: ^testing.T) {
 		{.Given, 0, 0, .Out_Of_Range},
 		{.Given, SAMPLE_INTERVAL_LEAST, SAMPLE_INTERVAL_LEAST, .None},
 		{.Given, SAMPLE_INTERVAL_MOST, SAMPLE_INTERVAL_MOST, .None},
-	}) {
+	]) {
 		interval, refusal := sample_interval_of_arguments(item.presence, item.value)
 		testing.expect(t, interval == item.interval && refusal == item.refusal, "unexpected sample_interval_of_arguments result")
 	}

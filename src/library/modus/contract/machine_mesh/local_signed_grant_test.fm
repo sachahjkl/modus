@@ -83,7 +83,7 @@ local_signed_grant_enforces_cross_principal_and_signed_grant_rules :: proc(t: ^t
 	grant.signature = local_mock_sign(alice.signing_public_key, sb[:])
 
 	// Refusal 1: principal 0 or out-of-range slot (>= PRINCIPAL_CAPACITY, max(u64)) as grantor or grantee.
-	for bad_slot in ([?]u64{0, principals_rules.PRINCIPAL_CAPACITY, max(u64)}) {
+	for bad_slot in (u64.[0, principals_rules.PRINCIPAL_CAPACITY, max(u64)]) {
 		bad_grantor := alice
 		bad_grantor.slot = bad_slot
 		ref_g, st_g := local_signed_grant_check(&grant, &bad_grantor, &bob, local_machine, 5_000, nil, local_mock_verify)

@@ -15,7 +15,7 @@ a_word_that_names_no_mark_is_refused :: proc(t: ^testing.T) {
 		found_mark, found := mark_of_name(name)
 		testing.expect(t, found && found_mark == which, "the name %s gives %v, found %v")
 	}
-	refused := [?]string{"", "heron", "lexpkgs", "Modus_Heron", "MODUS_HERON", "modus_heron ", " lexpkgs_crates", "lexpkgs_crate", "lexpkgs_crates\x00", "lexpkgs_heron_with_crates"}
+	refused := string.["", "heron", "lexpkgs", "Modus_Heron", "MODUS_HERON", "modus_heron ", " lexpkgs_crates", "lexpkgs_crate", "lexpkgs_crates\x00", "lexpkgs_heron_with_crates"]
 	for word in refused {
 		_, found := mark_of_name(word)
 		testing.expect(t, !found, "the word %q names a mark")
@@ -40,7 +40,7 @@ every_mark_draws_in_every_variant :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, filled > 0, "the mark %s has no cell")
 		for variant in Variant {
-			cell_sizes := [?]int{1, 2, 7}
+			cell_sizes := int.[1, 2, 7]
 			for cell_size in cell_sizes {
 				covered_count := 0
 				for y in 0 ..< mark_size(cell_size) {
@@ -113,7 +113,7 @@ the_heron_with_a_crate_keeps_the_heron :: proc(t: ^testing.T) {
 // sum to the columns of the name.
 @(test)
 the_name_of_lexpkgs :: proc(t: ^testing.T) {
-	lexpkgs_marks := [?]Mark{.Lexpkgs_Crates, .Lexpkgs_Heron_With_Crate}
+	lexpkgs_marks := Mark.[.Lexpkgs_Crates, .Lexpkgs_Heron_With_Crate]
 	for which in lexpkgs_marks {
 		width, height := name_size(which, 10)
 		testing.expect_value(t, width, 430)

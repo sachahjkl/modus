@@ -12,10 +12,10 @@ _ft :: #import "std:testing"
 @(test)
 clipboard_key_of_takes_control_with_c_x_and_v_only :: proc(t: ^testing.T) {
 	SHIFT :: 1
-	none := [?]struct {
+	none := (struct {
 		character: rune,
 		modifiers: u32,
-	}{
+	}).[
 		{'c', 0},
 		{'x', 0},
 		{'x', SHIFT},
@@ -25,7 +25,7 @@ clipboard_key_of_takes_control_with_c_x_and_v_only :: proc(t: ^testing.T) {
 		{rune(0x10FFFF), MODIFIER_CONTROL},
 		{'c', ~u32(MODIFIER_CONTROL)},
 		{'x', ~u32(MODIFIER_CONTROL)},
-	}
+	]
 	for each in none {
 		testing.expect(t, clipboard_key_of(each.character, each.modifiers) == .None, "%v with %x is a key of the clipboard")
 	}
@@ -94,7 +94,7 @@ answer_take_refuses_an_answer_that_no_key_started :: proc(t: ^testing.T) {
 	state: Window_State
 	serials: Serials
 	for answer in Answer {
-		for serial in ([?]u64{0, 1, max(u64)}) {
+		for serial in (u64.[0, 1, max(u64)]) {
 			testing.expect(t, !answer_take(&state, answer, serial), "the answer %v of the serial %d with no key is taken")
 			testing.expect_value(t, state, Window_State{})
 		}

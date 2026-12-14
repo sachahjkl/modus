@@ -48,7 +48,7 @@ a_read_that_cannot_be_taken_writes_nothing :: proc(t: ^testing.T) {
 	testing.expect(t, !keeper.store_open && !keeper.dirty)
 	testing.expect_value(t, keeper_change(keeper, []chosen_values.Change{{name = "font", kind = .Choose, value = 1}}), Change_Result.No_Store)
 	testing.expect_value(t, keeper_next_job(keeper), Job.None)
-	for length in ([?]int{-1, KEPT_RECORD_BYTES + 1, max(int)}) {
+	for length in (int.[-1, KEPT_RECORD_BYTES + 1, max(int)]) {
 		keeper_start(keeper, true)
 		keeper.read_wanted = true
 		_ = keeper_next_job(keeper)
@@ -132,10 +132,10 @@ a_refused_change_changes_nothing :: proc(t: ^testing.T) {
 	_ = keeper_next_job(keeper)
 	testing.expect_value(t, keeper_read_ended(keeper, 0, false, true), Fault.None)
 	testing.expect_value(t, keeper_next_job(keeper), Job.None)
-	bad_0 := [?]chosen_values.Change{{name = "", kind = .Choose}}
-	bad_1 := [?]chosen_values.Change{{name = "Font", kind = .Choose}}
-	bad_2 := [?]chosen_values.Change{{name = "font", kind = .Choose}, {name = "font", kind = .Reset}}
-	bad_3 := [?]chosen_values.Change{{name = "font", kind = Change_Kind_None}}
+	bad_0 := chosen_values.Change.[{name = "", kind = .Choose}]
+	bad_1 := chosen_values.Change.[{name = "Font", kind = .Choose}]
+	bad_2 := chosen_values.Change.[{name = "font", kind = .Choose}, {name = "font", kind = .Reset}]
+	bad_3 := chosen_values.Change.[{name = "font", kind = Change_Kind_None}]
 	bad_batches := [4][]chosen_values.Change{bad_0[:], bad_1[:], bad_2[:], bad_3[:]}
 	for changes in bad_batches {
 		testing.expect_value(t, keeper_change(keeper, changes), Change_Result.No_Room)
@@ -178,7 +178,7 @@ a_text_before_the_read_is_copied_and_the_last_change_of_a_name_holds :: proc(t: 
 	keeper := (^Keeper)(_rt.heap_alloc(size_of(Keeper)))
 	defer _rt.heap_free(keeper)
 	keeper_start(keeper, true)
-	call_bytes := [?]u8{'m', 'o', 'd', 'u', 's', ':', '/', '/', 'g', 'u', 'i', 'd', 'e'}
+	call_bytes := u8.['m', 'o', 'd', 'u', 's', ':', '/', '/', 'g', 'u', 'i', 'd', 'e']
 	testing.expect_value(t, keeper_change(keeper, []chosen_values.Change{{name = "home", kind = .Choose_Text, text = string(call_bytes[:])}}), Change_Result.Taken)
 	testing.expect_value(t, keeper_change(keeper, []chosen_values.Change{{name = "font", kind = .Reset}}), Change_Result.Taken)
 	testing.expect_value(t, keeper_change(keeper, []chosen_values.Change{{name = "font", kind = .Choose, value = 2}}), Change_Result.Taken)

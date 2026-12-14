@@ -27,7 +27,7 @@ take_pending :: proc(pending: ^Pending_Words) -> (u8, bool) {
 // vector and the last one have one.
 @(private = "file")
 exception_vectors_are_refused :: proc(t: ^testing.T) {
-	for vector in ([?]u8{0, 1, 14, 31}) {
+	for vector in (u8.[0, 1, 14, 31]) {
 		_, mask, ok := vector_bit(vector)
 		testing.expect(t, !ok && mask == 0, "exception vector has a bit")
 	}
@@ -53,10 +53,10 @@ exception_bits_are_never_given :: proc(t: ^testing.T) {
 @(private = "file")
 vectors_come_highest_first_and_once :: proc(t: ^testing.T) {
 	pending: Pending_Words
-	for vector in ([?]u8{48, 63, 64, 49, 255, 127, 128, 32, 49}) {
+	for vector in (u8.[48, 63, 64, 49, 255, 127, 128, 32, 49]) {
 		testing.expect(t, set_pending(&pending, vector))
 	}
-	want := [?]u8{255, 128, 127, 64, 63, 49, 48, 32}
+	want := u8.[255, 128, 127, 64, 63, 49, 48, 32]
 	for expected in want {
 		vector, taken := take_pending(&pending)
 		testing.expect(t, taken && vector == expected, "wrong highest pending vector")

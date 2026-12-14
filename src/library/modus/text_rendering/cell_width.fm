@@ -30,7 +30,7 @@ Cell_Width_Range :: struct {
 // The ranges, in order and apart: the search halves them. Zero for the
 // combining marks; Two for East Asian Wide (W) and Fullwidth (F).
 @(rodata)
-cell_width_ranges := [?]Cell_Width_Range {
+cell_width_ranges := Cell_Width_Range .[
 	{0x0300, 0x036F, .Zero}, // Combining Diacritical Marks.
 	{0x1100, 0x115F, .Two}, // The leading consonants of Hangul Jamo.
 	{0x1AB0, 0x1AFF, .Zero}, // Combining Diacritical Marks Extended.
@@ -54,7 +54,7 @@ cell_width_ranges := [?]Cell_Width_Range {
 	{0x1F900, 0x1F9FF, .Two}, // Supplemental Symbols and Pictographs.
 	{0x20000, 0x2FFFD, .Two}, // The Supplementary Ideographic Plane.
 	{0x30000, 0x3FFFD, .Two}, // The Tertiary Ideographic Plane.
-}
+]
 
 // cell_width_of gives the cells of one character. A value that is no code
 // point (negative, a surrogate, past U+10FFFF) takes one cell: a terminal

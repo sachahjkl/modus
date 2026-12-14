@@ -7,7 +7,7 @@
 #import "std:testing"
 
 @(rodata)
-test_disks := [?]Candidate_Disk{
+test_disks := Candidate_Disk.[
 	{
 		name          = "Modus Live USB / Boot Volume",
 		device_path   = "virtio-blk0",
@@ -31,7 +31,7 @@ test_disks := [?]Candidate_Disk{
 		esp_min_mib = 34, esp_max_mib = 65534,
 		is_live_media = false,
 	},
-}
+]
 
 wizard_init :: proc "contextless" (s: ^Wizard_State) {
 	wizard_start(s, test_disks[:])
@@ -73,7 +73,7 @@ installer_without_a_disk :: proc(t: ^testing.T) {
 	wizard_init(&s)
 	wizard_start(&s)
 	testing.expect(t, len(s.disks) == 0 && s.selected_disk == -1 && s.cursor_disk == -1)
-	for key in ([?]u32{display.KEY_TAB, display.KEY_DOWN, display.KEY_ENTER, display.KEY_SPACE}) {
+	for key in (u32.[display.KEY_TAB, display.KEY_DOWN, display.KEY_ENTER, display.KEY_SPACE]) {
 		testing.expect(t, !wizard_handle_key(&s, key, 0))
 	}
 	testing.expect(t, !wizard_select_disk(&s, 0) && !wizard_next(&s))
@@ -162,7 +162,7 @@ installer_pointer_confirmation :: proc(t: ^testing.T) {
 @(test)
 installer_gpt_plan_write_and_validate_roundtrip :: proc(t: ^testing.T) {
 	s: Wizard_State
-	disks := [?]Candidate_Disk{test_disks[1]}
+	disks := Candidate_Disk.[test_disks[1]]
 	disks[0].total_sectors = 1
 	wizard_start(&s, disks[:])
 	testing.expect(t, wizard_select_disk(&s, 0))
@@ -190,7 +190,7 @@ installer_gpt_plan_write_and_validate_roundtrip :: proc(t: ^testing.T) {
 @(test)
 installer_uses_the_payload_and_disk_limits :: proc(t: ^testing.T) {
 	s: Wizard_State
-	disks := [?]Candidate_Disk{test_disks[1]}
+	disks := Candidate_Disk.[test_disks[1]]
 	disks[0].esp_min_mib = 1111
 	disks[0].esp_max_mib = 1113
 	wizard_start(&s, disks[:])

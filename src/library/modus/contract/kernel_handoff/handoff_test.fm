@@ -274,7 +274,7 @@ refuses_corrupted_header_truncation_and_bad_digest :: proc(t: ^testing.T) {
 	valid := buf[:written]
 
 	// Truncation edges: 0, 1, 11, 12, HEADER_SIZE - 1, total_bytes - 1.
-	for length in ([?]int{0, 1, 11, 12, HEADER_SIZE - 1}) {
+	for length in (int.[0, 1, 11, 12, HEADER_SIZE - 1]) {
 		_, v_err := handoff_validate(valid[:length])
 		testing.expect_value(t, v_err, Handoff_Error.Truncated)
 	}
@@ -291,7 +291,7 @@ refuses_corrupted_header_truncation_and_bad_digest :: proc(t: ^testing.T) {
 	}
 
 	// Corrupted version: 0, 2, max(u32).
-	for bad_ver in ([?]u32{0, 2, max(u32)}) {
+	for bad_ver in (u32.[0, 2, max(u32)]) {
 		broken_words := buf_words
 		broken := ([^]u8)(&broken_words[0])[:written]
 		broken[8] = u8(bad_ver)

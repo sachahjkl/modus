@@ -136,7 +136,7 @@ short_form_audit_refusals_and_expansion :: proc(t: ^testing.T) {
 	server_file := sf_server_file(&arena)
 
 	// Invalid target names and empty file.
-	for bad_name in ([?]string{"", "1server", "a.b", "a/b", "a-b", "name_that_exceeds_thirty_two_bytes"}) {
+	for bad_name in (string.["", "1server", "a.b", "a/b", "a-b", "name_that_exceeds_thirty_two_bytes"]) {
 		list, refusal := short_form_audit(bad_name, server_file)
 		testing.expect(t, refusal == .Invalid_Target && list.row_count == 0, "invalid target name refused")
 	}
@@ -148,7 +148,7 @@ short_form_audit_refusals_and_expansion :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Short_Form_Refusal.Cyclic_Self_Wiring)
 
 	// Out-of-bounds block limits.
-	for bad_limit in ([?]i64{min(i64), -1, 0, KEEP_BLOCK_LIMIT_MOST + 1, max(i64)}) {
+	for bad_limit in (i64.[min(i64), -1, 0, KEEP_BLOCK_LIMIT_MOST + 1, max(i64)]) {
 		_, refusal = short_form_audit("server", server_file, bad_limit)
 		testing.expect_value(t, refusal, Short_Form_Refusal.Limit_Out_Of_Bounds)
 	}
@@ -221,7 +221,7 @@ short_form_keep_refusals_and_expansion :: proc(t: ^testing.T) {
 	}
 
 	// Out-of-bounds limits: negative, 0, one past max, max(i64).
-	for bad_limit in ([?]i64{min(i64), -1, 0, KEEP_BLOCK_LIMIT_MOST + 1, max(i64)}) {
+	for bad_limit in (i64.[min(i64), -1, 0, KEEP_BLOCK_LIMIT_MOST + 1, max(i64)]) {
 		list, refusal := short_form_keep(valid_src, bad_limit)
 		testing.expect(t, refusal == .Limit_Out_Of_Bounds && list.row_count == 0, "out-of-bounds limit refused")
 	}
@@ -263,7 +263,7 @@ short_form_keep_refusals_and_expansion :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Short_Form_Refusal.Invalid_Target)
 
 	// Valid edges: 1, default, and KEEP_BLOCK_LIMIT_MOST.
-	for ok_limit in ([?]i64{KEEP_BLOCK_LIMIT_LEAST, KEEP_BLOCK_LIMIT_DEFAULT, KEEP_BLOCK_LIMIT_MOST}) {
+	for ok_limit in (i64.[KEEP_BLOCK_LIMIT_LEAST, KEEP_BLOCK_LIMIT_DEFAULT, KEEP_BLOCK_LIMIT_MOST]) {
 		list, ok_ref := short_form_keep(valid_src, ok_limit)
 		testing.expect_value(t, ok_ref, Short_Form_Refusal.None)
 		testing.expect_value(t, list.form, Short_Form_Kind.Keep)
@@ -408,14 +408,14 @@ short_form_collector_verify_refusals_and_resolution :: proc(t: ^testing.T) {
 	backing: [16384]u8
 	arena := memory.arena_make(backing[:])
 	server_file := sf_server_file(&arena)
-	spaces := [?]Collector_Space_Info{
+	spaces := Collector_Space_Info.[
 		{space_id = 10, source_owner = "server", stream_name = "requests", kind = .Keep},
 		{space_id = 11, source_owner = "server", stream_name = "log", kind = .Audit},
 		{space_id = 12, source_owner = "server", stream_name = "metrics", kind = .Audit},
-	}
+	]
 
 	// Malformed names.
-	for bad in ([?]string{"", "server", ".log", "server.", "a.b.c", "server.bad-name", "1bad.log"}) {
+	for bad in (string.["", "server", ".log", "server.", "a.b.c", "server.bad-name", "1bad.log"]) {
 		_, refusal := short_form_collector_verify(bad, spaces[:])
 		testing.expect_value(t, refusal, Short_Form_Refusal.Invalid_Target)
 	}

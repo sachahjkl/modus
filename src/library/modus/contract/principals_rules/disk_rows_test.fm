@@ -72,7 +72,7 @@ disk_rows_set_refuses_all_bad_edges :: proc(t: ^testing.T) {
 	}
 	_, ref_long := disk_grant_row_make(string(long_nick[:]), test_hash(4), {.Store}, 100)
 	testing.expect_value(t, ref_long, Principals_Rules_Refusal.Nickname_Too_Long)
-	for bad in ([?]string{"Upper", "has space", "bad/slash", "dot.name"}) {
+	for bad in (string.["Upper", "has space", "bad/slash", "dot.name"]) {
 		_, ref_bad := disk_grant_row_make(bad, test_hash(4), {.Store}, 100)
 		testing.expect_value(t, ref_bad, Principals_Rules_Refusal.Bad_Nickname_Byte)
 	}

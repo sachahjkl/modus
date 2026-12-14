@@ -83,7 +83,7 @@ sessions_default_fallback_and_cycling :: proc(t: ^testing.T) {
 
 @(test)
 unlock_choices_fit :: proc(t: ^testing.T) {
-	widths := [?]int{64, 80, 72}
+	widths := int.[64, 80, 72]
 	empty := account_row(widths[:], len(widths), 0)
 	testing.expect(t, empty.count == 0)
 	room := 64 + 80 + 72 + 2 * ACCOUNT_GAP
@@ -95,7 +95,7 @@ unlock_choices_fit :: proc(t: ^testing.T) {
 	full := account_row(widths[:], 2, room)
 	testing.expect(t, !full.compact && full.first == 0 && full.count == len(widths))
 
-	many := [?]int{204, 204, 204, 204, 204, 204, 204, 204}
+	many := int.[204, 204, 204, 204, 204, 204, 204, 204]
 	for selected in 0 ..< len(many) {
 		row := account_row(many[:], selected, 468)
 		testing.expect(t, row.compact && (row.first + 1) % len(many) == selected)

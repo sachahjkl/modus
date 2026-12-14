@@ -63,11 +63,11 @@ endpoint_grant_refuses_a_word_with_an_unknown_bit :: proc(t: ^testing.T) {
 endpoint_grant_refuses_another_form :: proc(t: ^testing.T) {
 	form := Endpoint_Form{tcp = true, listen = true, local_port = 80}
 	before := datagram.Grant{port = 80, tcp = true, listen = true}
-	others := [?]datagram.Grant {
+	others := datagram.Grant .[
 		{address = REMOTE_ADDRESS, port = 80, tcp = true}, // A client grant on a listen endpoint.
 		{port = 80, listen = true}, // UDP on a TCP endpoint.
 		{port = 81, tcp = true, listen = true}, // Another listen port.
-	}
+	]
 	for other in others {
 		current := before
 		word := datagram.grant_pack(other)

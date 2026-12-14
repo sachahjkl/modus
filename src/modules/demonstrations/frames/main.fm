@@ -45,10 +45,10 @@ op :: #import "modus:contract/operation"
 #import "modus:twins"
 
 // The 32 MiB test object allocated during the start cases.
-MODULE_START_OBJECTS :: [?]system.Start_Object{LARGE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[LARGE_PAGES]
 // The four twin child budgets and the small test budget created during the
 // start cases.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{TWIN_BUDGET_PAGES, TWIN_BUDGET_PAGES, TWIN_BUDGET_PAGES, TWIN_BUDGET_PAGES, SMALL_BUDGET}
+MODULE_START_BUDGETS :: system.Start_Budget.[TWIN_BUDGET_PAGES, TWIN_BUDGET_PAGES, TWIN_BUDGET_PAGES, TWIN_BUDGET_PAGES, SMALL_BUDGET]
 #assert(len(MODULE_START_BUDGETS) == TWIN_COUNT + 1)
 // The tool counts the module, its six processes and threads, its window at
 // the largest scale, LARGE_PAGES and the child budgets.

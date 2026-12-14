@@ -1591,6 +1591,7 @@ check_compound_enter :: proc(bc: ^Body_Checker, node: u32, expected: Type_Id) ->
 		}
 	} else {
 		tid = resolve_compound_const_type(p, bc.file_index, node)
+		if tid == TYPE_INVALID do return TYPE_INVALID, parser.NO_NODE, TYPE_INVALID, false, 0
 	}
 	ensure_type_layout(p, tid)
 	t := &p.types[type_unwrap_distinct(p, tid)]
@@ -1697,16 +1698,30 @@ check_compound_next :: proc(bc: ^Body_Checker, node: u32, state: ^Compound_State
 		val_node := cur
 		if en.kind == .Field_Init {
 			errors_before_key := p.error_count
+			range_key := en.b != parser.NO_NODE && f.ast.nodes[en.b].kind == .Switch_Range
 			if (en.flags & parser.NODE_FLAG_KEYED_INIT) != 0 {
 				key_exp := t.index_enum if t.index_enum != 0 else TYPE_INT
-				_ = check_operand(bc, en.b, key_exp)
+				if range_key {
+					if t.kind != .Array {
+						program_error(p, bc.file_index, error_place_node(en.b), "a range key needs a fixed array")
+						return .Fail, parser.NO_NODE, TYPE_INVALID
+					}
+					_ = check_operand(bc, f.ast.nodes[en.b].a, key_exp)
+					_ = check_operand(bc, f.ast.nodes[en.b].b, key_exp)
+				} else {
+					_ = check_operand(bc, en.b, key_exp)
+				}
 			}
-			kv, kok := eval_field_init_key_int(p, bc.file_index, cur, t.index_enum)
+			kv, last, kok := array_key_bounds(p, bc.file_index, cur, t.index_enum)
 			// The key of an element is a constant index: a key that is a variable (`{pairs[1].first = 30}`) passed the
 			// check, and the lowering stopped (found by `formulatool fuzz` in a mutant).
 			if !kok && t.kind != .Simd && p.error_count == errors_before_key {
 				if p.waiting_mode {
 					p.waiting_hit = true
+					return .Fail, parser.NO_NODE, TYPE_INVALID
+				}
+				if range_key {
+					program_error(p, bc.file_index, error_place_node(en.b), "the bounds of an array key must be constant")
 					return .Fail, parser.NO_NODE, TYPE_INVALID
 				}
 				key := en.b if (en.flags & parser.NODE_FLAG_KEYED_INIT) != 0 else cur
@@ -1724,6 +1739,11 @@ check_compound_next :: proc(bc: ^Body_Checker, node: u32, state: ^Compound_State
 					cid := comptime_value_add(p)
 					p.comptime_values[cid] = Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = kv}
 					f.node_symbols[cur] = COMPTIME_SYMBOL_BASE + cid
+					if range_key {
+						end_id := comptime_value_add(p)
+						p.comptime_values[end_id] = Comptime_Value{kind = .Int, type_id = TYPE_INT, int_val = last}
+						f.node_symbols[en.b] = COMPTIME_SYMBOL_BASE + end_id
+					}
 				}
 				if t.kind == .Slice && kv >= 0 {
 					idx := u32(kv)
@@ -1739,11 +1759,12 @@ check_compound_next :: proc(bc: ^Body_Checker, node: u32, state: ^Compound_State
 					// follows it, as the lowering reads it: the check did not follow the key, so `{.Blue = 1, 2}` passed
 					// and the lowering stopped past the end (found by the audit of the lowering).
 					index := kv - t.array_low if t.index_enum != 0 else kv
-					if index < 0 || index >= i64(t.array_length) {
+					last_index := last - t.array_low if t.index_enum != 0 else last
+					if index < 0 || last_index < index || last_index >= i64(t.array_length) {
 						program_error(p, bc.file_index, en.token, "array literal index out of bounds")
 						return .Fail, parser.NO_NODE, TYPE_INVALID
 					}
-					state.pos_idx = u32(index) + 1
+					state.pos_idx = u32(last_index) + 1
 				}
 			}
 			val_node = en.a

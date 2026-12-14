@@ -84,7 +84,7 @@ origin_messages_refuse_broken_bytes :: proc(t: ^testing.T) {
 		count:   int,
 		problem: Message_Problem,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{KIND, {0, 0, 0, 0}, 1, .Kind_Unknown},
 		{KIND, {u8(max(Origin_Request_Kind)) + 1, 0, 0, 0}, 1, .Kind_Unknown},
 		{KIND, {255, 0, 0, 0}, 1, .Kind_Unknown},
@@ -98,7 +98,7 @@ origin_messages_refuse_broken_bytes :: proc(t: ^testing.T) {
 		{KEY_COUNT, {0xFF, 0xFF, 0, 0}, 2, .Count_Too_Large},
 		{VALUE_COUNT, {ORIGIN_VALUE_CAPACITY + 1, 0, 0, 0}, 1, .Count_Too_Large},
 		{VALUE_COUNT, {255, 0, 0, 0}, 1, .Count_Too_Large},
-	}
+	]
 	for item in cases {
 		broken := good
 		copy(broken[item.place:], item.bytes[:item.count])
@@ -115,7 +115,7 @@ origin_messages_refuse_broken_bytes :: proc(t: ^testing.T) {
 	edge[VALUE_COUNT] = ORIGIN_VALUE_CAPACITY
 	_, problem := origin_request_decode(edge[:])
 	testing.expect_value(t, problem, Message_Problem.None)
-	for size in ([?]int{0, 1, ORIGIN_REQUEST_BYTES - 1}) {
+	for size in (int.[0, 1, ORIGIN_REQUEST_BYTES - 1]) {
 		_, size_problem := origin_request_decode(good[:size])
 		testing.expect_value(t, size_problem, Message_Problem.Size_Wrong)
 	}
@@ -124,7 +124,7 @@ origin_messages_refuse_broken_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, longer_problem, Message_Problem.Size_Wrong)
 
 	reply_bytes: [ORIGIN_REPLY_BYTES]u8
-	for status in ([?]u8{0, u8(max(Origin_Reply_Status)) + 1, 255}) {
+	for status in (u8.[0, u8(max(Origin_Reply_Status)) + 1, 255]) {
 		reply_bytes[0] = status
 		_, reply_problem := origin_reply_decode(reply_bytes[:])
 		testing.expect_value(t, reply_problem, Message_Problem.Status_Unknown)
@@ -178,7 +178,7 @@ origin_worker_refuses_malformed_bytes :: proc(t: ^testing.T) {
 	for index in 0 ..< len(garbage) {
 		garbage[index] = u8(index * 31 + 7)
 	}
-	inputs := [?][]u8{nil, garbage[:1], garbage[:], garbage[:ORIGIN_REQUEST_BYTES - 1]}
+	inputs := ([]u8).[nil, garbage[:1], garbage[:], garbage[:ORIGIN_REQUEST_BYTES - 1]]
 	for input in inputs {
 		count := origin_worker_serve(input, nil, reply_bytes[:])
 		reply, problem := origin_reply_decode(reply_bytes[:count])
@@ -212,7 +212,7 @@ cross_origin_state_is_isolated :: proc(t: ^testing.T) {
 	save := origin_request_make(.Forms_Save, &a, &a, "/f")
 	testing.expect_value(t, origin_ask(&save).status, Origin_Reply_Status.Done)
 
-	others := [?]string{"https://b.example", "http://a.example", "https://a.example:444", "modus://a.example", "https://a.example.evil"}
+	others := string.["https://b.example", "http://a.example", "https://a.example:444", "modus://a.example", "https://a.example.evil"]
 	for text in others {
 		b := origin_of_text(text)
 		buffer: [ORIGIN_VALUE_CAPACITY]u8

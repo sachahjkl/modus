@@ -217,14 +217,14 @@ bootstrap_seed_source_description :: proc(about: string) -> (description: Source
 START_GRANT_SETS_TABLE :: "start_grant_sets"
 SYSTEM_PART_NAMES_LIST :: "system_part_names"
 
-SYSTEM_PARTS_THAT_SERVE := [?]string {
+SYSTEM_PARTS_THAT_SERVE := string .[
 	"sound",
 	"compositor",
 	"powerbox",
 	"disk_processes",
 	"devices",
 	"principals",
-}
+]
 
 @(private = "file")
 slice_has_str :: proc(items: []string, target: string) -> bool {

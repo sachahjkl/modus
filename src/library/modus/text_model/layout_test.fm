@@ -40,7 +40,7 @@ edited_rows_match_a_fresh_layout_at_every_character_boundary :: proc(t: ^testing
 		for width in COLUMNS_LEAST ..= 10 {
 			for at in 0 ..= len(source) {
 				if at < len(source) && source[at] & 0xc0 == 0x80 do continue
-				for replacement in ([?]string{"", "Z", "\n", "é\tab xyz"}) {
+				for replacement in (string.["", "Z", "\n", "é\tab xyz"]) {
 					testing.expect_value(t, text_replace_whole(text, transmute([]u8)source), Edit_Problem.None)
 					testing.expect_value(t, layout_compute(updated, text, width, wrap), Layout_Problem.None)
 					selection_set(text, at, at)
@@ -71,7 +71,7 @@ a_width_out_of_range_and_an_unknown_wrap_are_refused_and_keep_the_rows :: proc(t
 	defer _rt.heap_free(layout)
 	testing.expect_value(t, layout_compute(layout, text, 9, .Word), Layout_Problem.None)
 	row_count_before, second_row_before := layout.row_count, layout.rows[1]
-	for columns in ([?]int{min(int), -1, 0, 1, COLUMNS_LEAST - 1, COLUMNS_LIMIT + 1, max(int)}) {
+	for columns in (int.[min(int), -1, 0, 1, COLUMNS_LEAST - 1, COLUMNS_LIMIT + 1, max(int)]) {
 		testing.expect_value(t, layout_compute(layout, text, columns, .Word), Layout_Problem.Columns_Out_Of_Range)
 		testing.expect_value(t, layout.row_count, row_count_before)
 		testing.expect_value(t, layout.columns, 9)
@@ -207,7 +207,7 @@ a_row_gap_survives_growth_and_edits_on_both_sides :: proc(t: ^testing.T) {
 	layout_init_buffer(updated, small[:], grow, &large)
 	testing.expect_value(t, layout_compute(updated, text, 5, .Word), Layout_Problem.None)
 	Edit :: struct { first, last: int, bytes: string }
-	for edit in ([?]Edit{{1, 1, "\n"}, {7, 7, "more words "}, {0, 4, "a"}, {3, 10, "\nx\n"}, {1, 1, "\t"}, {0, 0, "ä"}}) {
+	for edit in (Edit.[{1, 1, "\n"}, {7, 7, "more words "}, {0, 4, "a"}, {3, 10, "\nx\n"}, {1, 1, "\t"}, {0, 0, "ä"}]) {
 		selection_set(text, edit.first, edit.last)
 		testing.expect_value(t, text_insert(text, transmute([]u8)edit.bytes), Edit_Problem.None)
 		testing.expect_value(t, layout_compute(updated, text, 5, .Word, edit.first, text.after_count), Layout_Problem.None)

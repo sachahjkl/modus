@@ -18,7 +18,7 @@ cache_module_names :: proc(arena: ^memory.Arena, release: bool) -> ([]string, bo
 	}
 	memory.arena_reset(arena, mark)
 	if !has_kernel do return nil, false
-	for profile in ([?]Image_Profile{.Console, .Desktop, .Browser_Desktop, .Browser_Console}) {
+	for profile in (Image_Profile.[.Console, .Desktop, .Browser_Desktop, .Browser_Console]) {
 		image := image_selection(arena, release, profile) or { return nil, false }
 		for item, index in descriptions {
 			if image_has_module(image.modules, item.name) do selected[index] = true

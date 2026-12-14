@@ -110,7 +110,7 @@ a_name_tag_names_one_store_of_one_principal :: proc(t: ^testing.T) {
 nonces_follow_kind_block_check_and_key :: proc(t: ^testing.T) {
 	keys := test_keys(1)
 	other := test_keys(2)
-	pairs := [?][2]u64{{0, 0}, {1, 0}, {0, 1}, {max(u64), 0}, {0, max(u64)}, {1 << 32, 1}, {1, 1 << 32}}
+	pairs := ([2]u64).[{0, 0}, {1, 0}, {0, 1}, {max(u64), 0}, {0, max(u64)}, {1 << 32, 1}, {1, 1 << 32}]
 	for first, i in pairs {
 		a := block_nonce(&keys, first[0], first[1])
 		d := data_nonce(&keys, first[0], first[1])
@@ -330,13 +330,13 @@ tree_node_leaf_and_branch_seal_and_open :: proc(t: ^testing.T) {
 	trial := (^Block)(_rt.heap_alloc(size_of(Block)))
 	defer _rt.heap_free(trial)
 	// Wrong key, wrong block, wrong outer check, bit flip in clear field, secret field, mac, and padding.
-	flips := [?]int{
+	flips := int.[
 		0, // clear header.level
 		16, // header.mac
 		store.TREE_HEADER_SIZE, // encrypted name
 		store.TREE_HEADER_SIZE + size_of(store.Entry_Name) + int(offset_of(store.Entry, pointer)), // clear pointer
 		BLOCK_SIZE - 1, // trailing padding
-	}
+	]
 	for pos in flips {
 		trial^ = sealed^
 		trial[pos] ~= 1

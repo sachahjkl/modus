@@ -732,7 +732,7 @@ set_viewport_round_trip_and_refusals :: proc(t: ^testing.T) {
 @(test)
 replies_of_the_object_commands :: proc(t: ^testing.T) {
 	storage: [128]u8
-	creating := [?]Command_Type{.Create_Image, .Create_Image_View, .Create_Shader_Module, .Create_Pipeline_Layout, .Create_Render_Pass, .Create_Framebuffer}
+	creating := Command_Type.[.Create_Image, .Create_Image_View, .Create_Shader_Module, .Create_Pipeline_Layout, .Create_Render_Pass, .Create_Framebuffer]
 	for command_type in creating {
 		encoder := encoder_init(storage[:])
 		testing.expect_value(t, encode_create_object_reply(&encoder, command_type, .Success, 70), Venus_Problem.None)

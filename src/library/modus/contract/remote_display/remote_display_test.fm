@@ -34,7 +34,7 @@ service_check :: proc(kind: Record_Kind, body: $T) -> (Service_Record, Record_Pr
 // of the kind.
 @(test)
 record_length_problem_refuses_each_header_that_breaks_a_rule :: proc(t: ^testing.T) {
-	unknown := [?]u32{u32(Record_Kind.None), u32(Record_Kind.Service_Start) + 1, u32(Record_Kind.Viewer_Frame_Taken) - 1, u32(max(Record_Kind)) + 1, 1 << 31, max(u32)}
+	unknown := u32.[u32(Record_Kind.None), u32(Record_Kind.Service_Start) + 1, u32(Record_Kind.Viewer_Frame_Taken) - 1, u32(max(Record_Kind)) + 1, 1 << 31, max(u32)]
 	for word in unknown {
 		for direction in Direction {
 			problem := record_length_problem({kind = Record_Kind(word), length = 8}, direction)
@@ -54,7 +54,7 @@ record_length_problem_refuses_each_header_that_breaks_a_rule :: proc(t: ^testing
 			testing.expect(t, record_length_problem({kind = kind, length = BODY_SIZES[kind] - 1}, own) == .Wrong_Length, "kind one byte short was taken")
 		}
 	}
-	past := [?]u32{VIEWER_BODY_LIMIT + 1, 1 << 20, max(u32)}
+	past := u32.[VIEWER_BODY_LIMIT + 1, 1 << 20, max(u32)]
 	for length in past {
 		testing.expect(t, record_length_problem({kind = .Key, length = length}, .To_Service) == .Past_Bound, "key length past bound not refused")
 	}
@@ -124,10 +124,10 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 	service_start, service_start_held := service_check(.Service_Start, good)
 	testing.expect_value(t, service_start_held, Record_Problem.None)
 	testing.expect_value(t, service_start.service_start, good)
-	requests := [?]struct {
+	requests := (struct {
 		body:    Screen_Piece_Request_Body,
 		problem: Record_Problem,
-	} {
+	} ).[
 		{{0, 0, 0, 1}, .Empty_Rectangle},
 		{{0, 0, 1, 0}, .Empty_Rectangle},
 		{{TEST_SCREEN.width, 0, 1, 1}, .Outside_Screen},
@@ -136,12 +136,12 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 		{{1, 0, TEST_SCREEN.width, 1}, .Outside_Screen},
 		{{max(u32), 0, 2, 1}, .Outside_Screen},
 		{{0, max(u32), 1, max(u32)}, .Outside_Screen},
-	}
+	]
 	for item in requests {
 		_, refused := viewer_check(.Screen_Piece_Request, item.body)
 		testing.expect(t, refused == item.problem, "Screen_Piece_Request problem mismatch")
 	}
-	keys := [?]Key_Body {
+	keys := Key_Body .[
 		{code = 0, pressed = 1},
 		{code = KEY_CODE_LIMIT + 1, pressed = 1},
 		{code = KEY_RELEASE_BIT, pressed = 1},
@@ -155,15 +155,15 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 		{code = 0x1E, pressed = 2},
 		{code = 0x1E, pressed = max(u32)},
 		{code = 0x1E, pressed = 1, modifiers = KEY_MODIFIERS + 1},
-	}
+	]
 	for key in keys {
 		_, refused := viewer_check(.Key, key)
 		testing.expect(t, refused == .Bad_Field, "invalid key not Bad_Field")
 	}
-	pointers := [?]struct {
+	pointers := (struct {
 		body:    Pointer_Body,
 		problem: Record_Problem,
-	} {
+	} ).[
 		{{x = TEST_SCREEN.width, y = 0}, .Outside_Screen},
 		{{x = 0, y = TEST_SCREEN.height}, .Outside_Screen},
 		{{x = max(u32), y = 0}, .Outside_Screen},
@@ -171,7 +171,7 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 		{{wheel = WHEEL_NOTCHES_LIMIT + 1}, .Bad_Field},
 		{{wheel = -WHEEL_NOTCHES_LIMIT - 1}, .Bad_Field},
 		{{wheel = min(i32)}, .Bad_Field},
-	}
+	]
 	for item in pointers {
 		_, refused := viewer_check(.Pointer, item.body)
 		testing.expect(t, refused == item.problem, "Pointer problem mismatch")
@@ -197,36 +197,36 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 // the screen, a coded length that the header does not count.
 @(test)
 service_record_check_refuses_each_viewer_frame_and_screen_piece_past_its_bound :: proc(t: ^testing.T) {
-	screens := [?]Screen_Size_Body{{0, 1}, {1, 0}, {SCREEN_WIDTH_LIMIT + 1, 1}, {1, SCREEN_HEIGHT_LIMIT + 1}, {max(u32), max(u32)}}
+	screens := Screen_Size_Body.[{0, 1}, {1, 0}, {SCREEN_WIDTH_LIMIT + 1, 1}, {1, SCREEN_HEIGHT_LIMIT + 1}, {max(u32), max(u32)}]
 	for size in screens {
 		_, problem := service_check(.Screen_Size, size)
 		testing.expect(t, problem == .Outside_Screen, "invalid screen size not Outside_Screen")
 	}
-	starts := [?]struct {
+	starts := (struct {
 		body:    Viewer_Frame_Start_Body,
 		problem: Record_Problem,
-	} {
+	} ).[
 		{{serial = 0, screen_piece_count = 1, bytes = 64}, .Bad_Field},
 		{{serial = 1, screen_piece_count = u32(viewer_frame_piece_limit(TEST_SCREEN)) + 1, bytes = viewer_frame_bytes_limit(TEST_SCREEN)}, .Past_Bound},
 		{{serial = 1, screen_piece_count = 1, bytes = viewer_frame_bytes_limit(TEST_SCREEN) + 1}, .Past_Bound},
 		{{serial = 1, screen_piece_count = max(u32), bytes = max(u64)}, .Past_Bound},
 		{{serial = 1, screen_piece_count = 2, bytes = 2 * (RECORD_HEADER_SIZE + size_of(Screen_Piece_Header)) - 1}, .Wrong_Length},
-	}
+	]
 	for item in starts {
 		_, problem := service_check(.Viewer_Frame_Start, item.body)
 		testing.expect(t, problem == item.problem, "Viewer_Frame_Start problem mismatch")
 	}
-	pieces := [?]struct {
+	pieces := (struct {
 		screen_piece: Screen_Piece_Header,
 		problem:      Record_Problem,
-	} {
+	} ).[
 		{{x = 0, y = 0, width = SCREEN_PIECE_WIDTH + 1, height = 1, coded_length = 1}, .Empty_Rectangle},
 		{{x = 0, y = 0, width = 1, height = SCREEN_PIECE_HEIGHT + 1, coded_length = 1}, .Empty_Rectangle},
 		{{x = 0, y = 0, width = 0, height = 1, coded_length = 1}, .Empty_Rectangle},
 		{{x = TEST_SCREEN.width - 1, y = 0, width = 2, height = 1, coded_length = 1}, .Outside_Screen},
 		{{x = 0, y = 0, width = 1, height = 1, coded_length = 2}, .Wrong_Length},
 		{{x = 0, y = 0, width = 1, height = 1, coded_length = coded_limit(1) + 1}, .Wrong_Length},
-	}
+	]
 	for item in pieces {
 		bytes: [size_of(Screen_Piece_Header) + 1]u8
 		screen_piece := item.screen_piece
@@ -234,15 +234,15 @@ service_record_check_refuses_each_viewer_frame_and_screen_piece_past_its_bound :
 		_, problem := service_record_check({kind = .Screen_Piece, length = u32(len(bytes))}, bytes[:], TEST_SCREEN)
 		testing.expect(t, problem == item.problem, "Screen_Piece problem mismatch")
 	}
-	places := [?]struct {
+	places := (struct {
 		body:    Pointer_Place_Body,
 		problem: Record_Problem,
-	} {
+	} ).[
 		{{x = TEST_SCREEN.width, y = 0}, .Outside_Screen},
 		{{x = 1, y = 1, left = 4, top = 0, right = 4, bottom = 2}, .Outside_Screen},
 		{{x = 1, y = 1, left = 0, top = 0, right = TEST_SCREEN.width + 1, bottom = 2}, .Outside_Screen},
 		{{x = 1, y = 1, left = 3, top = 0, right = 0, bottom = 0}, .Bad_Field},
-	}
+	]
 	for item in places {
 		_, problem := service_check(.Pointer_Place, item.body)
 		testing.expect(t, problem == item.problem, "Pointer_Place problem mismatch")
@@ -263,14 +263,14 @@ service_record_check_refuses_each_viewer_frame_and_screen_piece_past_its_bound :
 // the largest screen.
 @(test)
 high_resolution_screens_pass_and_one_pixel_past_8k_is_refused :: proc(t: ^testing.T) {
-	refused := [?]Screen_Size_Body{{SCREEN_WIDTH_LIMIT + 1, SCREEN_HEIGHT_LIMIT}, {SCREEN_WIDTH_LIMIT, SCREEN_HEIGHT_LIMIT + 1}, {max(u32), 1}, {1, max(u32)}, {0, SCREEN_HEIGHT_LIMIT}}
+	refused := Screen_Size_Body.[{SCREEN_WIDTH_LIMIT + 1, SCREEN_HEIGHT_LIMIT}, {SCREEN_WIDTH_LIMIT, SCREEN_HEIGHT_LIMIT + 1}, {max(u32), 1}, {1, max(u32)}, {0, SCREEN_HEIGHT_LIMIT}]
 	for size in refused {
 		_, problem := service_check(.Screen_Size, size)
 		testing.expect(t, problem == .Outside_Screen, "oversized screen not Outside_Screen")
 	}
 	testing.expect_value(t, SCREEN_WIDTH_LIMIT, u32(7680))
 	testing.expect_value(t, SCREEN_HEIGHT_LIMIT, u32(4320))
-	screens := [?]Screen{{1920, 1080}, {2560, 1440}, {3840, 2160}, {5120, 2880}, {7680, 4320}, {1, 1}}
+	screens := Screen.[{1920, 1080}, {2560, 1440}, {3840, 2160}, {5120, 2880}, {7680, 4320}, {1, 1}]
 	for screen in screens {
 		size_val := Screen_Size_Body{screen.width, screen.height}
 		bytes := (cast([^]u8)&size_val)[:size_of(Screen_Size_Body)]
@@ -301,7 +301,7 @@ high_resolution_screens_pass_and_one_pixel_past_8k_is_refused :: proc(t: ^testin
 // its rows and columns of pieces is partial, on each real screen.
 @(test)
 the_piece_bound_holds_for_the_most_rectangles_that_do_not_meet :: proc(t: ^testing.T) {
-	screens := [?]Screen{{1920, 1080}, {2560, 1440}, {3840, 2160}, {5120, 2880}, {7680, 4320}}
+	screens := Screen.[{1920, 1080}, {2560, 1440}, {3840, 2160}, {5120, 2880}, {7680, 4320}]
 	for screen in screens {
 		// VIEWER_FRAME_RECTANGLE_LIMIT bands side by side, each one pixel
 		// narrower than a whole count of pieces, and each one full height
@@ -323,7 +323,7 @@ the_piece_bound_holds_for_the_most_rectangles_that_do_not_meet :: proc(t: ^testi
 // kind of picture at the edges of the size of a screen piece.
 @(test)
 screen_piece_coder_round_trip :: proc(t: ^testing.T) {
-	sizes := [?][2]int{{1, 1}, {2, 1}, {1, 2}, {SCREEN_PIECE_WIDTH, SCREEN_PIECE_HEIGHT}, {SCREEN_PIECE_WIDTH - 1, 3}, {63, 63}}
+	sizes := ([2]int).[{1, 1}, {2, 1}, {1, 2}, {SCREEN_PIECE_WIDTH, SCREEN_PIECE_HEIGHT}, {SCREEN_PIECE_WIDTH - 1, 3}, {63, 63}]
 	STRIDE :: SCREEN_PIECE_WIDTH + 7
 	pic_count := STRIDE * (SCREEN_PIECE_HEIGHT + 3)
 	pic_bytes := ([^]u8)(_rt.heap_alloc(pic_count * size_of(u32)))[:pic_count * size_of(u32)]
@@ -380,11 +380,11 @@ screen_piece_coder_round_trip :: proc(t: ^testing.T) {
 @(test)
 screen_piece_decode_refuses_each_damaged_code :: proc(t: ^testing.T) {
 	out: [4]u32
-	cases := [?]struct {
+	cases := (struct {
 		code:    []u8,
 		pixels:  int,
 		problem: Screen_Piece_Problem,
-	} {
+	} ).[
 		{{}, 1, .Short},
 		{{TAG_RUN | 0}, 2, .Short},
 		{{TAG_RUN | 1}, 1, .Past_Pixels},
@@ -395,13 +395,13 @@ screen_piece_decode_refuses_each_damaged_code :: proc(t: ^testing.T) {
 		{{TAG_RESERVED, 1, 2, 3, 4}, 1, .Reserved_Tag},
 		{{TAG_RUN | 0, 0}, 1, .Bytes_After},
 		{{TAG_INDEX | 5}, 1, .Empty_Recent},
-	}
+	]
 	for item in cases {
 		problem := screen_piece_decode(item.code, out[:item.pixels])
 		testing.expect(t, problem == item.problem, "screen_piece_decode problem mismatch")
 	}
 	// The case that holds: one whole color, then a run of it.
-	code := [?]u8{TAG_COLOR, 0x12, 0x34, 0x56, TAG_RUN | 2}
+	code := u8.[TAG_COLOR, 0x12, 0x34, 0x56, TAG_RUN | 2]
 	testing.expect_value(t, screen_piece_decode(code[:], out[:]), Screen_Piece_Problem.None)
 	testing.expect_value(t, out[3], u32(0x00123456))
 }
@@ -410,7 +410,7 @@ screen_piece_decode_refuses_each_damaged_code :: proc(t: ^testing.T) {
 // of the size of a screen piece.
 @(test)
 screen_pieces_cover_a_rectangle_once :: proc(t: ^testing.T) {
-	sizes := [?][2]u32{{1, 1}, {SCREEN_PIECE_WIDTH, SCREEN_PIECE_HEIGHT}, {SCREEN_PIECE_WIDTH + 1, SCREEN_PIECE_HEIGHT + 1}, {SCREEN_WIDTH_LIMIT, SCREEN_HEIGHT_LIMIT}}
+	sizes := ([2]u32).[{1, 1}, {SCREEN_PIECE_WIDTH, SCREEN_PIECE_HEIGHT}, {SCREEN_PIECE_WIDTH + 1, SCREEN_PIECE_HEIGHT + 1}, {SCREEN_WIDTH_LIMIT, SCREEN_HEIGHT_LIMIT}]
 	for size in sizes {
 		covered: u64
 		count := screen_piece_count(size[0], size[1])
@@ -434,7 +434,7 @@ screen_pieces_cover_a_rectangle_once :: proc(t: ^testing.T) {
 protocol_v2_records_refuse_edges_and_round_trip :: proc(t: ^testing.T) {
 	// Pointer_Shape refusals: unknown shape, unknown form, size 0/23/49/max,
 	// hot spot on/past edge, non-zero reserved word, truncated body.
-	bad_shapes := [?]Pointer_Shape_Body{
+	bad_shapes := Pointer_Shape_Body.[
 		{shape = u32(max(pointer_pictures.Pointer_Shape)) + 1, form = 0, size = 24, hot_spot_x = 0, hot_spot_y = 0},
 		{shape = max(u32), form = 0, size = 24, hot_spot_x = 0, hot_spot_y = 0},
 		{shape = 0, form = u32(max(pointer_pictures.Pointer_Form)) + 1, size = 24, hot_spot_x = 0, hot_spot_y = 0},
@@ -446,7 +446,7 @@ protocol_v2_records_refuse_edges_and_round_trip :: proc(t: ^testing.T) {
 		{shape = 0, form = 0, size = 24, hot_spot_x = 0, hot_spot_y = 24},
 		{shape = 0, form = 0, size = 48, hot_spot_x = 48, hot_spot_y = 47},
 		{shape = 0, form = 0, size = 24, hot_spot_x = 1, hot_spot_y = 1, reserved = 1},
-	}
+	]
 	for shape in bad_shapes {
 		rec, problem := service_check(.Pointer_Shape, shape)
 		testing.expect(t, problem == .Bad_Field && rec.kind == .None, "bad Pointer_Shape not Bad_Field")
@@ -508,11 +508,11 @@ protocol_v2_records_refuse_edges_and_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, !bad_w3)
 
 	// Pointer_Warp refusals: x or y on/past screen edge, max(u32), truncated.
-	bad_warps := [?]Pointer_Warp_Body{
+	bad_warps := Pointer_Warp_Body.[
 		{x = TEST_SCREEN.width, y = 0, input_echo_count = 0},
 		{x = 0, y = TEST_SCREEN.height, input_echo_count = 0},
 		{x = max(u32), y = max(u32), input_echo_count = 10},
-	}
+	]
 	for warp in bad_warps {
 		_, wp := service_check(.Pointer_Warp, warp)
 		testing.expect(t, wp == .Outside_Screen, "bad Pointer_Warp not Outside_Screen")
@@ -571,7 +571,7 @@ a_small_damage_is_a_share_of_the_screen :: proc(t: ^testing.T) {
 // largest size, which the border takes.
 @(test)
 a_screen_size_ask_at_its_edges :: proc(t: ^testing.T) {
-	refused := [?]Screen_Size_Body{{0, 0}, {0, 1080}, {1920, 0}, {319, 240}, {320, 239}, {7681, 4320}, {7680, 4321}, {max(u32), max(u32)}}
+	refused := Screen_Size_Body.[{0, 0}, {0, 1080}, {1920, 0}, {319, 240}, {320, 239}, {7681, 4320}, {7680, 4321}, {max(u32), max(u32)}]
 	for size in refused {
 		record, problem := viewer_check(.Screen_Size_Ask, size)
 		testing.expect(t, problem == .Outside_Screen && record.kind == .None, "bad Screen_Size_Ask not Outside_Screen")
@@ -580,7 +580,7 @@ a_screen_size_ask_at_its_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, wrong_way, Record_Problem.Wrong_Direction)
 	testing.expect_value(t, record_length_problem({kind = .Screen_Size_Ask, length = 9}, .To_Service), Record_Problem.Wrong_Length)
 	testing.expect_value(t, record_length_problem({kind = .Screen_Size_Ask, length = 7}, .To_Service), Record_Problem.Wrong_Length)
-	for size in ([?]Screen_Size_Body{{320, 240}, {2560, 1440}, {7680, 4320}}) {
+	for size in (Screen_Size_Body.[{320, 240}, {2560, 1440}, {7680, 4320}]) {
 		record, problem := viewer_check(.Screen_Size_Ask, size)
 		testing.expect(t, problem == .None && record.kind == .Screen_Size_Ask && record.screen_size_ask == size)
 	}
@@ -591,17 +591,17 @@ a_screen_size_ask_at_its_edges :: proc(t: ^testing.T) {
 // then each cause, which the border takes.
 @(test)
 a_screen_size_refused_at_its_edges :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		body:    Screen_Size_Refused_Body,
 		problem: Record_Problem,
-	} {
+	} ).[
 		{{2560, 1440, 0, 0}, .Bad_Field},
 		{{2560, 1440, u32(max(memory_screen.Resize_Refusal)) + 1, 0}, .Bad_Field},
 		{{2560, 1440, max(u32), 0}, .Bad_Field},
 		{{2560, 1440, 1, 1}, .Bad_Field},
 		{{0, 1440, 1, 0}, .Outside_Screen},
 		{{SCREEN_WIDTH_LIMIT + 1, 1440, 1, 0}, .Outside_Screen},
-	}
+	]
 	for item in cases {
 		record, problem := service_check(.Screen_Size_Refused, item.body)
 		testing.expect(t, problem == item.problem && record.kind == .None, "Screen_Size_Refused problem mismatch")
@@ -648,7 +648,7 @@ a_refused_change_goes_back_before_the_viewers_end :: proc(t: ^testing.T) {
 	testing.expect_value(t, screen_change_step(false, false, true), Screen_Change_Step.Go_Back)
 	testing.expect_value(t, screen_change_step(false, true, true), Screen_Change_Step.End_Viewers)
 	testing.expect_value(t, screen_change_step(false, false, false), Screen_Change_Step.End_Viewers)
-	for going_back in ([?]bool{false, true}) {
+	for going_back in (bool.[false, true]) {
 		testing.expect_value(t, screen_change_step(true, going_back, true), Screen_Change_Step.Open)
 	}
 }

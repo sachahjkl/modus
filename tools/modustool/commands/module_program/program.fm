@@ -77,13 +77,13 @@ MODULE_RUNTIME_PRELUDE_FM :: `Runtime_Binding :: struct {
 	code: []u8,
 }
 
-RT_SYSTEM_ENTER :: [?]u8{0x0F, 0x05, 0xC3}
-RT_THREAD_RECORD :: [?]u8{0x65, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0xC3}
-RT_PORT_WRITE_8 :: [?]u8{0x89, 0xFA, 0x89, 0xF0, 0xEE, 0xC3}
-RT_PORT_READ_8 :: [?]u8{0x89, 0xFA, 0x31, 0xC0, 0xEC, 0xC3}
-RT_PORT_WRITE_32 :: [?]u8{0x89, 0xFA, 0x89, 0xF0, 0xEF, 0xC3}
-RT_PORT_READ_32 :: [?]u8{0x89, 0xFA, 0xED, 0xC3}
-RT_EXPORT_CALL :: [?]u8{
+RT_SYSTEM_ENTER :: u8.[0x0F, 0x05, 0xC3]
+RT_THREAD_RECORD :: u8.[0x65, 0x48, 0x8B, 0x04, 0x25, 0x00, 0x00, 0x00, 0x00, 0xC3]
+RT_PORT_WRITE_8 :: u8.[0x89, 0xFA, 0x89, 0xF0, 0xEE, 0xC3]
+RT_PORT_READ_8 :: u8.[0x89, 0xFA, 0x31, 0xC0, 0xEC, 0xC3]
+RT_PORT_WRITE_32 :: u8.[0x89, 0xFA, 0x89, 0xF0, 0xEF, 0xC3]
+RT_PORT_READ_32 :: u8.[0x89, 0xFA, 0xED, 0xC3]
+RT_EXPORT_CALL :: u8.[
 	0x55, 0x48, 0x89, 0xE5, 0x53, 0x41, 0x54, 0x48, 0x83, 0xEC, 0x50,
 	0x49, 0x89, 0xFB, 0x49, 0x89, 0xF2, 0x48, 0x89, 0xCB,
 	0x49, 0x8B, 0x42, 0x30, 0x48, 0x89, 0x04, 0x24,
@@ -106,25 +106,25 @@ RT_EXPORT_CALL :: [?]u8{
 	0x48, 0x89, 0x03, 0x48, 0x89, 0x53, 0x08,
 	0x66, 0x0F, 0xD6, 0x43, 0x10, 0x66, 0x0F, 0xD6, 0x4B, 0x18,
 	0x48, 0x83, 0xC4, 0x50, 0x41, 0x5C, 0x5B, 0x5D, 0xC3,
-}
-RT_ERASE_SECRET_BYTES :: [?]u8{
+]
+RT_ERASE_SECRET_BYTES :: u8.[
 	0x48, 0x89, 0xF8, 0x48, 0x85, 0xF6, 0x74, 0x0B,
 	0xC6, 0x07, 0x00, 0x48, 0xFF, 0xC7, 0x48, 0xFF, 0xCE, 0x75, 0xF5, 0xC3,
-}
-RT_ERASE_STACK :: [?]u8{
+]
+RT_ERASE_STACK :: u8.[
 	0x48, 0x8D, 0x7C, 0x24, 0xF8,
 	0x48, 0x8D, 0x8C, 0x24, 0x00, 0xC0, 0xFF, 0xFF,
 	0x31, 0xC0, 0x48, 0x89, 0x07, 0x48, 0x83, 0xEF, 0x08,
 	0x48, 0x39, 0xCF, 0x73, 0xF4, 0xC3,
-}
-RT_COPY_NO_OVERLAP :: [?]u8{0x48, 0x89, 0xF8, 0x48, 0x89, 0xD1, 0xF3, 0xA4, 0xC3}
-RT_COPY_OVERLAP :: [?]u8{
+]
+RT_COPY_NO_OVERLAP :: u8.[0x48, 0x89, 0xF8, 0x48, 0x89, 0xD1, 0xF3, 0xA4, 0xC3]
+RT_COPY_OVERLAP :: u8.[
 	0x48, 0x89, 0xF8, 0x48, 0x89, 0xD1, 0x48, 0x39, 0xF7, 0x76, 0x18,
 	0x4C, 0x8D, 0x04, 0x16, 0x4C, 0x39, 0xC7, 0x73, 0x0F, 0xFD,
 	0x48, 0x8D, 0x74, 0x16, 0xFF, 0x48, 0x8D, 0x7C, 0x17, 0xFF,
 	0xF3, 0xA4, 0xFC, 0xC3, 0xF3, 0xA4, 0xC3,
-}
-RT_FILL_BYTES :: [?]u8{0x49, 0x89, 0xF8, 0x89, 0xF0, 0x48, 0x89, 0xD1, 0xF3, 0xAA, 0x4C, 0x89, 0xC0, 0xC3}
+]
+RT_FILL_BYTES :: u8.[0x49, 0x89, 0xF8, 0x89, 0xF0, 0x48, 0x89, 0xD1, 0xF3, 0xAA, 0x4C, 0x89, 0xC0, 0xC3]
 
 align_up_16 :: proc(value: int) -> int {
 	return (value + 15) & ~int(15)
@@ -184,7 +184,7 @@ enum_source :: proc(arena: ^memory.Arena, texts, lines: []string, type_name: str
 			for row in rows {
 				left, right, found := strings.cut(row, "::")
 				if found && strings.trim_space(left) == type_name && strings.has_prefix(strings.trim_space(right), "enum ") {
-					body := extract_brace_body(arena, text, offset) or { return {} }
+					body := extract_literal_body(arena, text, offset, '{', '}') or { return {} }
 					header, _, _ := strings.cut_byte(row, '{')
 					declaration := strings.concatenate({header, "{", body, "}"}, memory.arena_allocator(arena)) or { return {} }
 					return {type_name, type_name, declaration}
@@ -649,8 +649,8 @@ module_lines :: proc(arena: ^memory.Arena, text: string) -> []string {
 			_ = collections.append(&rows, text[start:end])
 			start = end
 		}
-		if token.kind == .Left_Brace do brace_depth += 1
-		if token.kind == .Right_Brace && brace_depth > 0 do brace_depth -= 1
+		if token.kind == .Left_Brace || token.kind == .Left_Bracket do brace_depth += 1
+		if (token.kind == .Right_Brace || token.kind == .Right_Bracket) && brace_depth > 0 do brace_depth -= 1
 		if separator do continue
 		if start == end do start = at
 		end = at + int(token.length)
@@ -892,7 +892,7 @@ strip_line_comment :: proc "contextless" (line: string) -> string {
 	return line
 }
 
-extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -> (body: string, ok: bool) {
+extract_literal_body :: proc(arena: ^memory.Arena, text: string, start_pos: int, opening, closing: u8) -> (body: string, ok: bool) {
 	open_idx := -1
 	i := start_pos
 	for i < len(text) {
@@ -900,7 +900,7 @@ extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -
 			for i < len(text) && text[i] != '\n' do i += 1
 			continue
 		}
-		if text[i] == '{' {
+		if text[i] == opening {
 			open_idx = i
 			break
 		}
@@ -917,10 +917,10 @@ extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -
 			for j < len(text) && text[j] != '\n' do j += 1
 			continue
 		}
-		if ch == '{' {
+		if ch == opening {
 			depth += 1
 			_ = sb_append_byte(&b, ch)
-		} else if ch == '}' {
+		} else if ch == closing {
 			if depth == 0 {
 				return strings.to_string(&b), true
 			}
@@ -987,7 +987,8 @@ scan_module_floor_spec :: proc(arena: ^memory.Arena, texts: []string, root_ring:
 		if !found do continue
 		name = strings.trim_space(name)
 		if name != "MODULE_BUDGET" && name != "MODULE_START_OBJECTS" && name != "MODULE_START_BUDGETS" do continue
-		body := extract_brace_body(arena, line, 0) or { continue }
+		record := name == "MODULE_BUDGET"
+		body := extract_literal_body(arena, line, 0, '{' if record else '[', '}' if record else ']') or { continue }
 		items := split_by_byte(arena, body, ',') or { continue }
 		for item in items {
 			if name == "MODULE_BUDGET" {

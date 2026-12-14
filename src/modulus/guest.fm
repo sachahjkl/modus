@@ -370,7 +370,7 @@ guest_segment_write :: proc "contextless" (block: u64, offset: u64, segment: gue
 guest_mode_write :: proc "contextless" (block: u64, load: op.Guest_Mode_Load, code_selector: u16, data_selector: u16) -> (loaded: bool) {
 	segments := guest_rules.mode_segments(load, code_selector, data_selector) or_return
 	guest_segment_write(block, STATE_SEGMENT_CS, segments.code)
-	for offset in ([?]u64{STATE_SEGMENT_ES, STATE_SEGMENT_SS, STATE_SEGMENT_DS, STATE_SEGMENT_FS, STATE_SEGMENT_GS}) {
+	for offset in (u64.[STATE_SEGMENT_ES, STATE_SEGMENT_SS, STATE_SEGMENT_DS, STATE_SEGMENT_FS, STATE_SEGMENT_GS]) {
 		guest_segment_write(block, offset, segments.data)
 	}
 	direct(block + STATE_PRIVILEGE_LEVEL, u8)^ = 0

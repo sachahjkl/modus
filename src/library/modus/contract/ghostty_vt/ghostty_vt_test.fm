@@ -173,14 +173,14 @@ ghostty_vt_utf8_decoding_and_invalid_sequences :: proc(t: ^testing.T) {
 
 	// Valid 2-byte (é U+00E9), 3-byte (€ U+20AC), 4-byte (🚀 U+1F680),
 	// followed by overlong 2-byte (0xC0 0xAF) and lone continuation (0x80) -> U+FFFD.
-	stream := [?]u8{
+	stream := u8.[
 		0xC3, 0xA9,             // é
 		0xE2, 0x82, 0xAC,       // €
 		0xF0, 0x9F, 0x9A, 0x80, // 🚀
 		0xC0, 0xAF,             // overlong -> U+FFFD
 		0x80,                   // stray continuation -> U+FFFD
 		'Z',
-	}
+	]
 	// Feed byte-by-byte to exercise streaming UTF-8 state across boundaries.
 	for i in 0 ..< len(stream) {
 		vt_feed_bytes(&emu, stream[i:i + 1])

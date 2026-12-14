@@ -1356,7 +1356,7 @@ nearest_names_text :: proc "contextless" (nearest: ^console_language.Nearest_Nam
 // the names of the commands near it, or the way to the list of all.
 command_unknown_fail :: proc "contextless" (name: string) -> Value {
 	nearest := console_language.nearest_names_start(name)
-	for builtin_name in ([?]string{
+	for builtin_name in (string.[
 		lex_evaluator.MAP_NAME,
 		lex_evaluator.FILTER_NAME,
 		lex_evaluator.FOLD_NAME,
@@ -1383,7 +1383,7 @@ command_unknown_fail :: proc "contextless" (name: string) -> Value {
 		lex_evaluator.ENDS_WITH_NAME,
 		lex_evaluator.CONTAINS_NAME,
 		lex_evaluator.REPLACE_TEXT_NAME,
-	}) {
+	]) {
 		console_language.nearest_name_offer(&nearest, builtin_name)
 	}
 	for &command in commands[:command_count] {

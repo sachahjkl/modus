@@ -289,9 +289,9 @@ Tray_Part :: enum u8 {
 // The parts that a press or Enter acts on, in the order of the keys, for
 // each widget.
 @(rodata)
-CONTROL_CENTER_PARTS_IN_ORDER := [?]Tray_Part{.Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit}
+CONTROL_CENTER_PARTS_IN_ORDER := Tray_Part.[.Appearance_Tile, .Bar_Edge_Tile, .Magnifier_Tile, .Launch_Settings, .Launch_Monitor, .Launch_Browser, .Launch_Edit]
 @(rodata)
-NOTIFICATION_PARTS_IN_ORDER := [?]Tray_Part{.Clear_All, .Do_Not_Disturb}
+NOTIFICATION_PARTS_IN_ORDER := Tray_Part.[.Clear_All, .Do_Not_Disturb]
 
 // tray_part_widget gives the widget whose card holds a part.
 tray_part_widget :: proc "contextless" (part: Tray_Part) -> Tray_Widget {

@@ -14,7 +14,7 @@ _rt :: #import "base:runtime"
 #import "modus:line_editor"
 
 @(private = "file")
-MODULE_NAMES := [?]string{"boot", "pages", "log", "console", "monitor", "plasma", "life", "paint", "sample", "clock"}
+MODULE_NAMES := string.["boot", "pages", "log", "console", "monitor", "plasma", "life", "paint", "sample", "clock"]
 
 // A panel and its list, in one allocation: the panel is its first field.
 @(private = "file")
@@ -87,7 +87,7 @@ row_text :: proc(panel: ^Panel, row: int) -> string {
 		return "[modules]"
 	case .Entry:
 		entry := &panel.list.entries[item.entry]
-		parts := [?]string{entry_name(entry), " (", kind_words(entry.kind), ")"}
+		parts := string.[entry_name(entry), " (", kind_words(entry.kind), ")"]
 		buf := &row_text_ring[row_text_ring_index % len(row_text_ring)]
 		row_text_ring_index += 1
 		count := 0
@@ -322,7 +322,7 @@ a_name_too_long_is_not_listed :: proc(t: ^testing.T) {
 	for i in 0 ..< len(long) {
 		long[i] = 'a'
 	}
-	names := [?]string{"clock", string(long[:]), "", string(long[:NAME_CAPACITY])}
+	names := string.["clock", string(long[:]), "", string(long[:NAME_CAPACITY])]
 	_ = entries_collect(panel, names[:], nil)
 	testing.expect_value(t, panel.list.entry_count, 2)
 	testing.expect_value(t, entry_name(&panel.list.entries[1]), string(long[:NAME_CAPACITY]))
@@ -437,7 +437,7 @@ a_recent_choice_wins_a_tie_only :: proc(t: ^testing.T) {
 the_frecency_of_the_runs :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
-	names := [?]string{"abxc", "axxbc"}
+	names := string.["abxc", "axxbc"]
 	_ = entries_collect(panel, names[:], {{title = "w"}})
 	type_text(panel, "abc")
 	testing.expect_value(t, row_text(panel, 0), "abxc (module)")
@@ -900,7 +900,7 @@ the_icon_of_each_entry :: proc(t: ^testing.T) {
 		icon:  ^kind_icons.Cells,
 		color: graphics.Color,
 	}
-	expected := [?]Expected{
+	expected := Expected.[
 		{.Window, "console", window_icon, graphics.colors.title}, // It has the focus.
 		{.Module, "console", module_icon, module_color}, // It has a window.
 		{.Module, "plasma", module_icon, icon_color_quiet()}, // It has no window.
@@ -908,7 +908,7 @@ the_icon_of_each_entry :: proc(t: ^testing.T) {
 		{.Command, "memory", command_icon, command_color},
 		{.Command, "stop", command_icon, icon_color_quiet()}, // It needs arguments: the panel asks nothing yet.
 		{.Command, "shutdown", stop_icon, icon_color_of_stop()}, // It destroys: the icon of the act, not of the kind.
-	}
+	]
 	for item in expected {
 		found := false
 		for i in 0 ..< panel.list.entry_count {
@@ -1118,7 +1118,7 @@ the_damage_of_a_key_is_never_too_small :: proc(t: ^testing.T) {
 		key:       Key,
 		character: rune,
 	}
-	steps := [?]Step{{.Down, 0}, {.Character, 'p'}, {.Character, 'l'}, {.Down, 0}, {.Backspace, 0}, {.Page_Down, 0}, {.Character, 'x'}, {.Character, 'y'}, {.Backspace, 0}, {.Backspace, 0}, {.Backspace, 0}, {.Up, 0}}
+	steps := Step.[{.Down, 0}, {.Character, 'p'}, {.Character, 'l'}, {.Down, 0}, {.Backspace, 0}, {.Page_Down, 0}, {.Character, 'x'}, {.Character, 'y'}, {.Backspace, 0}, {.Backspace, 0}, {.Backspace, 0}, {.Up, 0}]
 	for step in steps {
 		#partial switch key_action(panel.state, step.key) {
 		case .Edit:
@@ -1161,12 +1161,12 @@ Given :: struct {
 }
 
 @(private = "file")
-GIVEN := [?]Given{
+GIVEN := Given.[
 	{name = "memory", signature = "memory() -> Record", about = "memory and kernel counters", result = .Record},
 	{name = "processes", signature = "processes() -> Table", about = "the processes that run", result = .Table},
 	{name = "stop", signature = "stop(Text)", about = "stop a process, by name", parameters = 1, destroys = true},
 	{name = "shutdown", signature = "shutdown()", about = "stop the machine", destroys = true},
-}
+]
 
 @(private = "file")
 table_make :: proc(given: []Given) -> []u8 {
@@ -1494,7 +1494,7 @@ running_and_result :: proc(t: ^testing.T) {
 	screen := screen_make()
 	defer screen_free(screen)
 	panel_build(screen, panel)
-	texts := [?]string{"memory()", "memory_megabytes  ", "256", "free_megabytes  ", "198", KEYS_OF_RESULT}
+	texts := string.["memory()", "memory_megabytes  ", "256", "free_megabytes  ", "198", KEYS_OF_RESULT]
 	for text in texts {
 		found := false
 		for record in screen.table.records[:screen.table.record_count] {
@@ -1535,7 +1535,7 @@ running_and_result :: proc(t: ^testing.T) {
 	for index in 0 ..< palette_table.RESULT_LINE_CAPACITY + 1 {
 		many[2 * index] = u8(palette_table.Run_Part.End_Line)
 	}
-	hostile := [?]Hostile{
+	hostile := Hostile.[
 		{1, palette_table.RESULT_CAPACITY + 1, nil},
 		{1, 4, []u8{0, 200, 'a', 'b'}},
 		{1, 3, []u8{0, 1, 7}},
@@ -1545,7 +1545,7 @@ running_and_result :: proc(t: ^testing.T) {
 		{1, u64(len(many)), many[:]},
 		{77, 3, []u8{0, 1, 'a'}},
 		{1, 0, nil},
-	}
+	]
 	for item in hostile {
 		copy(result_area, item.bytes)
 		panel.state = .Running
@@ -1556,12 +1556,12 @@ running_and_result :: proc(t: ^testing.T) {
 	// A valid area with a word that names no outcome or no kind: the
 	// panel refuses the answer, and the kind of the result before goes.
 	valid_length := write(result_area, [][2]string{{"", "42"}})
-	words := [?][2]u64{
+	words := ([2]u64).[
 		{u64(max(palette_table.Outcome)) + 1, u64(palette_table.Value_Kind.Integer)},
 		{max(u64), u64(palette_table.Value_Kind.Integer)},
 		{u64(palette_table.Outcome.Shown_In_Panel), u64(max(palette_table.Value_Kind)) + 1},
 		{u64(palette_table.Outcome.Shown_In_Panel), max(u64)},
-	}
+	]
 	for word in words {
 		panel.state = .Running
 		result_set(panel, word[0], word[1], table, valid_length)
@@ -1574,14 +1574,14 @@ running_and_result :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-FORMS := [?]Given{
+FORMS := Given.[
 	{name = "revoke", signature = "revoke(name: Text, grant: Text) -> Integer", about = "end a grant of a process that runs", parameters = 2, result = .Integer, destroys = true, kinds = {.Text, .Text}, names = {"name", "grant"}},
 	{name = "repeat", signature = "repeat(Text, Integer) -> Text", about = "a text, several times", parameters = 2, result = .Text, kinds = {.Text, .Integer}},
 	{name = "where", signature = "where(Table, Text, Text) -> Table", about = "the rows of a table", parameters = 3, result = .Table, kinds = {.Table, .Text}},
 	{name = "set font to vector", signature = "set font to vector", about = "settings.set(font = .vector)", setting = true},
 	{name = "set font to spleen", signature = "set font to spleen", about = "settings.set(font = .spleen)", setting = true, in_use = true},
 	{name = "start", signature = "start(Text)", about = "start a process", parameters = 1, kinds = {.Text, .None}},
-}
+]
 
 // The form of an entry: its fields from the record of the provider, the
 // order of Tab, what each kind takes, the check, and the typed values that
@@ -1672,7 +1672,7 @@ the_form_of_an_entry :: proc(t: ^testing.T) {
 		value: i64,
 		ok:    bool,
 	}
-	numbers := [?]Number{{"0", 0, true}, {"-0", 0, true}, {"9223372036854775807", max(i64), true}, {"9223372036854775808", 0, false}, {"-9223372036854775808", min(i64), true}, {"-9223372036854775809", 0, false}, {"", 0, false}, {"-", 0, false}, {"1a", 0, false}}
+	numbers := Number.[{"0", 0, true}, {"-0", 0, true}, {"9223372036854775807", max(i64), true}, {"9223372036854775808", 0, false}, {"-9223372036854775808", min(i64), true}, {"-9223372036854775809", 0, false}, {"", 0, false}, {"-", 0, false}, {"1a", 0, false}]
 	for number in numbers {
 		value, good := integer_of(number.text)
 		testing.expect(t, good == number.ok && (!good || value == number.value), "integer_of mismatch")
@@ -1694,7 +1694,7 @@ the_form_of_an_entry :: proc(t: ^testing.T) {
 		_, _ = form_field_edit(panel, .Character, character)
 	}
 	panel_build(screen, panel)
-	texts := [?]string{"revoke", "name", "net", "grant"}
+	texts := string.["revoke", "name", "net", "grant"]
 	for text in texts {
 		found := false
 		for record in screen.table.records[:screen.table.record_count] {
@@ -1719,7 +1719,7 @@ the_candidates_of_a_field :: proc(t: ^testing.T) {
 	type_text(panel, "start")
 	form_open(panel, chosen_entry(panel))
 	form := &panel.form
-	names := [?]string{"console", "plasma", "paint", "life"}
+	names := string.["console", "plasma", "paint", "life"]
 	for name, index in names {
 		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
@@ -1770,7 +1770,7 @@ the_prefixes :: proc(t: ^testing.T) {
 		typed: string,
 		kinds: bit_set[Entry_Kind],
 	}
-	cases := [?]Case{{">", {.Command}}, {"@", {.Window, .Close_Window, .Move_Window}}, {":", {.Setting}}, {"?", {.Module}}, {">re", {.Command}}, {"?pla", {.Module}}}
+	cases := Case.[{">", {.Command}}, {"@", {.Window, .Close_Window, .Move_Window}}, {":", {.Setting}}, {"?", {.Module}}, {">re", {.Command}}, {"?pla", {.Module}}]
 	for item in cases {
 		line_editor.line_clear(&panel.line)
 		type_text(panel, item.typed)
@@ -2007,7 +2007,7 @@ tab_waits_for_the_candidates :: proc(t: ^testing.T) {
 	form.candidates_pending = true
 	testing.expect_value(t, form_tab(form), Tab_Effect.Waits)
 	testing.expect_value(t, form.current, 0)
-	names := [?]string{"console", "plasma", "paint"}
+	names := string.["console", "plasma", "paint"]
 	for name, index in names {
 		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
@@ -2239,10 +2239,10 @@ the_pointer_on_the_candidates :: proc(t: ^testing.T) {
 the_strategy_in_use_is_the_mark_of_the_provider :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
-	given := [?]Given{
+	given := Given.[
 		{name = "set strategy to fair", signature = "set strategy to fair", about = "strategy(\"fair\")", result = .Integer},
 		{name = "set strategy to eevdf", signature = "set strategy to eevdf", about = "strategy(\"eevdf\")", result = .Integer},
-	}
+	]
 	table := table_make(given[:])
 	defer table_free(table)
 	entries := ([^]palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET])
@@ -2302,7 +2302,7 @@ row_texts_set :: proc(entry: ^palette_table.Entry, act_name, setting_name, value
 the_values_of_one_setting_are_one_row :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
-	given := [?]Given{
+	given := Given.[
 		{name = "memory", signature = "memory() -> Record", about = "memory and kernel counters", result = .Record},
 		{name = "set font to vector", signature = "set font to vector", about = "settings.set(font = .vector)", setting = true},
 		{name = "set font to spleen", signature = "set font to spleen", about = "settings.set(font = .spleen)", setting = true, in_use = true},
@@ -2316,7 +2316,7 @@ the_values_of_one_setting_are_one_row :: proc(t: ^testing.T) {
 		{name = "set shade to e", signature = "set shade to e", about = "shade(\"e\")"},
 		{name = "set shade to f", signature = "set shade to f", about = "shade(\"f\")"},
 		{name = "set shade to g", signature = "set shade to g", about = "shade(\"g\")"},
-	}
+	]
 	table := table_make(given[:])
 	defer table_free(table)
 	entries := ([^]palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET])
@@ -2424,10 +2424,10 @@ the_values_of_one_setting_are_one_row :: proc(t: ^testing.T) {
 the_control_of_a_field :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
-	given := [?]Given{
+	given := Given.[
 		{name = "strategy", signature = "strategy(name: Text) -> Integer", about = "set the scheduling strategy", parameters = 1, result = .Integer, kinds = {.Text, .None}, names = {"name", ""}},
 		{name = "repeat", signature = "repeat(Text, Integer) -> Text", about = "a text, several times", parameters = 2, result = .Text, kinds = {.Text, .Integer}},
-	}
+	]
 	table := table_make(given[:])
 	defer table_free(table)
 	_ = collect_with_table(panel, table)
@@ -2437,7 +2437,7 @@ the_control_of_a_field :: proc(t: ^testing.T) {
 	testing.expect_value(t, panel.state, State.Arguments)
 	form := &panel.form
 	testing.expect_value(t, field_control(form, 0), Field_Control.Text)
-	names := [?]string{"round_robin", "fair", "eevdf", "four", "five", "six", "seven"}
+	names := string.["round_robin", "fair", "eevdf", "four", "five", "six", "seven"]
 	for name, index in names {
 		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
@@ -2492,10 +2492,10 @@ the_control_of_a_field :: proc(t: ^testing.T) {
 a_number_with_its_unit :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
-	given := [?]Given{
+	given := Given.[
 		{name = "buffer", signature = "buffer(count: Integer) -> Handle", about = "a new memory object, in pages", parameters = 1, result = .Handle, kinds = {.Integer, .None}, names = {"count", ""}, units = {value_kinds.size_in(.Pages), {}}},
 		{name = "wait_stop", signature = "wait_stop(milliseconds: Integer) -> Table", about = "wait for a stop", parameters = 1, result = .Table, kinds = {.Integer, .None}, names = {"milliseconds", ""}, units = {value_kinds.time_in(.Milliseconds), {}}},
-	}
+	]
 	table := table_make(given[:])
 	defer table_free(table)
 	testing.expect_value(t, collect_with_table(panel, table), palette_table.Problem.None)
@@ -2563,7 +2563,7 @@ a_number_with_its_unit :: proc(t: ^testing.T) {
 a_press_on_a_button_of_a_field :: proc(t: ^testing.T) {
 	panel := panel_make()
 	defer panel_free(panel)
-	given := [?]Given{{name = "strategy", signature = "strategy(name: Text) -> Integer", about = "set the scheduling strategy", parameters = 1, result = .Integer, kinds = {.Text, .None}, names = {"name", ""}}}
+	given := Given.[{name = "strategy", signature = "strategy(name: Text) -> Integer", about = "set the scheduling strategy", parameters = 1, result = .Integer, kinds = {.Text, .None}, names = {"name", ""}}]
 	table := table_make(given[:])
 	defer table_free(table)
 	_ = collect_with_table(panel, table)
@@ -2571,7 +2571,7 @@ a_press_on_a_button_of_a_field :: proc(t: ^testing.T) {
 	type_text(panel, "strategy")
 	form_open(panel, chosen_entry(panel))
 	form := &panel.form
-	names := [?]string{"round_robin", "fair", "eevdf"}
+	names := string.["round_robin", "fair", "eevdf"]
 	for name, index in names {
 		candidate := (^palette_table.Candidate)(&table[palette_table.CANDIDATES_OFFSET + index * size_of(palette_table.Candidate)])
 		candidate.length = u8(copy(candidate.name[:], name))
@@ -2628,7 +2628,7 @@ the_match_of_an_act_name :: proc(t: ^testing.T) {
 	testing.expect(t, empty_ok && empty.count == 0)
 	// The front window first: both name the font, only the back one the
 	// strategy; a window that names nothing is passed.
-	sets := [?]^Act_Name_Set{nil, &front, &back}
+	sets := (^Act_Name_Set).[nil, &front, &back]
 	testing.expect_value(t, act_name_front(sets[:], font), 1)
 	testing.expect_value(t, act_name_front(sets[:], strategy), 2)
 	testing.expect_value(t, act_name_front(sets[:], display.act_name_hash("grid")), NO_ROW)
@@ -2637,7 +2637,7 @@ the_match_of_an_act_name :: proc(t: ^testing.T) {
 	// hashes the name of its element.
 	panel := panel_make()
 	defer panel_free(panel)
-	given := [?]Given{{name = "set font to spleen", signature = "set font to spleen", about = "settings.set(font = .spleen)", setting = true, in_use = true}}
+	given := Given.[{name = "set font to spleen", signature = "set font to spleen", about = "settings.set(font = .spleen)", setting = true, in_use = true}]
 	table := table_make(given[:])
 	defer table_free(table)
 	row_texts_set((^palette_table.Entry)(&table[palette_table.ENTRIES_OFFSET]), "settings.set:font", "font", "spleen")
@@ -2789,7 +2789,7 @@ virtual_viewport_scroll_offsets :: proc(t: ^testing.T) {
 		expected_first:  int,
 		expected_name:   string,
 	}
-	checks := [?]Check{
+	checks := Check.[
 		{-10, 0, "cmd_0000"},
 		{0, 0, "cmd_0000"},
 		{2500, 2500, "cmd_2500"},
@@ -2797,7 +2797,7 @@ virtual_viewport_scroll_offsets :: proc(t: ^testing.T) {
 		{COUNT - 1, COUNT - LIST_ROWS, "cmd_4988"},
 		{COUNT, COUNT - LIST_ROWS, "cmd_4988"},
 		{999_999, COUNT - LIST_ROWS, "cmd_4988"},
-	}
+	]
 	for c in checks {
 		panel.first_row = c.requested_first
 		testing.expect_value(t, list_first_row(panel), c.expected_first)
@@ -3031,7 +3031,7 @@ the_candidates_of_a_field_come_by_pages :: proc(t: ^testing.T) {
 
 	// Pages that break their list are refused: past the list, a short page
 	// that does not end it, a count past the area.
-	for bad in ([?][3]u64{{PAGE, TOTAL, TOTAL}, {10, TOTAL, 0}, {PAGE + 1, TOTAL, 0}, {1, 0, 0}}) {
+	for bad in (([3]u64).[{PAGE, TOTAL, TOTAL}, {10, TOTAL, 0}, {PAGE + 1, TOTAL, 0}, {1, 0, 0}]) {
 		form_candidates_set(form, table, bad[0], module_kind, 0, bad[1], bad[2])
 		testing.expect(t, form.candidate_count == 0, "invalid candidate page was not refused")
 	}

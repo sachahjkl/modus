@@ -253,13 +253,13 @@ sent_transport_parameters_valid :: proc "contextless" (parameters: ^Sent_Transpo
 	if parameters.max_udp_payload_size < SMALLEST_MAX_UDP_PAYLOAD_SIZE || parameters.initial_max_streams_bidirectional > STREAMS_LIMIT {
 		return false
 	}
-	integers := [?]u64 {
+	integers := u64 .[
 		parameters.max_idle_timeout,
 		parameters.max_udp_payload_size,
 		parameters.initial_max_data,
 		parameters.initial_max_stream_data_bidirectional_local,
 		parameters.initial_max_stream_data_bidirectional_remote,
-	}
+	]
 	for value in integers {
 		if value > VARIABLE_LENGTH_INTEGER_LARGEST {
 			return false

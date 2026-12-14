@@ -518,27 +518,27 @@ argument_name :: proc "contextless" (command: i64, argument: i64) -> string {
 	// and each other command gives no name, as a value past the names does.
 	#partial switch member {
 	case .Send:
-		names := [?]string{"place", "count", "address", "port"}
+		names := string.["place", "count", "address", "port"]
 		return argument <= len(names) ? names[argument - 1] : ""
 	case .Receive:
-		names := [?]string{"place", "room"}
+		names := string.["place", "room"]
 		return argument <= len(names) ? names[argument - 1] : ""
 	case .Resolve:
-		names := [?]string{"address"}
+		names := string.["address"]
 		return argument <= len(names) ? names[argument - 1] : ""
 	case .Echo:
-		names := [?]string{"address", "sequence", "count"}
+		names := string.["address", "sequence", "count"]
 		return argument <= len(names) ? names[argument - 1] : ""
 	case .Problems:
-		names := [?]string{"place", "room"}
+		names := string.["place", "room"]
 		return argument <= len(names) ? names[argument - 1] : ""
 	case .Open_Name:
-		names := [?]string{"local port", "name index"}
+		names := string.["local port", "name index"]
 		return argument <= len(names) ? names[argument - 1] : ""
 	case .Close_Name:
 		return argument == 1 ? "local port" : ""
 	case .Release, .Validate:
-		names := [?]string{"address", "port"}
+		names := string.["address", "port"]
 		return argument <= len(names) ? names[argument - 1] : ""
 	}
 	return ""
@@ -571,10 +571,10 @@ control_argument_name :: proc "contextless" (command: i64, argument: i64) -> str
 	case .None, .Address_Ready:
 		// Neither takes arguments.
 	case .Endpoint_Add, .Endpoint_Add_Name:
-		names := [?]string{"ring", "region", "grant"}
+		names := string.["ring", "region", "grant"]
 		return argument >= 1 && argument <= len(names) ? names[argument - 1] : ""
 	case .Endpoint_Grant:
-		names := [?]string{"ring", "grant"}
+		names := string.["ring", "grant"]
 		return argument >= 1 && argument <= len(names) ? names[argument - 1] : ""
 	case .Endpoint_Remove:
 		return argument == 1 ? "ring" : ""

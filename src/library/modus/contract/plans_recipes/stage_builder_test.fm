@@ -117,7 +117,7 @@ stage_inputs_check_refuses_each_wrong_recipe :: proc(t: ^testing.T) {
 	sandbox.output_kind = .Tree
 	_, refusal = stage_inputs_check(sandbox)
 	testing.expect_value(t, refusal, Recipe_Refusal.Bad_Output_Kind)
-	for word in ([?]u8{0, 3, 255}) {
+	for word in (u8.[0, 3, 255]) {
 		stage_test_sandbox(sandbox)
 		(^u8)(&sandbox.output_kind)^ = word
 		_, refusal = stage_inputs_check(sandbox)
@@ -195,7 +195,7 @@ stage_export_refuses_each_other_form :: proc(t: ^testing.T) {
 		value:  u8,
 		why:    string,
 	}
-	changes := [?]Change {
+	changes := Change .[
 		{0, 'X', "another magic"},
 		{u64(offset_of(mod.Header, entry_export)), 1, "an entry"},
 		{record + u64(offset_of(mod.Function, parameter_count)), 2, "two parameters"},
@@ -209,7 +209,7 @@ stage_export_refuses_each_other_form :: proc(t: ^testing.T) {
 		{record + u64(offset_of(mod.Function, parameter_directions)) + 1, u8(mod.Direction.Read), "an output that reads"},
 		{record + u64(offset_of(mod.Function, parameter_directions)) + 2, u8(mod.Direction.Read), "a work that reads"},
 		{record + u64(offset_of(mod.Function, parameter_directions)) + 2, 9, "a direction that names none"},
-	}
+	]
 	damaged := ([^]u8)(_rt.heap_alloc(len(seed)))[:len(seed)]
 	defer _rt.heap_free(raw_data(damaged))
 	for change in changes {

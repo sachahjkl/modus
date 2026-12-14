@@ -43,7 +43,7 @@ local_peer_echo :: proc(t: ^testing.T) {
 	testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
 	network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000201, network.ICMP_ECHO_REPLY, 9, 1, 0, 0)
 	testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
-	unexpected := [?]u16{0,3,max(u16)}
+	unexpected := u16.[0,3,max(u16)]
 	for sequence in unexpected {
 		network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000201, network.ICMP_ECHO_REQUEST, 9, sequence, 0, 0)
 		testing.expect(t, echo_reply(request[:], response[:], station, sequence) == 0)
@@ -61,7 +61,7 @@ local_peer_echo :: proc(t: ^testing.T) {
 	testing.expect(t, echo_reply(request[:], response[:], station, 1) == 0)
 	for value in response do testing.expect(t, value == 0xaa)
 
-	lengths := [?]int{network.ICMP_DATA_LIMIT, 19, 1, 0}
+	lengths := int.[network.ICMP_DATA_LIMIT, 19, 1, 0]
 	for length, i in lengths {
 		sequence := u16(1 + i % 2)
 		size := network.echo_frame(request[:], router, station, 0xc000022a, 0xc0000201, network.ICMP_ECHO_REQUEST, 0xabcd, sequence, length, 0)

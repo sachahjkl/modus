@@ -22,22 +22,22 @@ make_dmx_lump :: proc(dst: []u8, rate: u16, samples: []u8) -> []u8 {
 @(private = "file")
 dmx_parse_refuses_bad_lumps_and_accepts_valid_pcm :: proc(t: ^testing.T) {
 	// Too short.
-	too_short := [?]u8{3, 0, 0x11, 0x2B, 1, 0, 0, 0}
+	too_short := u8.[3, 0, 0x11, 0x2B, 1, 0, 0, 0]
 	_, _, ok := dmx_parse(too_short[:])
 	testing.expect(t, !ok)
 
 	// Wrong format word.
-	bad_fmt := [?]u8{2, 0, 0x11, 0x2B, 4, 0, 0, 0, 128, 128, 128, 128}
+	bad_fmt := u8.[2, 0, 0x11, 0x2B, 4, 0, 0, 0, 128, 128, 128, 128]
 	_, _, ok = dmx_parse(bad_fmt[:])
 	testing.expect(t, !ok)
 
 	// Sample rate out of bounds (0 and > 96000).
-	bad_rate := [?]u8{3, 0, 0, 0, 4, 0, 0, 0, 128, 128, 128, 128}
+	bad_rate := u8.[3, 0, 0, 0, 4, 0, 0, 0, 128, 128, 128, 128]
 	_, _, ok = dmx_parse(bad_rate[:])
 	testing.expect(t, !ok)
 
 	// Count exceeds payload length.
-	truncated := [?]u8{3, 0, 0x11, 0x2B, 10, 0, 0, 0, 128, 128}
+	truncated := u8.[3, 0, 0x11, 0x2B, 10, 0, 0, 0, 128, 128]
 	_, _, ok = dmx_parse(truncated[:])
 	testing.expect(t, !ok)
 
@@ -65,7 +65,7 @@ sound_mixer_exact_tic_rate_and_stereo_pan :: proc(t: ^testing.T) {
 	testing.expect_value(t, total_frames, timed_stream.FRAME_RATE)
 
 	// Full positive sample (255), panned hard left (sep=0) and hard right (sep=254).
-	pcm := [?]u8{255, 255, 255, 255, 255, 255, 255, 255}
+	pcm := u8.[255, 255, 255, 255, 255, 255, 255, 255]
 	lump_buf: [DMX_HEADER_BYTES + 8]u8
 	lump := make_dmx_lump(lump_buf[:], 11025, pcm[:])
 

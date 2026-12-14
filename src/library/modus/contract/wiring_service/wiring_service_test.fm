@@ -15,7 +15,7 @@ op :: #import "modus:contract/operation"
 // Unknown command words, None, and max(u32) are refused before any field is read.
 @(test)
 command_from_record_refuses_unknown_and_zero_command_words :: proc(t: ^testing.T) {
-	bad_kinds := [?]u32{0, u32(max(Command_Kind)) + 1, 1 << 16, max(u32) - 1, max(u32)}
+	bad_kinds := u32.[0, u32(max(Command_Kind)) + 1, 1 << 16, max(u32) - 1, max(u32)]
 	for kind in bad_kinds {
 		rec := ring.Record{kind = kind, tag = 7, values = {1, 1, 0, 0, 0, 0, 0}}
 		cmd, ok := command_from_record(rec)
@@ -28,7 +28,7 @@ command_from_record_refuses_unknown_and_zero_command_words :: proc(t: ^testing.T
 // and non-zero trailing reserved words are refused on every command.
 @(test)
 command_from_record_refuses_invalid_fields_and_flags :: proc(t: ^testing.T) {
-	bad_slots := [?]u64{0, op.PROCESS_SLOTS_MOST, op.PROCESS_SLOTS_MOST + 1, max(u64)}
+	bad_slots := u64.[0, op.PROCESS_SLOTS_MOST, op.PROCESS_SLOTS_MOST + 1, max(u64)]
 	for slot in bad_slots {
 		_, ok := command_from_record({kind = u32(Command_Kind.List_Page), values = {slot, 1, 0, 0, 0, 0, 0}})
 		testing.expect(t, !ok, "List_Page accepted invalid slot %d")
@@ -42,7 +42,7 @@ command_from_record_refuses_invalid_fields_and_flags :: proc(t: ^testing.T) {
 
 	// Register_Process: zero process handle, handle > max(u32), mismatched module
 	// offset/size, mismatched Has_Wiring_Ring flag, and unknown flag bits.
-	bad_flag_words := [?]u64{1 << 5, 1 << 31, u64(max(u32)), u64(1) << 32, max(u64)}
+	bad_flag_words := u64.[1 << 5, 1 << 31, u64(max(u32)), u64(1) << 32, max(u64)]
 	for flag_word in bad_flag_words {
 		_, flags_ok := process_flags_from_word(flag_word)
 		testing.expect(t, !flags_ok, "unknown flag word %x accepted")
@@ -56,12 +56,12 @@ command_from_record_refuses_invalid_fields_and_flags :: proc(t: ^testing.T) {
 	}
 	// The principal: past the field, the largest word, and a flag bit with
 	// a principal past the field.
-	for principal_word in ([?]u64{REGISTER_PRINCIPAL_LIMIT << REGISTER_PRINCIPAL_SHIFT, max(u64) &~ u64(max(u32)), (REGISTER_PRINCIPAL_LIMIT << REGISTER_PRINCIPAL_SHIFT) | u64(transmute(u32)Process_Flags{.Can_Wire})}) {
+	for principal_word in (u64.[REGISTER_PRINCIPAL_LIMIT << REGISTER_PRINCIPAL_SHIFT, max(u64) &~ u64(max(u32)), (REGISTER_PRINCIPAL_LIMIT << REGISTER_PRINCIPAL_SHIFT) | u64(transmute(u32)Process_Flags{.Can_Wire})]) {
 		_, cmd_ok := command_from_record({kind = u32(Command_Kind.Register_Process), values = {1, 1, 4096, 4096, 5, 0, principal_word}})
 		testing.expect(t, !cmd_ok, "Register_Process accepted the principal word %x")
 	}
 	// The principal round-trips beside the flags, at its edges.
-	for principal in ([?]u64{0, 1, REGISTER_PRINCIPAL_LIMIT - 1}) {
+	for principal in (u64.[0, 1, REGISTER_PRINCIPAL_LIMIT - 1]) {
 		sent := Command{kind = .Register_Process, process = {1, 1}, module_offset = 4096, module_size = 4096, process_handle = 5, flags = {.Can_Wire}, principal = principal}
 		back, back_ok := command_from_record(command_to_record(sent))
 		testing.expect(t, back_ok)
@@ -104,7 +104,7 @@ command_from_record_refuses_invalid_fields_and_flags :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 
 	// Commit_Start_Wiring / Abort_Start_Wiring: batch_id 0 or > max(u32).
-	for bad_batch in ([?]u64{0, u64(max(u32)) + 1, max(u64)}) {
+	for bad_batch in (u64.[0, u64(max(u32)) + 1, max(u64)]) {
 		_, commit_ok := command_from_record({kind = u32(Command_Kind.Commit_Start_Wiring), values = {bad_batch, 2, 10, 0, 0, 0, 0}})
 		testing.expect(t, !commit_ok)
 		_, abort_ok := command_from_record({kind = u32(Command_Kind.Abort_Start_Wiring), values = {bad_batch, 0, 0, 0, 0, 0, 0}})
@@ -116,13 +116,13 @@ command_from_record_refuses_invalid_fields_and_flags :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 	_, ok = command_from_record({kind = u32(Command_Kind.Unwire), values = {1, 1, u64(max(u32)) + 1, u64(output.End_Word.Revoked), 0, 0, 0}})
 	testing.expect(t, !ok)
-	for bad_end in ([?]u64{0, u64(max(output.End_Word)) + 1, max(u64)}) {
+	for bad_end in (u64.[0, u64(max(output.End_Word)) + 1, max(u64)]) {
 		_, end_ok := command_from_record({kind = u32(Command_Kind.Unwire), values = {1, 1, 5, bad_end, 0, 0, 0}})
 		testing.expect(t, !end_ok, "Unwire accepted bad end word %d")
 	}
 
 	// Query: invalid Query_Kind, Machine_Totals with non-zero target, Asker_Count with zero target.
-	for bad_q in ([?]u64{0, u64(max(Query_Kind)) + 1, max(u64)}) {
+	for bad_q in (u64.[0, u64(max(Query_Kind)) + 1, max(u64)]) {
 		_, q_ok := command_from_record({kind = u32(Command_Kind.Query), values = {bad_q, 0, 0, 0, 0, 0, 0}})
 		testing.expect(t, !q_ok)
 	}
@@ -141,7 +141,7 @@ command_from_record_refuses_invalid_fields_and_flags :: proc(t: ^testing.T) {
 response_from_record_refuses_invalid_statuses_and_values :: proc(t: ^testing.T) {
 	_, ok := response_from_record({kind = 0}, .None)
 	testing.expect(t, !ok)
-	for bad_outcome in ([?]u32{u32(max(call_outcome.Call_Outcome)) + 1, 1 << 20, max(u32)}) {
+	for bad_outcome in (u32.[u32(max(call_outcome.Call_Outcome)) + 1, 1 << 20, max(u32)]) {
 		_, outcome_ok := response_from_record({kind = bad_outcome, tag = 1}, .Wire)
 		testing.expect(t, !outcome_ok, "bad response outcome %d accepted")
 	}
@@ -182,11 +182,11 @@ response_from_record_refuses_invalid_statuses_and_values :: proc(t: ^testing.T) 
 // serials, non-zero tags/trailing values, and impossible (cause, outcome) pairs.
 @(test)
 stop_notice_from_record_refuses_invalid_notices :: proc(t: ^testing.T) {
-	for bad_kind in ([?]u32{0, u32(max(Stop_Notice_Kind)) + 1, max(u32)}) {
+	for bad_kind in (u32.[0, u32(max(Stop_Notice_Kind)) + 1, max(u32)]) {
 		_, ok := stop_notice_from_record({kind = bad_kind, values = {1, 1, u64(op.Stop_Cause.Holder), 0, 0, 0, 0}})
 		testing.expect(t, !ok, "bad stop notice kind %d accepted")
 	}
-	for bad_slot in ([?]u64{0, op.PROCESS_SLOTS_MOST, max(u64)}) {
+	for bad_slot in (u64.[0, op.PROCESS_SLOTS_MOST, max(u64)]) {
 		_, ok := stop_notice_from_record({kind = u32(Stop_Notice_Kind.Process_Stopped), values = {bad_slot, 1, u64(op.Stop_Cause.Holder), 0, 0, 0, 0}})
 		testing.expect(t, !ok)
 	}
@@ -199,7 +199,7 @@ stop_notice_from_record_refuses_invalid_notices :: proc(t: ^testing.T) {
 	testing.expect(t, !ok)
 
 	// Invalid stop causes and impossible (cause, outcome) pairs.
-	bad_pairs := [?][2]u64 {
+	bad_pairs := ([2]u64 ).[
 		{u64(op.Stop_Cause.None), 0},
 		{u64(max(op.Stop_Cause)) + 1, 0},
 		{max(u64), 0},
@@ -208,7 +208,7 @@ stop_notice_from_record_refuses_invalid_notices :: proc(t: ^testing.T) {
 		{u64(op.Stop_Cause.Itself), max(u64)},
 		{u64(op.Stop_Cause.Holder), u64(op.Stop_Outcome.Done)},
 		{u64(op.Stop_Cause.Fault), u64(op.Stop_Outcome.Failed)},
-	}
+	]
 	for pair in bad_pairs {
 		_, pair_ok := stop_notice_from_record({kind = u32(Stop_Notice_Kind.Process_Stopped), values = {2, 9, pair[0], pair[1], 0, 0, 0}})
 		testing.expect(t, !pair_ok, "impossible stop pair (%d, %d) accepted")
@@ -255,7 +255,7 @@ region_payload_borders_refuse_corrupted_inputs :: proc(t: ^testing.T) {
 	_, ok := resolved_request_check(&bad_req)
 	testing.expect(t, !ok)
 	// List bytes too small and too large.
-	for bad_len in ([?]u32{0, 63, REGION_LIST_SIZE + 1, max(u32)}) {
+	for bad_len in (u32.[0, 63, REGION_LIST_SIZE + 1, max(u32)]) {
 		bad_req = req
 		bad_req.list_bytes = bad_len
 		_, ok = resolved_request_check(&bad_req)
@@ -320,7 +320,7 @@ region_payload_borders_refuse_corrupted_inputs :: proc(t: ^testing.T) {
 // Valid round-trip cases for commands, responses, stop notices, and region payloads.
 @(test)
 valid_commands_responses_and_stop_notices_round_trip :: proc(t: ^testing.T) {
-	commands := [?]Command {
+	commands := Command .[
 		{kind = .Register_Process, tag = 1, process = {3, 42}, module_offset = 4096, module_size = 8192, process_handle = 12, wiring_ring_handle = 13, flags = {.Is_Service, .Has_Wiring_Ring}},
 		{kind = .Grant_Asker_Budget, tag = 2, process = {4, 19}, budget_handle = 20},
 		{kind = .List_Page, tag = 3, process = {4, 19}},
@@ -333,7 +333,7 @@ valid_commands_responses_and_stop_notices_round_trip :: proc(t: ^testing.T) {
 		{kind = .Query, tag = 10, query_kind = .Machine_Totals},
 		{kind = .Query, tag = 11, query_kind = .Asker_Count, process = {4, 19}},
 		{kind = .Query, tag = 12, query_kind = .Process_Ends, process = {8, 99}},
-	}
+	]
 	for expected in commands {
 		rec := command_to_record(expected)
 		decoded, ok := command_from_record(rec)

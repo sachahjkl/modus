@@ -12,16 +12,16 @@ Encode_Image :: #type proc "c" (pixels: ^module.Table_Place, width, height, form
 check_images :: proc(address: uintptr) {
 	encode := transmute(Encode_Image)address
 	// Distinct components expose a red-blue swap or a lost alpha channel.
-	pixel := [?]u8{0x12, 0x34, 0x56, 0x78}
+	pixel := u8.[0x12, 0x34, 0x56, 0x78]
 	// The single PNG row has filter zero and a fixed Huffman block.
-	png := [?]u8{
+	png := u8.[
 		0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10,
 		0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1,
 		8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
 		0, 0, 0, 13, 0x49, 0x44, 0x41, 0x54, 0x78, 0x5e, 0x63, 0x10,
 		0x32, 0x09, 0xab, 0, 0, 2, 13, 1, 0x15, 0x15, 0xe1, 0xe3, 0x49,
 		0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
-	}
+	]
 	// BMP uses a 14-byte file header and a 108-byte V4 header with BGRA masks.
 	bmp: [14+108+4]u8
 	bmp[0], bmp[1], bmp[2], bmp[10], bmp[14] = 0x42, 0x4d, len(bmp), 122, 108
@@ -29,7 +29,7 @@ check_images :: proc(address: uintptr) {
 	bmp[56], bmp[59], bmp[62], bmp[69] = 255, 255, 255, 255
 	bmp[122], bmp[123], bmp[124], bmp[125] = 0x56, 0x34, 0x12, 0x78
 	// TGA has one raw packet in a run-length encoded true-colour image.
-	tga := [?]u8{0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8, 0, 0x56, 0x34, 0x12, 0x78}
+	tga := u8.[0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8, 0, 0x56, 0x34, 0x12, 0x78]
 
 	output: [len(bmp)+1]u8
 	for &byte in output do byte = 0xa5

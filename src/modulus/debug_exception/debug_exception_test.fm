@@ -21,7 +21,7 @@ byte_of :: proc(value: u8) -> Process_Byte {
 // an int1 whose byte before is not F1 or cannot be read.
 @(private = "file")
 a_status_bit_keeps_the_exception :: proc(t: ^testing.T) {
-	statuses := [?]u64{op.DEBUG_STATUS_STEP, 1, 2, 4, 8, op.DEBUG_STATUS_BREAKPOINTS, op.DEBUG_STATUS_STEP | 1, max(u64)}
+	statuses := u64.[op.DEBUG_STATUS_STEP, 1, 2, 4, 8, op.DEBUG_STATUS_BREAKPOINTS, op.DEBUG_STATUS_STEP | 1, max(u64)]
 	for status in statuses {
 		testing.expect(t, !int1_given_again(status, INT1, byte_of(0x90)), "status was dropped")
 		testing.expect(t, !int1_given_again(status, INT1, NO_BYTE), "status was dropped with no byte before")
@@ -32,7 +32,7 @@ a_status_bit_keeps_the_exception :: proc(t: ^testing.T) {
 // it, and when the byte before cannot be read either.
 @(private = "file")
 no_int1_at_the_address_keeps_the_exception :: proc(t: ^testing.T) {
-	for value in ([?]u8{0x00, 0xCC, 0xF0, 0xF2, 0xFF, 0x66}) {
+	for value in (u8.[0x00, 0xCC, 0xF0, 0xF2, 0xFF, 0x66]) {
 		testing.expect(t, !int1_given_again(0, byte_of(value), byte_of(0x90)), "non-int1 byte was taken for an int1")
 		testing.expect(t, !int1_given_again(0, byte_of(value), NO_BYTE), "non-int1 byte was taken for an int1 with no byte before")
 	}
@@ -63,7 +63,7 @@ an_unreadable_byte_before_is_not_f1 :: proc(t: ^testing.T) {
 // whose page before is not mapped, or the address 0).
 @(private = "file")
 an_int1_given_again_is_dropped :: proc(t: ^testing.T) {
-	for before in ([?]u8{0x00, 0x66, 0x90, 0xC3, 0xF0, 0xF2, 0xFF}) {
+	for before in (u8.[0x00, 0x66, 0x90, 0xC3, 0xF0, 0xF2, 0xFF]) {
 		testing.expect(t, int1_given_again(0, INT1, byte_of(before)), "byte before kept the exception")
 	}
 	testing.expect(t, int1_given_again(0, INT1, NO_BYTE))

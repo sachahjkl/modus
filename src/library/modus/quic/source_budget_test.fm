@@ -19,7 +19,7 @@ source_budget_refuses_invalid_limits_and_backwards_time_without_mutation :: proc
 	before := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
 	defer _rt.heap_free(before)
 	source_budget_table_init(table)
-	invalid_cases := [?]Source_Budget_Limits {
+	invalid_cases := Source_Budget_Limits .[
 		{attempts_per_second = 10, burst = 0, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH},
 		{attempts_per_second = 10, burst = -1, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH},
 		{attempts_per_second = -1, burst = 4, active_handshakes_limit = 2, prefix_length = SOURCE_RANGE_PREFIX_LENGTH},
@@ -28,7 +28,7 @@ source_budget_refuses_invalid_limits_and_backwards_time_without_mutation :: proc
 		{attempts_per_second = 10, burst = 4, active_handshakes_limit = 2, prefix_length = 0},
 		{attempts_per_second = 10, burst = 4, active_handshakes_limit = 2, prefix_length = 33},
 		{attempts_per_second = 10, burst = 4, active_handshakes_limit = 2, prefix_length = 255},
-	}
+	]
 	for bad in invalid_cases {
 		before^ = table^
 		testing.expect_value(t, source_budget_take(table, 0x0A00_0101, bad, 1_000_000), Source_Budget_Result.Invalid_Limits)
@@ -39,7 +39,7 @@ source_budget_refuses_invalid_limits_and_backwards_time_without_mutation :: proc
 	// without mutating any slot, bucket level, eviction count, or watermark.
 	testing.expect_value(t, source_budget_take(table, 0x0A00_0101, valid_limits, 1_000_000), Source_Budget_Result.Admitted)
 	before^ = table^
-	backwards_times := [?]u64{0, 1, 999_999}
+	backwards_times := u64.[0, 1, 999_999]
 	for past in backwards_times {
 		testing.expect_value(t, source_budget_take(table, 0x0A00_0101, valid_limits, past), Source_Budget_Result.Backwards_Time)
 		testing.expect(t, table^ == before^)

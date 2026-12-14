@@ -66,10 +66,10 @@ test_workspace_path_validation_and_split :: proc(t: ^testing.T) {
 	testing.expect(t, segments[2] == "main.fm")
 
 	// Rejected paths: traversal, absolute, trailing slash, empty segment, NUL, control.
-	bad_paths := [?]struct {
+	bad_paths := (struct {
 		path:     string,
 		expected: store.Object_Path_Problem,
-	}{
+	}).[
 		{"/etc/passwd", .Leading_Slash},
 		{"src/", .Trailing_Slash},
 		{"src//main.fm", .Empty_Segment},
@@ -79,7 +79,7 @@ test_workspace_path_validation_and_split :: proc(t: ^testing.T) {
 		{"src/./main.fm", .Dot_Segment},
 		{"src/a\x00b", .Bad_Byte},
 		{"src/bad\tname", .Bad_Byte},
-	}
+	]
 	for tc in bad_paths {
 		_, got := workspace_path_validate(tc.path, false)
 		testing.expectf(t, got == tc.expected, "path %q: expected %v, got %v", tc.path, tc.expected, got)

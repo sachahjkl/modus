@@ -30,14 +30,14 @@ Known_Pair :: struct {
 
 // Both weights of B612 have the same advances.
 @(private = "file")
-b612_advances := [?]Known_Advance{{'A', 1300}, {'V', 1300}, {'T', 1200}, {'o', 1200}, {'L', 1100}, {'y', 1100}, {'W', 1900}, {' ', 700}, {'M', 1800}, {'i', 600}, {'1', 1300}, {'.', 600}}
+b612_advances := Known_Advance.[{'A', 1300}, {'V', 1300}, {'T', 1200}, {'o', 1200}, {'L', 1100}, {'y', 1100}, {'W', 1900}, {' ', 700}, {'M', 1800}, {'i', 600}, {'1', 1300}, {'.', 600}]
 
 @(test)
 the_advances_and_the_pairs_of_b612 :: proc(t: ^testing.T) {
 	// "AV" and "VA" have no pair in B612: their adjustment is 0. "Wa" has
 	// one in the bold weight only.
-	regular_pairs := [?]Known_Pair{{'A', 'V', 0}, {'V', 'A', 0}, {'T', 'o', -100}, {'L', 'T', -100}, {'T', 'y', -100}, {'L', 'V', -150}, {'W', 'a', 0}}
-	bold_pairs := [?]Known_Pair{{'A', 'V', 0}, {'T', 'o', -100}, {'L', 'T', -100}, {'L', 'V', -150}, {'W', 'a', -100}}
+	regular_pairs := Known_Pair.[{'A', 'V', 0}, {'V', 'A', 0}, {'T', 'o', -100}, {'L', 'T', -100}, {'T', 'y', -100}, {'L', 'V', -150}, {'W', 'a', 0}]
+	bold_pairs := Known_Pair.[{'A', 'V', 0}, {'T', 'o', -100}, {'L', 'T', -100}, {'L', 'V', -150}, {'W', 'a', -100}]
 	Weight :: struct {
 		bytes:      []u8,
 		pairs:      []Known_Pair,
@@ -121,7 +121,7 @@ a_damaged_pair_table :: proc(t: ^testing.T) {
 		bytes:  [2]u8,
 		kind:   Font_Problem,
 	}
-	damages := [?]Damage {
+	damages := Damage .[
 		{at + KERN_VERSION_PLACE, {0x00, 0x01}, .Unknown_Format}, // The version 1 of the kern table of Apple.
 		{at + KERN_SUBTABLE_COUNT_PLACE, {0x00, 0x00}, .Unknown_Format}, // No subtable.
 		{subtable + KERN_SUBTABLE_VERSION_PLACE, {0x00, 0x01}, .Unknown_Format}, // The version of the subtable.
@@ -132,7 +132,7 @@ a_damaged_pair_table :: proc(t: ^testing.T) {
 		{subtable + KERN_SUBTABLE_PAIR_COUNT_PLACE, too_many_pairs, .Too_Short}, // More pairs than the table holds.
 		{first_pair + KERN_PAIR_RIGHT_PLACE, past_the_glyphs, .Unknown_Format}, // A right glyph past the glyphs of the font.
 		{first_pair + KERN_PAIR_LEFT_PLACE, {0xFF, 0xFF}, .Unknown_Format}, // A left glyph of 65535: past the glyphs, and it breaks the order.
-	}
+	]
 	for damage in damages {
 		copy(file, b612_regular)
 		file[damage.offset] = damage.bytes[0]

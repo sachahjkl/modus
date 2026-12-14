@@ -20,7 +20,7 @@ a_size_that_has_no_buffer_is_refused :: proc(t: ^testing.T) {
 		descriptor_size: u64,
 		problem:         Size_Problem,
 	}
-	refusals := [?]Refusal {
+	refusals := Refusal .[
 		{0, DESCRIPTOR_SIZE_MINIMUM, .Map_Empty},
 		{0, 0, .Map_Empty},
 		{DESCRIPTOR_SIZE_MINIMUM, 1, .Descriptor_Too_Small},
@@ -32,7 +32,7 @@ a_size_that_has_no_buffer_is_refused :: proc(t: ^testing.T) {
 		{limit - DESCRIPTOR_SIZE_MAXIMUM * MARGIN_DESCRIPTORS + 1, DESCRIPTOR_SIZE_MAXIMUM, .Too_Large},
 		{limit - DESCRIPTOR_SIZE_MINIMUM * MARGIN_DESCRIPTORS + 1, DESCRIPTOR_SIZE_MINIMUM, .Too_Large},
 		{limit, DESCRIPTOR_SIZE_MINIMUM, .Too_Large},
-	}
+	]
 	for refusal in refusals {
 		pages, problem := buffer_pages(refusal.needed_bytes, refusal.descriptor_size)
 		testing.expect(t, problem == refusal.problem && pages == 0, "a map of %d bytes with a step of %d gives %d pages and %v, not %v")
@@ -51,7 +51,7 @@ a_buffer_holds_the_map_and_its_margin :: proc(t: ^testing.T) {
 		descriptor_size: u64,
 		pages:           u64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{1, DESCRIPTOR_SIZE_MINIMUM, 1},
 		{DESCRIPTOR_SIZE_MINIMUM, DESCRIPTOR_SIZE_MINIMUM, 1},
 		{info.PAGE_SIZE - margin, DESCRIPTOR_SIZE_MINIMUM, 1},
@@ -65,7 +65,7 @@ a_buffer_holds_the_map_and_its_margin :: proc(t: ^testing.T) {
 		{limit - margin, DESCRIPTOR_SIZE_MINIMUM, BUFFER_PAGE_LIMIT},
 		// The largest step: its margin is 8 pages.
 		{info.PAGE_SIZE, DESCRIPTOR_SIZE_MAXIMUM, 1 + MARGIN_DESCRIPTORS * DESCRIPTOR_SIZE_MAXIMUM / info.PAGE_SIZE},
-	}
+	]
 	for one in cases {
 		pages, problem := buffer_pages(one.needed_bytes, one.descriptor_size)
 		testing.expect(t, problem == .None && pages == one.pages, "a map of %d bytes with a step of %d gives %d pages and %v, not %d pages")
@@ -272,7 +272,7 @@ a_usable_range_past_the_addresses_is_refused :: proc(t: ^testing.T) {
 		page_count: u64,
 		status:     Add_Status,
 	}
-	refusals := [?]Refusal {
+	refusals := Refusal .[
 		{1, 1, .Not_On_Page},
 		{info.PAGE_SIZE + 1, 1, .Not_On_Page},
 		{ADDRESS_LIMIT - 1, 1, .Not_On_Page},
@@ -281,7 +281,7 @@ a_usable_range_past_the_addresses_is_refused :: proc(t: ^testing.T) {
 		{top, 1, .Past_Address_Limit},
 		{info.PAGE_SIZE, max(u64), .Past_Address_Limit},
 		{0, ADDRESS_LIMIT / info.PAGE_SIZE + 1, .Past_Address_Limit},
-	}
+	]
 	for kind in ([]info.Memory_Kind{.Free, .Boot}) {
 		for refusal in refusals {
 			status := list_add(&list, refusal.start, refusal.page_count, kind)

@@ -191,22 +191,22 @@ universal_syllable_match :: proc "contextless" (categories: ^Syllable_Categories
 }
 
 @(rodata, private)
-universal_first_stage := [?]vector_font.Engine_Feature {
+universal_first_stage := vector_font.Engine_Feature .[
 	{{'l', 'o', 'c', 'l'}, SYLLABIC_GLOBAL},
 	{{'c', 'c', 'm', 'p'}, SYLLABIC_GLOBAL},
 	{{'n', 'u', 'k', 't'}, SYLLABIC_GLOBAL},
 	{{'a', 'k', 'h', 'n'}, SYLLABIC_GLOBAL},
-}
+]
 
 @(rodata, private)
-universal_repha_stage := [?]vector_font.Engine_Feature{{{'r', 'p', 'h', 'f'}, SYLLABIC_REPH}}
+universal_repha_stage := vector_font.Engine_Feature.[{{'r', 'p', 'h', 'f'}, SYLLABIC_REPH}]
 
 @(rodata, private)
-universal_pre_base_stage := [?]vector_font.Engine_Feature{{{'p', 'r', 'e', 'f'}, SYLLABIC_GLOBAL}}
+universal_pre_base_stage := vector_font.Engine_Feature.[{{'p', 'r', 'e', 'f'}, SYLLABIC_GLOBAL}]
 
 // The orthographic unit shaping group, in one stage.
 @(rodata, private)
-universal_basic_stage := [?]vector_font.Engine_Feature {
+universal_basic_stage := vector_font.Engine_Feature .[
 	{{'r', 'k', 'r', 'f'}, SYLLABIC_GLOBAL},
 	{{'a', 'b', 'v', 'f'}, SYLLABIC_GLOBAL},
 	{{'b', 'l', 'w', 'f'}, SYLLABIC_GLOBAL},
@@ -214,12 +214,12 @@ universal_basic_stage := [?]vector_font.Engine_Feature {
 	{{'p', 's', 't', 'f'}, SYLLABIC_GLOBAL},
 	{{'v', 'a', 't', 'u'}, SYLLABIC_GLOBAL},
 	{{'c', 'j', 'c', 't'}, SYLLABIC_GLOBAL},
-}
+]
 
 // The standard typographic presentation, with the common features of a
 // horizontal text.
 @(rodata, private)
-universal_presentation_stage := [?]vector_font.Engine_Feature {
+universal_presentation_stage := vector_font.Engine_Feature .[
 	{{'a', 'b', 'v', 's'}, SYLLABIC_GLOBAL},
 	{{'b', 'l', 'w', 's'}, SYLLABIC_GLOBAL},
 	{{'h', 'a', 'l', 'n'}, SYLLABIC_GLOBAL},
@@ -230,7 +230,7 @@ universal_presentation_stage := [?]vector_font.Engine_Feature {
 	{{'c', 'l', 'i', 'g'}, SYLLABIC_GLOBAL},
 	{{'l', 'i', 'g', 'a'}, SYLLABIC_GLOBAL},
 	{{'r', 'c', 'l', 't'}, SYLLABIC_GLOBAL},
-}
+]
 
 // The categories of the glyphs after the base, before which a repha
 // stops (POST_BASE_FLAGS64 of HarfBuzz).

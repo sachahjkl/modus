@@ -63,7 +63,7 @@ op :: #import "modus:contract/operation"
 
 CHILD_BUDGET_PAGES :: 256
 // Two child processes at a time: the debugged process and a second debugger.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_BUDGET_PAGES, CHILD_BUDGET_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_BUDGET_PAGES, CHILD_BUDGET_PAGES]
 // Two children at a time, each with two threads, plus its main thread and
 // waiting thread; the tool counts the module, its threads and child budgets.
 MODULE_BUDGET :: system.Stated_Budget{processes = 3, threads = 6}

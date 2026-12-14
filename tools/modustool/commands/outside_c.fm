@@ -199,7 +199,7 @@ compiler_seed :: proc(arena: ^memory.Arena, tc: Toolchain, consumer: string, cle
 		object_slice := collections.to_slice(&object_names)
 		sort_strings(object_slice)
 		link := collections.array_make(string, 0, memory.arena_allocator(arena))
-		for a in ([?]string{"-shared", "-nostdlib", "-Bsymbolic", "--gc-sections", "--build-id=none", "-z", "now", "-z", "relro", "-z", "defs"}) do _ = collections.append(&link, a)
+		for a in (string.["-shared", "-nostdlib", "-Bsymbolic", "--gc-sections", "--build-id=none", "-z", "now", "-z", "relro", "-z", "defs"]) do _ = collections.append(&link, a)
 		for entry in entries {
 			_ = collections.append(&link, "-u")
 			_ = collections.append(&link, entry)

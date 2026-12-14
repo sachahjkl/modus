@@ -25,13 +25,13 @@ run_archive_test :: proc() -> int {
 check_blob_cache :: proc(t: ^testing.T) {
 	// Equal indices must not alias different byte ranges.
 	data := [3]u8{1, 2, 3}
-	members := [?]Member{
+	members := Member.[
 		{path = "a", data = data[:2]},
 		{path = "b", data = data[1:]},
 		{path = "c", data = data[1:2]},
 		{path = "d", data = nil},
 		{path = "e", data = data[:], object_index = 1},
-	}
+	]
 	space: [4096]u8
 	arena := memory.arena_make(space[:])
 	expected, ok := members_hash(&arena, members[:])
@@ -68,13 +68,13 @@ check_folder_hash :: proc(t: ^testing.T) {
 	empty, _ := tree.hash_entries(nil)
 	children := [1]tree.Entry{{kind = .Object, name = "b", digest = standard.hash(nil)}}
 	child, _ := tree.hash_entries(children[:])
-	parents := [?]tree.Entry{
+	parents := tree.Entry.[
 		{kind = .Tree, name = "a", digest = child},
 		{kind = .Object, name = "a!", digest = standard.hash(nil)},
 		{kind = .Tree, name = "empty", digest = empty},
-	}
+	]
 	wanted, _ := tree.hash_entries(parents[:])
-	members := [?]Member{{path = "a/b"}, {path = "a!"}, {path = "empty", directory = true}}
+	members := Member.[{path = "a/b"}, {path = "a!"}, {path = "empty", directory = true}]
 	actual, ok := members_hash(&arena, members[:])
 	testing.expect(t, ok && actual == blake3.Hash(wanted))
 }
@@ -90,18 +90,18 @@ check_archive :: proc(t: ^testing.T) {
 		_, file := member_of({name = string(path[:2 * levels + 1]), entry_type = .Regular})
 		testing.expect(t, (folder == .None) == (levels == store.NESTING_LIMIT) && file == folder)
 	}
-	for name in ([?]string{"/file", "../file", "a/../b", "a/./b", "a//b", "a/", "."}) {
+	for name in (string.["/file", "../file", "a/../b", "a/./b", "a//b", "a/", "."]) {
 		_, bad := member_of({name = name, entry_type = .Regular})
 		testing.expect(t, bad == .Path)
 	}
-	for kind in ([?]tar.Entry_Type{.Symlink, .Link, .Fifo, .Block_Device, .Char_Device, .Gnu_Sparse}) {
+	for kind in (tar.Entry_Type.[.Symlink, .Link, .Fifo, .Block_Device, .Char_Device, .Gnu_Sparse]) {
 		_, bad := member_of({name = "file", entry_type = kind})
 		testing.expect(t, bad == .Kind)
 	}
-	for name in ([?]string{"./a", "a/b"}) {
+	for name in (string.["./a", "a/b"]) {
 		writer := tar.tar_writer_init()
 		defer tar.tar_writer_destroy(&writer)
-		for path in ([?]string{"a!", name, "a"}) {
+		for path in (string.["a!", name, "a"]) {
 			testing.expect(t, tar.tar_write_entry(&writer, {name = path, entry_type = .Regular}) == .None)
 		}
 		data, built := tar.tar_writer_finish(&writer)

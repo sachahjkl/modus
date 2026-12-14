@@ -397,7 +397,7 @@ BYTES_AREA_PAGES :: 2048
 #assert(RUNS_AREA_PAGES == (RUN_CAPACITY * size_of(Run) + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 #assert(BYTES_AREA_PAGES == (BYTE_CAPACITY + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 // The three ring buffers of kept terminal lines created before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{LINES_AREA_PAGES, RUNS_AREA_PAGES, BYTES_AREA_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[LINES_AREA_PAGES, RUNS_AREA_PAGES, BYTES_AREA_PAGES]
 
 // The start objects, the floor window and WORKING_MEMORY_PAGES hold the lines,
 // two full surfaces of the reference screen simultaneously during a resize,

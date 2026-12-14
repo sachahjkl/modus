@@ -55,51 +55,51 @@ Tag_Alias :: struct {
 
 // Pinned CLDR 49 / RFC 5646 deprecated primary language aliases.
 @(private = "file", rodata)
-LANGUAGE_ALIASES := [?]Tag_Alias{
+LANGUAGE_ALIASES := Tag_Alias.[
 	{deprecated = "iw", canonical = "he"},
 	{deprecated = "in", canonical = "id"},
 	{deprecated = "ji", canonical = "yi"},
 	{deprecated = "mo", canonical = "ro"},
 	{deprecated = "jw", canonical = "jv"},
 	{deprecated = "tl", canonical = "fil"},
-}
+]
 
 // Pinned CLDR 49 deprecated region aliases.
 @(private = "file", rodata)
-REGION_ALIASES := [?]Tag_Alias{
+REGION_ALIASES := Tag_Alias.[
 	{deprecated = "BU", canonical = "MM"},
 	{deprecated = "DD", canonical = "DE"},
 	{deprecated = "YU", canonical = "RS"},
 	{deprecated = "ZR", canonical = "CD"},
 	{deprecated = "TP", canonical = "TL"},
-}
+]
 
 // Pinned CLDR 49 valid primary language subtags supported by modus packs.
 @(private = "file", rodata)
-VALID_LANGUAGES := [?]string{
+VALID_LANGUAGES := string.[
 	"ar", "bn", "de", "el", "en", "es", "fil", "fr", "gu", "he", "hi",
 	"id", "it", "ja", "jv", "km", "kn", "ko", "ml", "my", "nl", "or",
 	"pa", "pl", "pt", "ro", "ru", "sr", "sv", "ta", "te", "th", "tr",
 	"uk", "und", "vi", "yi", "zh",
-}
+]
 
 // Pinned CLDR 49 valid ISO 15924 script subtags.
 @(private = "file", rodata)
-VALID_SCRIPTS := [?]string{
+VALID_SCRIPTS := string.[
 	"Arab", "Bali", "Beng", "Cyrl", "Deva", "Grek", "Gujr", "Guru",
 	"Hang", "Hani", "Hans", "Hant", "Hebr", "Java", "Khmr", "Knda",
 	"Latn", "Mlym", "Mymr", "Orya", "Sund", "Taml", "Telu", "Thai",
 	"Tibt",
-}
+]
 
 // Pinned CLDR 49 valid ISO 3166-1 / UN M.49 region subtags.
 @(private = "file", rodata)
-VALID_REGIONS := [?]string{
+VALID_REGIONS := string.[
 	"001", "419", "BE", "BR", "CA", "CD", "CH", "CN", "DE", "EG", "ES",
 	"FR", "GB", "HK", "ID", "IL", "IN", "IT", "JP", "KR", "MM", "MX",
 	"NL", "PL", "PT", "RO", "RS", "RU", "SA", "SE", "SG", "TH", "TL",
 	"TR", "TW", "UA", "US", "VN",
-}
+]
 
 @(private = "file")
 is_ascii_alpha :: proc "contextless" (ch: u8) -> bool {

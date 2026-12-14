@@ -21,7 +21,7 @@ edit_store_validate_refuses_invalid_names_and_accepts_bounds :: proc(t: ^testing
 	testing.expect_value(t, refusal, Edit_Store_Refusal.Too_Long)
 
 	// Bad bytes: NUL, '/', control, invalid UTF-8.
-	bad := [?]string{"a/b", "a\x00b", "a\nb", "\x1b", "\xff"}
+	bad := string.["a/b", "a\x00b", "a\nb", "\x1b", "\xff"]
 	for name in bad {
 		refusal, _ = edit_store_validate(name)
 		testing.expect(t, refusal == .Bad_Byte, "store %q gave %v")
@@ -69,7 +69,7 @@ edit_path_validate_refuses_bad_paths_and_splits_valid_ones :: proc(t: ^testing.T
 	testing.expect_value(t, refusal, Edit_Path_Refusal.Bad_Segment)
 
 	// Bad segments: leading '/', trailing '/', '//', '.', '..', control, invalid UTF-8.
-	bad_paths := [?]string{
+	bad_paths := string.[
 		"/",
 		"/a",
 		"a/",
@@ -81,7 +81,7 @@ edit_path_validate_refuses_bad_paths_and_splits_valid_ones :: proc(t: ^testing.T
 		"a/b\x00c",
 		"a/b\nc",
 		"a/\xff",
-	}
+	]
 	for path in bad_paths {
 		refusal, _ = edit_path_validate(path)
 		testing.expect(t, refusal == .Bad_Segment, "path %q gave %v")
@@ -112,13 +112,13 @@ edit_target_read_refuses_corrupt_pages_and_accepts_valid_one :: proc(t: ^testing
 	_, _, ok := edit_target_read(nil)
 	testing.expect(t, !ok)
 
-	bad_cases := [?]Edit_Target{
+	bad_cases := Edit_Target.[
 		{},
 		{store_length = EDIT_TARGET_STORE_LIMIT + 1, path_length = 1},
 		{store_length = 1, path_length = EDIT_TARGET_PATH_LIMIT + 1},
 		{store_length = 1, path_length = 2, store = {0 = 'a'}, path = {0 = '.', 1 = '.'}},
 		{store_length = 3, path_length = 1, store = {0 = 'a', 1 = '/', 2 = 'b'}, path = {0 = 'x'}},
-	}
+	]
 	for &item, idx in bad_cases {
 		_, _, valid := edit_target_read(&item)
 		testing.expect(t, !valid, "bad target %d was accepted")

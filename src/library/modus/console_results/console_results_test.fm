@@ -297,7 +297,7 @@ table_with_a_total_past_its_rows :: proc(t: ^testing.T) {
 	draw_table(&sink, table.file, 1, test_table_bytes(table), 20, "", 18)
 	expected := "slot  name  pages\n" + "   1  x         1\n" + "   2  y         1\n" + "16 rows more are not shown\n" + "18 rows of Process\n"
 	testing.expect_value(t, drawn_text(drawn), expected)
-	for total in ([?]int{0, 1, -5}) {
+	for total in (int.[0, 1, -5]) {
 		drawn^ = {}
 		draw_table(&sink, table.file, 1, test_table_bytes(table), 20, "", total)
 		testing.expect(t, strings.has_suffix(drawn_text(drawn), "   2  y         1\n2 rows of Process\n"), "total below row count must count actual rows")
@@ -377,11 +377,11 @@ a_field_states_its_integer_unit :: proc(t: ^testing.T) {
 		testing.expect_value(t, item.integer_unit, unit)
 		testing.expect(t, module.field_integer_unit_valid(item))
 	}
-	refused := [?]Column{
+	refused := Column.[
 		{name = "used", type = .Integer, detail = 8, integer_unit = {kind = .Size, unit = u8(max(value_kinds.Size_Unit)) + 1}},
 		{name = "used", type = .Integer, detail = 8, integer_unit = {kind = .Module, unit = 0}},
 		{name = "name", type = .Text, detail = 8, integer_unit = value_kinds.size_in(.Bytes)},
-	}
+	]
 	for column in refused {
 		one := [1]Column{column}
 		buffer: [1024]u8
@@ -421,7 +421,7 @@ table_cells_have_the_color_of_their_value_kind :: proc(t: ^testing.T) {
 	expected := "name     count  used (pages)  wait (ms)\n" + "console      3           120         45\n" + "log         12             7       1500\n" + "2 rows of Usage\n"
 	testing.expect_value(t, drawn_text(drawn), expected)
 	// In the order of the rows; each text is found after the one before it.
-	cells := [?]Cell_Kind{
+	cells := Cell_Kind.[
 		{"console", .None},
 		{"3", .Number},
 		{"120", .Size},
@@ -430,7 +430,7 @@ table_cells_have_the_color_of_their_value_kind :: proc(t: ^testing.T) {
 		{"12", .Number},
 		{"7", .Size},
 		{"1500", .Time},
-	}
+	]
 	after := -1
 	for cell in cells {
 		part, number, found := drawn_part_of(drawn, cell.text, after)
@@ -523,14 +523,14 @@ a_field_states_its_kind :: proc(t: ^testing.T) {
 	testing.expect(t, !broken_ok)
 	// A kind on a field that it does not fit makes a description that the
 	// contract refuses, and the drawer then draws no field of it.
-	refused := [?]Column{
+	refused := Column.[
 		{name = "check", type = .Integer, detail = 4, kind = .Hash},
 		{name = "level", type = .Integer, detail = 1, unsigned = true, kind = .Status},
 		{name = "level", type = .Integer, detail = 1, kind = .Status, contract_enum = .Log_Level},
 		{name = "writer", type = .Text, detail = 8, kind = .Hexadecimal},
 		{name = "module", type = .Bytes, detail = 4},
 		{name = "module", type = .Bytes, detail = value_kinds.HASH_FIELD_BYTES + 1, kind = .Hash},
-	}
+	]
 	for column in refused {
 		one := [1]Column{column}
 		buffer: [1024]u8
@@ -573,7 +573,7 @@ table_cells_have_the_part_of_their_field_kind :: proc(t: ^testing.T) {
 	expected := "level         check  writer   module\n" + "Warning  0x00001a2b  storage  0a00ff01\n" + "4        0xffffffff  log      00000000\n" + "2 rows of Fact_Sample\n"
 	testing.expect_value(t, drawn_text(drawn), expected)
 	// In the order of the rows; each text is found after the one before it.
-	cells := [?]Cell_Part{
+	cells := Cell_Part.[
 		{"Warning", .Status, .Status},
 		{"0x00001a2b", .Number, .Number},
 		{"storage", .Module, .Module},
@@ -582,7 +582,7 @@ table_cells_have_the_part_of_their_field_kind :: proc(t: ^testing.T) {
 		{"0xffffffff", .Number, .Number},
 		{"log", .Module, .Module},
 		{"00000000", .Version, .Version},
-	}
+	]
 	after := -1
 	for cell in cells {
 		part, number, found := drawn_part_of(drawn, cell.text, after)
@@ -631,11 +631,11 @@ a_cell_of_fact_values_is_its_raw_form :: proc(t: ^testing.T) {
 	testing.expect(t, second.text == "" && second.part == .Number)
 	third := cell_of(rows[2 * row_size:][:row_size], item, cell_buffer[:])
 	testing.expect_value(t, len(third.text), 2 * value_kinds.FACT_VALUES_FIELD_BYTES)
-	refused := [?]Column{
+	refused := Column.[
 		{name = "values", type = .Bytes, detail = value_kinds.FACT_VALUES_FIELD_BYTES - 1, kind = .Fact_Values},
 		{name = "values", type = .Bytes, detail = 1, kind = .Fact_Values},
 		{name = "values", type = .Integer, detail = 8, kind = .Fact_Values},
-	}
+	]
 	for column in refused {
 		one := [1]Column{column}
 		refused_buffer: [1024]u8

@@ -34,12 +34,12 @@ expect_guards :: proc(t: ^testing.T, buffer: []u8, first, count: int, location :
 the_edges_of_the_values_in_each_order :: proc(t: ^testing.T) {
 	// 0, 1, the largest value, and a value whose bytes all differ, at the
 	// offset 0 and at the last offset where the number fits.
-	values_16 := [?]u16{0, 1, max(u16), 0x0102}
-	values_32 := [?]u32{0, 1, max(u32), 0x0102_0304}
-	values_64 := [?]u64{0, 1, max(u64), 0x0102_0304_0506_0708}
-	offsets_16 := [?]int{0, BUFFER_SIZE - 2}
-	offsets_32 := [?]int{0, BUFFER_SIZE - 4}
-	offsets_64 := [?]int{0, BUFFER_SIZE - 8}
+	values_16 := u16.[0, 1, max(u16), 0x0102]
+	values_32 := u32.[0, 1, max(u32), 0x0102_0304]
+	values_64 := u64.[0, 1, max(u64), 0x0102_0304_0506_0708]
+	offsets_16 := int.[0, BUFFER_SIZE - 2]
+	offsets_32 := int.[0, BUFFER_SIZE - 4]
+	offsets_64 := int.[0, BUFFER_SIZE - 8]
 	for value in values_16 {
 		for offset in offsets_16 {
 			buffer := guarded()

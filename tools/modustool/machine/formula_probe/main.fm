@@ -176,13 +176,13 @@ build_system :: proc(ctx: ^system.Context) -> string {
 	if reason := compare_compiler(&plan); len(reason) > 0 do return reason
 	if reason := build_c_part(&plan); len(reason) > 0 do return reason
 	if reason := compare_modules(&plan); len(reason) > 0 do return reason
-	kernel_defines := [?]Define{
+	kernel_defines := Define.[
 		{"TARGET_OS", "Freestanding"},
 		{"TEST_BUILD_CHECKS_LOCK_ORDER", "false"},
 		{"TEST_BUILD_CHECKS_FRAME_SUMS", "false"},
 		{"TEST_BUILD_CHECKS_PLACEMENT", "false"},
 		{"KERNEL_EDGE_COUNTERS", "false"},
-	}
+	]
 	if reason := compare(&plan, kernel_build, "kernel_formula.o", kernel_reference, true, kernel_defines[:]); len(reason) > 0 do return reason
 	image_start := system.nanoseconds()
 	system.log_text("signed image")
@@ -199,11 +199,11 @@ build_system :: proc(ctx: ^system.Context) -> string {
 		if reason := verify(plan.image, plan.target); len(reason) > 0 do return reason
 	} else if blake3.hash(plan.image) != image_hash do return "the signed image hash differs"
 	system.log(.Info, "time signed image us ", (system.nanoseconds() - image_start) / 1000)
-	defines := [?]Define{
+	defines := Define.[
 		{"TARGET_OS", "Freestanding"}, {"SELF_TEST", "0"},
 		{"KERNEL_MODULE", "../../../../../boot/kernel"}, {"BOOT_IMAGE", "../../../../../boot/image"},
 		{"SYSTEM_KEY", "../../../../../boot/key"},
-	}
+	]
 	return compare(&plan, boot_build, "BOOTX64.EFI", nil, false, defines[:])
 }
 

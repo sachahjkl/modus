@@ -15,7 +15,7 @@ Known :: struct {
 // February in 2024, the year 2038 of 32 bits, 2100 (no leap year: 100 and
 // not 400), a date before 1970, and the example of RFC 9110.
 @(rodata)
-known_dates := [?]Known {
+known_dates := Known .[
 	{0, {1970, 1, 1, 0, 0, 0, .Thursday}},
 	{951782400, {2000, 2, 29, 0, 0, 0, .Tuesday}},
 	{951868800, {2000, 3, 1, 0, 0, 0, .Wednesday}},
@@ -26,7 +26,7 @@ known_dates := [?]Known {
 	{-86400, {1969, 12, 31, 0, 0, 0, .Wednesday}},
 	{784111777, {1994, 11, 6, 8, 49, 37, .Sunday}},
 	{1794410000, {2026, 11, 11, 15, 13, 20, .Wednesday}},
-}
+]
 
 @(test)
 known_dates_both_ways :: proc(t: ^testing.T) {
@@ -126,11 +126,11 @@ readings_that_are_refused :: proc(t: ^testing.T) {
 twelve_hours :: proc(t: ^testing.T) {
 	base := Clock_Reading{second = 0, minute = 0, day = 0x01, month = 0x01, year = 0x30}
 	midnight := seconds_of({year = 2030, month = 1, day = 1})
-	cases := [?]struct {
+	cases := (struct {
 		hour:  u8,
 		valid: bool,
 		value: i64,
-	}{{0x12, true, 0}, {0x92, true, 12}, {0x83, true, 15}, {0x01, true, 1}, {0x00, false, 0}, {0x13, false, 0}, {0x93, false, 0}}
+	}).[{0x12, true, 0}, {0x92, true, 12}, {0x83, true, 15}, {0x01, true, 1}, {0x00, false, 0}, {0x13, false, 0}, {0x93, false, 0}]
 	for item in cases {
 		reading := base
 		reading.hour = item.hour

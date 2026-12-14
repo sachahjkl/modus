@@ -38,10 +38,10 @@ event_to_deliver_again_keeps_the_events_of_the_machine :: proc(t: ^testing.T) {
 	testing.expect_value(t, event_to_deliver_again(event_injection_word(.Software_Interrupt, 0x80, false, 0)), u64(0))
 	testing.expect_value(t, event_to_deliver_again(event_injection_word(.Exception, GUEST_VECTOR_BREAKPOINT, false, 0)), u64(0))
 	testing.expect_value(t, event_to_deliver_again(event_injection_word(.Exception, GUEST_VECTOR_OVERFLOW, false, 0)), u64(0))
-	for type in ([?]u64{1, 5, 6, 7}) {
+	for type in (u64.[1, 5, 6, 7]) {
 		testing.expect(t, event_to_deliver_again(EVENT_VALID | (type << EVENT_TYPE_SHIFT)) == 0, "unknown event type delivered")
 	}
-	for word in ([?]u64{event_injection_word(.External_Interrupt, 0x30, false, 0), event_injection_word(.Non_Maskable_Interrupt, 2, false, 0), event_injection_word(.Exception, 14, true, 2), event_injection_word(.Exception, 0, false, 0)}) {
+	for word in (u64.[event_injection_word(.External_Interrupt, 0x30, false, 0), event_injection_word(.Non_Maskable_Interrupt, 2, false, 0), event_injection_word(.Exception, 14, true, 2), event_injection_word(.Exception, 0, false, 0)]) {
 		testing.expect(t, event_to_deliver_again(word) == word, "event not preserved")
 	}
 }
@@ -88,7 +88,7 @@ injected_software_interrupt_is_delivered_again :: proc(t: ^testing.T) {
 	next, still = event_after_exit(0, 0x1002, pending)
 	testing.expect_value(t, next, u64(0))
 	testing.expect_value(t, still, Pending_Injection{})
-	for vector in ([?]u8{GUEST_VECTOR_BREAKPOINT, GUEST_VECTOR_OVERFLOW}) {
+	for vector in (u8.[GUEST_VECTOR_BREAKPOINT, GUEST_VECTOR_OVERFLOW]) {
 		word := event_injection_word(.Exception, vector, false, 0)
 		next, still = event_after_exit(word, 0x2000, {event = word, address = 0x2000})
 		testing.expect(t, next == word && still.event == word, "injected exception not preserved")
@@ -106,14 +106,14 @@ injected_software_interrupt_is_delivered_again :: proc(t: ^testing.T) {
 
 @(private = "file")
 next_instruction_only_for_injected_instruction_events :: proc(t: ^testing.T) {
-	for word in ([?]u64{event_injection_word(.Software_Interrupt, 0x80, false, 0), event_injection_word(.Software_Interrupt, 0, false, 0), event_injection_word(.Exception, GUEST_VECTOR_BREAKPOINT, false, 0), event_injection_word(.Exception, GUEST_VECTOR_OVERFLOW, false, 0)}) {
+	for word in (u64.[event_injection_word(.Software_Interrupt, 0x80, false, 0), event_injection_word(.Software_Interrupt, 0, false, 0), event_injection_word(.Exception, GUEST_VECTOR_BREAKPOINT, false, 0), event_injection_word(.Exception, GUEST_VECTOR_OVERFLOW, false, 0)]) {
 		testing.expect(t, event_needs_next_instruction(word), "instruction event needs next instruction")
 		address, needed := next_instruction_of_injection(word, {event = word, address = 0x7C02})
 		testing.expect(t, needed && address == 0x7C02, "missing next instruction address")
 		_, needed = next_instruction_of_injection(word, {})
 		testing.expect(t, !needed, "unexpected next instruction with no injection")
 	}
-	for word in ([?]u64{0, max(u64) &~ EVENT_VALID, event_injection_word(.External_Interrupt, 0x80, false, 0), event_injection_word(.Non_Maskable_Interrupt, 2, false, 0), event_injection_word(.Exception, 6, false, 0), event_injection_word(.Exception, 14, true, 0)}) {
+	for word in (u64.[0, max(u64) &~ EVENT_VALID, event_injection_word(.External_Interrupt, 0x80, false, 0), event_injection_word(.Non_Maskable_Interrupt, 2, false, 0), event_injection_word(.Exception, 6, false, 0), event_injection_word(.Exception, 14, true, 0)]) {
 		testing.expect(t, !event_needs_next_instruction(word), "non-instruction event needs no next instruction")
 		_, needed := next_instruction_of_injection(word, {event = word, address = 1})
 		testing.expect(t, !needed, "non-instruction event returned next instruction")
@@ -146,7 +146,7 @@ system_registers_offsets :: proc(t: ^testing.T) {
 		offset: int,
 		value:  u64,
 	}
-	expected := [?]Written{{0x448, registers.fs_base}, {0x458, registers.gs_base}, {0x600, registers.star}, {0x608, registers.lstar}, {0x618, registers.sfmask}, {0x620, registers.kernel_gs_base}}
+	expected := Written.[{0x448, registers.fs_base}, {0x458, registers.gs_base}, {0x600, registers.star}, {0x608, registers.lstar}, {0x618, registers.sfmask}, {0x620, registers.kernel_gs_base}]
 	for offset := 0; offset < CONTROL_BLOCK_BYTES; offset += 8 {
 		word := u64(0)
 		for index in 0 ..< 8 {
@@ -180,7 +180,7 @@ system_registers_read_masks :: proc(t: ^testing.T) {
 	for &value in block {
 		value = 0xFF
 	}
-	for offset in ([?]int{STATE_FS_BASE, STATE_GS_BASE, STATE_LONG_SYSTEM_CALL_TARGET, STATE_KERNEL_GS_BASE}) {
+	for offset in (int.[STATE_FS_BASE, STATE_GS_BASE, STATE_LONG_SYSTEM_CALL_TARGET, STATE_KERNEL_GS_BASE]) {
 		for index in 0 ..< 8 {
 			block[offset + index] = index == 5 ? 0x80 : 0
 		}
@@ -209,7 +209,7 @@ time_stamp_counter_intercepts_and_interrupt_state_offsets :: proc(t: ^testing.T)
 
 @(private = "file")
 interrupt_shadow_write_and_read :: proc(t: ^testing.T) {
-	for shadow in ([?]u8{0, 1}) {
+	for shadow in (u8.[0, 1]) {
 		block: [CONTROL_BLOCK_BYTES]u8
 		for &value in block {
 			value = 0xA5
@@ -245,7 +245,7 @@ interrupt_shadow_write_and_read :: proc(t: ^testing.T) {
 
 @(private = "file")
 instruction_exit_lengths :: proc(t: ^testing.T) {
-	for code in ([?]u64{0, 0x41, 0x51, 0x6D, 0x6F, 0x72, 0x78, 0x7B, 0x7D, 0x86, 0x88, 0x400, max(u64)}) {
+	for code in (u64.[0, 0x41, 0x51, 0x6D, 0x6F, 0x72, 0x78, 0x7B, 0x7D, 0x86, 0x88, 0x400, max(u64)]) {
 		_, named := instruction_exit_length(code)
 		testing.expect(t, !named, "unknown exit code named an instruction")
 	}
@@ -294,23 +294,23 @@ event_service_of_each_state :: proc(t: ^testing.T) {
 	closed := op.Guest_Registers{}
 	shadow := op.Guest_Registers{rflags = INTERRUPT_FLAG, interrupt_shadow = 1}
 	closed_in_shadow := op.Guest_Registers{interrupt_shadow = 1}
-	for registers in ([?]op.Guest_Registers{open, closed, shadow, closed_in_shadow}) {
-		for held in ([?]bool{false, true}) {
+	for registers in (op.Guest_Registers.[open, closed, shadow, closed_in_shadow]) {
+		for held in (bool.[false, true]) {
 			testing.expect(t, event_service(registers, .None, held) == .None, "none request must give None")
 		}
 	}
-	for kind in ([?]op.Guest_Inject_Kind{.Non_Maskable_Interrupt, .Exception, .Software_Interrupt}) {
-		for registers in ([?]op.Guest_Registers{open, closed, shadow, closed_in_shadow}) {
+	for kind in (op.Guest_Inject_Kind.[.Non_Maskable_Interrupt, .Exception, .Software_Interrupt]) {
+		for registers in (op.Guest_Registers.[open, closed, shadow, closed_in_shadow]) {
 			testing.expect(t, event_service(registers, kind, true) == .Wait, "event behind held event must wait")
 		}
 	}
-	for registers in ([?]op.Guest_Registers{open, closed, shadow, closed_in_shadow}) {
+	for registers in (op.Guest_Registers.[open, closed, shadow, closed_in_shadow]) {
 		testing.expect(t, event_service(registers, .External_Interrupt, true) == .Wait_Then_Window, "external interrupt behind held event must Wait_Then_Window")
 	}
 	testing.expect_value(t, event_service(closed, .External_Interrupt, false), Event_Service.Open_Window)
 	testing.expect_value(t, event_service(shadow, .External_Interrupt, false), Event_Service.Open_Window)
 	testing.expect_value(t, event_service(closed_in_shadow, .External_Interrupt, false), Event_Service.Open_Window)
-	for kind in ([?]op.Guest_Inject_Kind{.Non_Maskable_Interrupt, .Exception, .Software_Interrupt}) {
+	for kind in (op.Guest_Inject_Kind.[.Non_Maskable_Interrupt, .Exception, .Software_Interrupt]) {
 		testing.expect(t, event_service(closed, kind, false) == .Inject, "non-external event must Inject")
 	}
 	testing.expect_value(t, event_service(open, .External_Interrupt, false), Event_Service.Inject)
@@ -376,7 +376,7 @@ switched_entry_bits_never_both :: proc(t: ^testing.T) {
 	testing.expect(t, write_ok && write_bits == ENTRY_WRITE | ENTRY_NO_EXECUTE)
 	fetch_bits, fetch_ok := switched_entry_bits(false, true)
 	testing.expect(t, fetch_ok && fetch_bits == 0)
-	for bits in ([?]u64{write_bits, fetch_bits}) {
+	for bits in (u64.[write_bits, fetch_bits]) {
 		writable := bits & ENTRY_WRITE != 0
 		executable := bits & ENTRY_NO_EXECUTE == 0
 		testing.expect(t, !(writable && executable), "bits are both writable and executable")
@@ -387,7 +387,7 @@ switched_entry_bits_never_both :: proc(t: ^testing.T) {
 switching_page_edges :: proc(t: ^testing.T) {
 	BASE :: u64(0x20_0000)
 	PAGES :: u64(512)
-	for address in ([?]u64{0, BASE - 1, BASE + PAGES * 4096, BASE + PAGES * 4096 + 1, max(u64)}) {
+	for address in (u64.[0, BASE - 1, BASE + PAGES * 4096, BASE + PAGES * 4096 + 1, max(u64)]) {
 		_, ok := switching_page_of(BASE, PAGES, address)
 		testing.expect(t, !ok, "outside address accepted")
 	}
@@ -457,7 +457,7 @@ fault_answer_tries_each_fact :: proc(t: ^testing.T) {
 		answer: Fault_Answer,
 		about:  string,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{Fault_Facts{}, .Refused, "no mapping"},
 		{Fault_Facts{switching = true, write = true}, .Refused, "a switching fact with no mapping"},
 		{Fault_Facts{mapped = true, switching = true, has_access = true, committed = true, has_entry = true, slot_no_access = true, present = true, write = true}, .Refused, "a slot No_Access"},
@@ -469,7 +469,7 @@ fault_answer_tries_each_fact :: proc(t: ^testing.T) {
 		{Fault_Facts{mapped = true, switching = true, has_access = true, committed = true, has_entry = true, present = true, write = true, execute = true}, .Page_Give, "a write and a fetch at once"},
 		{Fault_Facts{mapped = true, switching = true, has_access = true, committed = true, has_entry = true, present = true, allows = true, write = true}, .Allowed, "an entry that allows it"},
 		{Fault_Facts{mapped = true, switching = true, has_access = true, committed = true, has_entry = true, present = false, execute = true}, .Give_Switched, "a page on first use"},
-	}
+	]
 	for case_of in cases {
 		testing.expect(t, fault_answer(case_of.facts) == case_of.answer, case_of.about)
 	}

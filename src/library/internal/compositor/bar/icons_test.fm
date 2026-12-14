@@ -13,7 +13,7 @@ _ft :: #import "std:testing"
 each_icon_stays_in_its_square :: proc(t: ^testing.T) {
 	UNITS :: 64 // A coordinate of a record is in 1/64 pixel.
 	for icon in Icon {
-		for corner in ([?][2]int{{0, 0}, {37, 5}, {-16, -16}}) {
+		for corner in (([2]int).[{0, 0}, {37, 5}, {-16, -16}]) {
 			records: [32]interface.Draw_Record
 			table := interface.Draw_Table{records = records[:]}
 			icon_records(&table, corner.x, corner.y, icon, 0xFFFFFF, 0x3F7CC4)

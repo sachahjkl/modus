@@ -10,7 +10,7 @@
 // size and the place of its kind. Each kind then reads back from its word.
 @(test)
 a_word_of_an_entry_kind_that_names_no_kind :: proc(t: ^testing.T) {
-	refused_words := [?]u64{u64(max(Entry_Kind)) + 1, 0x100, max(u64)}
+	refused_words := u64.[u64(max(Entry_Kind)) + 1, 0x100, max(u64)]
 	for word in refused_words {
 		_, ok := entry_kind_of_word(word)
 		testing.expect(t, !ok, "the word names no kind of an entry, and it is taken")
@@ -45,7 +45,7 @@ entry_name_bounds_and_refusals :: proc(t: ^testing.T) {
 	}
 	name_255 := string(a_buf[:255])
 	name_64 := string(b_buf[:])
-	valid_names := [?]string{"a", name_64, "Rapport annuel 2026 – comptes consolidés et annexes (version finale).pdf", name_255}
+	valid_names := string.["a", name_64, "Rapport annuel 2026 – comptes consolidés et annexes (version finale).pdf", name_255]
 	for valid in valid_names {
 		r, _, _ := name_refusal(valid)
 		testing.expect(t, r == .None, "expected valid name")
@@ -60,7 +60,7 @@ entry_name_bounds_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, r_over, Name_Refusal.Too_Long)
 
 	// Forbidden names and bytes.
-	bad_names := [?]string{".", "..", "a/b", "a\x00b", "a\nb"}
+	bad_names := string.[".", "..", "a/b", "a\x00b", "a\nb"]
 	for bad in bad_names {
 		r_bad, _, _ := name_refusal(bad)
 		testing.expect_value(t, r_bad, Name_Refusal.Bad_Byte)
@@ -71,7 +71,7 @@ entry_name_bounds_and_refusals :: proc(t: ^testing.T) {
 // 64 GiB, 1 TiB, DISK_BLOCKS_MAX, DISK_BLOCKS_MAX + 1, and max(u64).
 @(test)
 disk_geometry_multi_gib_and_overflow :: proc(t: ^testing.T) {
-	bad_blocks := [?]u64{0, 1, DISK_BLOCKS_MAX + 1, max(u64)}
+	bad_blocks := u64.[0, 1, DISK_BLOCKS_MAX + 1, max(u64)]
 	for bad in bad_blocks {
 		testing.expect(t, !disk_blocks_valid(bad), "block count must be refused")
 		_, ok_bytes := disk_bytes(bad)
@@ -133,7 +133,7 @@ root_validation_edges :: proc(t: ^testing.T) {
 		testing.expect(t, !root_valid(&wrong_magic, blocks_64gib))
 		testing.expect_value(t, root_format_reading(&wrong_magic).refusal, format_header.Header_Refusal.Other_Magic)
 	}
-	bad_versions := [?]u32{0, format_header.identity(.Store_Root).version - 1, format_header.identity(.Store_Root).version + 1, max(u32)}
+	bad_versions := u32.[0, format_header.identity(.Store_Root).version - 1, format_header.identity(.Store_Root).version + 1, max(u32)]
 	for version in bad_versions {
 		wrong_version := root
 		wrong_version.format.version = version
@@ -155,7 +155,7 @@ root_validation_edges :: proc(t: ^testing.T) {
 	wrong_check.check ~= 1
 	testing.expect(t, !root_valid(&wrong_check, blocks_64gib))
 
-	bad_disk_blocks := [?]u64{0, 1, DISK_BLOCKS_MAX + 1, max(u64)}
+	bad_disk_blocks := u64.[0, 1, DISK_BLOCKS_MAX + 1, max(u64)]
 	for blocks in bad_disk_blocks {
 		bad := root
 		bad.disk_blocks = blocks
@@ -163,7 +163,7 @@ root_validation_edges :: proc(t: ^testing.T) {
 		testing.expect(t, !root_valid(&bad, max(u64)), "a root of invalid blocks is taken")
 	}
 
-	page_counts := [?]u64{0, 1, STORE_PAGE_CAPACITY, STORE_PAGE_CAPACITY + 1, max(u64)}
+	page_counts := u64.[0, 1, STORE_PAGE_CAPACITY, STORE_PAGE_CAPACITY + 1, max(u64)]
 	for pages, index in page_counts {
 		item := root
 		item.store_page_count = pages
@@ -181,8 +181,8 @@ the_store_table_holds_thousands_of_stores :: proc(t: ^testing.T) {
 	testing.expect(t, STORE_CAPACITY > 10000)
 	testing.expect_value(t, offset_of(Root, store_pages), 72)
 	testing.expect_value(t, offset_of(Root, check), BLOCK_SIZE - 8)
-	numbers := [?]int{0, 62, 63, 64, STORE_CAPACITY - 1}
-	expected := [?][2]int{{0, 0}, {0, 62}, {1, 0}, {1, 1}, {STORE_PAGE_CAPACITY - 1, STORES_OF_A_PAGE - 1}}
+	numbers := int.[0, 62, 63, 64, STORE_CAPACITY - 1]
+	expected := ([2]int).[{0, 0}, {0, 62}, {1, 0}, {1, 1}, {STORE_PAGE_CAPACITY - 1, STORES_OF_A_PAGE - 1}]
 	for number, index in numbers {
 		page, cell := store_place(number)
 		testing.expect_value(t, page, expected[index][0])
@@ -198,7 +198,7 @@ store_flags_border_refuses_unknown_bits :: proc(t: ^testing.T) {
 	testing.expect(t, empty_ok && empty == {})
 	unv, unv_ok := store_flags_of_word(u64(1) << u64(Store_Flag.Unversioned))
 	testing.expect(t, unv_ok && unv == {.Unversioned})
-	bad_flags := [?]u64{2, 3, 1 << 1, 1 << 63, max(u64)}
+	bad_flags := u64.[2, 3, 1 << 1, 1 << 63, max(u64)]
 	for bad in bad_flags {
 		_, ok := store_flags_of_word(bad)
 		testing.expect(t, !ok, "store_flags_of_word must refuse unknown bit mask")

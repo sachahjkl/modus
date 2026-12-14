@@ -136,12 +136,12 @@ full_ring_at_lock_keeps_erase_owed_and_retries_until_room_or_stop :: proc(t: ^te
 @(test)
 seat_check_refuses_before_taking_key_and_machine_alone_refused_past_starting :: proc(t: ^testing.T) {
 	// seat_next refuses Machine_Alone in every state past Starting.
-	non_starting := [?]principals.Seat{
+	non_starting := principals.Seat.[
 		{state = .Session, in_front = principals.MACHINE},
 		{state = .Chooser},
 		{state = .Unlock_Window},
 		{state = .Session, in_front = 1},
-	}
+	]
 	for s in non_starting {
 		next, ok := principals.seat_next(s, .Machine_Alone)
 		testing.expect(t, !ok, "Machine_Alone must be refused past Starting")
@@ -164,10 +164,10 @@ seat_check_refuses_before_taking_key_and_machine_alone_refused_past_starting :: 
 	testing.expect_value(t, unlock_precheck(1, .In_Front, false, unlock_window).outcome, call_outcome.Call_Outcome.Wrong_State)
 	testing.expect_value(t, unlock_precheck(1, .Locked, true, unlock_window).outcome, call_outcome.Call_Outcome.Wrong_State)
 
-	refusing_seats := [?]principals.Seat{
+	refusing_seats := principals.Seat.[
 		{state = .Starting},
 		{state = .Session, in_front = 1},
-	}
+	]
 	for bad_seat in refusing_seats {
 		c := unlock_precheck(1, .Locked, false, bad_seat)
 		testing.expect(t, !c.ok)

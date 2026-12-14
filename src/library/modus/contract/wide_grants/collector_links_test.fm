@@ -148,7 +148,7 @@ a_source_that_breaks_a_rule_opens_no_link :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Space_Refusal.Space_Held)
 	// The windows of the budget, less the three of the act spaces, hold
 	// the space above and twelve more; the next one is refused.
-	names := [?]string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}
+	names := string.["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]
 	#assert(len(names) + 1 + ACT_SPACES_RESERVED == 16)
 	for name, index in names {
 		_, each := link_open(&fixture.links, &fixture.store, u32(10 + index), bytes_of(name), bytes_of("log"), link_terms(.Keep, 4, .Keeps), LINK_RECORD_SIZE)

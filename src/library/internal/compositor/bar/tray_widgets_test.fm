@@ -11,8 +11,8 @@
 // the order, and the one at the front when a handle is there twice.
 @(test)
 settings_raise_names_only_a_window_by_its_handle :: proc(t: ^testing.T) {
-	ring_memories := [?]u32{40, 41, 42, 41}
-	for word in ([?]u64{0, u64(max(u32)) + 1, max(u64), 43}) {
+	ring_memories := u32.[40, 41, 42, 41]
+	for word in (u64.[0, u64(max(u32)) + 1, max(u64), 43]) {
 		position, found := settings_raise_target(ring_memories[:], word)
 		tray_expect_refused(t, position, found, word)
 	}
@@ -22,7 +22,7 @@ settings_raise_names_only_a_window_by_its_handle :: proc(t: ^testing.T) {
 	testing.expect(t, found && position == 0)
 	position, found = settings_raise_target(ring_memories[:], 41)
 	testing.expect(t, found && position == 3)
-	biggest := [?]u32{max(u32)}
+	biggest := u32.[max(u32)]
 	position, found = settings_raise_target(biggest[:], u64(max(u32)))
 	testing.expect(t, found && position == 0)
 }
@@ -73,7 +73,7 @@ tray_box_holds :: proc(outer, inner: Tray_Box) -> bool {
 // back from its own word.
 @(test)
 a_word_that_names_no_tray_widget_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u64{4, 5, 255, 256, 1 << 32, max(u64) - 1, max(u64)}) {
+	for word in (u64.[4, 5, 255, 256, 1 << 32, max(u64) - 1, max(u64)]) {
 		widget, ok := tray_widget_of_word(word)
 		testing.expect(t, !ok && widget == .None, "invalid tray widget word accepted")
 	}
@@ -138,7 +138,7 @@ the_tray_buttons_keep_apart_and_in_the_bar :: proc(t: ^testing.T) {
 @(test)
 the_tray_of_a_column_stacks_from_its_foot :: proc(t: ^testing.T) {
 	for edge in TRAY_COLUMN_EDGES {
-		for size in ([?][2]int{{1280, 720}, {1920, 1080}, {640, 200}}) {
+		for size in (([2]int).[{1280, 720}, {1920, 1080}, {640, 200}]) {
 			layout := placed({}, edge, size[0], size[1])
 			cx, cy, cw, ch := box(layout)
 			column := tray_box_of(cx, cy, cw, ch)
@@ -267,7 +267,7 @@ the_cards_open_away_from_the_bar_edge :: proc(t: ^testing.T) {
 		for screen_width in TRAY_SCREEN_WIDTHS {
 			layout := placed({}, edge, screen_width, TRAY_SCREEN_HEIGHT)
 			for widget in TRAY_WIDGETS_WITH_CARD {
-				for count in ([?]int{0, 1, NOTIFICATION_HISTORY_CAPACITY}) {
+				for count in (int.[0, 1, NOTIFICATION_HISTORY_CAPACITY]) {
 					x, y, width, height := tray_card(layout, screen_width, widget, count)
 					button_x, button_y, button_width, button_height := tray_widget_button(layout, screen_width, widget)
 					switch edge {
@@ -327,7 +327,7 @@ the_notification_card_grows_with_the_history :: proc(t: ^testing.T) {
 			testing.expect(t, ok && tray_box_holds(card, {x, y, width, height}))
 			testing.expect(t, y >= card.y + BORDER + NOTIFICATION_HEAD_HEIGHT)
 		}
-		for index in ([?]int{-1, 3, NOTIFICATION_HISTORY_CAPACITY, max(int)}) {
+		for index in (int.[-1, 3, NOTIFICATION_HISTORY_CAPACITY, max(int)]) {
 			_, _, _, _, ok := notification_row(layout, 1920, 3, index)
 			testing.expect(t, !ok, "out-of-range notification row had place")
 		}
@@ -395,7 +395,7 @@ the_parts_of_the_control_center_are_where_the_eye_sees_them :: proc(t: ^testing.
 // the card.
 @(test)
 clear_all_is_in_the_head_of_a_history_only :: proc(t: ^testing.T) {
-	for count in ([?]int{0, -1, min(int)}) {
+	for count in (int.[0, -1, min(int)]) {
 		_, _, _, _, ok := tray_part_place({}, 1920, .Clear_All, count)
 		testing.expect(t, !ok, "Clear all placed with empty history")
 	}
@@ -524,7 +524,7 @@ the_history_of_the_notifications_keeps_the_newest :: proc(t: ^testing.T) {
 	testing.expect(t, !notification_history_add(&history, "", "a body", 10, true))
 	testing.expect_value(t, history.count, 0)
 	testing.expect(t, !notification_history_clear(&history))
-	titles := [?]string{"one", "two", "three", "four", "five", "six", "seven"}
+	titles := string.["one", "two", "three", "four", "five", "six", "seven"]
 	for title, index in titles {
 		testing.expect(t, notification_history_add(&history, title, "", i64(index), true))
 	}
@@ -592,7 +592,7 @@ the_month_has_its_length_and_its_first_weekday :: proc(t: ^testing.T) {
 		month, day:   int,
 		days, column: int,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{2026, 11, 22, 30, 6}, // 2026-11-01 was a Sunday.
 		{2026, 1, 1, 31, 3}, // A Thursday.
 		{2026, 2, 28, 28, 6}, // A Sunday.
@@ -602,7 +602,7 @@ the_month_has_its_length_and_its_first_weekday :: proc(t: ^testing.T) {
 		{2100, 2, 15, 28, 0}, // Not leap by the rule of 100: a Monday.
 		{1970, 1, 1, 31, 3}, // Day 0, a Thursday.
 		{2026, 3, 31, 31, 6}, // 31 days from a Sunday: the sixth row.
-	}
+	]
 	for item in cases {
 		month := calendar_month_of(noon_of(item.year, item.month, item.day))
 		testing.expect(t, month.year == item.year && month.month == item.month && month.today == item.day, "calendar date mismatch")
@@ -652,7 +652,7 @@ the_cells_around_a_month_belong_to_its_neighbours :: proc(t: ^testing.T) {
 	march := calendar_month_of(noon_of(2024, 3, 1)) // After a leap February.
 	day, in_month = calendar_cell(march, 0, 0)
 	testing.expect(t, day == 26 && !in_month)
-	for cell in ([?][2]int{{-1, 0}, {0, -1}, {CALENDAR_ROWS, 0}, {0, CALENDAR_COLUMNS}, {max(int), max(int)}, {min(int), 0}}) {
+	for cell in (([2]int).[{-1, 0}, {0, -1}, {CALENDAR_ROWS, 0}, {0, CALENDAR_COLUMNS}, {max(int), max(int)}, {min(int), 0}]) {
 		day, in_month = calendar_cell(november, cell[0], cell[1])
 		testing.expect(t, day == 0 && !in_month, "outside cell had day")
 		_, _, _, _, ok := calendar_cell_place({}, 1920, cell[0], cell[1])

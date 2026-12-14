@@ -96,7 +96,7 @@ associate_profile :: proc "contextless" (s: ^Radio_Session, ssid: []u8, bssid: [
 	   material.nonce == ([32]u8{}) || material.pmk == ([32]u8{}) do return .Configuration
 	copy(profile.ssid[:], ssid)
 	// The profile identifies exactly one BSSID on one channel.
-	channels := [?]u16{channel}
+	channels := u16.[channel]
 	match: [1]Network
 	found, issue := scan_networks(s, channels[:], match[:], &profile.bssid, &profile)
 	if issue != .None do return issue

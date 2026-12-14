@@ -50,7 +50,7 @@ POINTER_MEASURE_FRAMES :: 256
 // theme file: X is a black square of 2 pixels, . a white one, the point is
 // the top left square.
 @(rodata)
-pointer_arrow_without_theme := [?]string {
+pointer_arrow_without_theme := string .[
 	"X       ",
 	"XX      ",
 	"X.X     ",
@@ -62,7 +62,7 @@ pointer_arrow_without_theme := [?]string {
 	"X..XXXXX",
 	"X.X     ",
 	"XX      ",
-}
+]
 POINTER_ARROW_SQUARE :: 2
 
 pointer_theme: []u8 // A theme file that pointer_pictures.validate accepted, or nil.

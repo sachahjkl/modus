@@ -48,7 +48,7 @@ window_scale_of_a_buffer_at_its_edges :: proc(t: ^testing.T) {
 		size:  u32,
 		shift: u8,
 	}
-	cases := [?]Case{{0, 0}, {1, 0}, {65535, 0}, {65536, 1}, {131070, 1}, {131071, 2}, {1 << 20, 5}, {1 << 29, 14}, {1 << 30, 14}, {max(u32), 14}}
+	cases := Case.[{0, 0}, {1, 0}, {65535, 0}, {65536, 1}, {131070, 1}, {131071, 2}, {1 << 20, 5}, {1 << 29, 14}, {1 << 30, 14}, {max(u32), 14}]
 	for item in cases {
 		testing.expect(t, window_scale_of_buffer(item.size) == item.shift, "window_scale_of_buffer matches expected shift")
 	}

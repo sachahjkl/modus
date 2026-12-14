@@ -313,14 +313,14 @@ guest_builder_bridge_refuses_each_bad_end_of_the_guest :: proc(t: ^testing.T) {
 		mode:    Fake_Guest_Mode,
 		refusal: pr.Recipe_Refusal,
 	}
-	cases := [?]Bad_End_Case{
+	cases := Bad_End_Case.[
 		{.Nonzero_Exit, .Builder_Failed},
 		{.Damaged_Output, .Malformed_Output},
 		{.Write_Past_Bound, .Output_Too_Large},
 		{.Hang, .Builder_Timed_Out},
 		{.Interrupts_Only, .Builder_Timed_Out},
 		{.Write_Input, .Sandbox_Violation},
-	}
+	]
 	for each in cases {
 		test := guest_test_make(each.mode)
 		defer guest_test_end(test)
@@ -464,7 +464,7 @@ guest_builder_bridge_failed_keep_keeps_nothing :: proc(t: ^testing.T) {
 // no input read, nothing packed and no run.
 @(test)
 guest_builder_bridge_prepares_the_guest_before_the_inputs :: proc(t: ^testing.T) {
-	for refusal in ([?]pr.Recipe_Refusal{.Cache_Miss, .Memory_Past_Bound}) {
+	for refusal in (pr.Recipe_Refusal.[.Cache_Miss, .Memory_Past_Bound]) {
 		test := guest_test_make(.Success)
 		defer guest_test_end(test)
 		test.fake.prepare_refusal = refusal
@@ -570,7 +570,7 @@ edge_inputs :: proc(edge: ^Edge_Test, inputs: []pr.Recipe_Input) {
 // more is refused before the guest runs.
 @(test)
 guest_builder_bridge_input_tree_depth :: proc(t: ^testing.T) {
-	for levels in ([?]int{7, 8}) {
+	for levels in (int.[7, 8]) {
 		edge := edge_make()
 		defer edge_end(edge)
 		blob := edge_blob(edge, "deep\n")
@@ -620,7 +620,7 @@ guest_builder_bridge_input_cycle_ends :: proc(t: ^testing.T) {
 // 8 directories that name one tree of 512 files of one blob.
 @(test)
 guest_builder_bridge_input_file_count :: proc(t: ^testing.T) {
-	for extra in ([?]bool{false, true}) {
+	for extra in (bool.[false, true]) {
 		edge := edge_make(4 * 1024 * 1024, 4 * 1024 * 1024)
 		defer edge_end(edge)
 		blob := edge_blob(edge, "x")
@@ -689,7 +689,7 @@ guest_builder_bridge_input_path_arena_full :: proc(t: ^testing.T) {
 @(test)
 guest_builder_bridge_input_path_length :: proc(t: ^testing.T) {
 	name_buf: [64]u8
-	for last in ([?]int{57, 58}) {
+	for last in (int.[57, 58]) {
 		edge := edge_make()
 		defer edge_end(edge)
 		blob := edge_blob(edge, "long\n")

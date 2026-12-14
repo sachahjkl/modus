@@ -533,25 +533,25 @@ Accented_Letter :: struct {
 // so the dead key then gives the accent and the letter.
 @(rodata)
 @(private)
-circumflex_letters := [?]Accented_Letter{{'a', 'â'}, {'e', 'ê'}, {'i', 'î'}, {'o', 'ô'}, {'u', 'û'}, {'A', 'Â'}, {'E', 'Ê'}, {'I', 'Î'}, {'O', 'Ô'}, {'U', 'Û'}}
+circumflex_letters := Accented_Letter.[{'a', 'â'}, {'e', 'ê'}, {'i', 'î'}, {'o', 'ô'}, {'u', 'û'}, {'A', 'Â'}, {'E', 'Ê'}, {'I', 'Î'}, {'O', 'Ô'}, {'U', 'Û'}]
 @(rodata)
 @(private)
-diaeresis_letters := [?]Accented_Letter{{'a', 'ä'}, {'e', 'ë'}, {'i', 'ï'}, {'o', 'ö'}, {'u', 'ü'}, {'y', 'ÿ'}, {'A', 'Ä'}, {'E', 'Ë'}, {'I', 'Ï'}, {'O', 'Ö'}, {'U', 'Ü'}}
+diaeresis_letters := Accented_Letter.[{'a', 'ä'}, {'e', 'ë'}, {'i', 'ï'}, {'o', 'ö'}, {'u', 'ü'}, {'y', 'ÿ'}, {'A', 'Ä'}, {'E', 'Ë'}, {'I', 'Ï'}, {'O', 'Ö'}, {'U', 'Ü'}]
 @(rodata)
 @(private)
-tilde_letters := [?]Accented_Letter{{'a', 'ã'}, {'o', 'õ'}, {'n', 'ñ'}, {'A', 'Ã'}, {'O', 'Õ'}, {'N', 'Ñ'}}
+tilde_letters := Accented_Letter.[{'a', 'ã'}, {'o', 'õ'}, {'n', 'ñ'}, {'A', 'Ã'}, {'O', 'Õ'}, {'N', 'Ñ'}]
 @(rodata)
 @(private)
-grave_letters := [?]Accented_Letter{{'a', 'à'}, {'e', 'è'}, {'i', 'ì'}, {'o', 'ò'}, {'u', 'ù'}, {'A', 'À'}, {'E', 'È'}, {'I', 'Ì'}, {'O', 'Ò'}, {'U', 'Ù'}}
+grave_letters := Accented_Letter.[{'a', 'à'}, {'e', 'è'}, {'i', 'ì'}, {'o', 'ò'}, {'u', 'ù'}, {'A', 'À'}, {'E', 'È'}, {'I', 'Ì'}, {'O', 'Ò'}, {'U', 'Ù'}]
 @(rodata)
 @(private)
-acute_letters := [?]Accented_Letter{{'a', 'á'}, {'e', 'é'}, {'i', 'í'}, {'o', 'ó'}, {'u', 'ú'}, {'y', 'ý'}, {'A', 'Á'}, {'E', 'É'}, {'I', 'Í'}, {'O', 'Ó'}, {'U', 'Ú'}, {'Y', 'Ý'}}
+acute_letters := Accented_Letter.[{'a', 'á'}, {'e', 'é'}, {'i', 'í'}, {'o', 'ó'}, {'u', 'ú'}, {'y', 'ý'}, {'A', 'Á'}, {'E', 'É'}, {'I', 'Í'}, {'O', 'Ó'}, {'U', 'Ú'}, {'Y', 'Ý'}]
 @(rodata)
 @(private)
-ring_letters := [?]Accented_Letter{{'a', 'å'}, {'A', 'Å'}}
+ring_letters := Accented_Letter.[{'a', 'å'}, {'A', 'Å'}]
 @(rodata)
 @(private)
-cedilla_letters := [?]Accented_Letter{{'c', 'ç'}, {'C', 'Ç'}}
+cedilla_letters := Accented_Letter.[{'c', 'ç'}, {'C', 'Ç'}]
 
 @(private)
 raw_key_entry :: proc "contextless" (layout: settings.Keyboard_Layout, held: Level_Keys, code: u32) -> rune {

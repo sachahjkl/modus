@@ -57,9 +57,9 @@ LARGE_TABLE_PAGES :: 640
 CALL_HOST_BUDGET_PAGES :: 512
 #assert(CALL_HOST_BUDGET_PAGES == system.CALL_HOST_PAGES)
 // The 65536-reading table allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{LARGE_TABLE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[LARGE_TABLE_PAGES]
 // The two call hosts (sample and hostile_exports) started before ready.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{CALL_HOST_BUDGET_PAGES, CALL_HOST_BUDGET_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[CALL_HOST_BUDGET_PAGES, CALL_HOST_BUDGET_PAGES]
 // Itself and two call hosts; the tool counts the module, its threads, its
 // window at the largest scale, its start objects and its child budgets.
 MODULE_BUDGET :: system.Stated_Budget{processes = 3, threads = 3, window_width = WIDTH, window_height = HEIGHT}

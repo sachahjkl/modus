@@ -163,20 +163,20 @@ image_selection :: proc(arena: ^memory.Arena, release: bool, profile: Image_Prof
 	selection.modules = selection_modules(arena, &reader, descriptions) or_return
 	if profile == .Browser_Desktop {
 		if !image_has_module(selection.modules, "compositor") || !image_has_module(selection.modules, "terminal") do return
-		for renderer in ([?]string{"dom_terminal", "serial_terminal", "grid_terminal"}) {
+		for renderer in (string.["dom_terminal", "serial_terminal", "grid_terminal"]) {
 			if image_has_module(selection.modules, renderer) do return
 		}
 	}
 	if profile == .Browser_Console {
 		if !image_has_module(selection.modules, "console") || !image_has_module(selection.modules, "dom_terminal") do return
-		for excluded in ([?]string{"compositor", "terminal", "drawing", "interface_module", "grid_terminal", "serial_terminal", "input"}) {
+		for excluded in (string.["compositor", "terminal", "drawing", "interface_module", "grid_terminal", "serial_terminal", "input"]) {
 			if image_has_module(selection.modules, excluded) do return
 		}
 	}
 	if profile == .Console {
 		if !image_has_module(selection.modules, "console") || !image_has_module(selection.modules, "serial_terminal") do return
 		// A screen must not redirect the serial console to another renderer.
-		for renderer in ([?]string{"compositor", "grid_terminal", "dom_terminal", "terminal"}) {
+		for renderer in (string.["compositor", "grid_terminal", "dom_terminal", "terminal"]) {
 			if image_has_module(selection.modules, renderer) do return
 		}
 	}

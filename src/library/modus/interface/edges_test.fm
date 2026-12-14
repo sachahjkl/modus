@@ -127,14 +127,14 @@ rectangles_inside_the_pixels_draw_their_coverage :: proc(t: ^testing.T) {
 	Box :: struct {
 		left, top, right, bottom: i32,
 	}
-	boxes := [?]Box{
+	boxes := Box.[
 		{3 * UNITS + 1, 2 * UNITS + 21, 20 * UNITS - 1, 9 * UNITS + 43},
 		{30 * UNITS + 10, 4 * UNITS + 10, 30 * UNITS + 50, 4 * UNITS + 30},
 		{5 * UNITS + 40, 20 * UNITS + 2, 40 * UNITS + 60, 20 * UNITS + 9},
 		{-3 * UNITS - 17, -2 * UNITS - 5, 4 * UNITS + 33, 3 * UNITS + 1},
 		{55 * UNITS + 3, 30 * UNITS + 63, 70 * UNITS + 5, 40 * UNITS + 1},
 		{10 * UNITS, 25 * UNITS, 22 * UNITS, 31 * UNITS},
-	}
+	]
 	colors := [2]Draw_Color{draw_record.opaque(0x00C08040), draw_record.with_alpha(0x0020A0F0, 140)}
 	for color in colors {
 		memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
@@ -347,7 +347,7 @@ the_writers_inside_the_pixels_refuse_what_the_border_refuses :: proc(t: ^testing
 	Line :: struct {
 		start_x, start_y, end_x, end_y: i32,
 	}
-	refused := [?]Line{{5, 5, 5, 5}, {0, 0, SPAN + 1, 0}, {0, 0, 0, -SPAN - 1}, {draw_record.COORDINATE_UNIT_LIMIT + 1, 0, 0, 0}}
+	refused := Line.[{5, 5, 5, 5}, {0, 0, SPAN + 1, 0}, {0, 0, 0, -SPAN - 1}, {draw_record.COORDINATE_UNIT_LIMIT + 1, 0, 0, 0}]
 	for line in refused {
 		memory := (^Edges_Tables)(_rt.heap_alloc(size_of(Edges_Tables)))
 		table := Draw_Table{records = memory.records[:], text = memory.text[:]}

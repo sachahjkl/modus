@@ -38,7 +38,7 @@ compute_session_budget_refuses_starvation_and_keeps_machine_reserve :: proc(t: ^
 	testing.expect(t, !ok, "slots exceeding spare processes must be refused")
 
 	// Valid allocations keep strict machine reserve for 1 and 4 named sessions.
-	for slots in ([?]u64{1, 2, 4}) {
+	for slots in (u64.[1, 2, 4]) {
 		per, fit := compute_session_budget(machine, reserve, slots)
 		testing.expect(t, fit)
 		testing.expect(t, per.pages * slots + reserve.pages <= machine.pages)
@@ -53,7 +53,7 @@ compute_session_budget_refuses_starvation_and_keeps_machine_reserve :: proc(t: ^
 
 	// Small-host scaling: 1-CPU, 2-CPU, and 4-CPU machines all reserve a strict
 	// machine floor and open a positive session budget.
-	for cpus in ([?]u64{1, 2, 4}) {
+	for cpus in (u64.[1, 2, 4]) {
 		small := machine
 		small.processor = cpus * 1_000_000
 		scaled_reserve := machine_reserve_for(small)

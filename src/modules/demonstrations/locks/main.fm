@@ -60,9 +60,9 @@ op :: #import "modus:contract/operation"
 BOARD_PAGES :: 1
 LOCKER_BUDGET_PAGES :: 1024
 // The shared benchmark board page allocated before starting the lockers.
-MODULE_START_OBJECTS :: [?]system.Start_Object{BOARD_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[BOARD_PAGES]
 // Four locker child processes started with fixed budgets.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{LOCKER_BUDGET_PAGES, LOCKER_BUDGET_PAGES, LOCKER_BUDGET_PAGES, LOCKER_BUDGET_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[LOCKER_BUDGET_PAGES, LOCKER_BUDGET_PAGES, LOCKER_BUDGET_PAGES, LOCKER_BUDGET_PAGES]
 #assert(len(MODULE_START_BUDGETS) == lockers.LOCKER_CAPACITY)
 // The window presents before starting the lockers and sequential checks; the
 // tool counts the module, its threads, its window at the largest scale, the

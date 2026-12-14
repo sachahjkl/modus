@@ -46,7 +46,7 @@ browser_cache_url_path_refuses_each_wrong_request :: proc(t: ^testing.T) {
 	hash := blake3.hash(transmute([]u8)string("an object"))
 	output: [BROWSER_CACHE_PATH_LIMIT]u8
 	// The kinds 0 and 3 and the largest word name no member.
-	bad_kinds := [?]u8{0, 3, 0xFF}
+	bad_kinds := u8.[0, 3, 0xFF]
 	for word in bad_kinds {
 		written, status := browser_cache_url_path(Browser_Cache_Object_Kind(word), hash, output[:])
 		testing.expect_value(t, status, Browser_Cache_Status.Invalid_Request)
@@ -94,7 +94,7 @@ browser_cache_verify_blob_refuses_each_wrong_body :: proc(t: ^testing.T) {
 	// An all-zero hash, even for bytes that hash to anything.
 	testing.expect_value(t, browser_cache_verify_blob({}, body), Browser_Cache_Status.Invalid_Request)
 	// Each single bit flipped: the first, one in the middle, the last.
-	flip_bits := [?]int{0, 4096 * 4 + 3, 4096 * 8 - 1}
+	flip_bits := int.[0, 4096 * 4 + 3, 4096 * 8 - 1]
 	for bit in flip_bits {
 		body[bit / 8] ~= u8(1) << uint(bit % 8)
 		testing.expect_value(t, browser_cache_verify_blob(hash, body), Browser_Cache_Status.Hash_Mismatch)
@@ -163,7 +163,7 @@ browser_cache_verify_realisation_refuses_each_wrong_record :: proc(t: ^testing.T
 	_, status = browser_cache_verify_realisation(recipe, public_key, swapped[:], browser_ed25519_verify)
 	testing.expect_value(t, status, Browser_Cache_Status.Bad_Signature)
 	// One bit of the signature, and one bit of the output hash.
-	tamper_offsets := [?]int{100, 163, 32, 63}
+	tamper_offsets := int.[100, 163, 32, 63]
 	for offset in tamper_offsets {
 		tampered := wire
 		tampered[offset] ~= 0x01
@@ -183,12 +183,12 @@ browser_cache_verify_realisation_refuses_each_wrong_record :: proc(t: ^testing.T
 
 @(test)
 browser_cache_words_name_each_member_once :: proc(t: ^testing.T) {
-	bad_kinds := [?]u64{0, 3, 256, max(u64)}
+	bad_kinds := u64.[0, 3, 256, max(u64)]
 	for word in bad_kinds {
 		_, ok := browser_cache_object_kind_of_word(word)
 		testing.expect(t, !ok, "unknown kind word read")
 	}
-	bad_statuses := [?]u64{10, 255, 256, max(u64)}
+	bad_statuses := u64.[10, 255, 256, max(u64)]
 	for word in bad_statuses {
 		_, ok := browser_cache_status_of_word(word)
 		testing.expect(t, !ok, "unknown status word read")

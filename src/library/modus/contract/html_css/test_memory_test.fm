@@ -264,7 +264,7 @@ a_node_gives_one_box_at_most :: proc(t: ^testing.T) {
 	}
 	parse_html(tree, {principal_id = 1, scheme = .Https, port = 443}, transmute([]u8)strings.to_string(&page))
 	parse_document_styles(tree, sheet)
-	for width in ([?]i32{40, 320, 1920}) {
+	for width in (i32.[40, 320, 1920]) {
 		compute_layout(tree, sheet, width, 600, layout)
 		testing.expect(t, !layout.truncated && layout.box_count > 0)
 		testing.expect(t, layout.box_count <= tree.node_count, "more boxes than nodes")

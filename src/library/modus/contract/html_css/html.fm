@@ -482,7 +482,7 @@ Named_Reference :: struct {
 }
 
 @(private = "file", rodata)
-NAMED_REFERENCES := [?]Named_Reference {
+NAMED_REFERENCES := Named_Reference .[
 	{"amp", '&', true},
 	{"AMP", '&', true},
 	{"lt", '<', true},
@@ -508,7 +508,7 @@ NAMED_REFERENCES := [?]Named_Reference {
 	{"euro", 0x20AC, false},
 	{"larr", 0x2190, false},
 	{"rarr", 0x2192, false},
-}
+]
 
 // The code points that a numeric reference from 0x80 to 0x9F names: the
 // WHATWG reads them as windows-1252, as the pages of old servers mean.

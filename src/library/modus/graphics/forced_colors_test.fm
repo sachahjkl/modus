@@ -30,11 +30,11 @@ integer_contrast_ratio_matches_wcag_reference :: proc(t: ^testing.T) {
 	testing.expect_value(t, contrast_ratio_x100(COLOR_BLACK, COLOR_WHITE), u32(2100))
 	testing.expect_value(t, contrast_ratio_x100(DARK_TITLE, DARK_TITLE), u32(100))
 
-	samples := [?]Color{
+	samples := Color.[
 		COLOR_BLACK, COLOR_WHITE, DARK_BACKGROUND, DARK_TEXT, DARK_LINK,
 		LIGHT_COLOR_TOKENS.background, LIGHT_COLOR_TOKENS.text, DARK_STOP_PROCESS,
 		FORCED_HIGH_CONTRAST_DARK_COLORS.link, FORCED_HIGH_CONTRAST_LIGHT_COLORS.link,
-	}
+	]
 	for a in samples {
 		for b in samples {
 			int_ratio := contrast_ratio_x100(a, b)
@@ -74,8 +74,8 @@ forced_high_contrast_palettes_guarantee_wcag_aaa :: proc(t: ^testing.T) {
 		testing.expect_value(t, palette.title, palette.title_end)
 		testing.expect_value(t, palette.title_quiet, palette.title_quiet_end)
 
-		surfaces := [?]Color{palette.background, palette.card_top, palette.card_bottom, palette.track}
-		foregrounds := [?]Foreground_Color {
+		surfaces := Color.[palette.background, palette.card_top, palette.card_bottom, palette.track]
+		foregrounds := Foreground_Color .[
 			{"text", palette.text},
 			{"dim", palette.dim},
 			{"text_strong", palette.text_strong},
@@ -92,7 +92,7 @@ forced_high_contrast_palettes_guarantee_wcag_aaa :: proc(t: ^testing.T) {
 			{"warning", palette.warning},
 			{"near_limit", palette.near_limit},
 			{"link", palette.link},
-		}
+		]
 
 		for fg in foregrounds {
 			for surface in surfaces {

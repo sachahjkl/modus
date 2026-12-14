@@ -55,7 +55,7 @@ HEIGHT :: 760
 HAND_PICTURE_PAGES :: 594
 #assert(HAND_PICTURE_PAGES == (WIDTH * HEIGHT * 4 + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
 // The hand-drawn window picture allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{HAND_PICTURE_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[HAND_PICTURE_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the hand picture in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
@@ -72,11 +72,11 @@ regular_spacing, regular_spacing_large, bold_spacing, no_pair_spacing_large: tex
 // The most characters of one line of this window.
 LINE_LIMIT :: 96
 
-PARAGRAPH := [?]string {
+PARAGRAPH := string .[
 	"B612 was drawn for the screens of a cockpit: small text, read at a glance.",
 	"Each character has its own advance, and pairs such as To, LT and Ty come closer.",
 	"The interface takes it for titles, labels, buttons, menus and the bar.",
-}
+]
 BOLD_LINE :: "Settings   Palette   Notes   Console   Monitor"
 PAIRS :: "To  LT  Ty"
 ENLARGED_WORD :: "Rag To"
@@ -84,7 +84,7 @@ ENLARGED :: 4
 ENLARGED_COLUMNS :: 48 // The columns of the small canvas that are enlarged: the word and its margins.
 // The places of the enlarged word in a pixel, in 1/64: 0, a third, two thirds.
 ENLARGED_FRACTIONS := [3]i64{0, 21, 43}
-NUMBERS := [?]string{"7", "42", "1 024", "65 536", "4 294 967 296", "100 000"}
+NUMBERS := string.["7", "42", "1 024", "65 536", "4 294 967 296", "100 000"]
 // Characters past the Latin-1 Supplement: the capitals and the small
 // letters of the Greek script of the fallback chains that B612 has, each one, made
 // from the font file at the start, then a line with some of them and
@@ -99,12 +99,12 @@ GREEK_SENTENCE :: "Δt = 16 ms   λ = 532 nm   θ = 45°   σ, μ, π = 3.14159 
 greek_capitals, greek_small: [LINE_LIMIT]u8
 GREEK: [3]string
 // The box-drawing characters of GREEK_SENTENCE: each one from Paper Mono.
-BOX_CHARACTERS := [?]rune{0x250C, 0x2500, 0x252C, 0x2510, 0x2592, 0x2593, 0x2588}
+BOX_CHARACTERS := rune.[0x250C, 0x2500, 0x252C, 0x2510, 0x2592, 0x2593, 0x2588]
 // Characters that no font of the system has, the script font set
 // included: the first letter of Armenian and of Sinhala. Noto Sans, the
 // last font of the boot image, has the capital pi and the small rho that
 // B612 lacks, Latin Extended-B and the whole Cyrillic block.
-MISSING_CHARACTERS := [?]rune{0x0531, 0x0D9A}
+MISSING_CHARACTERS := rune.[0x0531, 0x0D9A]
 
 // A line of the scripts of the script font set (src/md/features/script_fonts.md):
 // Hebrew, Arabic, which joins, Thai with SARA AM, Devanagari with a
@@ -308,17 +308,17 @@ draw :: proc "contextless" (window: ^display.Window) {
 	frame := interface.window_frame_start(&window_memory, window)
 	interface.background(&frame, {0, 0, WIDTH, HEIGHT})
 	content := interface.card(&frame, {8, 8, WIDTH - 16, HEIGHT - 16}, "THE INTERFACE FONT", "B612 Regular and Bold: proportional, with its pairs, at three positions in a pixel", graphics.colors.machine)
-	labels := [?]struct {
+	labels := (struct {
 		top:  int,
 		text: string,
-	} {
+	} ).[
 		{0, "a paragraph in B612 Regular, a line in B612 Bold, at scale 1"},
 		{PAIRS_TOP - 24, "three pairs at scale 3: with the adjustment of the font, then without"},
 		{ENLARGED_TOP - 24, "one word at 0, 1/3 and 2/3 of a pixel, enlarged 4 times"},
 		{DIGITS_TOP - 24, "digits in columns: each digit has the same advance, so a column aligns"},
 		{GREEK_TOP - 24, "the fallback chain: Greek of B612, box drawing of Paper Mono, the next font of its chain"},
 		{SCRIPT_TOP - 8, "the script font set: Hebrew, Arabic, Thai, Devanagari, ideographs, an emoji, a shape; the box with no set"},
-	}
+	]
 	for label in labels {
 		interface.draw_text(frame.table, content.x, content.y + label.top, label.text, graphics.colors.dim)
 	}

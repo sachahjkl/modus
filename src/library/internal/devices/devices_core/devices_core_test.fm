@@ -94,7 +94,7 @@ lookup_identity_refuses_unknown_and_reserved_identities :: proc(t: ^testing.T) {
 	_, nil_state := lookup_identity(nil, rd.PCI_VENDOR_VIRTIO, rd.PCI_DEVICE_VIRTIO_BLOCK)
 	testing.expect_value(t, nil_state, rd.Device_Identity_Refusal.Corrupt_Table_Count)
 	state_init(&state)
-	refused := [?][2]u16{{0, rd.PCI_DEVICE_VIRTIO_BLOCK}, {0xFFFF, rd.PCI_DEVICE_VIRTIO_BLOCK}, {rd.PCI_VENDOR_VIRTIO, 0}, {rd.PCI_VENDOR_VIRTIO, 0xFFFF}}
+	refused := ([2]u16).[{0, rd.PCI_DEVICE_VIRTIO_BLOCK}, {0xFFFF, rd.PCI_DEVICE_VIRTIO_BLOCK}, {rd.PCI_VENDOR_VIRTIO, 0}, {rd.PCI_VENDOR_VIRTIO, 0xFFFF}]
 	for pair in refused {
 		_, refusal := lookup_identity(&state, pair[0], pair[1])
 		testing.expect_value(t, refusal, rd.Device_Identity_Refusal.Invalid_Pci_Id)
@@ -176,7 +176,7 @@ bind_device_refuses_a_record_that_the_command_does_not_name :: proc(t: ^testing.
 	other_device := make_virtio_device(0, 0x10, 0, rd.PCI_DEVICE_VIRTIO_NETWORK, 0xFE10_0000)
 	other_place := make_virtio_device(0, 0x11, 0, rd.PCI_DEVICE_VIRTIO_BLOCK, 0xFE20_0000)
 	word := rd.device_bind_identity_word(&blk)
-	wrong_words := [?]u64{rd.device_bind_identity_word(&other_device), rd.device_bind_identity_word(&other_place), word | 1 << 56, max(u64), 0}
+	wrong_words := u64.[rd.device_bind_identity_word(&other_device), rd.device_bind_identity_word(&other_place), word | 1 << 56, max(u64), 0]
 	for wrong, index in wrong_words {
 		before := state
 		_, refusal, grant_refusal := bind_device(&state, &blk, 1, wrong)

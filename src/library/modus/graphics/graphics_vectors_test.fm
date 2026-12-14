@@ -30,13 +30,13 @@ vector_next :: proc(rng: ^Vector_Random) -> u32 {
 }
 
 @(private = "file")
-TEST_WIDTHS :: [?]int{0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 63, 64, 65, 1023}
+TEST_WIDTHS :: int.[0, 1, 2, 3, 4, 5, 7, 8, 15, 16, 17, 63, 64, 65, 1023]
 
 @(private = "file")
-ALPHA_EDGES :: [?]u32{0, 1, 127, 128, 254, 255}
+ALPHA_EDGES :: u32.[0, 1, 127, 128, 254, 255]
 
 @(private = "file")
-SATURATED_COLORS :: [?]u32{
+SATURATED_COLORS :: u32.[
 	0x000000,
 	0xFFFFFF,
 	0xFF0000,
@@ -46,7 +46,7 @@ SATURATED_COLORS :: [?]u32{
 	0xFE017F,
 	DARK_TITLE,
 	DARK_TITLE_END,
-}
+]
 
 @(private = "file")
 GUARD_PIXELS :: 16
@@ -148,15 +148,15 @@ horizontal_gradient_span_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
 	#if build_target.ARCH == .amd64 {
 		MAX_BUF :: GUARD_PIXELS + 3 + 1023 + GUARD_PIXELS
 		scalar_buf, simd_buf: [MAX_BUF]Color
-		totals := [?]int{-10, 0, 1, 2, 3, 4, 17, 256, 1023, 4096}
-		firsts := [?]int{-100_000, -17, -1, 0, 1, 13, 500, 100_000}
-		pairs := [?][2]u32{
+		totals := int.[-10, 0, 1, 2, 3, 4, 17, 256, 1023, 4096]
+		firsts := int.[-100_000, -17, -1, 0, 1, 13, 500, 100_000]
+		pairs := ([2]u32).[
 			{0x00000000, 0xFFFFFFFF},
 			{0xFFFFFFFF, 0x00000000},
 			{0x01_FF_00_80, 0xFE_00_FF_7F},
 			{0x80_3F_7C_C4, 0x80_16_2C_45},
 			{0xFF_17_21_2E, 0xFF_11_18_22},
-		}
+		]
 
 		wrong := 0
 		widths := TEST_WIDTHS
@@ -214,7 +214,7 @@ mix_with_alpha_span_simd_matches_scalar_all_levels :: proc(t: ^testing.T) {
 			levels[i] = u8(i)
 		}
 		scalar_row, simd_row: [256]u32
-		edge_bytes := [?]u32{0, 1, 2, 127, 128, 254, 255}
+		edge_bytes := u32.[0, 1, 2, 127, 128, 254, 255]
 		wrong := 0
 		for a in edge_bytes {
 			for b in edge_bytes {
@@ -290,7 +290,7 @@ path_coverage_span_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
 		testing.expect_value(t, ev, es)
 		testing.expect(t, ext_scalar == ext_simd, "extreme i32 cells must match bit-for-bit")
 
-		initial_sums := [?]i32{-16384, -8192, -1, 0, 1, 4096, 8192}
+		initial_sums := i32.[-16384, -8192, -1, 0, 1, 4096, 8192]
 		saturated := SATURATED_COLORS
 		widths := TEST_WIDTHS
 		alphas := ALPHA_EDGES

@@ -90,8 +90,8 @@ the_background_fills_only_what_the_surface_leaves :: proc(t: ^testing.T) {
 	scales := [2]scale_factor.Scale{.Ten_Eighths, .Eleven_Eighths}
 	for scale, scale_index in scales {
 		other := scales[1 - scale_index]
-		for corner in ([?][2]int{{0, 0}, {3, 7}, {5, 13}, {11, 1}}) {
-			for size in ([?][2]int{{7, 3}, {13, 29}, {64, 63}}) {
+		for corner in (([2]int).[{0, 0}, {3, 7}, {5, 13}, {11, 1}]) {
+			for size in (([2]int).[{7, 3}, {13, 29}, {64, 63}]) {
 				x, y, width, height := corner[0], corner[1], size[0], size[1]
 				outer := screen_box_of({x, y, x + width + 2 * BORDER, y + height + TITLE + BORDER}, scale)
 				interior := screen_box_of({x + BORDER, y + TITLE, x + BORDER + width, y + TITLE + height}, scale)

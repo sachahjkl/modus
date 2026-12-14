@@ -137,7 +137,7 @@ op :: #import "modus:contract/operation"
 #import "modus:system"
 
 // The two child processes and the storm child started during the test.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_PAGES, CHILD_PAGES, STORM_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[CHILD_PAGES, CHILD_PAGES, STORM_PAGES]
 // Four processes and four threads: the test process, two children and the
 // storm child; the tool counts the module, its threads and the child budgets.
 MODULE_BUDGET :: system.Stated_Budget{processes = 4, threads = 4}
@@ -556,7 +556,7 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 	call_most := u64(op.LOG_FACT_CALL_BYTES_MOST)
 	info := u64(op.Log_Level.Info)
 	fact := u64(op.Log_Record_Form.Fact)
-	refusals := [?]Fact_Refusal {
+	refusals := Fact_Refusal .[
 		{"the form one past the last member", body, head, info, 0, u64(max(op.Log_Record_Form)) + 1, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_FORM, u64(max(op.Log_Record_Form)) + 1},
 		{"a form word whose low byte names a member", body, head, info, 0, 1 << 8 | fact, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_FORM, 1 << 8 | fact},
 		{"the largest form word", body, head, info, 0, max(u64), .Argument_Refused, .Bad_Value, LOG_ARGUMENT_FORM, max(u64)},
@@ -568,7 +568,7 @@ log_fact_check :: proc "contextless" (connection: ^system.Call_Connection, file:
 		{"a fact at the address 0", 0, head, info, 0, fact, .Argument_Refused, .Bad_Address, LOG_ARGUMENT_ADDRESS, 0},
 		{"a fact past the end of a mapped page", last_byte_of_page, head, info, 0, fact, .Argument_Refused, .Bad_Address, LOG_ARGUMENT_ADDRESS, last_byte_of_page},
 		{"a fact at the level one past the last member", body, head, u64(max(op.Log_Level)) + 1, 0, fact, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_LEVEL, u64(max(op.Log_Level)) + 1},
-	}
+	]
 	before, read := own_record_count(connection, file, records_export)
 	amounts_before, amounts_read := system.budget_read()
 	_, refused_before := system.budget_used()
@@ -781,7 +781,7 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 	text := u64(uintptr(&bound_text[0]))
 	info := u64(op.Log_Level.Info)
 	end_of_addresses := u64(op.USER_END - 1)
-	refusals := [?]Log_Refusal {
+	refusals := Log_Refusal .[
 		{"the level one past the last member", text, 1, u64(max(op.Log_Level)) + 1, 0, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_LEVEL, u64(max(op.Log_Level)) + 1},
 		{"a level word whose low byte names a member", text, 1, 1 << 8, 0, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_LEVEL, 1 << 8},
 		{"the largest level word", text, 1, max(u64), 0, .Argument_Refused, .Bad_Value, LOG_ARGUMENT_LEVEL, max(u64)},
@@ -794,7 +794,7 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 		{"the largest address", max(u64), 1, info, 0, .Argument_Refused, .Bad_Address, LOG_ARGUMENT_ADDRESS, max(u64)},
 		{"a text past the end of the addresses", end_of_addresses, 2, info, 0, .Argument_Refused, .Bad_Address, LOG_ARGUMENT_ADDRESS, end_of_addresses},
 		{"runs past the end of a mapped page", last_byte_of_page, 1, info, 1, .Argument_Refused, .Bad_Address, LOG_ARGUMENT_ADDRESS, last_byte_of_page},
-	}
+	]
 	before, read := own_record_count(connection, file, records_export)
 	if !read {
 		return "log.records did not give the count of the own records"
@@ -835,14 +835,14 @@ log_operation_check :: proc "contextless" (connection: ^system.Call_Connection, 
 		runs:    u64,
 		records: i64, // The records that the text takes.
 	}
-	accepted := [?]Accepted {
+	accepted := Accepted .[
 		{"a text of 0 bytes", text, 0, info, 0, 1},
 		{"a text of 1 byte", text, 1, info, 0, 1},
 		{"a text of the most bytes", text, op.LOG_TEXT_BYTES_MOST, info, 0, BOUND_TEXT_RECORDS},
 		{"the level Error", text, 1, u64(op.Log_Level.Error), 0, 1},
 		{"the most runs", u64(uintptr(&text_with_runs)), RUNS_TEXT_BYTES, info, op.LOG_CALL_RUN_LIMIT, 1},
 		{"one byte on the last byte of a mapped page", last_byte_of_page, 1, info, 0, 1},
-	}
+	]
 	before, read = own_record_count(connection, file, records_export)
 	expected := before
 	for edge in accepted {

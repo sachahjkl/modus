@@ -10,8 +10,8 @@ Mix_Audio :: #type proc "c" (source, destination: ^module.Table_Place, channels,
 check_miniaudio :: proc(file: []u8, base: uintptr) {
 	mix := transmute(Mix_Audio)library_export(file, base, "miniaudio_mix")
 	// The first stereo frame clips in both directions. The second keeps the half gain.
-	input := [?]i16{8000, -8000, 600, -200}
-	output := [?]i16{30000, -30000, -100, 400}
+	input := i16.[8000, -8000, 600, -200]
+	output := i16.[30000, -30000, -100, 400]
 	before := output
 	source := module.Table_Place{address = u64(uintptr(&input[0])), count = size_of(input), capacity = size_of(input)}
 	destination := module.Table_Place{address = u64(uintptr(&output[0])), count = size_of(output), capacity = size_of(output)}
@@ -29,6 +29,6 @@ check_miniaudio :: proc(file: []u8, base: uintptr) {
 
 	source.count += 1
 	answer = mix(&source, &destination, 2, half_gain, &error)
-	mixed := [?]i16{32767, -32768, 200, 300}
+	mixed := i16.[32767, -32768, 200, 300]
 	if answer.outcome != .Succeeded || answer.value != 2 || destination != original || output != mixed do fail("stereo mix")
 }

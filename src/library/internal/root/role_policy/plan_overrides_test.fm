@@ -89,7 +89,7 @@ plan_overrides_refuse_each_bad_set_and_change_nothing :: proc(t: ^testing.T) {
 	largest_count.override_count = max(u64)
 	bytes_after := set_of(1, 0, good)
 	bytes_after.overrides[rd.PLAN_ROLES_OVERRIDE_CAPACITY - 1].role_word = 1
-	cases := [?]Case {
+	cases := Case .[
 		{named_principal, .Apply, .Not_Machine, 0},
 		{set_of(1, 1, good), .Apply, .Stale_Serial, 0},
 		{set_of(1, max(u64), good), .Apply, .Stale_Serial, 0},
@@ -108,7 +108,7 @@ plan_overrides_refuse_each_bad_set_and_change_nothing :: proc(t: ^testing.T) {
 		{set_of(1, 0, good, {role_word = u64(role_contract.Role.Storage), module_hash = test_hash(9)}), .Apply, .Not_In_Image, 1},
 		{set_of(1, 0, good, {role_word = u64(role_contract.Role.Storage), module_hash = test_hash(3)}), .Apply, .Contract_Not_Filled, 1},
 		{set_of(1, 0, good, {role_word = u64(role_contract.Role.Storage), module_hash = test_hash(3)}), .Rollback, .Contract_Not_Filled, 1},
-	}
+	]
 	for &item in cases {
 		refusal, index := holder_overrides_replace(&names, &kept, &item.set, item.step, resolver)
 		testing.expect_value(t, refusal, item.refusal)

@@ -76,7 +76,7 @@ pointer_lock_key_routing_frees_super_and_passes_game_keys :: proc(t: ^testing.T)
 	testing.expect_value(t, pointer_lock_key_action(&state, display.KEY_ESCAPE, true, ctrl_shift), Pointer_Lock_Key_Action.Not_Locked)
 
 	testing.expect_value(t, pointer_lock_request(&state, 1, 1, true, false, .Acquire), Pointer_Lock_Request_Action.Acquired)
-	for code in ([?]u32{display.KEY_ESCAPE, display.KEY_LEFT, display.KEY_RIGHT, display.KEY_UP, display.KEY_DOWN, display.KEY_TAB, display.KEY_F7, display.KEY_F8, display.KEY_F10, display.KEY_SPACE}) {
+	for code in (u32.[display.KEY_ESCAPE, display.KEY_LEFT, display.KEY_RIGHT, display.KEY_UP, display.KEY_DOWN, display.KEY_TAB, display.KEY_F7, display.KEY_F8, display.KEY_F10, display.KEY_SPACE]) {
 		testing.expect_value(t, pointer_lock_key_action(&state, code, true, 0), Pointer_Lock_Key_Action.Deliver_To_Window)
 		testing.expect_value(t, pointer_lock_key_action(&state, code, false, 0), Pointer_Lock_Key_Action.Deliver_To_Window)
 	}

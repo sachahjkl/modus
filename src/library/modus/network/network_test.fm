@@ -210,7 +210,7 @@ fix_ipv4 :: proc(frame: []u8) {
 
 @(test)
 malformed_frames :: proc(t: ^testing.T) {
-	cases := [?]Malformed {
+	cases := Malformed .[
 		{"10 bytes", proc(frame: []u8) -> int {return 10}, .Too_Short, .Ethernet, 0, 10, 14},
 		{"IPv6", proc(frame: []u8) -> int {byte_order.write_u16_big_endian(frame, 12, 0x86DD); return 60}, .Unsupported, .Ethernet, 12, 0x86DD, 0},
 		{"30 bytes of IPv4", proc(frame: []u8) -> int {return 30}, .Too_Short, .Ipv4, 14, 16, 20},
@@ -241,7 +241,7 @@ malformed_frames :: proc(t: ^testing.T) {
 				echo_frame(frame, GATEWAY, LOCAL, LOCAL_ADDRESS, GATEWAY_ADDRESS, 13, 1, 1, 0, 1)
 				return 60
 			}, .Unsupported, .Icmp, 34, 13 << 8, 0},
-	}
+	]
 	for item in cases {
 		frame: [128]u8
 		udp_example(frame[:], "a datagram")
@@ -357,11 +357,11 @@ tcp_malformed :: proc(t: ^testing.T) {
 		value:  u32,
 		limit:  u32,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"a segment of 10 bytes", proc(frame: []u8) -> int {byte_order.write_u16_big_endian(frame, 16, 30); fix_ipv4(frame); return 60}, .Too_Short, 34, 10, 20},
 		{"a data offset of 16 bytes", proc(frame: []u8) -> int {frame[46] = 4 << 4; return 74}, .Bad_Header, 46, 4, 5},
 		{"a data offset after the segment", proc(frame: []u8) -> int {frame[46] = 15 << 4; return 74}, .Bad_Length, 46, 60, 40},
-	}
+	]
 	for item in cases {
 		frame: [128]u8
 		tcp_example(frame[:], "twenty bytes of data")

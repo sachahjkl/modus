@@ -77,7 +77,7 @@ test_plans_rollback_refuses_bad_targets_and_keeps_the_highest_generation :: proc
 
 	// Each target that names no generation is refused, and the current
 	// generation stays 3.
-	bad_targets := [?]u64{0, 4, 99, max(u64)}
+	bad_targets := u64.[0, 4, 99, max(u64)]
 	for bad in bad_targets {
 		_, refusal := rollback_commit(state, 0, bad, true)
 		testing.expect_value(t, refusal, pr.Plan_Refusal.Unknown_Generation)

@@ -93,11 +93,11 @@ help_accepts_zero_or_one_text_argument_and_refuses_bad_calls :: proc(t: ^testing
 	testing.expect(t, strings.contains(let_val.text, "let binds names for one expression"))
 
 	// Every key command listed in the ergonomics checklist has crisp help text.
-	topics := [?]string{
+	topics := string.[
 		"start", "start_from_disk", "connect", "isolate", "load",
 		"lexicons.install", "allow", "revoke",
 		"plans.difference", "plans.apply", "plans.rollback",
-	}
+	]
 	for topic in topics {
 		ergonomics_clear_line()
 		args := [1]Value{{kind = .Text, text = topic}}
@@ -359,7 +359,7 @@ plans_apply_and_rollback_validate_arguments_and_help_text :: proc(t: ^testing.T)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "must be a plan or a Table of Plan_Entry_Row"))
 
 	// plans.rollback: generation < 1 refused before connecting plans.
-	for bad_gen in ([?]i64{0, -1, min(i64)}) {
+	for bad_gen in (i64.[0, -1, min(i64)]) {
 		ergonomics_clear_line()
 		gen_args := [1]Value{{kind = .Integer, integer = bad_gen}}
 		_ = call_run("plans.rollback", gen_args[:])
@@ -464,10 +464,10 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 	defer sync.spin_lock_release(&ergonomics_test_lock)
 	ergonomics_reset_state()
 
-	refused_cases := [?]struct {
+	refused_cases := (struct {
 		line:     string,
 		contains: string,
-	}{
+	}).[
 		{`isolate("sample")`, `sample = isolate("sample")`},
 		{`load("math")`, `math = load("math")`},
 		{`isolate_memory("adder", h, 1)`, `adder = isolate_memory("adder", memory, size)`},
@@ -481,7 +481,7 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 		{`a.b = isolate("sample")`, `not a plain variable name`},
 		{`a.b = load("math")`, `not a plain variable name`},
 		{`a.b = compile_c("adder", "int f() { return 1; }")`, `not a plain variable name`},
-	}
+	]
 	for tc in refused_cases {
 		ergonomics_clear_line()
 		lex_parser.parse_console(tc.line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
@@ -491,7 +491,7 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(ergonomics_failure_text(), tc.contains), "refusal text mismatch")
 	}
 
-	accepted_cases := [?]string{
+	accepted_cases := string.[
 		`s = isolate("sample")`,
 		`m = load("math")`,
 		`a = isolate_memory("adder", h, 1)`,
@@ -499,7 +499,7 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 		`let s = isolate("sample")`,
 		`connect("monitor")`,
 		`mon = connect("monitor")`,
-	}
+	]
 	for line in accepted_cases {
 		ergonomics_clear_line()
 		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
@@ -509,11 +509,11 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 	}
 
 	// Command Palette prepends a valid, non-colliding binding for handle-returning commands.
-	palette_cases := [?]struct {
+	palette_cases := (struct {
 		cmd:      string,
 		arg0:     string,
 		expected: string,
-	}{
+	}).[
 		{"isolate", "sample", "sample = "},
 		{"load", "math", "math = "},
 		{"isolate", "help", "m = "},
@@ -521,7 +521,7 @@ module_handle_precheck_refuses_bare_and_nested_calls :: proc(t: ^testing.T) {
 		{"compile_c", "adder", "adder = "},
 		{"isolate", "", "m = "},
 		{"start", "notes", ""},
-	}
+	]
 	for pc in palette_cases {
 		buf: [64]u8
 		w := system.Writer{buffer = buf[:]}
@@ -537,7 +537,7 @@ module_handle_binding_checks_refuse_builtin_and_full_variables :: proc(t: ^testi
 	ergonomics_reset_state()
 
 	// Refuses dotted or invalid binding names before spawning anything.
-	for bad_target in ([?]string{"a.b", "1bad", "let", "a-b"}) {
+	for bad_target in (string.["a.b", "1bad", "let", "a-b"]) {
 		ergonomics_clear_line()
 		line_binding_target = bad_target
 		_, ok := handle_binding_check("isolate", "sample")
@@ -546,7 +546,7 @@ module_handle_binding_checks_refuse_builtin_and_full_variables :: proc(t: ^testi
 	}
 
 	// Refuses binding over built-in commands before spawning anything.
-	for builtin in ([?]string{"help", "start", "unload", "isolate"}) {
+	for builtin in (string.["help", "start", "unload", "isolate"]) {
 		ergonomics_clear_line()
 		line_binding_target = builtin
 		_, ok := handle_binding_check("isolate", "sample")
@@ -702,7 +702,7 @@ recipes_publish_console_commands_validate_inputs_and_help_topics :: proc(t: ^tes
 	testing.expect(t, pb != nil && pb.run != nil && pb.parameter_count == 1 && pb.parameters[0] == .Text && pb.result == .Record)
 
 	// Help topics exist and return descriptive Text for each command.
-	for name in ([?]string{"recipes.publisher_key", "recipes.configure_publisher", "recipes.publish"}) {
+	for name in (string.["recipes.publisher_key", "recipes.configure_publisher", "recipes.publish"]) {
 		ergonomics_clear_line()
 		name_args := [1]Value{{kind = .Text, text = name}}
 		h := call_run("help", name_args[:])
@@ -715,7 +715,7 @@ recipes_publish_console_commands_validate_inputs_and_help_topics :: proc(t: ^tes
 	upper_hex := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	non_hex := "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"
 	short_hex := "deadbeef"
-	for bad in ([?]string{"", short_hex, upper_hex, non_hex, zero_hex}) {
+	for bad in (string.["", short_hex, upper_hex, non_hex, zero_hex]) {
 		ergonomics_clear_line()
 		bad_args := [1]Value{{kind = .Text, text = bad}}
 		_ = call_run("recipes.configure_publisher", bad_args[:])
@@ -777,12 +777,12 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 
 	request := "recipes.fetch(\"https://source.test/source\")"
 	testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)request) == .Requires_Principal_Approval)
-	for line in ([?]string{"recipes.fetch_file(\"https://source.test/source\", \"abc\")", "recipes.forget_file(\"abc\")", `recipes.fetch_git("https://source.test/new", "abc", "def")`, `recipes.forget_git("abc", "def")`}) {
+	for line in (string.["recipes.fetch_file(\"https://source.test/source\", \"abc\")", "recipes.forget_file(\"abc\")", `recipes.fetch_git("https://source.test/new", "abc", "def")`, `recipes.forget_git("abc", "def")`]) {
 		testing.expect(t, agent_bridge.lex_line_classify(transmute([]u8)line) == .Requires_Principal_Approval)
 	}
 	file_args := [3]Value{{kind = .Text}, {kind = .Integer}, {kind = .Text}}
-	for name in ([?]string{"recipes.fetch_file", "recipes.forget_file", "recipes.fetch_git", "recipes.forget_git"}) {
-		for bad in ([?][]Value{nil, file_args[:], file_args[:2], file_args[1:], file_args[1:2]}) {
+	for name in (string.["recipes.fetch_file", "recipes.forget_file", "recipes.fetch_git", "recipes.forget_git"]) {
+		for bad in (([]Value).[nil, file_args[:], file_args[:2], file_args[1:], file_args[1:2]]) {
 			ergonomics_clear_line()
 			result := call_run(name, bad)
 			testing.expect(t, failed && result.kind == .None && strings.contains(ergonomics_failure_text(), name))
@@ -790,7 +790,7 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 		}
 	}
 	args := [2]Value{{kind = .Text}, {kind = .Integer}}
-	for bad in ([?][]Value{nil, args[:], args[1:], args[:1]}) {
+	for bad in (([]Value).[nil, args[:], args[1:], args[:1]]) {
 		ergonomics_clear_line()
 		result := call_run("recipes.fetch", bad)
 		testing.expect(t, failed && result.kind == .None && strings.contains(ergonomics_failure_text(), "recipes.fetch"))
@@ -811,7 +811,7 @@ recipes_fetch_checks_address_and_archive_reference :: proc(t: ^testing.T) {
 	reply := made_value(&table, "recipes.fetch")
 	damaged := reply
 	two_rows: [2 * size_of(pr.Archive_Reference)]u8
-	for length in ([?]int{0, len(row) - 1, len(row) + 1, len(two_rows)}) {
+	for length in (int.[0, len(row) - 1, len(row) + 1, len(two_rows)]) {
 		failed = false
 		failure_reset()
 		damaged.record = two_rows[:length]
@@ -842,7 +842,7 @@ recipes_archive_selects_only_the_named_pin :: proc(t: ^testing.T) {
 	bytes := blake3.hash(transmute([]u8)"archive")
 	tree := blake3.hash(transmute([]u8)"tree")
 	buffer: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
-	for fault in ([?]string{"address", "bytes", "tree", "unrelated", ""}) {
+	for fault in (string.["address", "bytes", "tree", "unrelated", ""]) {
 		writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(&writer, 3)
@@ -868,7 +868,7 @@ recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 	tree := blake3.hash(transmute([]u8)"tree")
 	buffer: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 	pin: lexicon_pins.Pin
-	for fault in ([?]string{"address", "branch", "commit", "path", "tree", ""}) {
+	for fault in (string.["address", "branch", "commit", "path", "tree", ""]) {
 		writer := declaration_eval.output_writer_start(buffer[:], {status = .Ok})
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(&writer, 5 if fault == "path" else 4)
@@ -888,7 +888,7 @@ recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 		pin, accepted = recipes_git_pin(buffer[:writer.written], "source")
 		testing.expect(t, !writer.overflow && accepted == (fault == ""))
 	}
-	for fault in ([?]string{"name", "type", "kind", "commit", "tree", ""}) {
+	for fault in (string.["name", "type", "kind", "commit", "tree", ""]) {
 		ergonomics_clear_line()
 		columns := [2]Column{
 			{name = "commit", type = .Text, detail = lexicon_pins.COMMIT_LENGTH},
@@ -919,7 +919,7 @@ recipes_git_checks_the_pin_and_the_reference :: proc(t: ^testing.T) {
 download_origin_checks :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&ergonomics_test_lock)
 	defer sync.spin_lock_release(&ergonomics_test_lock)
-	for line in ([?]string{
+	for line in (string.[
 		`recipes.fetch(url)`,
 		`recipes.fetch("https://" + host)`,
 		`recipes.fetch(make_url())`,
@@ -929,14 +929,14 @@ download_origin_checks :: proc(t: ^testing.T) {
 		`"https://source.test/" |> recipes.fetch()`,
 		`recipes.fetch_pinned("https://source.test/", "a", "b")`,
 		`recipes.fetch("https://source.test/") +`,
-	}) {
+	]) {
 		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
 		testing.expect(t, !literal_download(&line_tree))
 	}
-	for url in ([?]string{"http://source.test", "https://127.0.0.1", "https://user@source.test", "https://source.test:80", "https://source.test/%xx", "https://source.test:443/path", "https://source.test/path#fragment", "HTTPS://source.test/path"}) {
+	for url in (string.["http://source.test", "https://127.0.0.1", "https://user@source.test", "https://source.test:80", "https://source.test/%xx", "https://source.test:443/path", "https://source.test/path#fragment", "HTTPS://source.test/path"]) {
 		testing.expect(t, download_host_of(url) == "")
 	}
-	for line in ([?]string{`recipes.fetch("https://source.test/")`, `file = recipes.fetch_file("https://source.test/", "abc")`}) {
+	for line in (string.[`recipes.fetch("https://source.test/")`, `file = recipes.fetch_file("https://source.test/", "abc")`]) {
 		lex_parser.parse_console(line, {form_of = parameter_form_of}, &line_tree_buffers, &line_tree)
 		testing.expect(t, literal_download(&line_tree))
 	}

@@ -26,7 +26,7 @@ management_peer :: proc "contextless" (station: [6]u8, network: Network) -> bool
 
 management_request :: proc "contextless" (buffer: []u8, step: Management_Step, station: [6]u8, network: Network) -> (frame: []u8, ok: bool) {
 	if !management_peer(station, network) do return nil, false
-	rates := [?]u8{0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c}
+	rates := u8.[0x8c, 0x12, 0x98, 0x24, 0xb0, 0x48, 0x60, 0x6c]
 	size := 30
 	rsn := wpa2.wpa2_element()
 	switch step {

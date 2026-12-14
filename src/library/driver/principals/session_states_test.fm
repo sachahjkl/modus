@@ -16,7 +16,7 @@ each_session_event_out_of_its_state_is_refused :: proc(t: ^testing.T) {
 		event: Session_Event,
 		next:  Session_State,
 	}
-	allowed := [?]Allowed {
+	allowed := Allowed .[
 		{.Absent, .Creation_Begun, .Creating},
 		{.Creating, .Creation_Abandoned, .Absent},
 		{.Absent, .Record_Given, .Locked},
@@ -26,7 +26,7 @@ each_session_event_out_of_its_state_is_refused :: proc(t: ^testing.T) {
 		{.Locked, .Removal_Begun, .Removing},
 		{.In_Front, .Removal_Begun, .Removing},
 		{.Removing, .Removal_Finished, .Absent},
-	}
+	]
 	for state in Session_State {
 		for event in Session_Event {
 			next, ok := session_next(state, event)
@@ -120,7 +120,7 @@ a_record_takes_the_seat_from_principal_zero_only :: proc(t: ^testing.T) {
 // refused and changes nothing, and no other event has a meaning before it.
 @(test)
 the_start_comes_once_and_first :: proc(t: ^testing.T) {
-	for later in ([?]Seat{{state = .Chooser}, {state = .Unlock_Window}, {state = .Session, in_front = 1}, {state = .Session, in_front = MACHINE}}) {
+	for later in (Seat.[{state = .Chooser}, {state = .Unlock_Window}, {state = .Session, in_front = 1}, {state = .Session, in_front = MACHINE}]) {
 		next, ok := seat_next(later, .Machine_Alone)
 		testing.expect(t, !ok && next == later, "Machine_Alone past the start was taken")
 	}
@@ -128,7 +128,7 @@ the_start_comes_once_and_first :: proc(t: ^testing.T) {
 		if event == .Machine_Alone {
 			continue
 		}
-		for principal in ([?]u64{MACHINE, 1}) {
+		for principal in (u64.[MACHINE, 1]) {
 			next, ok := seat_next({}, event, principal)
 			testing.expect(t, !ok && next == Seat{}, "an event before the start was taken")
 		}
@@ -172,7 +172,7 @@ the_word_of_the_ring_comes_from_the_session_state :: proc(t: ^testing.T) {
 @(test)
 admission_holds_the_seat_with_no_session :: proc(t: ^testing.T) {
 	// Admission begins only from Chooser or Session, with no principal argument.
-	for bad in ([?]Seat{{}, {state = .Unlock_Window}, {state = .Admission}}) {
+	for bad in (Seat.[{}, {state = .Unlock_Window}, {state = .Admission}]) {
 		next, ok := seat_next(bad, .Admission_Begun)
 		testing.expect(t, !ok && next == bad, "Admission_Begun accepted outside Chooser or Session")
 	}

@@ -254,11 +254,11 @@ check :: proc "contextless" (file: []u8) -> Problem {
 function_check :: proc "contextless" (file: []u8, index: u32, function: module.Function) -> Problem {
 	function := function
 	at := place(file, .Functions, index, 0)
-	texts := [?][3]u32 {
+	texts := ([3]u32 ).[
 		{function.name_offset, function.name_count, u32(offset_of(module.Function, name_offset))},
 		{function.about_offset, function.about_count, u32(offset_of(module.Function, about_offset))},
 		{function.text_offset, function.text_count, u32(offset_of(module.Function, text_offset))},
-	}
+	]
 	for item in texts {
 		if value, limit, inside := text_inside(file, item[0], item[1]); !inside {
 			return {kind = .Text, table = .Functions, index = index, offset = at + u64(item[2]), value = value, limit = limit + 1}

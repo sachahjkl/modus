@@ -41,7 +41,7 @@ ssh_prepare :: proc(arena: ^memory.Arena, check: ^Ssh_Check) -> bool {
 	check.denied = join_path(arena, directory, "denied") or { return false }
 	check.hosts = join_path(arena, directory, "hosts") or { return false }
 	check.control = join_path(arena, directory, "control") or { return false }
-	for path in ([?]string{check.allowed, check.control, check.denied}) {
+	for path in (string.[check.allowed, check.control, check.denied]) {
 		output := run_capture(arena, "ssh-keygen", []string{"-q", "-t", "ed25519", "-N", "", "-f", path}) or { return false }
 		if output.exit_code != 0 do return false
 	}
@@ -99,10 +99,10 @@ ssh_check :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, check: ^Ssh_Check, 
 			identity = check.control
 			command = "shutdown"
 		}
-		args := [?]string{bound, "ssh", "-F", "/dev/null", "-nT", "-p", port, "-i", identity,
+		args := string.[bound, "ssh", "-F", "/dev/null", "-nT", "-p", port, "-i", identity,
 			"-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
 			"-o", "StrictHostKeyChecking=yes", "-o", "GlobalKnownHostsFile=/dev/null", "-o", hosts,
-			"-o", "PreferredAuthentications=publickey", "modus@127.0.0.1", command}
+			"-o", "PreferredAuthentications=publickey", "modus@127.0.0.1", command]
 		output := run_capture(arena, "timeout", args[:]) or { return false }
 		switch trial {
 		case .Unlisted_Key:

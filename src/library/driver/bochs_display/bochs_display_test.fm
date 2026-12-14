@@ -43,7 +43,7 @@ a_mode_that_differs_from_the_framebuffer_gives_one_page :: proc(t: ^testing.T) {
 		register: Register,
 		value:    u16,
 	}
-	changes := [?]Change {
+	changes := Change .[
 		{.Identity, IDENTITY_FIRST - 1},
 		{.Identity, IDENTITY_LAST + 1},
 		{.Enable, ENABLED},
@@ -57,7 +57,7 @@ a_mode_that_differs_from_the_framebuffer_gives_one_page :: proc(t: ^testing.T) {
 		{.Virtual_Height, PAGE_COUNT * TEST_HEIGHT - 1},
 		{.Video_Memory_Blocks, 0},
 		{.Video_Memory_Blocks, TWO_SCREEN_BLOCKS - 1},
-	}
+	]
 	for change in changes {
 		registers := registers_of_the_firmware()
 		registers[change.register] = change.value

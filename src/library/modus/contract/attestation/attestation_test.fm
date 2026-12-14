@@ -109,7 +109,7 @@ role_measurement_refuses_bad_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, cap_refusal, Role_Measurement_Refusal.Too_Many_Holders)
 
 	// Unknown roles: 0 (None), one past max, and max(u64).
-	unknown_words := [?]u64{0, u64(max(role_contract.Role)) + 1, max(u64)}
+	unknown_words := u64.[0, u64(max(role_contract.Role)) + 1, max(u64)]
 	for word in unknown_words {
 		bad := [1]Measured_Role_Holder{{role_word = word, module_name = "compositor", module_hash = test_hash(1)}}
 		_, ref := measure_role_holders_checked(bad[:])
@@ -140,7 +140,7 @@ role_measurement_refuses_bad_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, long_ref, Role_Measurement_Refusal.Module_Name_Too_Long)
 
 	// Disallowed bytes in module name.
-	bad_names := [?]string{"bad name", "bad/name", "bad\x00name", "bad\nname"}
+	bad_names := string.["bad name", "bad/name", "bad\x00name", "bad\nname"]
 	for bad_name in bad_names {
 		entry := [1]Measured_Role_Holder{{role_word = u64(role_contract.Role.Display), module_name = bad_name, module_hash = test_hash(1)}}
 		_, bad_byte_ref := measure_role_holders_checked(entry[:])

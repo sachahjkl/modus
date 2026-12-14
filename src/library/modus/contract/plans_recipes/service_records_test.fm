@@ -178,7 +178,7 @@ plan_of_rows_refuses_each_damaged_row_and_leaves_no_plan :: proc(t: ^testing.T) 
 		row:     Plan_Entry_Row,
 		refusal: Plan_Refusal,
 	}
-	cases := [?]Row_Case {
+	cases := Row_Case .[
 		{empty_name, .Invalid_Name},
 		{hidden_tail, .Invalid_Name},
 		{unknown_kind, .Bad_Entry_Kind},
@@ -186,7 +186,7 @@ plan_of_rows_refuses_each_damaged_row_and_leaves_no_plan :: proc(t: ^testing.T) 
 		{zero_hash, .Zero_Module_Hash},
 		{widest_grants, .Bad_Start_Grant},
 		{slash_name, .Invalid_Name},
-	}
+	]
 	for item in cases {
 		rows := [2]Plan_Entry_Row{store_row("home", .Read_Write), item.row}
 		refusal, bad_index := plan_of_rows(5, rows[:], &plan)
@@ -260,11 +260,11 @@ difference_summary_and_rows_carry_the_consent :: proc(t: ^testing.T) {
 
 @(test)
 closed_sets_of_the_rows_refuse_unknown_words :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, 3, 4, max(u64)}) {
+	for word in (u64.[0, 3, 4, max(u64)]) {
 		_, ok := plan_consent_of_word(word)
 		testing.expect(t, !ok, "unknown consent word was accepted")
 	}
-	for word in ([?]u64{0, 4, max(u64)}) {
+	for word in (u64.[0, 4, max(u64)]) {
 		_, ok := generation_standing_of_word(word)
 		testing.expect(t, !ok, "unknown standing word was accepted")
 	}
@@ -325,7 +325,7 @@ recipe_spec_of_parts_refuses_each_damaged_part :: proc(t: ^testing.T) {
 		testing.expect(t, spec.input_count == 0 && spec.builder_hash == {}, "a refused recipe leaves no spec")
 	}
 
-	for bad_kind in ([?]Recipe_Object_Kind_Word{0, 3, max(Recipe_Object_Kind_Word)}) {
+	for bad_kind in (Recipe_Object_Kind_Word.[0, 3, max(Recipe_Object_Kind_Word)]) {
 		unknown_output := head
 		unknown_output.output_kind = bad_kind
 		refusal, _ = recipe_spec_of_parts(&unknown_output, inputs[:], nil, spec)
@@ -545,7 +545,7 @@ pins_lex_update_changes_one_line_of_the_canonical_form :: proc(t: ^testing.T) {
 
 @(test)
 archive_pin_rows_identify_the_download_and_the_tree :: proc(t: ^testing.T) {
-	unknown := [?]u64{0, 3, 257, 0xffffffffffffffff}
+	unknown := u64.[0, 3, 257, 0xffffffffffffffff]
 	for word in unknown {
 		_, accepted := plans_recipes_status.pin_source_kind_of_word(word)
 		testing.expect(t, !accepted)
@@ -713,7 +713,7 @@ lexicon_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 		shape:   Lexicon_Evaluation_Shape,
 		refusal: Lexicon_Refusal,
 	}
-	cases := [?]Shape_Case {
+	cases := Shape_Case .[
 		{.Not_A_Lexicon, .Not_A_Lexicon},
 		{.No_Source, .Missing_Field},
 		{.Zero_Source, .Zero_Hash},
@@ -730,7 +730,7 @@ lexicon_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 		{.Unknown_Lexicon_Field, .Unknown_Field},
 		{.Text_Module, .Invalid_Module_Name},
 		{.Trailing_Byte, .Bad_Evaluation},
-	}
+	]
 	for item in cases {
 		length := lexicon_evaluation(buffer[:], item.shape)
 		refusal := lexicon_declaration_of_evaluation(kernel, buffer[:length], &declaration)
@@ -739,7 +739,7 @@ lexicon_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 	}
 
 	length := lexicon_evaluation(buffer[:], .Whole)
-	for name in ([?]string{"", "1kernel", "a-b", "if"}) {
+	for name in (string.["", "1kernel", "a-b", "if"]) {
 		refusal := lexicon_declaration_of_evaluation(transmute([]u8)name, buffer[:length], &declaration)
 		testing.expect(t, refusal == .Unknown_Lexicon, "invalid Lex name was accepted")
 	}
@@ -780,7 +780,7 @@ development_entries_are_owned_and_resolved_before_grants :: proc(t: ^testing.T) 
 	for &byte in name {
 		byte = 'a'
 	}
-	for entry in ([?]string{"", ".", "..", "a/b", string(name[:])}) {
+	for entry in (string.["", ".", "..", "a/b", string(name[:])]) {
 		length := lexicon_evaluation(buffer[:], .Entry_Module, entry, recipe)
 		testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, buffer[:length], &decl), Lexicon_Refusal.Invalid_Module_Name)
 		testing.expect_value(t, decl.development_module_count, u32(0))
@@ -798,7 +798,7 @@ development_entries_are_owned_and_resolved_before_grants :: proc(t: ^testing.T) 
 	testing.expect_value(t, refusal, Lexicon_Refusal.Path_Absent)
 	testing.expect(t, missing == {})
 	result := Entry_Result{recipe = recipe, entry = entry}
-	for expected in ([?]Lexicon_Refusal{.Path_Absent, .Zero_Hash, .Duplicate_Module}) {
+	for expected in (Lexicon_Refusal.[.Path_Absent, .Zero_Hash, .Duplicate_Module]) {
 		result.refusal = expected == .Path_Absent ? .Path_Absent : .None
 		if expected == .Duplicate_Module {
 			result.hash = blake3.Hash(row_hash(1))

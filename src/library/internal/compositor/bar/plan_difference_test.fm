@@ -90,7 +90,7 @@ plan_difference_open_refuses_each_bad_input_and_changes_nothing :: proc(t: ^test
 		refusal:              Plan_Difference_Refusal,
 		argument:             int,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{"", "notes: store documents", "", .Empty_Name, 1},
 		{long_name, "notes: store documents", "", .Name_Too_Long, 1},
 		{"home", "", "", .No_Change, 2},
@@ -109,7 +109,7 @@ plan_difference_open_refuses_each_bad_input_and_changes_nothing :: proc(t: ^test
 		{"home", "", past_capacity, .Too_Many_Items, 3},
 		{"home", past_capacity, "", .Too_Many_Items, 2},
 		{"home", pd_items_text(&arena, PD_TEST_OPEN_ITEMS), "a", .Too_Many_Items, 3},
-	}
+	]
 	for test_case in cases {
 		serial, refusal, argument := pd_test_open(&arena, &dialog, test_case.name, test_case.added, test_case.removed, 1000)
 		testing.expect(t, serial == 0 && refusal == test_case.refusal && argument == test_case.argument, "bad plan_difference_open case")
@@ -165,7 +165,7 @@ plan_difference_act_before_the_arm_time_is_no_act :: proc(t: ^testing.T) {
 	testing.expect_value(t, plan_difference_key(&dialog, .Next, 1000), Plan_Difference_Decision.Pending)
 	testing.expect_value(t, dialog.focus, Plan_Difference_Button.Accept)
 	// Enter at the show, and one millisecond before the arm: no act.
-	for now in ([?]u64{0, 1000, 1000 + powerbox.CONSENT_ARM_MILLISECONDS - 1}) {
+	for now in (u64.[0, 1000, 1000 + powerbox.CONSENT_ARM_MILLISECONDS - 1]) {
 		testing.expect_value(t, plan_difference_key(&dialog, .Act, now), Plan_Difference_Decision.Pending)
 		testing.expect(t, dialog.open)
 	}
@@ -232,7 +232,7 @@ plan_difference_press_acts_on_its_buttons_only :: proc(t: ^testing.T) {
 	testing.expect(t, refuse_x + refuse_width <= x + width && accept_x >= x)
 	// Presses in the dialog away from the buttons, outside it, and one
 	// pixel past each edge of Accept: no decision.
-	misses := [?][2]int{{x + 4, y + 4}, {0, 0}, {accept_x - 1, accept_y}, {accept_x + accept_width, accept_y}, {accept_x, accept_y - 1}, {accept_x, accept_y + accept_height}}
+	misses := ([2]int).[{x + 4, y + 4}, {0, 0}, {accept_x - 1, accept_y}, {accept_x + accept_width, accept_y}, {accept_x, accept_y - 1}, {accept_x, accept_y + accept_height}]
 	for point in misses {
 		testing.expect(t, plan_difference_press(&dialog, SCREEN_WIDTH, WORK_TOP, WORK_BOTTOM, point[0], point[1], 5000) == .Pending, "miss point acted")
 		testing.expect(t, dialog.open)
@@ -277,7 +277,7 @@ plan_difference_decision_of_serial_names_only_the_last_dialog :: proc(t: ^testin
 	defer _rt.heap_free(raw_data(backing))
 	dialog: Plan_Difference_Dialog
 	// Before any dialog: serial 0, 1 and the largest serial name nothing.
-	for serial in ([?]u64{0, 1, max(u64)}) {
+	for serial in (u64.[0, 1, max(u64)]) {
 		decision, known := plan_difference_decision_of_serial(&dialog, serial)
 		testing.expect(t, !known && decision == .Pending, "unknown serial returned known")
 	}
@@ -317,7 +317,7 @@ plan_difference_act_open_refuses_each_word_that_is_no_identifier :: proc(t: ^tes
 		refusal:    Plan_Difference_Refusal,
 		argument:   int,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{"", "plans.apply", .Not_A_Name, 1},
 		{"Assistant", "plans.apply", .Not_A_Name, 1},
 		{"1assistant", "plans.apply", .Not_A_Name, 1},
@@ -332,7 +332,7 @@ plan_difference_act_open_refuses_each_word_that_is_no_identifier :: proc(t: ^tes
 		{"assistant", "Plans.apply", .Not_An_Act, 2},
 		{"assistant", "allow everything", .Not_An_Act, 2},
 		{"assistant", long_act, .Not_An_Act, 2},
-	}
+	]
 	for test_case in cases {
 		serial, refusal, argument := plan_difference_act_open(&dialog, test_case.asker, test_case.act, 1000)
 		testing.expect(t, serial == 0 && refusal == test_case.refusal && argument == test_case.argument, "bad act open case")
@@ -384,7 +384,7 @@ plan_difference_act_face_arms_again_after_each_move_of_the_focus :: proc(t: ^tes
 	dialog: Plan_Difference_Dialog
 	_, _, _ = plan_difference_act_open(&dialog, "assistant", "plans.apply", 1000)
 	// Tab before the arm time: no move, and Enter then refuses.
-	for now in ([?]u64{1000, 1000 + ARM - 1}) {
+	for now in (u64.[1000, 1000 + ARM - 1]) {
 		testing.expect_value(t, plan_difference_key(&dialog, .Next, now), Plan_Difference_Decision.Pending)
 		testing.expect_value(t, dialog.focus, Plan_Difference_Button.Refuse)
 	}
@@ -393,7 +393,7 @@ plan_difference_act_face_arms_again_after_each_move_of_the_focus :: proc(t: ^tes
 	moved := u64(1000 + ARM)
 	testing.expect_value(t, plan_difference_key(&dialog, .Next, moved), Plan_Difference_Decision.Pending)
 	testing.expect_value(t, dialog.focus, Plan_Difference_Button.Accept)
-	for now in ([?]u64{moved, moved + ARM - 1}) {
+	for now in (u64.[moved, moved + ARM - 1]) {
 		testing.expect_value(t, plan_difference_key(&dialog, .Act, now), Plan_Difference_Decision.Pending)
 		testing.expect(t, dialog.open)
 	}
@@ -477,7 +477,7 @@ plan_difference_poll_gives_a_decision_to_its_face_and_its_asker_only :: proc(t: 
 	act_serial, _, _ := plan_difference_act_open(&dialog, "assistant", "plans.apply", 2000)
 	_, known, refusal = plan_difference_poll(&dialog, .Plan, asker, i64(act_serial))
 	testing.expect(t, !known && refusal == .None)
-	for serial in ([?]i64{0, -1, min(i64)}) {
+	for serial in (i64.[0, -1, min(i64)]) {
 		_, known, refusal = plan_difference_poll(&dialog, .Act, asker, serial)
 		testing.expect(t, !known && refusal == .Bad_Serial, "bad serial not refused")
 	}
@@ -513,11 +513,11 @@ plan_difference_act_cancel_closes_the_dialog_of_its_asker_only :: proc(t: ^testi
 	serial, _, _ := plan_difference_act_open(&dialog, "assistant", "plans.apply", 2000)
 	closed, refusal = plan_difference_act_cancel(&dialog, {}, i64(serial))
 	testing.expect(t, !closed && refusal == .No_Grant && dialog.open)
-	for bad in ([?]i64{0, -1, min(i64)}) {
+	for bad in (i64.[0, -1, min(i64)]) {
 		closed, refusal = plan_difference_act_cancel(&dialog, asker, bad)
 		testing.expect(t, !closed && refusal == .Bad_Serial && dialog.open)
 	}
-	for wrong in ([?]i64{i64(serial) + 1, max(i64)}) {
+	for wrong in (i64.[i64(serial) + 1, max(i64)]) {
 		closed, refusal = plan_difference_act_cancel(&dialog, asker, wrong)
 		testing.expect(t, !closed && refusal == .None && dialog.open)
 	}
@@ -602,7 +602,7 @@ plan_difference_accept_counts_only_after_the_last_line_showed :: proc(t: ^testin
 @(test)
 plan_difference_arm_time_of_the_principal_is_never_shorter :: proc(t: ^testing.T) {
 	ARM :: powerbox.CONSENT_ARM_MILLISECONDS
-	for shorter in ([?]u64{0, 1, ARM - 1}) {
+	for shorter in (u64.[0, 1, ARM - 1]) {
 		dialog: Plan_Difference_Dialog
 		dialog.arm_milliseconds_of_the_principal = shorter
 		_, refusal, _ := plan_difference_act_open(&dialog, "assistant", "notes.open", 1000)
@@ -672,7 +672,7 @@ plan_difference_wraps_an_item_and_counts_its_lines :: proc(t: ^testing.T) {
 	// names its item and its line inside it.
 	testing.expect_value(t, plan_difference_body_lines(&dialog), 1 + 32)
 	testing.expect_value(t, plan_difference_visible_lines(&dialog), PLAN_DIFFERENCE_VISIBLE_LINES)
-	for at in ([?][3]int{{1, 0, 0}, {4, 0, 3}, {5, 1, 0}, {32, 7, 3}}) {
+	for at in (([3]int).[{1, 0, 0}, {4, 0, 3}, {5, 1, 0}, {32, 7, 3}]) {
 		line, line_ok := plan_difference_line(&dialog, at[0])
 		testing.expect(t, line_ok && line.added && line.item == &dialog.added[at[1]] && line.item_line == at[2])
 	}

@@ -33,7 +33,7 @@ download_archive :: proc "contextless" (address: []u8, request: ^Source_Request,
 
 	file, found := boot_image_module_of_hash(connection.module_hash)
 	if !found do return call_outcome.fail(error, .Data_Damaged, .Damaged, .Modules)
-	source := [?]isolated.Argument{{text = address}, {text = transmute([]u8)request.reference}, {}}
+	source := isolated.Argument.[{text = address}, {text = transmute([]u8)request.reference}, {}]
 	arguments := source[:1]
 	operation := "download"
 	if request.kind == .Git {
@@ -66,7 +66,7 @@ download_archive :: proc "contextless" (address: []u8, request: ^Source_Request,
 	memory, created := system.memory_create(pages, error = error)
 	if created != .Succeeded do return system.own_operation_outcome(created), 0
 	transfer^ = memory
-	output := [?]isolated.Argument{{integer = u64(memory)}}
+	output := isolated.Argument.[{integer = u64(memory)}]
 	count, copied := system.call_isolated(&connection, file, copy_archive, output[:], error, deadline = system.answer_deadline(system.time()))
 	if copied != .Succeeded do return copied, 0
 	if count != size do return call_outcome.fail(error, .Data_Damaged, .Bad_Value, .Bytes, 0, count, size)

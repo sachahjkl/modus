@@ -53,13 +53,13 @@ renderer_context_of_grid_terminal_holds_the_screen_and_the_input :: proc(t: ^tes
 	testing.expect_value(t, values.values[VALUE_SCREEN_WIDTH], u64(1280))
 	testing.expect_value(t, values.values[VALUE_SCREEN_HEIGHT], u64(800))
 	testing.expect_value(t, values.values[VALUE_SCREEN_PIXELS_PER_LINE], u64(1280))
-	places := [?]int{GRANT_DEVICE, GRANT_INPUT, GRANT_RING, GRANT_TEXT, GRANT_PROCESS, op.CONTEXT_LOG}
+	places := int.[GRANT_DEVICE, GRANT_INPUT, GRANT_RING, GRANT_TEXT, GRANT_PROCESS, op.CONTEXT_LOG]
 	for place, index in places {
 		for other in places[index + 1:] {
 			testing.expect(t, place != other, "the slot %d is taken twice")
 		}
 	}
-	for value in ([?]int{VALUE_SCREEN_WIDTH, VALUE_SCREEN_HEIGHT, VALUE_SCREEN_PIXELS_PER_LINE}) {
+	for value in (int.[VALUE_SCREEN_WIDTH, VALUE_SCREEN_HEIGHT, VALUE_SCREEN_PIXELS_PER_LINE]) {
 		testing.expect(t, value < op.CONTEXT_VALUE_SEED || value >= op.CONTEXT_VALUE_SEED + op.CONTEXT_VALUE_SEED_COUNT, "the value %d is a value of the seed")
 		testing.expect(t, value > VALUE_MEASURE, "the value %d is a value of the terminal")
 	}

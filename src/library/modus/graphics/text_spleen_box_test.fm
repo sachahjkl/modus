@@ -35,7 +35,7 @@ spleen_ink_stays_inside_its_measured_box :: proc(t: ^testing.T) {
 	testing.expect(t, pixels_ok, "slice spleen box pixels")
 	if !pixels_ok do return
 	canvas := Canvas{pixels = raw_data(pixels), width = WIDTH, height = HEIGHT, stride = WIDTH}
-	sizes := [?]int{8, TEXT_CAPTION, 15, 16, 17, 20, 28, 30, 31, 32, 33}
+	sizes := int.[8, TEXT_CAPTION, 15, 16, 17, 20, 28, 30, 31, 32, 33]
 	for size_pixels in sizes {
 		size := size_pixels * text_rendering.SUBPIXEL
 		if text_rendering.size_check(size) != .None {
@@ -149,7 +149,7 @@ spleen_advance_of_a_scaled_draw :: proc(t: ^testing.T) {
 		taken:   int, // The advance that the draw takes.
 		glyph:   int, // The width of a glyph: 8 times its scale.
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{body_on_screen, 0, CELL_WIDTH, CELL_WIDTH},
 		{body_on_screen, -10, CELL_WIDTH, CELL_WIDTH},
 		{body_on_screen, 10, 10, CELL_WIDTH},
@@ -162,7 +162,7 @@ spleen_advance_of_a_scaled_draw :: proc(t: ^testing.T) {
 		// A size of scale 2 with an advance of 12: the glyph of 16 would
 		// pass into the next character, so it takes scale 1.
 		{32 * text_rendering.SUBPIXEL, 12, 12, CELL_WIDTH},
-	}
+	]
 	for each in cases {
 		for &pixel in pixels {
 			pixel = 0

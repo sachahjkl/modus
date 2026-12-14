@@ -122,7 +122,7 @@ frecency_bound :: proc(t: ^testing.T) {
 // of key 0 leaves at the next use.
 @(test)
 frecency_hostile_counts :: proc(t: ^testing.T) {
-	for count in ([?]int{-1, FRECENCY_CAPACITY + 1, max(int), min(int)}) {
+	for count in (int.[-1, FRECENCY_CAPACITY + 1, max(int), min(int)]) {
 		table: Frecency
 		table.count = count
 		testing.expect_value(t, frecency_bonus(&table, "a"), 0)
@@ -198,7 +198,7 @@ frecency_from_a_history :: proc(t: ^testing.T) {
 frecency_in_the_ranking :: proc(t: ^testing.T) {
 	table: Frecency
 	frecency_note_use(&table, {"monitor.counts"})
-	names := [?]string{"monitor.count", "monitor.counts", "manual.replacements"}
+	names := string.["monitor.count", "monitor.counts", "manual.replacements"]
 	candidates: [len(names)]Candidate
 	for name, index in names {
 		candidates[index] = {name = name, bonus = frecency_bonus(&table, name)}
@@ -234,7 +234,7 @@ frecency_bonus_thresholds_and_eviction_tie :: proc(t: ^testing.T) {
 		score: u32,
 		bonus: u8,
 	}
-	thresholds := [?]Threshold {
+	thresholds := Threshold .[
 		{0, 0},
 		{127, 0},
 		{128, 1},
@@ -250,7 +250,7 @@ frecency_bonus_thresholds_and_eviction_tie :: proc(t: ^testing.T) {
 		{16383, 7},
 		{16384, 8},
 		{FRECENCY_SCORE_LIMIT - 1, 8},
-	}
+	]
 	table: Frecency
 	table.count = 1
 	table.entries[0].key = frecency_key("x")

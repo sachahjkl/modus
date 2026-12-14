@@ -149,7 +149,7 @@ ccmp_downlink :: proc(t: ^testing.T) {
 		overlap := expected
 		testing.expect(t, !ccmp_open_downlink(key, overlap[:], overlap[1:74]) && overlap == expected)
 		testing.expect(t, !ccmp_seal_downlink(key, overlap[:73], overlap[:]) && overlap == expected)
-		for position in ([?]int{0, 1, 4, 10, 16, 22, 26, 27}) {
+		for position in (int.[0, 1, 4, 10, 16, 22, 26, 27]) {
 			bad := frame
 			bad[position] ~= 1
 			testing.expect(t, !ccmp_seal_downlink(key, bad[:], sealed[:]) && sealed == before)

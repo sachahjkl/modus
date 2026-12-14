@@ -14,7 +14,7 @@ a_range_holds_only_the_bytes_inside_it :: proc(t: ^testing.T) {
 		start, size, offset, count: u64,
 		holds:                      bool,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{start = 0, size = 16, offset = 0, count = 8, holds = true},
 		{start = 0, size = 16, offset = 8, count = 8, holds = true},
 		{start = 0, size = 16, offset = 9, count = 8, holds = false},
@@ -28,7 +28,7 @@ a_range_holds_only_the_bytes_inside_it :: proc(t: ^testing.T) {
 		// A range of max(u64) bytes from 0 ends at the byte max(u64) - 1.
 		{start = 0, size = max(u64), offset = max(u64) - 8, count = 8, holds = true},
 		{start = 0, size = max(u64), offset = max(u64) - 7, count = 8, holds = false},
-	}
+	]
 	for item in cases {
 		testing.expect(t, range_holds(item.start, item.size, item.offset, item.count) == item.holds, "range_holds(%x, %x, %x, %d) is not %v")
 	}

@@ -67,12 +67,12 @@ kernel_commands_push_refuses_a_batch_that_does_not_fit :: proc(t: ^testing.T) {
 		argument:      i64,
 		value, limit:  i64,
 	}
-	refused_batches := [?]Batch {
+	refused_batches := Batch .[
 		{count = 0, places = 1, kind = .Too_Small, argument = 1, value = 0, limit = 1},
 		{count = ring.CAPACITY + 1, places = ring.CAPACITY + 1, kind = .Too_Long, argument = 1, value = ring.CAPACITY + 1, limit = ring.CAPACITY},
 		{count = 2, places = 1, kind = .Too_Small, argument = 2, value = 1, limit = 2},
 		{count = 1, places = 0, kind = .Too_Small, argument = 2, value = 0, limit = 1},
-	}
+	]
 	for batch in refused_batches {
 		backing := kernel_ring_memory()
 		defer _rt.heap_free(raw_data(backing))
@@ -102,14 +102,14 @@ kernel_commands_push_refuses_a_ring_that_holds_a_record :: proc(t: ^testing.T) {
 		command_write, command_read, completion_write, completion_read: u32,
 		waiting:                                                           i64,
 	}
-	held_cases := [?]Held {
+	held_cases := Held .[
 		{command_write = 1, waiting = 1}, // One command that waits.
 		{completion_write = 1, waiting = 1}, // One completion that waits.
 		{completion_write = ring.CAPACITY, waiting = ring.CAPACITY}, // A full completion queue.
 		{command_write = 1, completion_write = ring.CAPACITY, waiting = ring.CAPACITY + 1}, // A held command behind a full queue.
 		{completion_read = 1, waiting = ring.CAPACITY}, // The read one past the write: a false count.
 		{command_write = max(u32), waiting = ring.CAPACITY}, // The largest distance: a false count.
-	}
+	]
 	commands := [1]ring.Record{TEST_COMMAND}
 	for held in held_cases {
 		backing := kernel_ring_memory()
@@ -169,7 +169,7 @@ kernel_completions_take_refuses_an_answer_that_is_not_its_own :: proc(t: ^testin
 		testing.expect_value(t, error.operation, i64(op.Operation.Memory_Size))
 		testing.expect_value(t, error.found, i64(call_outcome.Call_Outcome.Answer_Unreadable))
 	}
-	other_tags := [?]u32{FIRST_TAG - 1, FIRST_TAG + 1, 0, max(u32)}
+	other_tags := u32.[FIRST_TAG - 1, FIRST_TAG + 1, 0, max(u32)]
 	for other in other_tags {
 		backing := kernel_ring_memory()
 		defer _rt.heap_free(raw_data(backing))
@@ -210,14 +210,14 @@ stop_step_stops_by_a_fault_when_the_ring_does_not_empty :: proc(t: ^testing.T) {
 		command_write, command_read, completion_write, completion_read: u32,
 		round:                                                             int,
 	}
-	fault_cases := [?]Counts {
+	fault_cases := Counts .[
 		{completion_write = 0, completion_read = 1}, // The read one past the write.
 		{completion_write = ring.CAPACITY + 1}, // One past the capacity.
 		{command_write = 1, completion_write = ring.CAPACITY + 1}, // A held command behind false completion counters.
 		{command_write = 1, round = ring.CAPACITY}, // The bound of the rounds.
 		{command_write = 1, round = max(int)},
 		{command_write = max(u32), round = ring.CAPACITY}, // Command counters that the kernel refuses: no entry empties them.
-	}
+	]
 	for counts in fault_cases {
 		backing := kernel_ring_memory()
 		defer _rt.heap_free(raw_data(backing))
@@ -246,7 +246,7 @@ stop_step_stops_by_a_fault_when_the_ring_does_not_empty :: proc(t: ^testing.T) {
 // bound, and leaves the commands as they were for the kernel.
 @(test)
 stop_step_drops_the_completions_then_runs_the_held_commands :: proc(t: ^testing.T) {
-	for completions in ([?]u32{0, 1, ring.CAPACITY}) {
+	for completions in (u32.[0, 1, ring.CAPACITY]) {
 		backing := kernel_ring_memory()
 		defer _rt.heap_free(raw_data(backing))
 		kernel := kernel_ring_of(t, backing)
@@ -256,7 +256,7 @@ stop_step_drops_the_completions_then_runs_the_held_commands :: proc(t: ^testing.
 		testing.expect_value(t, kernel.head.completions.read, completions)
 		testing.expect(t, ring.empty(&kernel.commands), "a step wrote a command")
 	}
-	for round in ([?]int{0, ring.CAPACITY - 1}) {
+	for round in (int.[0, ring.CAPACITY - 1]) {
 		backing := kernel_ring_memory()
 		defer _rt.heap_free(raw_data(backing))
 		kernel := kernel_ring_of(t, backing)
@@ -279,7 +279,7 @@ wait_command_names_the_list_and_its_count :: proc(t: ^testing.T) {
 	memory.bytes_zero(([^]u8)(words_ptr)[:words_bytes])
 	words := ([^]op.Word)(words_ptr)[:int(op.WORD_WAIT_MOST)]
 	defer _rt.heap_free(raw_data(words))
-	for count in ([?]int{0, 1, op.WORD_WAIT_INLINE, op.WORD_WAIT_MOST}) {
+	for count in (int.[0, 1, op.WORD_WAIT_INLINE, op.WORD_WAIT_MOST]) {
 		command := wait_command(words[:count])
 		testing.expect_value(t, command.kind, u32(op.Operation.Word_Wait))
 		testing.expect_value(t, command.tag, u32(0))
@@ -308,7 +308,7 @@ kernel_commands_push_and_take_give_the_answer_of_each_command :: proc(t: ^testin
 	}
 	completions: [ring.CAPACITY]ring.Record
 	last_tag_before: u32
-	for count, round in ([?]int{1, ring.CAPACITY}) {
+	for count, round in (int.[1, ring.CAPACITY]) {
 		first_tag, push_outcome := kernel_commands_push(&kernel, commands[:count], count, &error)
 		testing.expect(t, push_outcome == .Succeeded, "an empty ring refused a valid batch")
 		if round > 0 {

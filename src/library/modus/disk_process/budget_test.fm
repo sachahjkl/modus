@@ -12,11 +12,11 @@ _ft :: #import "std:testing"
 @(test)
 the_budget_of_the_disk_processes_is_a_ceiling :: proc(t: ^testing.T) {
 	ceiling := PROCESSES_BUDGET.pages
-	cases := [?]struct {
+	cases := (struct {
 		held, reserved, floor: u64,
 		pages:                 u64,
 		fits:                  bool,
-	} {
+	} ).[
 		// Refusals first: nothing held, a floor one page past the half,
 		// reserves that hold everything, an odd last page.
 		{0, 0, 0, 0, false},
@@ -39,7 +39,7 @@ the_budget_of_the_disk_processes_is_a_ceiling :: proc(t: ^testing.T) {
 		{max(u64), 0, 119, ceiling, true},
 		// A floor above the ceiling never fits.
 		{max(u64), 0, ceiling + 1, ceiling, false},
-	}
+	]
 	for item in cases {
 		pages, fits := processes_budget_pages(ceiling, item.held, item.reserved, item.floor)
 		testing.expect(t, pages == item.pages && fits == item.fits, "held %d, reserved %d, floor %d: %d pages, fits %v; want %d, %v")

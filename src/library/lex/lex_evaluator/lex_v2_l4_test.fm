@@ -50,7 +50,7 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 	cfg := Declaration_Config{stack_bytes = 2 * 1024 * 1024}
 
 	// Refusals first: bad escapes, control chars, surrogate, out-of-range, unclosed interp.
-	bad_parse := [?]string{
+	bad_parse := string.[
 		`"bad \x"`,
 		`"ctl \n"`,
 		`"ctl \r"`,
@@ -62,18 +62,18 @@ l4_string_escapes_and_interpolation :: proc(t: ^testing.T) {
 		`"surrogate \u{D800}"`,
 		`"high \u{110000}"`,
 		`"unclosed ${1 + 2"`,
-	}
+	]
 	for src in bad_parse {
 		res := declaration_evaluate(ws, src, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Parse_Error, "bad escape/interp must produce Parse_Error")
 	}
 
 	// Functions, lists, and records are refused inside `${...}`.
-	bad_kinds := [?]string{
+	bad_kinds := string.[
 		`"x=${(a) => a}"`,
 		`"x=${[1, 2]}"`,
 		`"x=${{ a = 1 }}"`,
-	}
+	]
 	for src in bad_kinds {
 		res := declaration_evaluate(ws, src, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Type_Error, "non-scalar interp must produce Type_Error")
@@ -129,7 +129,7 @@ l4_boolean_ops_and_list_concat :: proc(t: ^testing.T) {
 	cfg := Declaration_Config{stack_bytes = 2 * 1024 * 1024}
 
 	// Strict Boolean refusals.
-	for bad in ([?]string{`!1`, `1 && true`, `true && 1`, `1 || false`, `false || 1`, `1 ++ [2]`, `[1] ++ "a"`}) {
+	for bad in (string.[`!1`, `1 && true`, `true && 1`, `1 || false`, `false || 1`, `1 ++ [2]`, `[1] ++ "a"`]) {
 		res := declaration_evaluate(ws, bad, "", cfg)
 		testing.expect(t, !res.ok && res.failure_kind == .Type_Error, "strict boolean/concat type error expected")
 	}

@@ -27,7 +27,7 @@ check_response :: proc(t: ^testing.T) {
 	fields :: "Content-Length: 13\r\nConnection: close\r\n"
 	body :: "\r\nmodus source\n"
 	wire :: status + fields + body
-	for wrong in ([?]string{
+	for wrong in (string.[
 		"HTTP/1.1 404 Not Found\r\n" + fields + body,
 		status + "Connection: close\r\n" + body,
 		status + "Content-Length: 13\r\n" + body,
@@ -38,7 +38,7 @@ check_response :: proc(t: ^testing.T) {
 		status + "Content-Length: 13\r\n" + fields + body,
 		status + fields + "\r\nmodus source!",
 		wire + "x",
-	}) {
+	]) {
 		testing.expect(t, !matches(transmute([]u8)wrong))
 	}
 	bytes := transmute([]u8)wire

@@ -123,13 +123,13 @@ the_segments_of_a_character_map :: proc(t: ^testing.T) {
 	unsorted := [3]Test_Segment{{10, 20}, {5, 8}, {0xFFFF, 0xFFFF}}
 	twice := [3]Test_Segment{{5, 8}, {8, 8}, {0xFFFF, 0xFFFF}}
 	one := [1]Test_Segment{{'A', 'Z'}}
-	refusals := [?]Refusal {
+	refusals := Refusal .[
 		{"two segments out of order", unsorted[:], 0, .Unknown_Format},
 		{"two segments with one end", twice[:], 0, .Unknown_Format},
 		{"an odd count", one[:], 3, .Unknown_Format},
 		{"one segment past the subtable", one[:], 4, .Too_Short},
 		{"the largest count in the largest length", one[:], 0xFFFE, .Too_Short},
-	}
+	]
 	for refusal in refusals {
 		memory.arena_clear(&arena)
 		doubled := refusal.doubled != 0 ? refusal.doubled : 2 * len(refusal.segments)
@@ -150,12 +150,12 @@ the_segments_of_a_character_map :: proc(t: ^testing.T) {
 	font, problem := font_open(font_with_character_map(&arena, character_map_of(&arena, one[:], 2, 16 + 8)))
 	testing.expect_value(t, problem, Font_Problem.None)
 	testing.expect_value(t, font.map_segments, 1)
-	for character in ([?]rune{'A', 'M', 'Z'}) {
+	for character in (rune.['A', 'M', 'Z']) {
 		glyph, found := glyph_of(&font, character)
 		expected := 1 + int(character - 'A')
 		testing.expect(t, found == .None && glyph == expected, "glyph in one segment mismatch")
 	}
-	for character in ([?]rune{'@', '[', 0, 0xFFFF}) {
+	for character in (rune.['@', '[', 0, 0xFFFF]) {
 		_, found := glyph_of(&font, character)
 		testing.expect(t, found == .No_Glyph, "character outside one segment must give No_Glyph")
 	}
@@ -170,7 +170,7 @@ the_segments_of_a_character_map :: proc(t: ^testing.T) {
 	font, problem = font_open(font_with_character_map(&arena, character_map_of(&arena, many, 2 * LARGEST, 16 + 8 * LARGEST)))
 	testing.expect_value(t, problem, Font_Problem.None)
 	testing.expect_value(t, font.map_segments, LARGEST)
-	for index in ([?]int{0, LARGEST / 2, LARGEST - 1}) {
+	for index in (int.[0, LARGEST / 2, LARGEST - 1]) {
 		glyph, found := glyph_of(&font, rune(2 * index + 1))
 		testing.expect(t, found == .None && glyph == 1, "segment lookup mismatch")
 		_, between := glyph_of(&font, rune(2 * index + 2))

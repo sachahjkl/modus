@@ -18,7 +18,7 @@
 // the flake set it.
 
 @(private)
-script_font_names := [?]string{
+script_font_names := string.[
 	"noto_sans_hebrew",
 	"noto_sans_arabic",
 	"noto_sans_symbols_2",
@@ -40,7 +40,7 @@ script_font_names := [?]string{
 	"noto_sans_balinese",
 	"noto_sans_javanese",
 	"noto_sans_sundanese",
-}
+]
 
 // script_fonts_read reads the script fonts that names lists. The caller
 // frees slab with test_slab_free.
@@ -133,11 +133,11 @@ a_mark_composes_with_its_letter :: proc(t: ^testing.T) {
 	defer test_slab_free(words)
 	placed: [64]Placed_Glyph
 	buf: [256]u8
-	for face in ([?]Face{.Interface, .Cells}) {
+	for face in (Face.[.Interface, .Cells]) {
 		count, width := shape_text(t, face, "e\u0301", placed[:])
 		composed, composed_width := shape_text(t, face, "é", placed[32:])
 		testing.expect(t, count == 1 && composed == 1 && placed[0] == placed[32] && width == composed_width, "e and U+0301 must compose to é")
-		for text in ([?]string{"e\u0302\u0323", "e\u0323\u0302", "ệ"}) {
+		for text in (string.["e\u0302\u0323", "e\u0323\u0302", "ệ"]) {
 			count, _ = shape_text(t, face, text, placed[:])
 			testing.expect(t, count == 1 && placed[0].glyph == fallback_glyph(0x1EC7), "e with 0302 and 0323 must compose to ệ")
 		}
@@ -154,7 +154,7 @@ a_mark_composes_with_its_letter :: proc(t: ^testing.T) {
 		q_spacing := Spacing{face = face, size = TEXT_SIZE_OF_SCALE_ONE}
 		q_width, _ := text_width(&q_spacing, transmute([]u8)string("q"))
 		testing.expect_value(t, width, q_width)
-		for text in ([?]string{"\u0301", " \u0301"}) {
+		for text in (string.["\u0301", " \u0301"]) {
 			count, _ = shape_text(t, face, text, placed[:])
 			last := count - 1
 			testing.expect(t, count >= 2 && placed[last - 1].glyph == fallback_glyph(DOTTED_CIRCLE) && placed[last - 1].advance > 0 && placed[last].glyph == fallback_glyph(0x0301), "mark with no base must stand on dotted circle")
@@ -291,7 +291,7 @@ arabic_letters_join :: proc(t: ^testing.T) {
 	}
 	joined, joined_count := bases_of(placed[:count])
 	buf: [64]u8
-	for fmt_str in ([?]string{"\u200E", "\u200B", "\u2060", "\u200E\u200E"}) {
+	for fmt_str in (string.["\u200E", "\u200B", "\u2060", "\u200E\u200E"]) {
 		arena := memory.arena_make(buf[:])
 		b := strings.builder_make(0, memory.arena_allocator(&arena))
 		_, _ = strings.builder_write_string(&b, "ب")
@@ -405,7 +405,7 @@ the_scripts_of_the_script_fonts :: proc(t: ^testing.T) {
 		character: rune,
 		font:      Outline_Font,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{0x05D0, .Noto_Sans_Hebrew},
 		{0x0628, .Noto_Sans_Arabic},
 		{0x4E00, .Noto_Sans_CJK},
@@ -414,14 +414,14 @@ the_scripts_of_the_script_fonts :: proc(t: ^testing.T) {
 		{0x1F600, .Noto_Emoji},
 		{0x25A0, .Noto_Sans_Symbols_2},
 		{0x0915, .Noto_Sans_Devanagari},
-	}
+	]
 	{
 		fonts := repository_fonts()
 		_, words := outlines_open(t, fonts[:])
 		defer test_slab_free(words)
 		frame_begin()
 		for each in cases {
-			for face in ([?]Face{.Interface, .Cells}) {
+			for face in (Face.[.Interface, .Cells]) {
 				_, _, source := glyph(face, each.character, TEXT_SIZE_OF_SCALE_ONE, 0)
 				testing.expect(t, font_of(face, each.character) == .None && source == .Missing, "without script set, character must be missing")
 			}
@@ -443,7 +443,7 @@ the_scripts_of_the_script_fonts :: proc(t: ^testing.T) {
 	testing.expect_value(t, missing, Outline_Fonts{})
 	frame_begin()
 	for each in cases {
-		for face in ([?]Face{.Interface, .Interface_Bold, .Cells, .Cells_Bold}) {
+		for face in (Face.[.Interface, .Interface_Bold, .Cells, .Cells_Bold]) {
 			testing.expect(t, font_of(face, each.character) == each.font, "script character font mismatch")
 			entry, _, source := glyph(face, each.character, TEXT_SIZE_OF_SCALE_ONE, 0)
 			testing.expect(t, source == .Private_Cache && entry.row_count > 0, "script character must draw with ink")
@@ -455,7 +455,7 @@ the_scripts_of_the_script_fonts :: proc(t: ^testing.T) {
 	testing.expect_value(t, int(wide.width), 2 * cell_columns(TEXT_SIZE_OF_SCALE_ONE))
 	narrow, _, _ := glyph(.Cells, 'A', TEXT_SIZE_OF_SCALE_ONE, 0)
 	testing.expect_value(t, int(narrow.width), cell_columns(TEXT_SIZE_OF_SCALE_ONE))
-	for script in ([?]Script{.Hebrew, .Arabic}) {
+	for script in (Script.[.Hebrew, .Arabic]) {
 		drawn, total := coverage(.Interface, script)
 		testing.expect(t, drawn > total / 2, "Hebrew/Arabic coverage must exceed half")
 	}
@@ -574,7 +574,7 @@ the_isolates_of_a_line :: proc(t: ^testing.T) {
 	// a b RLI א ב PDI c: a, b, then ב, א, then c.
 	count, _ := shape_text(t, .Interface, "ab\u2067אב\u2069c", placed[:])
 	testing.expect_value(t, count, 7)
-	for index in ([?]int{2, 5}) {
+	for index in (int.[2, 5]) {
 		testing.expect(t, placed[index].glyph == INVISIBLE_GLYPH && placed[index].advance == 0, "isolate character must draw nothing")
 	}
 	order := screen_order(placed[:count], order_buf[:])
@@ -701,7 +701,7 @@ thai_marks_and_sara_am :: proc(t: ^testing.T) {
 		testing.expect(t, placed[2].placement == .Anchored && placed[2].y > placed[1].y, "mai ek must stack on NIKHAHIT")
 	}
 	// SARA AM with nothing to take its NIKHAHIT: one glyph.
-	for text in ([?]string{"ำ", " ำ"}) {
+	for text in (string.["ำ", " ำ"]) {
 		count, _ = shape_text(t, .Interface, text, placed[:])
 		last := placed[count - 1]
 		testing.expect(t, last.glyph == fallback_glyph(0x0E33) && last.placement == .Base, "standalone SARA AM must stay whole")

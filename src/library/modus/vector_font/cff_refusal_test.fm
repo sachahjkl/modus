@@ -277,12 +277,12 @@ cff2_dictionaries_and_variation_data_are_bounded :: proc(t: ^testing.T) {
 		dictionaries, variation_data: int,
 		problem:                      Font_Problem,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{CFF_FONT_DICT_LIMIT, 1, .None},
 		{CFF_FONT_DICT_LIMIT + 1, 1, .Unknown_Format},
 		{1, CFF_REGION_DATA_LIMIT, .None},
 		{1, CFF_REGION_DATA_LIMIT + 1, .Unknown_Format},
-	}
+	]
 	for each in cases {
 		memory.arena_clear(&arena)
 		table := cff2_table(&arena, each.dictionaries, each.variation_data)

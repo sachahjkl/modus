@@ -1386,16 +1386,16 @@ setting_toggle_place :: proc "contextless" (setting: settings.Setting, on: bool)
 
 // The settings of each category that are rendered as standard setting rows.
 @(rodata)
-display_settings := [?]settings.Setting{.Appearance, .Scale, .Font, .Grid_Fit, .Subpixel_Order}
+display_settings := settings.Setting.[.Appearance, .Scale, .Font, .Grid_Fit, .Subpixel_Order]
 @(rodata)
-pointer_settings := [?]settings.Setting{.Pointer_Theme, .Pointer_Size, .Pointer_Speed, .Scroll_Direction, .Primary_Button}
+pointer_settings := settings.Setting.[.Pointer_Theme, .Pointer_Size, .Pointer_Speed, .Scroll_Direction, .Primary_Button]
 @(rodata)
-wm_settings := [?]settings.Setting{.Tiling_Modifier, .Focus_Policy, .Window_Gap}
+wm_settings := settings.Setting.[.Tiling_Modifier, .Focus_Policy, .Window_Gap]
 @(rodata)
-accessibility_settings := [?]settings.Setting{.Contrast_Mode, .Motion_Mode, .Pointer_Size, .Sticky_Keys, .Slow_Keys_Ms}
-keyboard_settings := [?]settings.Setting{.Repeat_Delay, .Repeat_Rate}
+accessibility_settings := settings.Setting.[.Contrast_Mode, .Motion_Mode, .Pointer_Size, .Sticky_Keys, .Slow_Keys_Ms]
+keyboard_settings := settings.Setting.[.Repeat_Delay, .Repeat_Rate]
 @(rodata)
-sound_settings := [?]settings.Setting{.Audio_Muted}
+sound_settings := settings.Setting.[.Audio_Muted]
 
 settings_of_category :: proc "contextless" (category: Navigation_Category) -> []settings.Setting {
 	switch category {
@@ -1451,7 +1451,7 @@ Zone_Place :: struct {
 }
 
 @(rodata)
-zone_places := [?]Zone_Place {
+zone_places := Zone_Place .[
 	{-720, "Baker Island"},
 	{-660, "American Samoa, Niue"},
 	{-600, "Hawaii, Tahiti"},
@@ -1490,7 +1490,7 @@ zone_places := [?]Zone_Place {
 	{765, "Chatham Islands"},
 	{780, "Tonga, Samoa"},
 	{840, "Kiritimati"},
-}
+]
 
 // The common languages that the section offers to add, with the name that
 // the window shows. The languages whose pack the machine holds take their
@@ -1535,7 +1535,7 @@ SCALE_LABEL_SAMPLE :: "187.5 %"
 // of a narrow window has room for three digits where it has none for
 // "187.5 %", so each stop says its value at each width that the window
 // takes; the name of the element keeps the whole value.
-SCALE_STOP_LABELS := [?]string{"100", "113", "125", "138", "150", "163", "175", "188", "200"}
+SCALE_STOP_LABELS := string.["100", "113", "125", "138", "150", "163", "175", "188", "200"]
 #assert(len(SCALE_STOP_LABELS) == len(scale_factor.Scale))
 // The widest label of a stop, with the room on each side of it.
 SCALE_STOP_SAMPLE :: "188"
@@ -2730,11 +2730,11 @@ volume_slider_draw :: proc "contextless" (frame: ^interface.Frame, slider_area, 
 FONT_ENTRY_SPLEEN_ID :: u32(1)
 FONT_ENTRY_PAPER_MONO_ID :: u32(2)
 @(rodata)
-system_font_entries := [?]interface.Font_Entry {
+system_font_entries := interface.Font_Entry .[
 	{name = "B612 Sans", subtitle = "Proportional vector interface font", badge = "Vector · UI", is_mono = false, is_vector = true, id = 0},
 	{name = "Paper Mono", subtitle = "Vector monospace font for UI & code", badge = "Vector · Mono", is_mono = true, is_vector = true, id = FONT_ENTRY_PAPER_MONO_ID},
 	{name = "Spleen 8x16", subtitle = "Crisp fixed-grid bitmap font", badge = "Bitmap · Mono", is_mono = true, is_vector = false, id = FONT_ENTRY_SPLEEN_ID},
-}
+]
 
 font_picker_active_id :: proc "contextless" (font: settings.Font) -> u32 {
 	switch font {
@@ -2768,10 +2768,10 @@ Cursor_Theme_Entry :: struct {
 }
 
 @(rodata)
-system_cursor_entries := [?]Cursor_Theme_Entry{
+system_cursor_entries := Cursor_Theme_Entry.[
 	{.Of_The_Owner, "Posy", "High-contrast ergonomic cursors", "Owner"},
 	{.Of_The_System, "System", "Classic crisp dark-fill pointers", "System · Built-in"},
-}
+]
 
 Cursor_Picker_View :: struct {
 	active:       settings.Pointer_Theme,
@@ -2794,7 +2794,7 @@ cursor_picker_row_at :: proc "contextless" (user: rawptr, index: int) -> (row: i
 }
 
 preview_files: [settings.Pointer_Theme][]u8
-preview_shapes := [?]pointer_pictures.Pointer_Shape{.Arrow, .Text, .Pointing_Hand}
+preview_shapes := pointer_pictures.Pointer_Shape.[.Arrow, .Text, .Pointing_Hand]
 // The largest logical picture is bounded by the theme format.
 PREVIEW_SIDE :: pointer_pictures.PICTURE_SIDE_LIMIT
 scratch_preview: [PREVIEW_SIDE*PREVIEW_SIDE]graphics.Color

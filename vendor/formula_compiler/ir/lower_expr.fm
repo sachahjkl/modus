@@ -2318,6 +2318,7 @@ Lower_Into_Frame :: struct {
 	next:      u32,             // the next element
 	pos:       u32,             // the next positional field of a struct
 	idx:       u32,             // the next index of an array or a vector
+	repeat_count: u32,
 	length:    u32,
 	elem_size: u32,
 }
@@ -2345,10 +2346,18 @@ lower_into_drive :: proc(lower: ^Lowerer, base: u32) #no_bounds_check {
 // The next element of a compound literal, with its address and its type, after the work of the literal before it.
 // False at the end of the literal, or when the lowering refuses it.
 lower_into_next :: proc(lower: ^Lowerer, frame: ^Lower_Into_Frame) -> (element: u32, element_addr: Value_Id, element_type: checker.Type_Id, more: bool) #no_bounds_check {
-	if frame.next == parser.NO_NODE do return parser.NO_NODE, NO_VALUE, checker.TYPE_INVALID, false
 	p := lower.program
 	f := &p.files[lower.file_index]
 	tinfo := &p.types[frame.type_id]
+	// The first element is complete now, including any nested literal.
+	if frame.repeat_count != 0 {
+		first := lower_add_offset(lower, frame.dst_addr, i64((frame.idx - 1) * frame.elem_size))
+		rest := lower_add_offset(lower, first, i64(frame.elem_size))
+		lower_fill_loop(lower, rest, first, i64(frame.elem_size), u64(frame.repeat_count), tinfo.element_type)
+		frame.idx += frame.repeat_count
+		frame.repeat_count = 0
+	}
+	if lower.failed || frame.next == parser.NO_NODE do return parser.NO_NODE, NO_VALUE, checker.TYPE_INVALID, false
 	cur := frame.next
 	en := f.ast.nodes[cur]
 	frame.next = en.next
@@ -2378,7 +2387,8 @@ lower_into_next :: proc(lower: ^Lowerer, frame: ^Lower_Into_Frame) -> (element: 
 	// the next positional element follows it. The key of an enumerated array counts from its least member.
 	value_node := cur
 	if en.kind == .Field_Init {
-		key, key_ok := checker.eval_field_init_key_int(p, lower.file_index, cur, tinfo.index_enum)
+		key, last, key_ok := checker.array_key_bounds(p, lower.file_index, cur, tinfo.index_enum)
+		frame.repeat_count = u32(last - key)
 		if tinfo.index_enum != 0 do key -= tinfo.array_low
 		if !key_ok || key < 0 || key >= i64(frame.length) {
 			lower_reject(lower)

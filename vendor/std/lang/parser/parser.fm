@@ -1130,7 +1130,7 @@ parse_type_with_poly :: proc(p: ^Parser, is_poly: ^bool) -> u32 #no_bounds_check
 			frame_push(p, &stack, Type_Frame{wrapper = .Interface, token = tok})
 			continue
 		}
-		if kind == .Identifier && !(token_str(p, tok) == "type_of" && peek_at(p, 1) == .Left_Paren) && peek_at(p, 1) != .Dot {
+		if kind == .Identifier && !(token_str(p, tok) == "type_of" && peek_at(p, 1) == .Left_Paren) && (peek_at(p, 1) != .Dot || peek_at(p, 2) == .Left_Bracket) {
 			first_tok := advance(p)
 			node := node_new(p, .Type_Named, first_tok)
 			if peek_kind(p) == .Left_Paren && p.cursor > 0 && !has_newline_between(p, p.cursor - 1, p.cursor) {
@@ -1375,14 +1375,30 @@ parse_return_types :: proc(p: ^Parser, is_poly: ^bool) -> u32 {
 	return field
 }
 
-// Parses `{ elem, field = val, key = val, ... }` after a type expression.
+// The opening token distinguishes a counted array from a braced compound in both expression parsers.
 @(private = "file")
-parse_compound_literal :: proc(p: ^Parser, type_node: u32, brace_tok: u32) -> u32 {
-	node := node_new(p, .Expr_Compound, brace_tok)
+compound_end :: proc(p: ^Parser, literal: u32) -> lexer.Token_Kind #no_bounds_check {
+	if p.tokens[p.nodes[literal].token].kind == .Left_Bracket do return .Right_Bracket
+	return .Right_Brace
+}
+
+@(private = "file")
+expect_compound_end :: proc(p: ^Parser, literal: u32) {
+	if compound_end(p, literal) == .Right_Bracket {
+		_ = expect(p, .Right_Bracket, "expected `]` to close array literal")
+	} else {
+		_ = expect(p, .Right_Brace, "expected `}` to close compound literal")
+	}
+}
+
+@(private = "file")
+parse_compound_literal :: proc(p: ^Parser, type_node: u32, opening: u32) -> u32 {
+	node := node_new(p, .Expr_Compound, opening)
 	p.nodes[node].a = type_node
 	head := NO_NODE
 	tail := NO_NODE
-	for peek_kind(p) != .Right_Brace && peek_kind(p) != .End_Of_File && !p.had_error {
+	end := compound_end(p, node)
+	for peek_kind(p) != end && peek_kind(p) != .End_Of_File && !p.had_error {
 		if peek_kind(p) == .Identifier && peek_at(p, 1) == .Assign {
 			field_tok := advance(p)
 			_ = advance(p)
@@ -1396,7 +1412,7 @@ parse_compound_literal :: proc(p: ^Parser, type_node: u32, brace_tok: u32) -> u3
 			break
 		}
 	}
-	_ = expect(p, .Right_Brace, "expected `}` to close compound literal")
+	expect_compound_end(p, node)
 	p.nodes[node].b = head
 	return node
 }
@@ -1408,7 +1424,23 @@ is_type_cast_in_parens :: proc(p: ^Parser) -> bool {
 	return k == .Caret || k == .Left_Bracket
 }
 
-// `opened`, when it is not nil, asks a compound literal to stop after its `{` and sets it to true: the expression machine
+@(private = "file")
+starts_array_literal :: proc(p: ^Parser, offset: u32 = 0) -> bool #no_bounds_check {
+	return peek_at(p, offset) == .Dot && peek_at(p, offset + 1) == .Left_Bracket
+}
+
+// Unlike a brace, `.[` cannot open a statement block. It also works in a loop or condition header.
+@(private = "file")
+open_array_literal :: proc(p: ^Parser, element: u32, opened: ^bool) -> u32 #no_bounds_check {
+	_ = advance(p)
+	bracket := advance(p)
+	array := node_new(p, .Type_Array, bracket)
+	p.nodes[array].flags |= NODE_FLAG_INFERRED_ARRAY
+	p.nodes[array].b = element
+	return open_compound_literal(p, array, bracket, opened)
+}
+
+// `opened`, when it is not nil, asks a compound literal to stop after its opening token and sets it to true: the expression machine
 // parses its elements (`open_compound_literal`).
 @(private = "file")
 parse_primary :: proc(p: ^Parser, allow_compound: bool, opened: ^bool = nil) -> u32 #no_bounds_check {
@@ -1590,7 +1622,9 @@ parse_primary :: proc(p: ^Parser, allow_compound: bool, opened: ^bool = nil) -> 
 	}
 	if kind == .Caret {
 		// Pointer type expression (used as type argument in `zero(^int)` or `Pair(^int, bool){...}`).
-		return parse_type(p)
+		ty := parse_type(p)
+		if starts_array_literal(p) do return open_array_literal(p, ty, opened)
+		return ty
 	}
 	if kind == .Directive {
 		dname := token_str(p, tok)
@@ -1771,6 +1805,7 @@ parse_primary :: proc(p: ^Parser, allow_compound: bool, opened: ^bool = nil) -> 
 	if kind == .Left_Bracket {
 		// Array or slice type alias (`[32]u8`) or compound literal (`[N]T{...}`, `[?]T{...}`, `[]T{...}`).
 		ty := parse_type(p)
+		if starts_array_literal(p) do return open_array_literal(p, ty, opened)
 		if allow_compound && peek_kind(p) == .Left_Brace && p.cursor > 0 && !has_newline_between(p, p.cursor - 1, p.cursor) {
 			brace := advance(p)
 			return open_compound_literal(p, ty, brace, opened)
@@ -1782,9 +1817,12 @@ parse_primary :: proc(p: ^Parser, allow_compound: bool, opened: ^bool = nil) -> 
 		if is_type_cast_in_parens(p) do return parse_parenthesized_cast(p, tok, allow_compound, opened)
 		inner := parse_expression(p, true)
 		_ = expect(p, .Right_Paren, "expected `)` after expression")
-		return parse_group_cast(p, tok, inner)
+		return parse_group_cast(p, tok, inner, opened)
 	}
 	if kind == .Identifier {
+		if peek_at(p, 1) == .Dot && (starts_array_literal(p, 1) || (peek_at(p, 2) == .Identifier && starts_array_literal(p, 3))) {
+			return open_array_literal(p, parse_type(p), opened)
+		}
 		_ = advance(p)
 		ident := node_new(p, .Expr_Ident, tok)
 		if allow_compound && peek_kind(p) == .Left_Brace && p.cursor > 0 && !has_newline_between(p, p.cursor - 1, p.cursor) {
@@ -1798,12 +1836,11 @@ parse_primary :: proc(p: ^Parser, allow_compound: bool, opened: ^bool = nil) -> 
 	return NO_NODE
 }
 
-// A compound literal whose `{` was read. With `opened`, the expression machine of `parse_binary` parses its elements,
-// so a nest of literals keeps no native frame for each level: the literal stops after its `{`, and `opened` says so.
+// With `opened`, the expression machine parses the elements without a native frame for each level.
 @(private = "file")
-open_compound_literal :: proc(p: ^Parser, type_node: u32, brace_tok: u32, opened: ^bool) -> u32 #no_bounds_check {
-	if opened == nil do return parse_compound_literal(p, type_node, brace_tok)
-	node := node_new(p, .Expr_Compound, brace_tok)
+open_compound_literal :: proc(p: ^Parser, type_node: u32, opening: u32, opened: ^bool) -> u32 #no_bounds_check {
+	if opened == nil do return parse_compound_literal(p, type_node, opening)
+	node := node_new(p, .Expr_Compound, opening)
 	p.nodes[node].a = type_node
 	opened^ = true
 	return node
@@ -1820,6 +1857,7 @@ parse_parenthesized_cast :: proc(p: ^Parser, open_token: u32, allow_compound: bo
 		return comp
 	}
 	_ = expect(p, .Right_Paren, "expected `)` after type")
+	if starts_array_literal(p) do return open_array_literal(p, ty, opened)
 	if peek_kind(p) == .Left_Brace && allow_compound && p.cursor > 0 && !has_newline_between(p, p.cursor - 1, p.cursor) {
 		brace := advance(p)
 		return open_compound_literal(p, ty, brace, opened)
@@ -1833,10 +1871,12 @@ parse_parenthesized_cast :: proc(p: ^Parser, open_token: u32, allow_compound: bo
 	return node
 }
 
-// A group in parentheses whose `)` was read: a procedure type then `(value)` is a cast, else the group is its inner
-// expression.
+// The suffix distinguishes an array of procedures from a cast to a procedure type.
 @(private = "file")
-parse_group_cast :: proc(p: ^Parser, open_token: u32, inner: u32) -> u32 #no_bounds_check {
+parse_group_cast :: proc(p: ^Parser, open_token: u32, inner: u32, opened: ^bool) -> u32 #no_bounds_check {
+	if starts_array_literal(p) && inner != NO_NODE && p.nodes[inner].kind >= .Type_Named && p.nodes[inner].kind <= .Type_Of {
+		return open_array_literal(p, inner, opened)
+	}
 	if inner != NO_NODE && p.nodes[inner].kind == .Type_Proc && peek_kind(p) == .Left_Paren && p.cursor > 0 && !has_newline_between(p, p.cursor - 1, p.cursor) {
 		_ = advance(p)
 		val := parse_expression(p, true)
@@ -2262,7 +2302,13 @@ parse_binary_machine :: proc(p: ^Parser, min_precedence: int, allow_compound: bo
 		case .Group:
 			inner := parse_ternary_suffix(p, result, true, result_start)
 			_ = expect(p, .Right_Paren, "expected `)` after expression")
-			inner = parse_group_cast(p, top.open_token, inner)
+			opened := false
+			inner = parse_group_cast(p, top.open_token, inner, &opened)
+			if opened {
+				top.state = .Compound_Operand
+				frame_push(p, &stack, Expression_Frame{state = .Compound_Next, literal = inner})
+				continue
+			}
 			top.left = apply_prefix_operators(p, top.first_operator, top.operator_count, parse_postfix_loop(p, inner, top.allow_compound))
 			top.state = .Loop
 		case .Compound_Operand:
@@ -2317,7 +2363,7 @@ parse_binary_machine :: proc(p: ^Parser, min_precedence: int, allow_compound: bo
 			top.left = node
 			top.state = .Loop
 		case .Compound_Next:
-			if peek_kind(p) == .Right_Brace || peek_kind(p) == .End_Of_File || p.had_error {
+			if peek_kind(p) == compound_end(p, top.literal) || peek_kind(p) == .End_Of_File || p.had_error {
 				result = compound_close(p, top)
 				stack.count -= 1
 				continue
@@ -2359,10 +2405,9 @@ expression_level_end :: proc(p: ^Parser, level: ^Expression_Frame) -> (expressio
 	return level.left, level.first_operator
 }
 
-// The `}` of the compound literal of `frame`: the literal takes its elements.
 @(private = "file")
 compound_close :: proc(p: ^Parser, frame: ^Expression_Frame) -> u32 #no_bounds_check {
-	_ = expect(p, .Right_Brace, "expected `}` to close compound literal")
+	expect_compound_end(p, frame.literal)
 	p.nodes[frame.literal].b = frame.head
 	return frame.literal
 }

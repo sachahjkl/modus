@@ -24,7 +24,7 @@ arguments_round_trip :: proc(t: ^testing.T) {
 	region: [256]u8
 	function := description(.Integer, .Text, .Integer, .Text, .Text, .Integer)
 	first, second := "the first text", "second"
-	arguments := [?]Argument{{integer = 7}, {text = transmute([]u8)first}, {integer = max(u64)}, {text = transmute([]u8)second}, {}, {integer = 1 << 40}}
+	arguments := Argument.[{integer = 7}, {text = transmute([]u8)first}, {integer = max(u64)}, {text = transmute([]u8)second}, {}, {integer = 1 << 40}]
 	offset, size, _, encoded := encode(nil, function, arguments[:], region[:])
 	testing.expect(t, encoded)
 	testing.expect_value(t, size, 3 * 8 + 3 * 16)
@@ -55,7 +55,7 @@ encode_refuses :: proc(t: ^testing.T) {
 	_, _, _, ok = encode(nil, description(.Text), {{text = long[:48]}}, region[:])
 	testing.expect(t, ok, "the text fills the call region exactly")
 	// A byte of no type: one past the last type, 200 and the largest byte.
-	refused_types := [?]u8{u8(max(module.Type)) + 1, 200, max(u8)}
+	refused_types := u8.[u8(max(module.Type)) + 1, 200, max(u8)]
 	for word in refused_types {
 		with_word := description(.Integer)
 		with_word.parameters[0] = word
@@ -88,7 +88,7 @@ decode_refuses :: proc(t: ^testing.T) {
 		ok:           bool,
 		about:        string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{offset = 0, size = SIZE, slice = {start = 24, count = 104}, ok = true, about = "a slice to the last byte"},
 		{offset = 104, size = SIZE, slice = {start = 0, count = 0}, ok = true, about = "a record at the end"},
 		{offset = 0, size = SIZE, slice = {start = 128, count = 0}, ok = true, about = "an empty slice at the end"},
@@ -101,7 +101,7 @@ decode_refuses :: proc(t: ^testing.T) {
 		{offset = 0, size = SIZE - 8, about = "a record that is too small"},
 		{offset = 0, size = SIZE + 8, about = "a record that is too large"},
 		{offset = 0, size = max(u64), about = "a size that wraps"},
-	}
+	]
 	for item in cases {
 		region = {}
 		if item.offset <= len(region) - SIZE {
@@ -381,7 +381,7 @@ records_and_handles_round_trip :: proc(t: ^testing.T) {
 	function.parameter_details = {0 = 1, 1 = 3}
 	function.result, function.result_detail = u8(module.Type.Record), 1
 	sent := [2]u64{0x1_0007, 99}
-	arguments := [?]Argument{{record = ([^]u8)(&sent)[:16]}, {integer = 0x2_0009}, {integer = 5}}
+	arguments := Argument.[{record = ([^]u8)(&sent)[:16]}, {integer = 0x2_0009}, {integer = 5}]
 	offset, size, place, encoded := encode(file, function, arguments[:], region[:])
 	testing.expect(t, encoded)
 	testing.expect_value(t, size, 4 * 8)
@@ -734,7 +734,7 @@ public_object_kind_border :: proc(t: ^testing.T) {
 			testing.expect_value(t, got, member)
 		}
 	}
-	for bad in ([?]u64{0, u64(max(Public_Object_Kind)) + 1, 255, max(u64)}) {
+	for bad in (u64.[0, u64(max(Public_Object_Kind)) + 1, 255, max(u64)]) {
 		_, ok := public_object_kind_of_word(bad)
 		testing.expect(t, !ok, "unknown or None Public_Object_Kind word must be refused")
 	}

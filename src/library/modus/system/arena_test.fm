@@ -100,7 +100,7 @@ arena_push_refuses_a_size_of_zero :: proc(t: ^testing.T) {
 // past the page: each one refused with its value, and nothing changes.
 @(test)
 arena_push_refuses_an_alignment_that_is_not_a_power_of_two :: proc(t: ^testing.T) {
-	refused := [?]u64{0, 3, 6, ARENA_ALIGNMENT_LIMIT - 1, ARENA_ALIGNMENT_LIMIT + 1, ARENA_ALIGNMENT_LIMIT * 2, max(u64)}
+	refused := u64.[0, 3, 6, ARENA_ALIGNMENT_LIMIT - 1, ARENA_ALIGNMENT_LIMIT + 1, ARENA_ALIGNMENT_LIMIT * 2, max(u64)]
 	for alignment in refused {
 		fake := fake_reservation(16, 100)
 		before := fake.arena
@@ -131,7 +131,7 @@ arena_push_refuses_a_size_past_the_reservation :: proc(t: ^testing.T) {
 	reserved_bytes := u64(RESERVED_PAGES * PAGE_SIZE)
 	fake := fake_reservation(RESERVED_PAGES, 100)
 	record: errors.Error_Record
-	refused_sizes := [?]u64{reserved_bytes + 1, max(u64)}
+	refused_sizes := u64.[reserved_bytes + 1, max(u64)]
 	for size in refused_sizes {
 		result, status := arena_push(&fake.arena, size, 1, &record)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
@@ -193,7 +193,7 @@ arena_push_gives_back_a_refused_commit :: proc(t: ^testing.T) {
 	BUDGET_PAGES :: 10
 	fake := fake_reservation(64, BUDGET_PAGES)
 	before := fake.arena
-	refused_pages := [?]u64{ARENA_GROWTH_STEP_FIRST_PAGES, BUDGET_PAGES + 1}
+	refused_pages := u64.[ARENA_GROWTH_STEP_FIRST_PAGES, BUDGET_PAGES + 1]
 	for pages in refused_pages {
 		record: errors.Error_Record
 		result, status := arena_push(&fake.arena, pages * PAGE_SIZE, 1, &record)
@@ -283,7 +283,7 @@ arena_growth_steps_double_up_to_their_limit :: proc(t: ^testing.T) {
 		_, status := arena_push(&fake.arena, PAGE_SIZE, PAGE_SIZE)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	}
-	steps := [?]u64{16, 32, 64, 128, 256, 512, 512, 512}
+	steps := u64.[16, 32, 64, 128, 256, 512, 512, 512]
 	testing.expect_value(t, fake.range_count, len(steps))
 	testing.expect_value(t, fake.commit_count, u64(len(steps)))
 	first: u64
@@ -376,7 +376,7 @@ arena_reservation_pages_rounds_to_a_list_page :: proc(t: ^testing.T) {
 // itself is taken.
 @(test)
 arena_of_reservation_refuses_more_than_the_largest_object :: proc(t: ^testing.T) {
-	refused := [?]u64{op.MEMORY_PAGE_LIMIT + 1, max(u64) / PAGE_SIZE + 1, max(u64)}
+	refused := u64.[op.MEMORY_PAGE_LIMIT + 1, max(u64) / PAGE_SIZE + 1, max(u64)]
 	for pages in refused {
 		arena := arena_of_reservation(([^]u8)(rawptr(FAKE_BASE)), pages, fake_page_change)
 		testing.expect_value(t, arena, Arena{})
@@ -471,7 +471,7 @@ arena_growth_step_halves_after_a_retry :: proc(t: ^testing.T) {
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 	testing.expect_value(t, fake.growth_step_pages, 2 * ARENA_GROWTH_STEP_FIRST_PAGES)
 
-	expected := [?]op.Page_Range{{0, 16}, {16, 1}, {17, 1}, {18, 16}, {34, 32}, {66, 1}}
+	expected := op.Page_Range.[{0, 16}, {16, 1}, {17, 1}, {18, 16}, {34, 32}, {66, 1}]
 	testing.expect_value(t, fake.range_count, len(expected))
 	for expected_range, index in expected {
 		testing.expect_value(t, fake.ranges[index], expected_range)

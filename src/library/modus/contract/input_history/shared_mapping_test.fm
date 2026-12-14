@@ -80,22 +80,22 @@ shared_mapping_border_refuses_each_bad_field :: proc(t: ^testing.T) {
 		_, _, ok := shared_mapping_validate(bytes[:])
 		testing.expect(t, ok)
 	}
-	for word in ([?]u32{u32(Shared_Mapping_Access.None), u32(max(Shared_Mapping_Access)) + 1, 255, max(u32)}) {
+	for word in (u32.[u32(Shared_Mapping_Access.None), u32(max(Shared_Mapping_Access)) + 1, 255, max(u32)]) {
 		bad := good
 		bad.access = word
 		refused(t, bad)
 	}
-	for reserved in ([?]u32{1, 0x8000_0000, max(u32)}) {
+	for reserved in (u32.[1, 0x8000_0000, max(u32)]) {
 		bad := good
 		bad.reserved = reserved
 		refused(t, bad)
 	}
-	for count in ([?]u64{0, SHARED_MAPPING_PAGE_LIMIT + 1, max(u64)}) {
+	for count in (u64.[0, SHARED_MAPPING_PAGE_LIMIT + 1, max(u64)]) {
 		bad := good
 		bad.page_count = count
 		refused(t, bad)
 	}
-	for address in ([?]u64{0, 0x10_0001, 0x10_0FFF, op.USER_END, op.USER_END + HISTORY_PAGE_SIZE, max(u64) &~ (HISTORY_PAGE_SIZE - 1)}) {
+	for address in (u64.[0, 0x10_0001, 0x10_0FFF, op.USER_END, op.USER_END + HISTORY_PAGE_SIZE, max(u64) &~ (HISTORY_PAGE_SIZE - 1)]) {
 		bad := good
 		bad.virtual_address = address
 		refused(t, bad)
@@ -121,7 +121,7 @@ shared_mapping_border_refuses_each_bad_field :: proc(t: ^testing.T) {
 		testing.expect(t, parsed_ok)
 		testing.expect_value(t, parsed, access_value)
 	}
-	for bad in ([?]u64{u64(max(Shared_Mapping_Access)) + 1, u64(max(u32)), max(u64)}) {
+	for bad in (u64.[u64(max(Shared_Mapping_Access)) + 1, u64(max(u32)), max(u64)]) {
 		_, parsed_ok := shared_mapping_access_of_word(bad)
 		testing.expect(t, !parsed_ok)
 	}
@@ -139,13 +139,13 @@ stand_in_mapping_set_refuses_overlaps_and_bounds :: proc(t: ^testing.T) {
 
 	// The same start, one page in from below, one page in from above, a
 	// range inside, a range that holds it.
-	for entry in ([?]Shared_Mapping_Payload {
+	for entry in (Shared_Mapping_Payload .[
 			{virtual_address = base, page_count = 1},
 			{virtual_address = base - page, page_count = 2},
 			{virtual_address = base + 3 * page, page_count = 2},
 			{virtual_address = base + page, page_count = 1},
 			{virtual_address = base - page, page_count = 6},
-		}) {
+		]) {
 		testing.expect(t, !stand_in_mapping_set_add(&set, entry, .Read, 1))
 	}
 	testing.expect(t, set == before)
@@ -289,7 +289,7 @@ page_delta_refuses_overlapping_and_out_of_range :: proc(t: ^testing.T) {
 	buffer := alloc_zero_bytes(4 * PAGE_DELTA_MAX_BYTES)
 	defer free_bytes(buffer)
 	page: [HISTORY_PAGE_SIZE]u8
-	cases := [?][]Page_Delta_Range {
+	cases := ([]Page_Delta_Range ).[
 		{{offset = 10, length = 10}, {offset = 15, length = 2}}, // Overlap.
 		{{offset = 10, length = 10}, {offset = 19, length = 1}}, // Overlap by the last byte.
 		{{offset = 20, length = 1}, {offset = 10, length = 1}},  // Out of order.
@@ -299,7 +299,7 @@ page_delta_refuses_overlapping_and_out_of_range :: proc(t: ^testing.T) {
 		{{offset = 0, length = 4097}},                           // Longer than a page.
 		{{offset = 0xFFFF, length = 1}},                         // The largest offset.
 		{{offset = 4000, length = 0}},                           // An empty range.
-	}
+	]
 	for ranges in cases {
 		written := build(buffer, ranges)
 		_, ok := page_delta_validate(buffer[:written])
@@ -339,7 +339,7 @@ reader_refuses_points_that_do_not_grow_and_damaged_mappings :: proc(t: ^testing.
 
 	// The second record starts after the first: its header and 24 bytes.
 	second := size_of(History_Header) + size_of(History_Record_Header) + int(align_up_record(size_of(Shared_Mapping_Payload)))
-	for point in ([?]u64{0, 1}) {
+	for point in (u64.[0, 1]) {
 		damaged := buffer
 		(^History_Record_Header)(&damaged[second])^.point_number = point
 		damaged_reader, _ := history_reader_open(damaged[:])
@@ -357,13 +357,13 @@ reader_refuses_points_that_do_not_grow_and_damaged_mappings :: proc(t: ^testing.
 	// A damaged Shared_Mapping record: an access None, an access past the
 	// enum, a reserved word, an unaligned address, no pages.
 	payload_offset := size_of(History_Header) + size_of(History_Record_Header)
-	for edit in ([?]proc(entry: ^Shared_Mapping_Payload) {
+	for edit in ((proc(entry: ^Shared_Mapping_Payload) ).[
 			proc(entry: ^Shared_Mapping_Payload) {entry.access = 0},
 			proc(entry: ^Shared_Mapping_Payload) {entry.access = 3},
 			proc(entry: ^Shared_Mapping_Payload) {entry.reserved = 1},
 			proc(entry: ^Shared_Mapping_Payload) {entry.virtual_address += 8},
 			proc(entry: ^Shared_Mapping_Payload) {entry.page_count = 0},
-		}) {
+		]) {
 		damaged := buffer
 		edit((^Shared_Mapping_Payload)(&damaged[payload_offset]))
 		damaged_reader, _ := history_reader_open(damaged[:])
@@ -384,7 +384,7 @@ replay_end_check_refuses_each_other_end :: proc(t: ^testing.T) {
 	normal := end_of(.Normal_Stop)
 	testing.expect_value(t, replay_end_check(true, .History_End, normal[:]).divergence, Divergence_Kind.None)
 
-	for reason in ([?]History_End_Reason{.Recorder_Stopped, .Stint_Bound_Reached, .Revocation, .Buffer_Full}) {
+	for reason in (History_End_Reason.[.Recorder_Stopped, .Stint_Bound_Reached, .Revocation, .Buffer_Full]) {
 		payload := end_of(reason)
 		result := replay_end_check(true, .History_End, payload[:])
 		testing.expect_value(t, result.divergence, Divergence_Kind.Unexpected_End)
@@ -395,7 +395,7 @@ replay_end_check_refuses_each_other_end :: proc(t: ^testing.T) {
 	testing.expect_value(t, replay_end_check(true, .History_End, diverged[:]).divergence, Divergence_Kind.Unexpected_End)
 
 	// The history goes on: each kind of record.
-	for kind in ([?]History_Record_Kind{.Kernel_Completion, .Cycle_Counter, .Processor_Identification, .Page_Delta, .Shared_Mapping}) {
+	for kind in (History_Record_Kind.[.Kernel_Completion, .Cycle_Counter, .Processor_Identification, .Page_Delta, .Shared_Mapping]) {
 		result := replay_end_check(true, kind, nil)
 		testing.expect_value(t, result.divergence, Divergence_Kind.Unexpected_End)
 		testing.expect_value(t, result.expected, u64(kind))
@@ -806,7 +806,7 @@ simulated_replay_finds_a_changed_shared_byte :: proc(t: ^testing.T) {
 // checksum, so the replay diverges at the carrier of the round after it.
 @(test)
 simulated_replay_finds_changed_counter_values :: proc(t: ^testing.T) {
-	for kind in ([?]History_Record_Kind{.Cycle_Counter, .Processor_Identification}) {
+	for kind in (History_Record_Kind.[.Cycle_Counter, .Processor_Identification]) {
 		buffer := alloc_zero_bytes(65536)
 		defer free_bytes(buffer)
 		simulated_record(t, buffer)
@@ -1029,7 +1029,7 @@ reader_refuses_the_largest_point :: proc(t: ^testing.T) {
 	defer free_bytes(scratch)
 	first := size_of(History_Header)
 
-	for point, accepted in ([?]u64{max(u64) - 1, max(u64)}) {
+	for point, accepted in (u64.[max(u64) - 1, max(u64)]) {
 		edited := buffer
 		(^History_Record_Header)(&edited[first])^.point_number = point
 		reader, opened := history_reader_open(edited[:])

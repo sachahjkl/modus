@@ -107,17 +107,17 @@ display_scale_and_logical_size_refuse_invalid_and_compute_exact :: proc(t: ^test
 
 	// Exact reference screen calculations: 1920x1080 at 100%, 125%, 150%, 200%.
 	mode_1080 := valid_1080p()
-	cases := [?]struct {
+	cases := (struct {
 		percent: u16,
 		w, h:    u32,
-	}{
+	}).[
 		{100, 1920, 1080},
 		{125, 1536, 864},
 		{150, 1280, 720},
 		{200, 960, 540},
 		{300, 640, 360},
 		{400, 480, 270},
-	}
+	]
 	for c in cases {
 		logical, r := display_logical_size_of_mode(mode_1080, {percent = c.percent})
 		testing.expect_value(t, r, Display_Class_Refusal.None)

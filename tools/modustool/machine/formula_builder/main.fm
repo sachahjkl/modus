@@ -119,11 +119,11 @@ compile :: proc(job: ^Job) -> bool {
 	sort.sort_slice(files, less)
 	root := strings.concatenate([]string{view, "/mod_build_", job.name, "_gen.fm"}, alloc) or { return false }
 	output := strings.concatenate([]string{job.name, ".module"}, alloc) or { return false }
-	bindings := [?]module_build.Binding{
+	bindings := module_build.Binding.[
 		{"modus", view + "/library/modus"}, {"internal", view + "/library/internal"},
 		{"modulus", view + "/modulus"}, {"driver", view + "/library/driver"},
 		{"lex", view + "/library/lex"}, {"trame", "vendor/trame"}, {"vendor", "vendor/trame_vendor"},
-	}
+	]
 	request := module_build.Request{root = root, files = files, release = job.release, library = "vendor/std", collections = bindings[:], defines = job.catalog.defines, output_name = output}
 	return module_build.compile(&request, consume, rawptr(job)) > 0
 }

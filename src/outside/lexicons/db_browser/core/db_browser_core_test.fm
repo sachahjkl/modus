@@ -33,7 +33,7 @@ value_kind_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok, "valid Value_Kind byte must parse")
 		testing.expect_value(t, u8(kind), w)
 	}
-	for bad in ([?]u8{6, 7, 127, 255}) {
+	for bad in (u8.[6, 7, 127, 255]) {
 		_, ok := value_kind_of_word(bad)
 		testing.expect(t, !ok, "unknown Value_Kind byte must be refused")
 	}
@@ -300,7 +300,7 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 	testing.expect(t, !queue_push(&q, &extra), "full queue must refuse push")
 
 	// docs/WRITING.md audit: no forbidden words or raw SQLite codes in any Problem_Kind text.
-	forbidden := [?]string{"invalid", "illegal", "fatal", "please", "sorry", "failed", "Error", "SQLITE_", "n't", "can't", "won't"}
+	forbidden := string.["invalid", "illegal", "fatal", "please", "sorry", "failed", "Error", "SQLITE_", "n't", "can't", "won't"]
 	for kind in Problem_Kind {
 		sentence := PROBLEM_SENTENCES[kind]
 		lower := ascii_lower(&arena, sentence)

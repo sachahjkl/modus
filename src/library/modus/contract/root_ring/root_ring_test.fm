@@ -17,7 +17,7 @@ _rt :: #import "base:runtime"
 // nothing; each member comes back from its word, last.
 @(test)
 start_answer_of_word_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(max(Start_Answer)) + 1, max(u64)}) {
+	for word in (u64.[u64(max(Start_Answer)) + 1, max(u64)]) {
 		_, ok := start_answer_of_word(word)
 		testing.expect(t, !ok, "unknown Start_Answer word must be refused")
 	}
@@ -32,15 +32,15 @@ start_answer_of_word_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) 
 // back from its word, last.
 @(test)
 the_words_of_the_list_page_refuse_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(Wire_Step.None), u64(max(Wire_Step)) + 1, max(u64)}) {
+	for word in (u64.[u64(Wire_Step.None), u64(max(Wire_Step)) + 1, max(u64)]) {
 		_, ok := wire_step_of_word(word)
 		testing.expect(t, !ok, "unknown Wire_Step word must be refused")
 	}
-	for word in ([?]u64{u64(max(Start_Wiring_List)) + 1, max(u64)}) {
+	for word in (u64.[u64(max(Start_Wiring_List)) + 1, max(u64)]) {
 		_, ok := start_wiring_list_of_word(word)
 		testing.expect(t, !ok, "unknown Start_Wiring_List word must be refused")
 	}
-	for member in ([?]Wire_Step{.List_Page, .Apply}) {
+	for member in (Wire_Step.[.List_Page, .Apply]) {
 		read, ok := wire_step_of_word(u64(member))
 		testing.expect(t, ok && read == member)
 	}
@@ -56,12 +56,12 @@ the_words_of_the_list_page_refuse_a_word_that_names_no_member :: proc(t: ^testin
 // starts processes, does not start one held for a debugger by itself.
 @(test)
 debug_start_step_of_word_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(Debug_Start_Step.None), u64(max(Debug_Start_Step)) + 1, 1 << 32, max(u64)}) {
+	for word in (u64.[u64(Debug_Start_Step.None), u64(max(Debug_Start_Step)) + 1, 1 << 32, max(u64)]) {
 		step, ok := debug_start_step_of_word(word)
 		testing.expect(t, !ok, "unknown Debug_Start_Step word must be refused")
 		testing.expect_value(t, step, Debug_Start_Step.None)
 	}
-	for member in ([?]Debug_Start_Step{.Start_Held, .Start_Replay, .Release, .Abandon}) {
+	for member in (Debug_Start_Step.[.Start_Held, .Start_Replay, .Release, .Abandon]) {
 		read, ok := debug_start_step_of_word(u64(member))
 		testing.expect(t, ok && read == member)
 	}
@@ -101,7 +101,7 @@ debuggable_is_sent_by_the_debugger_only :: proc(t: ^testing.T) {
 @(test)
 debuggable_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
 	for index in 0 ..< 4 {
-		for word in ([?]u64{1, 1 << 62, max(u64)}) {
+		for word in (u64.[1, 1 << 62, max(u64)]) {
 			values: [7]u64
 			values[index] = word
 			place, status, refusal := debuggable_border(values)
@@ -114,7 +114,7 @@ debuggable_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
 			testing.expect_value(t, record.value, i64(min(word, 1 << 62)))
 		}
 	}
-	for word in ([?]u64{1, 1 << 62, max(u64)}) {
+	for word in (u64.[1, 1 << 62, max(u64)]) {
 		place, status, refusal := debuggable_border({5 = 3, 6 = word})
 		testing.expect_value(t, place, u64(0))
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
@@ -124,7 +124,7 @@ debuggable_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
 	}
 	_, _, both := debuggable_border({0 = 5, 6 = 7})
 	testing.expect_value(t, errors.completion_record(both).argument, i64(1))
-	for start in ([?]u64{0, 1, 1 << 32, max(u64)}) {
+	for start in (u64.[0, 1, 1 << 32, max(u64)]) {
 		place, status, refusal := debuggable_border({4 = 9, 5 = start})
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 		testing.expect_value(t, place, start)
@@ -138,7 +138,7 @@ debuggable_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
 // Each step with values[6] 0 passes, last.
 @(test)
 debug_start_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(Debug_Start_Step.None), u64(max(Debug_Start_Step)) + 1, max(u64)}) {
+	for word in (u64.[u64(Debug_Start_Step.None), u64(max(Debug_Start_Step)) + 1, max(u64)]) {
 		step, status, refusal := debug_start_border({5 = word})
 		testing.expect_value(t, step, Debug_Start_Step.None)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
@@ -148,7 +148,7 @@ debug_start_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
 		testing.expect_value(t, record.argument, i64(3))
 		testing.expect_value(t, record.limit, i64(max(Debug_Start_Step)))
 	}
-	for word in ([?]u64{1, 1 << 62, max(u64)}) {
+	for word in (u64.[1, 1 << 62, max(u64)]) {
 		step, status, refusal := debug_start_border({5 = u64(Debug_Start_Step.Release), 6 = word})
 		testing.expect_value(t, step, Debug_Start_Step.None)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
@@ -161,7 +161,7 @@ debug_start_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
 	// A bad step with a bad values[6]: the step is the argument named.
 	_, _, both := debug_start_border({5 = 0, 6 = 7})
 	testing.expect_value(t, errors.completion_record(both).argument, i64(3))
-	for member in ([?]Debug_Start_Step{.Start_Held, .Start_Replay, .Release, .Abandon}) {
+	for member in (Debug_Start_Step.[.Start_Held, .Start_Replay, .Release, .Abandon]) {
 		step, status, refusal := debug_start_border({0 = max(u64), 4 = max(u64), 5 = u64(member)})
 		testing.expect_value(t, step, member)
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
@@ -192,7 +192,7 @@ principal_stores_reclaim_sender_and_names :: proc(t: ^testing.T) {
 // Then each command comes back from its own word.
 @(test)
 command_of_word_refuses_a_word_that_names_no_command :: proc(t: ^testing.T) {
-	refused := [?]u32{u32(Root_Command.None), u32(max(Root_Command)) + 1, 1 << 16, max(u32) - 1, max(u32)}
+	refused := u32.[u32(Root_Command.None), u32(max(Root_Command)) + 1, 1 << 16, max(u32) - 1, max(u32)]
 	for word in refused {
 		command, ok := command_of_word(word)
 		testing.expect(t, !ok, "unknown command word must be refused")
@@ -232,7 +232,7 @@ a_process_with_no_ring_grant_sends_no_command :: proc(t: ^testing.T) {
 			testing.expect(t, !sender_allowed(command, start_grant_set), "non-ring start grant must not send command")
 		}
 	}
-	start_grant_sets := [?]bit_set[start_grant.Grant]{{}, without_a_ring, {.Store}}
+	start_grant_sets := (bit_set[start_grant.Grant]).[{}, without_a_ring, {.Store}]
 	for start_grant_set in start_grant_sets {
 		testing.expect(t, !root_ring_given(start_grant_set))
 		for command in Root_Command {
@@ -244,7 +244,7 @@ a_process_with_no_ring_grant_sends_no_command :: proc(t: ^testing.T) {
 @(test)
 development_console_requires_the_active_service :: proc(t: ^testing.T) {
 	command := Root_Command.Start_Development_Console
-	for word in ([?]u64{0, u64(max(u32)) + 1, max(u64)}) {
+	for word in (u64.[0, u64(max(u32)) + 1, max(u64)]) {
 		outcome, refusal := development_console_border({0 = word})
 		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Argument_Refused)
 		testing.expect_value(t, refusal, word_refusal(command, 1, word, u64(max(u32))))
@@ -259,7 +259,7 @@ development_console_requires_the_active_service :: proc(t: ^testing.T) {
 	}
 	outcome, _ := development_console_border(words)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
-	for grants in ([?]bit_set[start_grant.Grant]{{.Root_Ring}, {.Connect}, {.Serve, .Connect, .Image, .Store}}) {
+	for grants in ((bit_set[start_grant.Grant]).[{.Root_Ring}, {.Connect}, {.Serve, .Connect, .Image, .Store}]) {
 		denied := dispatch_decide(u32(command), grants, true)
 		testing.expect_value(t, denied.step, Dispatch_Step.Sender)
 		testing.expect_value(t, denied.outcome, call_outcome.Call_Outcome.Grant_Or_Right_Missing)
@@ -371,7 +371,7 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 		testing.expect_value(t, sender_allowed(command, {.Open_Editor}), want_open_editor)
 	}
 	// Grants_Read border checks: invalid kind, non-zero index for Wide_Grant, non-zero trailing words.
-	for bad_kind in ([?]u64{0, u64(max(Grants_Read_Kind)) + 1, max(u64)}) {
+	for bad_kind in (u64.[0, u64(max(Grants_Read_Kind)) + 1, max(u64)]) {
 		_, _, place, ok := grants_read_words_of_values({0 = bad_kind})
 		testing.expect(t, !ok && place == 1)
 	}
@@ -395,7 +395,7 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 		testing.expect(t, d_valid && d_kind == .Device_Grant && d_idx == 2)
 	}
 	// Device_Grant border checks.
-	for bad_action in ([?]u64{0, u64(max(Device_Grant_Action)) + 1, max(u64)}) {
+	for bad_action in (u64.[0, u64(max(Device_Grant_Action)) + 1, max(u64)]) {
 		_, _, place, ok := device_grant_words_of_values({0 = bad_action, 1 = 1})
 		testing.expect(t, !ok && place == 1)
 	}
@@ -420,12 +420,12 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 			}
 		}
 	}
-	for bad_meta in ([?]u64{3, 2 << 8, 3 << 16, 1 << 24, max(u64)}) {
+	for bad_meta in (u64.[3, 2 << 8, 3 << 16, 1 << 24, max(u64)]) {
 		_, _, _, ok := disk_grant_meta_unpack(bad_meta)
 		testing.expect(t, !ok, "bad disk grant meta must be refused")
 	}
 	// The word of its step at its border.
-	for word in ([?]u64{0, u64(max(Screen_Budget_Step)) + 1, max(u64)}) {
+	for word in (u64.[0, u64(max(Screen_Budget_Step)) + 1, max(u64)]) {
 		_, step_ok := screen_budget_step_of_word(word)
 		testing.expect(t, !step_ok, "invalid screen budget step word must be refused")
 		_, place, words_ok := screen_budget_words_of_values({0 = word, 1 = 2560, 2 = 1440})
@@ -436,7 +436,7 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 	_, release_place, release_ok := screen_budget_words_of_values({0 = u64(Screen_Budget_Step.Release)})
 	testing.expect(t, !release_ok && release_place == 2, "a release of growth 0 was taken")
 	for place in 2 ..< 7 {
-		for word in ([?]u64{1, max(u64)}) {
+		for word in (u64.[1, max(u64)]) {
 			values := [7]u64{0 = u64(Screen_Budget_Step.Release), 1 = 4}
 			values[place] = word
 			_, refused, ok := screen_budget_words_of_values(values)
@@ -533,8 +533,8 @@ Dispatch_Run_Case :: struct {
 @(test)
 the_dispatch_refuses_at_its_first_step_that_refuses :: proc(t: ^testing.T) {
 	console_start_grant_set := bit_set[start_grant.Grant]{.Root_Ring, .Inspect, .Stop, .Image, .Terminal, .Store}
-	words := [?]u32{u32(Root_Command.None), u32(max(Root_Command)) + 1, 1 << 16, max(u32)}
-	start_grant_sets := [?]bit_set[start_grant.Grant]{{}, console_start_grant_set, ROOT_RING_GRANTS}
+	words := u32.[u32(Root_Command.None), u32(max(Root_Command)) + 1, 1 << 16, max(u32)]
+	start_grant_sets := (bit_set[start_grant.Grant]).[{}, console_start_grant_set, ROOT_RING_GRANTS]
 	for word in words {
 		for start_grant_set in start_grant_sets {
 			for listed in ([2]bool{false, true}) {
@@ -567,14 +567,14 @@ the_dispatch_refuses_at_its_first_step_that_refuses :: proc(t: ^testing.T) {
 	testing.expect_value(t, dispatch_decide(u32(Root_Command.Debug), console_start_grant_set, true).step, Dispatch_Step.Sender)
 	// The commands that run: Connect from the console names any service,
 	// and from the grant Connect a listed one; Disconnect from each ring.
-	runs := [?]Dispatch_Run_Case {
+	runs := Dispatch_Run_Case .[
 		{.Connect, console_start_grant_set, false},
 		{.Connect, {.Connect}, true},
 		{.Disconnect, {.Principals}, false},
 		{.Start, console_start_grant_set, false},
 		{.Principal_Unlock, {.Principals}, false},
 		{.Debug, {.Debugger}, false},
-	}
+	]
 	for case_of in runs {
 		decision := dispatch_decide(u32(case_of.command), case_of.start_grant_set, case_of.listed)
 		testing.expect_value(t, decision.step, Dispatch_Step.Command)
@@ -590,7 +590,7 @@ the_dispatch_refuses_at_its_first_step_that_refuses :: proc(t: ^testing.T) {
 // the argument 1 has a name for each command.
 @(test)
 a_record_of_an_unknown_command_names_no_command :: proc(t: ^testing.T) {
-	unknown := [?]i64{-1, i64(Root_Command.None), i64(max(Root_Command)) + 1, i64(max(u32)), i64(max(u32)) + 1, max(i64), min(i64)}
+	unknown := i64.[-1, i64(Root_Command.None), i64(max(Root_Command)) + 1, i64(max(u32)), i64(max(u32)) + 1, max(i64), min(i64)]
 	for number in unknown {
 		testing.expect_value(t, root_command_name(number), "an unknown command")
 		testing.expect_value(t, root_argument_name(number, 1), "")
@@ -671,12 +671,12 @@ accept_each_enum :: proc(t: ^testing.T, $Enum: typeid, command: Root_Command, ar
 // members come last, with Succeeded and no record.
 @(test)
 a_root_command_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	w1 := [?]u64{0, u64(max(Remote_Client_Action)) + 1, 1 << 62 + 1, max(u64)}
-	w2 := [?]u64{0, u64(max(Disk_Grant_Action)) + 1, max(u64)}
-	w3 := [?]u64{0, u64(max(Principal_Change)) + 1, max(u64)}
-	w4 := [?]u64{0, u64(max(Principal_Key_Origin)) + 1, max(u64)}
-	w5 := [?]u64{u64(max(Remote_Client_State)) + 1, max(u64)}
-	w6 := [?]u64{u64(max(Machine_Key_Form)) + 1, max(u64)}
+	w1 := u64.[0, u64(max(Remote_Client_Action)) + 1, 1 << 62 + 1, max(u64)]
+	w2 := u64.[0, u64(max(Disk_Grant_Action)) + 1, max(u64)]
+	w3 := u64.[0, u64(max(Principal_Change)) + 1, max(u64)]
+	w4 := u64.[0, u64(max(Principal_Key_Origin)) + 1, max(u64)]
+	w5 := u64.[u64(max(Remote_Client_State)) + 1, max(u64)]
+	w6 := u64.[u64(max(Machine_Key_Form)) + 1, max(u64)]
 	refuse_each_enum(t, Remote_Client_Action, .Remote_Client, 2, 4, w1[:])
 	refuse_each_enum(t, Disk_Grant_Action, .Disk_Grant, 0, 4, w2[:])
 	refuse_each_enum(t, Principal_Change, .Principal_Change, 2, 4, w3[:])
@@ -697,13 +697,13 @@ a_root_command_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) {
 // root service takes come last.
 @(test)
 a_machine_key_report_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	refused := [?][7]u64 {
+	refused := ([7]u64 ).[
 		{4 = 0},
 		{4 = u64(max(Machine_Key_State)) + 1},
 		{4 = max(u64)},
 		{4 = u64(Machine_Key_State.Awaited), 5 = u64(max(Machine_Key_Form)) + 1},
 		{4 = u64(Machine_Key_State.Awaited), 5 = max(u64)},
-	}
+	]
 	for values in refused {
 		before := values
 		report, status := machine_key_report_of_values(values)
@@ -716,7 +716,7 @@ a_machine_key_report_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) 
 		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
 		testing.expect_value(t, report, Machine_Key_Report{state = .Awaited, form = form})
 	}
-	others := [?]Machine_Key_State{.Opened, .New, .Unreadable}
+	others := Machine_Key_State.[.Opened, .New, .Unreadable]
 	for state in others {
 		// values[5] is not read: a word of no form changes nothing.
 		report, status := machine_key_report_of_values({4 = u64(state), 5 = max(u64)})
@@ -750,7 +750,7 @@ Replace_Roundtrip_Case :: struct {
 // problem of a list, a table of capacity 0 and of the largest capacity.
 @(test)
 the_refusal_of_a_replace_is_read_by_its_named_fields :: proc(t: ^testing.T) {
-	refused := [?]Refused_Replace_Case {
+	refused := Refused_Replace_Case .[
 		{.Wrong_State, errors.completion_record(errors.ring_fail(u32(Root_Command.Start), .State, .Records, 2)), "a record of Start"},
 		{.Data_Damaged, {kind = 9999, unit = i64(errors.Unit.Records), operation = i64(Root_Command.Replace)}, "a kind of no member"},
 		{.Data_Damaged, {kind = i64(errors.Kind.Damaged), unit = 9999, operation = i64(Root_Command.Replace)}, "a unit of no member"},
@@ -758,7 +758,7 @@ the_refusal_of_a_replace_is_read_by_its_named_fields :: proc(t: ^testing.T) {
 		{.Data_Damaged, errors.completion_record(errors.ring_fail(u32(Root_Command.Replace), .Damaged, .Records, 2, 3, 0, -1)), "a negative problem"},
 		{.Argument_Refused, errors.completion_record(errors.ring_fail(u32(Root_Command.Replace), .Bad_Value, .Modules, 1)), "a module of argument 1"},
 		{.Callee_Busy, errors.completion_record(errors.ring_fail(u32(Root_Command.Replace), .Full, .Records)), "a full table under another outcome"},
-	}
+	]
 	for item in refused {
 		_, _, ok := replace_refusal_of_record(item.outcome, item.record)
 		testing.expect(t, !ok, item.about)
@@ -810,7 +810,7 @@ the_refusal_of_a_replace_is_read_by_its_named_fields :: proc(t: ^testing.T) {
 a_screen_of_memory_word_at_its_edges :: proc(t: ^testing.T) {
 	width, height, ok := screen_of_memory_of_word(0)
 	testing.expect(t, ok && width == 0 && height == 0)
-	refused := [?]u64 {
+	refused := u64 .[
 		screen_of_memory_word(1920, 0),
 		screen_of_memory_word(0, 1080),
 		screen_of_memory_word(319, 240),
@@ -818,12 +818,12 @@ a_screen_of_memory_word_at_its_edges :: proc(t: ^testing.T) {
 		screen_of_memory_word(7681, 4320),
 		screen_of_memory_word(7680, 4321),
 		max(u64),
-	}
+	]
 	for word in refused {
 		_, _, taken := screen_of_memory_of_word(word)
 		testing.expect(t, !taken, "invalid screen_of_memory word must be refused")
 	}
-	for size in ([?][2]u32{{320, 240}, {1920, 1080}, {7680, 4320}}) {
+	for size in (([2]u32).[{320, 240}, {1920, 1080}, {7680, 4320}]) {
 		width, height, ok = screen_of_memory_of_word(screen_of_memory_word(size[0], size[1]))
 		testing.expect(t, ok && width == size[0] && height == size[1])
 	}
@@ -849,7 +849,7 @@ the_wide_grant_commands_keep_their_senders :: proc(t: ^testing.T) {
 		testing.expect(t, !sender_allowed(command, {.Remote_Clients}))
 		testing.expect(t, sender_allowed(command, {.Connect, .Remote_Clients}))
 	}
-	for word in ([?]u64{0, u64(max(Wide_Grant_Proof_Outcome)) + 1, max(u64)}) {
+	for word in (u64.[0, u64(max(Wide_Grant_Proof_Outcome)) + 1, max(u64)]) {
 		_, ok := wide_grant_proof_outcome_of_word(word)
 		testing.expect(t, !ok, "invalid wide grant proof outcome must be refused")
 	}

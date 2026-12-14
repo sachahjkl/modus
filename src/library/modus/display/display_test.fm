@@ -25,7 +25,7 @@ op :: #import "modus:contract/operation"
 // part marked.
 @(test)
 capture_viewers_parts_round_trip_and_refuse_each_edge :: proc(t: ^testing.T) {
-	refused := [?][7]u64{
+	refused := ([7]u64).[
 		{0 = CAPTURE_VIEWER_CAPACITY + 1},
 		{0 = max(u64)},
 		{0 = 8, 2 = 1},
@@ -35,7 +35,7 @@ capture_viewers_parts_round_trip_and_refuse_each_edge :: proc(t: ^testing.T) {
 		{0 = 0, 1 = 1},
 		{0 = 3, 1 = 0b1000},
 		{0 = 8, 1 = 1 << 8},
-	}
+	]
 	for values in refused {
 		_, _, _, _, ok := capture_viewers_part_check(values)
 		testing.expect(t, !ok, "the part %v was taken")
@@ -44,7 +44,7 @@ capture_viewers_parts_round_trip_and_refuse_each_edge :: proc(t: ^testing.T) {
 	for &key, index in keys {
 		key = u64(0x1000 + index)
 	}
-	for count in ([?]int{0, 1, CAPTURE_VIEWER_KEYS_OF_A_PART, CAPTURE_VIEWER_KEYS_OF_A_PART + 1, CAPTURE_VIEWER_CAPACITY}) {
+	for count in (int.[0, 1, CAPTURE_VIEWER_KEYS_OF_A_PART, CAPTURE_VIEWER_KEYS_OF_A_PART + 1, CAPTURE_VIEWER_CAPACITY]) {
 		parts: [CAPTURE_VIEWER_CAPACITY / CAPTURE_VIEWER_KEYS_OF_A_PART]ring.Record
 		part_count := capture_viewers_parts(keys[:count], max(u64), &parts)
 		testing.expect_value(t, part_count, max(1, (count + CAPTURE_VIEWER_KEYS_OF_A_PART - 1) / CAPTURE_VIEWER_KEYS_OF_A_PART))
@@ -72,7 +72,7 @@ capture_viewers_parts_round_trip_and_refuse_each_edge :: proc(t: ^testing.T) {
 // 32 bits and the largest word are refused first; then each member.
 @(test)
 the_focus_of_a_settings_raise_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(max(Settings_Raise_Focus)) + 1, u64(max(u32)), max(u64)}) {
+	for word in (u64.[u64(max(Settings_Raise_Focus)) + 1, u64(max(u32)), max(u64)]) {
 		_, ok := settings_raise_focus_of_word(word)
 		testing.expect(t, !ok, "the word %d names a focus")
 	}
@@ -89,14 +89,14 @@ the_focus_of_a_settings_raise_refuses_a_word_that_names_no_member :: proc(t: ^te
 @(test)
 the_layout_of_a_window_keeps_its_least_size :: proc(t: ^testing.T) {
 	limits := Size_Limits{least_width = 400, least_height = 320, largest_width = 1024, largest_height = 800}
-	for view in ([?][2]int{{1, 1}, {560, 482}, {560, 688}}) {
+	for view in (([2]int).[{1, 1}, {560, 482}, {560, 688}]) {
 		width, height := layout_size_of(view[0], view[1], false, limits, 560, 688)
 		testing.expect(t, width == 560 && height == 688, "a fixed window in %v lays out at %dx%d")
 	}
 	Case :: struct {
 		view, layout: [2]int,
 	}
-	cases := [?]Case{{{1, 1}, {400, 320}}, {{399, 482}, {400, 482}}, {{560, 319}, {560, 320}}, {{400, 320}, {400, 320}}, {{560, 482}, {560, 482}}, {{1024, 800}, {1024, 800}}}
+	cases := Case.[{{1, 1}, {400, 320}}, {{399, 482}, {400, 482}}, {{560, 319}, {560, 320}}, {{400, 320}, {400, 320}}, {{560, 482}, {560, 482}}, {{1024, 800}, {1024, 800}}]
 	for each in cases {
 		width, height := layout_size_of(each.view[0], each.view[1], true, limits, 560, 688)
 		testing.expect(t, width == each.layout[0] && height == each.layout[1], "a resizable window in %v lays out at %dx%d")
@@ -109,19 +109,19 @@ the_layout_of_a_window_keeps_its_least_size :: proc(t: ^testing.T) {
 // back from its word.
 @(test)
 ring_words_of_the_compositor_refuse_a_word_that_names_no_member :: proc(t: ^testing.T) {
-	controls_refused := [?]u32{u32(Control.None), u32(max(Control)) + 1, max(u32)}
+	controls_refused := u32.[u32(Control.None), u32(max(Control)) + 1, max(u32)]
 	for word in controls_refused {
 		read, ok := control_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no control, and it is taken")
 		testing.expect_value(t, read, Control.None)
 	}
-	inputs_refused := [?]u32{u32(Input.None), u32(max(Input)) + 1, max(u32)}
+	inputs_refused := u32.[u32(Input.None), u32(max(Input)) + 1, max(u32)]
 	for word in inputs_refused {
 		read, ok := input_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no input, and it is taken")
 		testing.expect_value(t, read, Input.None)
 	}
-	commands_refused := [?]u32{u32(Command.None), u32(max(Command)) + 1, max(u32)}
+	commands_refused := u32.[u32(Command.None), u32(max(Command)) + 1, max(u32)]
 	for word in commands_refused {
 		read, ok := command_of_ring_word(word)
 		testing.expect(t, !ok, "the word %d names no command, and it is taken")
@@ -152,7 +152,7 @@ ring_words_of_the_compositor_refuse_a_word_that_names_no_member :: proc(t: ^test
 // A refused record gives the zero event, so nothing of it reaches a process.
 @(test)
 event_of_record_refuses_a_kind_that_names_no_event :: proc(t: ^testing.T) {
-	refused_kinds := [?]u32{u32(Event_Kind.None), u32(max(Event_Kind)) + 1, 1 << 31, max(u32)}
+	refused_kinds := u32.[u32(Event_Kind.None), u32(max(Event_Kind)) + 1, 1 << 31, max(u32)]
 	for kind in refused_kinds {
 		record := ring.Record{kind = kind}
 		for &value in record.values {
@@ -214,10 +214,10 @@ key_serial_reaches_the_event_and_key_shown_keeps_the_newest :: proc(t: ^testing.
 @(test)
 event_of_record_cuts_the_notches_at_the_limit :: proc(t: ^testing.T) {
 	LIMIT :: key_path.WHEEL_NOTCHES_LIMIT
-	cases := [?]struct {
+	cases := (struct {
 		written: i64,
 		read:    int,
-	}{
+	}).[
 		{LIMIT, LIMIT},
 		{LIMIT + 1, LIMIT},
 		{max(i64), LIMIT},
@@ -225,7 +225,7 @@ event_of_record_cuts_the_notches_at_the_limit :: proc(t: ^testing.T) {
 		{-LIMIT - 1, -LIMIT},
 		{min(i64), -LIMIT},
 		{0, 0},
-	}
+	]
 	for each in cases {
 		record := ring.Record{kind = u32(Event_Kind.Pointer)}
 		record.values[key_path.POINTER_RECORD_WHEEL] = u64(each.written)
@@ -257,7 +257,7 @@ event_of_record_refuses_a_character_past_the_last_code_point :: proc(t: ^testing
 // read as negative numbers are refused as the large words that they are.
 @(test)
 event_of_record_refuses_a_resize_out_of_its_range :: proc(t: ^testing.T) {
-	refused := [?][2]u64{
+	refused := ([2]u64).[
 		{0, 100},
 		{100, 0},
 		{0, 0},
@@ -266,7 +266,7 @@ event_of_record_refuses_a_resize_out_of_its_range :: proc(t: ^testing.T) {
 		{max(u64), 100},
 		{100, max(u64)},
 		{1 << 63, 1 << 63},
-	}
+	]
 	for size in refused {
 		record := ring.Record{kind = u32(Event_Kind.Resized)}
 		record.values[0], record.values[1] = size[0], size[1]
@@ -275,7 +275,7 @@ event_of_record_refuses_a_resize_out_of_its_range :: proc(t: ^testing.T) {
 		testing.expect_value(t, event, Event{})
 	}
 	// The edges that are taken: 1, and the limit.
-	taken := [?][2]u64{{1, 1}, {SURFACE_LIMIT, SURFACE_LIMIT}, {976, 400}}
+	taken := ([2]u64).[{1, 1}, {SURFACE_LIMIT, SURFACE_LIMIT}, {976, 400}]
 	for size in taken {
 		record := ring.Record{kind = u32(Event_Kind.Resized)}
 		record.values[0], record.values[1] = size[0], size[1]
@@ -294,10 +294,10 @@ event_of_record_refuses_a_resize_out_of_its_range :: proc(t: ^testing.T) {
 size_limits_of_words_refuses_each_broken_rule :: proc(t: ^testing.T) {
 	WIDTH :: 816
 	HEIGHT :: 336
-	cases := [?]struct {
+	cases := (struct {
 		words:   [4]u64,
 		problem: Size_Limits_Problem,
-	}{
+	}).[
 		{{0, 0, 0, 0}, .Least_Below_Floor},
 		{{0, RESIZABLE_LEAST_HEIGHT, SURFACE_LIMIT, SURFACE_LIMIT}, .Least_Below_Floor},
 		{{RESIZABLE_LEAST_WIDTH - 1, RESIZABLE_LEAST_HEIGHT, SURFACE_LIMIT, SURFACE_LIMIT}, .Least_Below_Floor},
@@ -313,7 +313,7 @@ size_limits_of_words_refuses_each_broken_rule :: proc(t: ^testing.T) {
 		{{WIDTH, HEIGHT, WIDTH - 8, SURFACE_LIMIT}, .Least_Past_Largest},
 		{{RESIZABLE_LEAST_WIDTH, RESIZABLE_LEAST_HEIGHT, WIDTH - 1, SURFACE_LIMIT}, .Size_Outside},
 		{{RESIZABLE_LEAST_WIDTH, RESIZABLE_LEAST_HEIGHT, SURFACE_LIMIT, HEIGHT - 1}, .Size_Outside},
-	}
+	]
 	for each in cases {
 		limits, problem := size_limits_of_words(each.words, WIDTH, HEIGHT)
 		testing.expect(t, problem == each.problem, "the words %v give %v, not %v")
@@ -334,11 +334,11 @@ size_limits_of_words_refuses_each_broken_rule :: proc(t: ^testing.T) {
 @(test)
 size_inside_at_each_edge :: proc(t: ^testing.T) {
 	limits := Size_Limits{least_width = 200, least_height = 100, largest_width = 400, largest_height = 300}
-	outside := [?][2]int{{199, 150}, {401, 150}, {300, 99}, {300, 301}, {0, 0}, {-1, 150}, {300, -1}, {max(int), 150}, {min(int), 150}}
+	outside := ([2]int).[{199, 150}, {401, 150}, {300, 99}, {300, 301}, {0, 0}, {-1, 150}, {300, -1}, {max(int), 150}, {min(int), 150}]
 	for size in outside {
 		testing.expect(t, !size_inside(limits, size[0], size[1]), "%v is inside")
 	}
-	inside := [?][2]int{{200, 100}, {400, 300}, {300, 150}}
+	inside := ([2]int).[{200, 100}, {400, 300}, {300, 150}]
 	for size in inside {
 		testing.expect(t, size_inside(limits, size[0], size[1]), "%v is outside")
 	}
@@ -378,7 +378,7 @@ surface_resize_refuses_before_any_kernel_operation :: proc(t: ^testing.T) {
 		change:        proc(window: ^Window),
 		status:        call_outcome.Call_Outcome,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{880, 384, proc(window: ^Window) {window.resizable = false}, .Wrong_State},
 		{880, 384, proc(window: ^Window) {window.resize_asked = false}, .Wrong_State},
 		{881, 384, nil, .Wrong_State},
@@ -389,7 +389,7 @@ surface_resize_refuses_before_any_kernel_operation :: proc(t: ^testing.T) {
 		{880, 384, proc(window: ^Window) {
 			for ring.push(&window.ring.commands, ring.Record{kind = u32(Command.Picture_Due)}) {}
 		}, .Callee_Busy},
-	}
+	]
 	for each, index in cases {
 		for &value in ring_memory {
 			value = 0
@@ -413,9 +413,9 @@ surface_resize_refuses_before_any_kernel_operation :: proc(t: ^testing.T) {
 surface_resize_names_the_axis_past_the_largest_limit :: proc(t: ^testing.T) {
 	ring_memory := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(ring.PAGE_COUNT * ring.PAGE_SIZE)))[:int(ring.PAGE_COUNT * ring.PAGE_SIZE)]
 	defer _rt.heap_free(raw_data(ring_memory))
-	cases := [?]struct {
+	cases := (struct {
 		width, height, argument: int,
-	}{{1217, 384, 2}, {0, 384, 2}, {880, 641, 3}}
+	}).[{1217, 384, 2}, {0, 384, 2}, {880, 641, 3}]
 	for each in cases {
 		for &value in ring_memory {
 			value = 0
@@ -445,11 +445,11 @@ clipboard_text_problem_refuses_each_text_that_is_not_text :: proc(t: ^testing.T)
 		value = 'a'
 	}
 	past_the_limit := ([^]u8)(&limit_and_one[0])[:CLIPBOARD_TEXT_LIMIT + 1]
-	refused_always := [?]struct {
+	refused_always := (struct {
 		text:    []u8,
 		room:    int,
 		problem: Clipboard_Problem,
-	}{
+	}).[
 		{nil, CLIPBOARD_TEXT_LIMIT, .Empty},
 		{past_the_limit, CLIPBOARD_TEXT_LIMIT + 1, .Too_Large},
 		{past_the_limit, max(int), .Too_Large},
@@ -473,7 +473,7 @@ clipboard_text_problem_refuses_each_text_that_is_not_text :: proc(t: ^testing.T)
 		{{0}, CLIPBOARD_TEXT_LIMIT, .Not_Text},
 		{{'a', '\n', 0, 'b'}, CLIPBOARD_TEXT_LIMIT, .Not_Text},
 		{{'a', '\n', 0xFF}, CLIPBOARD_TEXT_LIMIT, .Not_Text},
-	}
+	]
 	for form in Clipboard_Text_Form {
 		for each, index in refused_always {
 			problem := clipboard_text_problem(each.text, each.room, form)
@@ -481,13 +481,13 @@ clipboard_text_problem_refuses_each_text_that_is_not_text :: proc(t: ^testing.T)
 		}
 	}
 	// LF and Tab are refused in Single_Line, accepted in Multi_Line.
-	multiline_cases := [?][]u8{
+	multiline_cases := ([]u8).[
 		{'\n'},
 		{'\t'},
 		{'l', 's', '\n'},
 		{'a', '\n', '\t', 'b'},
 		{'f', 'i', 'r', 's', 't', '\n', 0xC3, 0xA9, 't', 0xC3, 0xA9, '\n', 0xE2, 0x82, 0xAC},
-	}
+	]
 	for text, index in multiline_cases {
 		testing.expect(t, clipboard_text_problem(text, CLIPBOARD_TEXT_LIMIT, .Single_Line) == .Not_Text, "Single_Line case %d accepted multiline text")
 		testing.expect(t, !clipboard_text_valid(text, .Single_Line), "clipboard_text_valid Single_Line case %d accepted multiline text")
@@ -505,7 +505,7 @@ clipboard_text_problem_refuses_each_text_that_is_not_text :: proc(t: ^testing.T)
 	multiline_bound[LONG - 1] = '\n'
 	testing.expect_value(t, clipboard_text_problem(multiline_bound[:LONG], LONG, .Multi_Line), Clipboard_Problem.None)
 	testing.expect_value(t, clipboard_text_problem(multiline_bound[:LONG + 1], LONG, .Multi_Line), Clipboard_Problem.Too_Large)
-	euro := [?]u8{0xE2, 0x82, 0xAC, 'h', 0xC3, 0xA9}
+	euro := u8.[0xE2, 0x82, 0xAC, 'h', 0xC3, 0xA9]
 	testing.expect_value(t, clipboard_text_problem(euro[:], len(euro), .Single_Line), Clipboard_Problem.None)
 	testing.expect_value(t, clipboard_text_problem(euro[:], len(euro), .Multi_Line), Clipboard_Problem.None)
 }
@@ -516,7 +516,7 @@ clipboard_text_problem_refuses_each_text_that_is_not_text :: proc(t: ^testing.T)
 // points just outside each range are taken.
 @(test)
 clipboard_text_problem_refuses_each_hidden_character :: proc(t: ^testing.T) {
-	hidden := [?]rune{0x200B, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029, 0xFEFF}
+	hidden := rune.[0x200B, 0x200F, 0x202A, 0x202E, 0x2066, 0x2069, 0x2028, 0x2029, 0xFEFF]
 	for character in hidden {
 		text: [8]u8
 		text[0] = 'a'
@@ -531,7 +531,7 @@ clipboard_text_problem_refuses_each_hidden_character :: proc(t: ^testing.T) {
 		testing.expect(t, clipboard_text_problem(multiline[:multiline_length], CLIPBOARD_TEXT_LIMIT, .Multi_Line) == .Hidden_Character, "Multi_Line after LF U+%X not refused")
 		testing.expect(t, text_encoding.character_hidden(character), "U+%X is not hidden")
 	}
-	shown := [?]rune{0x200A, 0x2010, 0x2027, 0x202F, 0x2065, 0x206A, 0xFEFE, 0xFF00}
+	shown := rune.[0x200A, 0x2010, 0x2027, 0x202F, 0x2065, 0x206A, 0xFEFE, 0xFF00]
 	for character in shown {
 		text: [8]u8
 		length := text_encoding.character_encode(character, text[:])
@@ -550,7 +550,7 @@ clipboard_text_problem_refuses_each_hidden_character :: proc(t: ^testing.T) {
 @(test)
 event_of_record_refuses_a_paste_out_of_its_range :: proc(t: ^testing.T) {
 	TEXT :: u64(Clipboard_Kind.Text)
-	refused := [?][4]u64{
+	refused := ([4]u64).[
 		{0, TEXT, 5, 1},
 		{u64(max(u32)) + 1, TEXT, 5, 1},
 		{max(u64), TEXT, 5, 1},
@@ -561,7 +561,7 @@ event_of_record_refuses_a_paste_out_of_its_range :: proc(t: ^testing.T) {
 		{7, TEXT, CLIPBOARD_TEXT_LIMIT + 1, 1},
 		{7, TEXT, max(u64), 1},
 		{7, TEXT, 5, 0},
-	}
+	]
 	for words in refused {
 		record := ring.Record{kind = u32(Event_Kind.Pasted)}
 		record.values[0], record.values[1], record.values[2], record.values[3] = words[0], words[1], words[2], words[3]
@@ -586,7 +586,7 @@ event_of_record_refuses_a_paste_out_of_its_range :: proc(t: ^testing.T) {
 	event, ok = event_of_record(asked)
 	testing.expect(t, ok)
 	testing.expect_value(t, event, Event{kind = .Copy_Asked, clipboard_serial = 1, copy_action = .Cut})
-	for bad_action in ([?]u64{u64(max(Copy_Action)) + 1, max(u64)}) {
+	for bad_action in (u64.[u64(max(Copy_Action)) + 1, max(u64)]) {
 		asked.values[1] = bad_action
 		event, ok = event_of_record(asked)
 		testing.expect(t, !ok, "Copy_Asked with action %d is taken")
@@ -644,7 +644,7 @@ paste_problem_refuses_each_broken_rule :: proc(t: ^testing.T) {
 // largest word; Text comes back.
 @(test)
 clipboard_kind_of_word_refuses_a_word_that_names_no_kind :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(Clipboard_Kind.None), u64(max(Clipboard_Kind)) + 1, max(u64)}) {
+	for word in (u64.[u64(Clipboard_Kind.None), u64(max(Clipboard_Kind)) + 1, max(u64)]) {
 		kind, ok := clipboard_kind_of_word(word)
 		testing.expect(t, !ok, "the word %d is taken")
 		testing.expect_value(t, kind, Clipboard_Kind.None)
@@ -658,7 +658,7 @@ clipboard_kind_of_word_refuses_a_word_that_names_no_kind :: proc(t: ^testing.T) 
 @(test)
 copy_send_refuses_a_copy_that_no_key_asked_for :: proc(t: ^testing.T) {
 	window: Window
-	text := [?]u8{'h', 'i'}
+	text := u8.['h', 'i']
 	problem, status := copy_send(&window, text[:])
 	testing.expect_value(t, problem, Clipboard_Problem.Not_Asked)
 	testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
@@ -690,7 +690,7 @@ event_of_record_reads_each_event :: proc(t: ^testing.T) {
 	// no scale refuses the record: 0, 7 under the scale 1, 17 past 2, and the
 	// largest word.
 	settings_changed := ring.Record{kind = u32(Event_Kind.Presentation)}
-	for word in ([?]u64{0, scale_factor.EIGHTHS_OF_ONE - 1, u64(scale_factor.Scale.Sixteen_Eighths) + 1, max(u64)}) {
+	for word in (u64.[0, scale_factor.EIGHTHS_OF_ONE - 1, u64(scale_factor.Scale.Sixteen_Eighths) + 1, max(u64)]) {
 		settings_changed.values[1] = word
 		_, scale_ok := event_of_record(settings_changed)
 		testing.expect(t, !scale_ok, "a Presentation with the scale word %d is taken")
@@ -698,7 +698,7 @@ event_of_record_reads_each_event :: proc(t: ^testing.T) {
 	// The count of the windows that declined the scale: one past its limit
 	// and the largest word are refused; the limit is taken.
 	settings_changed.values[1] = u64(scale_factor.Scale.Eleven_Eighths)
-	for word in ([?]u64{WINDOWS_DECLINED_LIMIT + 1, max(u64)}) {
+	for word in (u64.[WINDOWS_DECLINED_LIMIT + 1, max(u64)]) {
 		settings_changed.values[2] = word
 		_, declined_ok := event_of_record(settings_changed)
 		testing.expect(t, !declined_ok, "a Presentation that counts %d windows is taken")
@@ -730,14 +730,14 @@ event_of_record_reads_each_event :: proc(t: ^testing.T) {
 
 	// Surface_Answer: a word of no answer and the serial 0 are refused.
 	answer := ring.Record{kind = u32(Event_Kind.Surface_Answer)}
-	for words in ([?][2]u64{{0, 1}, {u64(max(Surface_Answer_Kind)) + 1, 1}, {max(u64), 1}, {u64(Surface_Answer_Kind.Released), 0}}) {
+	for words in (([2]u64).[{0, 1}, {u64(max(Surface_Answer_Kind)) + 1, 1}, {max(u64), 1}, {u64(Surface_Answer_Kind.Released), 0}]) {
 		answer.values[0], answer.values[1] = words[0], words[1]
 		_, answer_ok := event_of_record(answer)
 		testing.expect(t, !answer_ok, "the answer %v is taken")
 	}
 	// The copy of a surface: in the answers that give one only, a handle of
 	// 32 bits that is not 0.
-	for words in ([?][3]u64{{u64(Surface_Answer_Kind.Rescale_Taken), 3, 0}, {u64(Surface_Answer_Kind.Resize_Taken), 3, 0}, {u64(Surface_Answer_Kind.Create_Taken), 1, 0}, {u64(Surface_Answer_Kind.Create_Taken), 1, u64(max(u32)) + 1}, {u64(Surface_Answer_Kind.Rescale_Taken), 3, max(u64)}, {u64(Surface_Answer_Kind.Released), 3, 7}, {u64(Surface_Answer_Kind.Create_Refused), 1, 7}, {u64(Surface_Answer_Kind.Resize_Refused), 3, 1}}) {
+	for words in (([3]u64).[{u64(Surface_Answer_Kind.Rescale_Taken), 3, 0}, {u64(Surface_Answer_Kind.Resize_Taken), 3, 0}, {u64(Surface_Answer_Kind.Create_Taken), 1, 0}, {u64(Surface_Answer_Kind.Create_Taken), 1, u64(max(u32)) + 1}, {u64(Surface_Answer_Kind.Rescale_Taken), 3, max(u64)}, {u64(Surface_Answer_Kind.Released), 3, 7}, {u64(Surface_Answer_Kind.Create_Refused), 1, 7}, {u64(Surface_Answer_Kind.Resize_Refused), 3, 1}]) {
 		answer.values[0], answer.values[1], answer.values[2] = words[0], words[1], words[2]
 		_, answer_ok := event_of_record(answer)
 		testing.expect(t, !answer_ok, "the answer %v is taken")
@@ -753,7 +753,7 @@ event_of_record_reads_each_event :: proc(t: ^testing.T) {
 	// A hash is 32 bits: the first word past them and the largest word
 	// name no act name.
 	go_to := ring.Record{kind = u32(Event_Kind.Go_To)}
-	for word in ([?]u64{u64(max(u32)) + 1, max(u64)}) {
+	for word in (u64.[u64(max(u32)) + 1, max(u64)]) {
 		go_to.values[0] = word
 		_, go_to_ok := event_of_record(go_to)
 		testing.expect(t, !go_to_ok, "the act %x is taken")
@@ -790,7 +790,7 @@ the_record_of_the_act_names :: proc(t: ^testing.T) {
 	values := act_names_values(hashes[:])
 	testing.expect_value(t, values[0], u64(ACT_NAME_SET_CAPACITY))
 	// A count past the capacity, the largest word as a count.
-	for count in ([?]u64{ACT_NAME_SET_CAPACITY + 1, max(u64)}) {
+	for count in (u64.[ACT_NAME_SET_CAPACITY + 1, max(u64)]) {
 		refused := act_names_values(hashes[:ACT_NAME_SET_CAPACITY])
 		refused[0] = count
 		_, _, ok := act_names_of_values(refused)
@@ -821,7 +821,7 @@ the_record_of_the_act_names :: proc(t: ^testing.T) {
 // screen, each with its frame list, at each bound and at the screens between.
 @(test)
 the_pages_of_the_copies_agree_with_the_screen_of_memory :: proc(t: ^testing.T) {
-	for size in ([?][2]int{{320, 240}, {1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {7680, 4320}, {321, 241}}) {
+	for size in (([2]int).[{320, 240}, {1280, 720}, {1920, 1080}, {2560, 1440}, {3840, 2160}, {7680, 4320}, {321, 241}]) {
 		mirror := (u64(size[0] * size[1] * 4) + 4095) / 4096
 		testing.expect(t, capture_budget_pages(size[0], size[1]) + op.memory_cost(mirror) == memory_screen.service_copies_pages(u64(size[0]), u64(size[1])), "%v")
 	}
@@ -833,7 +833,7 @@ the_pages_of_the_copies_agree_with_the_screen_of_memory :: proc(t: ^testing.T) {
 @(test)
 pointer_lock_and_delta_borders_refuse_edges_and_round_trip :: proc(t: ^testing.T) {
 	// Unknown Pointer_Lock_Mode words and non-zero reserved values are refused.
-	for word in ([?]u64{u64(max(Pointer_Lock_Mode)) + 1, u64(max(u32)), max(u64)}) {
+	for word in (u64.[u64(max(Pointer_Lock_Mode)) + 1, u64(max(u32)), max(u64)]) {
 		mode, ok := pointer_lock_mode_of_word(word)
 		testing.expect(t, !ok && mode == .Release, "Pointer_Lock_Mode word %d was accepted")
 		_, cmd_ok := pointer_lock_command_of_values({0 = word})
@@ -852,13 +852,13 @@ pointer_lock_and_delta_borders_refuse_edges_and_round_trip :: proc(t: ^testing.T
 	}
 
 	// Unknown Pointer_Lock_Reason words are refused.
-	for word in ([?]u64{u64(max(Pointer_Lock_Reason)) + 1, u64(max(u32)), max(u64)}) {
+	for word in (u64.[u64(max(Pointer_Lock_Reason)) + 1, u64(max(u32)), max(u64)]) {
 		reason, ok := pointer_lock_reason_of_word(word)
 		testing.expect(t, !ok && reason == .Window_Request, "Pointer_Lock_Reason word %d was accepted")
 	}
 
 	// Pointer_Delta refuses out-of-range dx/dy, unknown buttons, and non-zero reserved words.
-	refused_deltas := [?][7]u64{
+	refused_deltas := ([7]u64).[
 		{0 = transmute(u64)i64(POINTER_DELTA_LIMIT + 1)},
 		{0 = transmute(u64)i64(-POINTER_DELTA_LIMIT - 1)},
 		{1 = transmute(u64)i64(POINTER_DELTA_LIMIT + 1)},
@@ -870,7 +870,7 @@ pointer_lock_and_delta_borders_refuse_edges_and_round_trip :: proc(t: ^testing.T
 		{4 = 1},
 		{5 = 1},
 		{6 = max(u64)},
-	}
+	]
 	for values in refused_deltas {
 		event, ok := event_of_record({kind = u32(Event_Kind.Pointer_Delta), values = values})
 		testing.expect(t, !ok && event == {}, "Pointer_Delta %v was accepted")
@@ -890,7 +890,7 @@ pointer_lock_and_delta_borders_refuse_edges_and_round_trip :: proc(t: ^testing.T
 	testing.expect_value(t, delta_ev, Event{kind = .Pointer_Delta, dx = -POINTER_DELTA_LIMIT, dy = POINTER_DELTA_LIMIT, buttons = BUTTON_LEFT | BUTTON_RIGHT, wheel = key_path.WHEEL_NOTCHES_LIMIT})
 
 	// Pointer_Lock_Changed refuses unknown mode/reason, impossible Acquire+non-Window_Request, and non-zero reserved words.
-	refused_changes := [?][7]u64{
+	refused_changes := ([7]u64).[
 		{0 = 2, 1 = 0},
 		{0 = 0, 1 = 4},
 		{0 = u64(Pointer_Lock_Mode.Acquire), 1 = u64(Pointer_Lock_Reason.Super_Key)},
@@ -898,7 +898,7 @@ pointer_lock_and_delta_borders_refuse_edges_and_round_trip :: proc(t: ^testing.T
 		{0 = u64(Pointer_Lock_Mode.Acquire), 1 = u64(Pointer_Lock_Reason.Refused)},
 		{0 = u64(Pointer_Lock_Mode.Release), 1 = u64(Pointer_Lock_Reason.Super_Key), 2 = 1},
 		{0 = u64(Pointer_Lock_Mode.Acquire), 1 = u64(Pointer_Lock_Reason.Window_Request), 6 = 1},
-	}
+	]
 	for values in refused_changes {
 		event, ok := event_of_record({kind = u32(Event_Kind.Pointer_Lock_Changed), values = values})
 		testing.expect(t, !ok && event == {}, "Pointer_Lock_Changed %v was accepted")

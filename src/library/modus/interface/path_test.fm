@@ -92,13 +92,13 @@ drawn_whole_and_in_parts :: proc(table: ^Draw_Table) -> (whole, parts: []graphic
 @(test)
 a_square_path_draws_the_pixels_of_a_rectangle :: proc(t: ^testing.T) {
 	_ = blend_table()
-	boxes := [?][4]i32{
+	boxes := ([4]i32).[
 		{at(10), at(5), at(60), at(30)},
 		{at(10, 21), at(5, 40), at(60, 3), at(30, 63)},
 		{at(250, 1), at(3, 1), at(262, 63), at(12, 2)},
 		{at(100, 10), at(20, 10), at(100, 50), at(20, 30)},
-	}
-	colors := [?]Draw_Color{draw_record.opaque(0x00ABCDEF), draw_record.with_alpha(0x00102030, 128), draw_record.with_alpha(0x00FFFFFF, 1)}
+	]
+	colors := Draw_Color.[draw_record.opaque(0x00ABCDEF), draw_record.with_alpha(0x00102030, 128), draw_record.with_alpha(0x00FFFFFF, 1)]
 	reverses := [2]bool{false, true}
 	for box in boxes {
 		for color in colors {

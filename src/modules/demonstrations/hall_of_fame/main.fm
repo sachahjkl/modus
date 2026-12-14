@@ -76,7 +76,7 @@ Person :: struct {
 }
 
 @(rodata)
-people := [?]Person {
+people := Person .[
 	{name = "Casey Muratori", work = "Handmade Hero, Molly Rocket, and the spread of the immediate-mode interface."},
 	{name = "Jonathan Blow", work = "Braid, The Witness, Order of the Sinking Star, and the language Jai.", portrait = .Jonathan_Blow, credit_author = "The producers of the video", credit_license = "All rights reserved by its producers; used as a credited frame"},
 	{name = "United States Graphics Company", work = "Engineering graphics, and the typeface Berkeley Mono."},
@@ -93,7 +93,7 @@ people := [?]Person {
 	{name = "John Carmack", work = "Doom, Quake, and the id Tech engines.", portrait = .John_Carmack, credit_author = "RoboSabs", credit_license = "CC0"},
 	{name = "Tsoding (Alexey Kutepov)", work = "Programming streams, written from scratch."},
 	{name = "bea4dev", work = "ShojiWM, a Wayland compositor that TypeScript customises, and AntiWebUI, a native interface toolkit that the GPU draws."},
-}
+]
 PERSON_COUNT :: len(people)
 ROW_COUNT :: (PERSON_COUNT + COLUMNS - 1) / COLUMNS
 

@@ -22,11 +22,11 @@ Site_Manifest_Icon :: struct {
 
 // The icons of the manifest, in the order of the manifest. favicon.ico,
 // the vector icon and the icon of a phone are named by the head.
-site_manifest_icons := [?]Site_Manifest_Icon {
+site_manifest_icons := Site_Manifest_Icon .[
 	{file_name = resources.SITE_ICON_192},
 	{file_name = resources.SITE_ICON_512},
 	{file_name = resources.SITE_ICON_MASKABLE, maskable = true},
-}
+]
 
 // site_icon_problems checks the icons that the pages and the manifest name:
 //   favicon.ico is at the root, its directory reads back, and it has a

@@ -578,7 +578,7 @@ the_history_has_no_count_of_steps :: proc(t: ^testing.T) {
 		undone += 1
 	}
 	testing.expect_value(t, undone, 300)
-	for row in ([?]int{0, 50, 99}) {
+	for row in (int.[0, 50, 99]) {
 		for column in 0 ..< 200 {
 			testing.expect_value(t, pixel_at(&test.picture, column, row), COLOR_PAPER)
 		}
@@ -780,7 +780,7 @@ the_picture_file_refuses_each_damaged_field :: proc(t: ^testing.T) {
 		length:  int,
 		problem: File_Problem,
 	}
-	cases := [?]Damage_Case {
+	cases := Damage_Case .[
 		{-1, 0, 0, .Too_Short},
 		{-1, 0, FILE_HEADER_BYTES - 1, .Too_Short},
 		{0, 'X', -1, .Bad_Magic},
@@ -803,7 +803,7 @@ the_picture_file_refuses_each_damaged_field :: proc(t: ^testing.T) {
 		{-1, 0, len(bytes) - 1, .Bad_Length},
 		{FILE_HEADER_BYTES + 3, 0x01, -1, .Bad_Pixel}, // The top byte of the first pixel.
 		{len(bytes) - 1, 0xFF, -1, .Bad_Pixel}, // The top byte of the last pixel.
-	}
+	]
 	for test_case in cases {
 		copy(file, bytes)
 		damaged := file[:len(bytes)]
@@ -982,7 +982,7 @@ the_first_free_name_of_a_picture :: proc(t: ^testing.T) {
 	numbers: Picture_Numbers
 	name, ok := first_free_name(&numbers, &room)
 	testing.expect(t, ok && name == "picture-1", "an empty store")
-	for taken in ([?]string{"picture-1", "picture-3", "sky", "picture-02", "picture-", "picture-x", "picture-1000000000000000"}) {
+	for taken in (string.["picture-1", "picture-3", "sky", "picture-02", "picture-", "picture-x", "picture-1000000000000000"]) {
 		picture_number_mark(&numbers, taken)
 	}
 	name, ok = first_free_name(&numbers, &room)

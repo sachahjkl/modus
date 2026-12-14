@@ -81,7 +81,7 @@ HEIGHT :: 504
 BUFFER_PAGES :: 96
 #assert(BUFFER_PAGES == CAPACITY * (SEND_SIZE + RECEIVE_SIZE) / system.PAGE_SIZE)
 // The TCP send and receive buffers of the connections allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{BUFFER_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[BUFFER_PAGES]
 // The tool counts the module, its stack, its window at the largest scale and
 // the connection buffers in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}

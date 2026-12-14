@@ -675,7 +675,7 @@ draw :: proc "contextless" (window: ^display.Window) {
 			interface.mark(&frame, x + register * (square_size + 2), row.y + 2, square_size, color)
 		}
 		x += 32 * (square_size + 2) + 8
-		others := [?]Register_Kind{.Opmask, .X87, .X87_Control, .Mxcsr}
+		others := Register_Kind.[.Opmask, .X87, .X87_Control, .Mxcsr]
 		for kind, place in others {
 			color: graphics.Color = graphics.colors.not_usable
 			if kind != .Opmask || held_level >= .Avx_512 {

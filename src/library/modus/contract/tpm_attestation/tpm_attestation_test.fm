@@ -40,7 +40,7 @@ sha256_and_hmac_match_standard_vectors :: proc(t: ^testing.T) {
 	testing.expect_value(t, empty_got, Digest(empty_ref))
 
 	// Exact block boundary (64 bytes), 55 bytes, 56 bytes, 128 bytes, and streaming chunks.
-	lengths := [?]int{1, 3, 55, 56, 63, 64, 65, 119, 120, 128, 257}
+	lengths := int.[1, 3, 55, 56, 63, 64, 65, 119, 120, 128, 257]
 	for n in lengths {
 		buf: [300]u8
 		for i in 0 ..< n {
@@ -576,7 +576,7 @@ all_bytes_are :: proc(bytes: []u8, value: u8) -> bool {
 
 @(test)
 machine_key_form_border_refuses_unknown_words :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, 4, 255, 256, 257, 0xFFFF_FFFF_FFFF_FFFF}) {
+	for word in (u64.[0, 4, 255, 256, 257, 0xFFFF_FFFF_FFFF_FFFF]) {
 		form, ok := machine_key_form_of_word(word)
 		testing.expect(t, !ok, "unknown machine key form word must be refused")
 		testing.expect_value(t, form, Machine_Key_Form.None)
@@ -668,7 +668,7 @@ policy_authorize_command_layout_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, count, 0)
 	_, refusal = encode_policy_authorize(session, approved, reference[:], name[:], ticket, nil)
 	testing.expect_value(t, refusal, Wire_Refusal.Buffer_Too_Small)
-	for handle in ([?]u32{0, 0x0200_0000, 0x02FF_FFFF, 0x0400_0000, 0x4000_0001, 0x8000_0000, max(u32)}) {
+	for handle in (u32.[0, 0x0200_0000, 0x02FF_FFFF, 0x0400_0000, 0x4000_0001, 0x8000_0000, max(u32)]) {
 		_, refusal = encode_policy_authorize(handle, approved, reference[:], name[:], ticket, untouched[:])
 		testing.expect_value(t, refusal, Wire_Refusal.Handle_Not_Policy_Session)
 	}
@@ -811,7 +811,7 @@ tpm_response_decoding_refuses_truncated_and_error_answers :: proc(t: ^testing.T)
 	_, refusal = decode_tpm_response_header(success[:9])
 	testing.expect_value(t, refusal, Wire_Refusal.Response_Truncated)
 
-	for tag in ([?]u16{0x0000, 0x8000, 0x8003, 0x8022, 0xFFFF, 0x0180}) {
+	for tag in (u16.[0x0000, 0x8000, 0x8003, 0x8022, 0xFFFF, 0x0180]) {
 		answer := success
 		byte_order.write_u16_big_endian(answer[:], 0, tag)
 		_, refusal = decode_tpm_response_header(answer[:])
@@ -819,7 +819,7 @@ tpm_response_decoding_refuses_truncated_and_error_answers :: proc(t: ^testing.T)
 	}
 
 	// The size field must be the bytes given, in both directions.
-	for size in ([?]u32{0, 9, 11, 0xFFFF_FFFF}) {
+	for size in (u32.[0, 9, 11, 0xFFFF_FFFF]) {
 		answer := success
 		byte_order.write_u32_big_endian(answer[:], 2, size)
 		_, refusal = decode_tpm_response_header(answer[:])

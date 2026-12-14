@@ -121,7 +121,7 @@ the_input_of_a_viewer_stays_in_the_bound :: proc(t: ^testing.T) {
 	testing.expect_value(t, viewer_input_verdict(&display, .Window, 21), Verdict.Dropped_Counted)
 
 	testing.expect(t, mark_taken(&display, &screen, mark_of(SHOW.flow_serial, {.View_Screen, .Send_Input})))
-	for surface in ([?]Surface{.Overlay, .Bar, .Desktop}) {
+	for surface in (Surface.[.Overlay, .Bar, .Desktop]) {
 		testing.expect_value(t, viewer_input_verdict(&display, surface, 21), Verdict.Dropped_Counted)
 	}
 	testing.expect_value(t, viewer_input_verdict(&display, .Trusted, 21), Verdict.Dropped)

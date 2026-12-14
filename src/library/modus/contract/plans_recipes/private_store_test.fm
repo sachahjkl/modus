@@ -9,7 +9,7 @@ _ft :: #import "std:testing"
 
 @(test)
 a_decision_word_that_names_no_member_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]i64{-1, 4, 5, max(i64), min(i64)}) {
+	for word in (i64.[-1, 4, 5, max(i64), min(i64)]) {
 		_, ok := plan_display_decision_of_word(word)
 		testing.expect(t, !ok, "word %v names no decision")
 	}

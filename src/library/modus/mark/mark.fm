@@ -158,7 +158,7 @@ Part :: struct {
 // The pale neck is darker on a light background, so that it stays visible
 // there. The eye has the color of the dark background on both.
 @(rodata)
-heron_parts := [?]Part {
+heron_parts := Part .[
 	{letter = 'v', color_on_dark = graphics.DARK_FIRMWARE, color_on_light = graphics.DARK_FIRMWARE, box = {0, 0, 15, 15}}, // The crest and the tail: one part.
 	{letter = 'h', color_on_dark = graphics.DARK_TEXT, color_on_light = 0x9FB2C8, box = {13, 1, 18, 12}}, // The head and the neck.
 	{letter = 'k', color_on_dark = BACKGROUND_DARK, color_on_light = BACKGROUND_DARK, flat = true, box = {17, 2, 17, 2}}, // The eye.
@@ -167,7 +167,7 @@ heron_parts := [?]Part {
 	{letter = 'd', color_on_dark = 0x2F6FC0, color_on_light = 0x2F6FC0, box = {7, 13, 12, 14}}, // The wing.
 	{letter = 'o', color_on_dark = graphics.DARK_BOOT_PROGRAM, color_on_light = graphics.DARK_BOOT_PROGRAM, box = {9, 16, 14, 22}}, // The legs.
 	{letter = 't', color_on_dark = graphics.DARK_MEMORY, color_on_light = graphics.DARK_MEMORY, box = {2, 22, 19, 23}}, // The water.
-}
+]
 
 // part_of_letter gives the index in the parts of a mark of the part of a
 // letter of its rows. A "." or an unknown letter has no part.

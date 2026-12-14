@@ -268,10 +268,10 @@ execute_draws_less_for_a_table_out_of_order :: proc(t: ^testing.T) {
 	expected: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	// A pop with no push, between a clip and its records: the cut stays.
 	{
-		records := [?]Draw_Record{clip_pop_record(), clip_push_record(4, 4, 20, 20), clip_pop_record(), clip_pop_record(), clip_fill_record(0, 0, 30, 30)}
+		records := Draw_Record.[clip_pop_record(), clip_push_record(4, 4, 20, 20), clip_pop_record(), clip_pop_record(), clip_fill_record(0, 0, 30, 30)]
 		table := Draw_Table{records = records[:], record_count = len(records)}
 		clip_draw(&table, pixels[:])
-		reference := [?]Draw_Record{clip_fill_record(0, 0, 30, 30)}
+		reference := Draw_Record.[clip_fill_record(0, 0, 30, 30)]
 		reference_table := Draw_Table{records = reference[:], record_count = 1}
 		clip_draw(&reference_table, expected[:])
 		testing.expect(t, clip_same_pixels(pixels[:], expected[:]), "pops with no push change the pixels")
@@ -295,7 +295,7 @@ execute_draws_less_for_a_table_out_of_order :: proc(t: ^testing.T) {
 		testing.expect_value(t, index, draw_record.CLIP_DEPTH_LIMIT)
 		table := Draw_Table{records = records[:], record_count = count}
 		clip_draw(&table, pixels[:])
-		reference := [?]Draw_Record{clip_fill_record(10, 10, 40, 40)}
+		reference := Draw_Record.[clip_fill_record(10, 10, 40, 40)]
 		reference_table := Draw_Table{records = reference[:], record_count = 1}
 		clip_draw(&reference_table, expected[:])
 		testing.expect(t, clip_same_pixels(pixels[:], expected[:]), "a push past the bound draws its records")
@@ -304,10 +304,10 @@ execute_draws_less_for_a_table_out_of_order :: proc(t: ^testing.T) {
 	}
 	// A push open at the end cuts the records after it, and nothing else.
 	{
-		records := [?]Draw_Record{clip_push_record(8, 8, 16, 16), clip_fill_record(0, 0, 30, 30)}
+		records := Draw_Record.[clip_push_record(8, 8, 16, 16), clip_fill_record(0, 0, 30, 30)]
 		table := Draw_Table{records = records[:], record_count = len(records)}
 		clip_draw(&table, pixels[:])
-		reference := [?]Draw_Record{clip_fill_record(8, 8, 16, 16)}
+		reference := Draw_Record.[clip_fill_record(8, 8, 16, 16)]
 		reference_table := Draw_Table{records = reference[:], record_count = 1}
 		clip_draw(&reference_table, expected[:])
 		testing.expect(t, clip_same_pixels(pixels[:], expected[:]), "a push with no pop draws outside its clip")
@@ -329,7 +329,7 @@ a_clipped_rectangle_is_the_rectangle_of_the_intersection :: proc(t: ^testing.T) 
 		fill:         Rectangle,
 		intersection: Rectangle, // Empty: nothing is drawn.
 	}
-	cases := [?]Clip_Case{
+	cases := Clip_Case.[
 		{"an empty clip", {{10, 10, 10, 30}, {}}, false, {0, 0, 64, 48}, {}},
 		{"a clip of no height", {{10, 10, 30, 10}, {}}, false, {0, 0, 64, 48}, {}},
 		{"a clip outside the canvas", {{100, 100, 140, 140}, {}}, false, {0, 0, 200, 200}, {}},
@@ -340,7 +340,7 @@ a_clipped_rectangle_is_the_rectangle_of_the_intersection :: proc(t: ^testing.T) 
 		{"a nested clip inside its parent", {{10, 8, 40, 30}, {12, 10, 20, 12}}, true, {0, 0, 64, 48}, {12, 10, 20, 12}},
 		{"a nested clip beside its parent", {{10, 8, 40, 30}, {40, 8, 60, 30}}, true, {0, 0, 64, 48}, {}},
 		{"a nested clip across an edge of its parent", {{10, 8, 40, 30}, {30, 0, 64, 20}}, true, {0, 0, 64, 48}, {30, 8, 40, 20}},
-	}
+	]
 	pixels: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	expected: [CLIP_CANVAS_WIDTH * CLIP_CANVAS_HEIGHT]graphics.Color
 	for item in cases {
@@ -420,7 +420,7 @@ the_damage_of_clips_is_never_too_small :: proc(t: ^testing.T) {
 		name:  string,
 		build: Build,
 	}
-	cases := [?]Damage_Case{
+	cases := Damage_Case.[
 		{"a push whose box moves", proc(table: ^Draw_Table, variant: int) {
 				draw_clip_push(table, 4 + variant * 9, 4, 30, 20)
 				draw_rectangle(table, 0, 0, 64, 48, CLIP_FILL)
@@ -459,7 +459,7 @@ the_damage_of_clips_is_never_too_small :: proc(t: ^testing.T) {
 				}
 				draw_rectangle(table, 50, 30, 8, 8, graphics.colors.kernel)
 			}},
-	}
+	]
 	for item in cases {
 		for order in 0 ..< 2 {
 			first, second: Clip_Tables

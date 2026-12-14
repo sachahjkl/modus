@@ -160,7 +160,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// Check zeroed bytes across multiple 2 MiB slice offsets to verify every
 	// continuation slice zeroed its memory.
 	words := ([^]u64)(address)
-	slice_offsets := [?]u64{0, 1, 2, 63, 128, 255, 256, 384, 510, 511}
+	slice_offsets := u64.[0, 1, 2, 63, 128, 255, 256, 384, 510, 511]
 	for slice_index in slice_offsets {
 		first_word := slice_index * SLICE_2M_WORDS
 		last_word := first_word + SLICE_2M_WORDS - 1

@@ -9,13 +9,13 @@ _ft :: #import "std:testing"
 
 @(test)
 command_palette_filters_navigates_and_triggers :: proc(t: ^testing.T) {
-	items := [?]Command_Palette_Item{
+	items := Command_Palette_Item.[
 		{id = 1, label = "Jump to bottom", category = "View"},
 		{id = 2, label = "Scroll to top", category = "View"},
 		{id = 3, label = "Clear history", category = "Edit", danger = true},
 		{id = 4, label = "Disabled action", category = "View", disabled = true},
 		{id = 5, label = "Inspect network", category = "System"},
-	}
+	]
 	p: Command_Palette_State
 
 	// Closed and nil refusals.
@@ -49,10 +49,10 @@ command_palette_filters_navigates_and_triggers :: proc(t: ^testing.T) {
 
 	// Label match ranks ahead of category-only match ("sys" matches category "System" only;
 	// add an item whose label contains "sys" to verify label > category ranking).
-	rank_items := [?]Command_Palette_Item{
+	rank_items := Command_Palette_Item.[
 		{id = 10, label = "Alpha", category = "System"},
 		{id = 11, label = "System info", category = "Tools"},
-	}
+	]
 	command_palette_open(&p, "Rank", rank_items[:], 600)
 	_, _ = command_palette_handle_key(&p, 0, 's', true, 0, 600)
 	_, _ = command_palette_handle_key(&p, 0, 'y', true, 0, 600)
@@ -142,11 +142,11 @@ command_palette_bounds_short_window_and_overflow :: proc(t: ^testing.T) {
 compact_context_menu_and_right_click_input :: proc(t: ^testing.T) {
 	// Row 0 separator_before is suppressed; row 1 separator_before adds spacing.
 	cm: Context_Menu_State
-	cm_items := [?]Context_Menu_Item{
+	cm_items := Context_Menu_Item.[
 		{id = 10, label = "Maximize", shortcut = "Ctrl+Shift+Up", separator_before = true},
 		{id = 11, label = "Disabled", disabled = true},
 		{id = 12, label = "Close", danger = true, separator_before = true},
-	}
+	]
 	context_menu_open_compact(&cm, 100, 100, 800, 600, cm_items[:])
 	testing.expect(t, cm.open && cm.compact && cm.match_count == 3)
 	testing.expect(t, context_menu_row_enabled(&cm, 0))

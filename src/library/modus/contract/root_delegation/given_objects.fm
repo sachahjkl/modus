@@ -40,7 +40,7 @@ System_Part_Given :: struct {
 // the rings and the regions of the same start. Another start gets the
 // image when its grants hold Image (given_objects_of).
 @(rodata)
-SYSTEM_PART_GIVEN_OBJECTS := [?]System_Part_Given {
+SYSTEM_PART_GIVEN_OBJECTS := System_Part_Given .[
 	// The core ring, the stops ring and the transfer region
 	// (wiring_service_start of the root service).
 	{name = "wiring", given = {image = true, rings = 2, region_pages = {ws.SERVICE_REGION_PAGES, 0}}},
@@ -51,7 +51,7 @@ SYSTEM_PART_GIVEN_OBJECTS := [?]System_Part_Given {
 	// The service ring, the picker ring, the service region and the picker
 	// region (powerbox_start_grants).
 	{name = "powerbox", given = {image = true, rings = 2, region_pages = {powerbox.SERVICE_REGION_PAGES, powerbox.PICKER_REGION_PAGES}}},
-}
+]
 
 // given_objects_of gives the objects of the start of the row row_name of
 // the start grant sets: its line of SYSTEM_PART_GIVEN_OBJECTS, or with

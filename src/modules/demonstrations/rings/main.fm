@@ -63,7 +63,7 @@ MODULE_BUDGET :: system.Stated_Budget{processes = 7, threads = 7, window_width =
 NODE_BUDGET_PAGES :: 256
 // The six nodes start before the first frame of the window, each with its
 // budget.
-MODULE_START_BUDGETS :: [?]system.Start_Budget{NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES}
+MODULE_START_BUDGETS :: system.Start_Budget.[NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES, NODE_BUDGET_PAGES]
 #assert(len(MODULE_START_BUDGETS) == relay.NODE_COUNT)
 
 WIDTH :: 720
@@ -123,7 +123,7 @@ node_start :: proc "contextless" (index: int) -> bool {
 	grants[relay.GRANT_STATE] = {node.state_memory, {.Read, .Write}}
 	grants[op.CONTEXT_LOG] = {system.context_record().handles[op.CONTEXT_LOG], {.Write}}
 	values[relay.VALUE_WORK_TIME] = work_times[index]
-	name := [?]u8{'n', 'o', 'd', 'e', ' ', u8('1' + index)}
+	name := u8.['n', 'o', 'd', 'e', ' ', u8('1' + index)]
 	status: call_outcome.Call_Outcome
 	node.process, status = system.process_start(system.image_find(image, "node"), string(name[:]), grants, random.values_with_seed(&process_generator, values), {pages = NODE_BUDGET_PAGES, processes = 1, threads = 1, processor = 200_000, log_records = 100}, nil, &prepared)
 	node.waiting_logged = false

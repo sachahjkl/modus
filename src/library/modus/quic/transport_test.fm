@@ -457,7 +457,7 @@ Frame_Case :: struct {
 }
 
 @(private = "file")
-FRAME_CASES := [?]Frame_Case {
+FRAME_CASES := Frame_Case .[
 	{"PING", false, "01", true},
 	{"ACK", false, "0200000000", true},
 	{"ACK with ECN", false, "03000000000a0b0c", true},
@@ -483,7 +483,7 @@ FRAME_CASES := [?]Frame_Case {
 	{"CONNECTION_CLOSE", false, "1c070600", true},
 	{"CONNECTION_CLOSE of the application", false, "1d0700", true},
 	{"HANDSHAKE_DONE", true, "1e", true},
-}
+]
 
 // Each frame whole is accepted; each frame cut at each length (its type
 // kept) closes the connection with FRAME_ENCODING_ERROR, and never traps.
@@ -616,7 +616,7 @@ random_authentic_packets_never_trap :: proc(t: ^testing.T) {
 		state^ ~= state^ << 17
 		return state^
 	}
-	types := [?]u8{0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0a, 0x0b, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e}
+	types := u8.[0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x0a, 0x0b, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e]
 	packet_number := endpoints.client.spaces[.Application].next_packet_number + 100
 	now := endpoints.now
 	opened, closed := 0, 0
@@ -1348,7 +1348,7 @@ error_records_name_the_argument_at_fault :: proc(t: ^testing.T) {
 	testing.expect(t, !server_init(server, connections, records[:], streams, &configuration, &cryptography, &generator, SERVER_LIMITS_DEFAULT, &error))
 	expect_record(t, "server_init", error, .Bad_Value, 5, 0, i64(random.Seed_Strength.Processor))
 	// A prefix length of a source range of 0 or past 32 is refused first.
-	for length in ([?]u8{0, 33}) {
+	for length in (u8.[0, 33]) {
 		limits := SERVER_LIMITS_DEFAULT
 		limits.source_range_prefix_length = length
 		testing.expect(t, !server_init(server, connections, records[:], streams, &configuration, &cryptography, &generator, limits, &error))

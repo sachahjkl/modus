@@ -111,7 +111,7 @@ MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIG
 
 // The sizes of a cell that the key z gives, the largest first.
 @(rodata)
-cell_sizes := [?]int{12, 8, 4}
+cell_sizes := int.[12, 8, 4]
 CELL_SIZE_MOST :: 12
 GROUND_MARGIN :: 16 // Pixels of the stage under the water.
 // The highest form of the heron stays inside the stage. A part of the

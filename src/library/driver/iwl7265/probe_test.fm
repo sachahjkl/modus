@@ -27,7 +27,7 @@ probe_checks_configuration_and_mapping_before_read :: proc(t: ^testing.T) {
 		api, refusal := probe(config[:length], registers, 44)
 		testing.expect(t, api == 0 && refusal == .Short_Configuration)
 	}
-	offsets := [?]int{0, 1, 2, 3, 9, 10, 11, 14, 44, 45, 46, 47}
+	offsets := int.[0, 1, 2, 3, 9, 10, 11, 14, 44, 45, 46, 47]
 	for offset in offsets {
 		other := config
 		other[offset] += 1
@@ -50,11 +50,11 @@ probe_checks_configuration_and_mapping_before_read :: proc(t: ^testing.T) {
 @(test)
 probe_reads_only_the_hardware_revision :: proc(t: ^testing.T) {
 	config := probe_configuration()
-	cases := [?]struct {
+	cases := (struct {
 		revision: u32,
 		api:      u32,
 		refusal:  Probe_Refusal,
-	}{
+	}).[
 		{0xffff_ffff, 0, .Device_Removed},
 		{0, 0, .Unknown_Revision},
 		{1, 0, .Unknown_Revision},
@@ -66,7 +66,7 @@ probe_reads_only_the_hardware_revision :: proc(t: ^testing.T) {
 		{0x18f, 17, .None},
 		{0x210, 29, .None},
 		{0x21f, 29, .None},
-	}
+	]
 	for item in cases {
 		injector: driver_harness.Fault_Injector
 		driver_harness.fault_injector_arm_forced_read(&injector, 0x28, u64(item.revision))

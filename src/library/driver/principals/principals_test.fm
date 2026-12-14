@@ -39,18 +39,18 @@ refused :: proc(outcome: call_outcome.Call_Outcome, value: i64) -> bool {
 @(test)
 store_names_carry_the_principal :: proc(t: ^testing.T) {
 	out: [32]u8
-	cases := [?]struct {
+	cases := (struct {
 		process:   string,
 		principal: u64,
 		history:   bool,
 		name:      string,
-	} {
+	} ).[
 		{"notes", MACHINE, false, "notes"},
 		{"console", MACHINE, true, "console.history"},
 		{"notes", 1, false, "notes.principal.1"},
 		{"console", 1, true, "console.history.principal.1"},
 		{"notes", 32767, false, "notes.principal.32767"},
-	}
+	]
 	for item in cases {
 		testing.expect(t, store_name_write(&out, item.process, item.principal, item.history))
 		length := 0
@@ -232,7 +232,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	testing.expect(t, parsed_ok && parsed == valid)
 
 	// Unknown keyboard layout words are refused.
-	for bad_layout in ([?]u32{u32(len(settings.Keyboard_Layout)), 99, max(u32)}) {
+	for bad_layout in (u32.[u32(len(settings.Keyboard_Layout)), 99, max(u32)]) {
 		bad := raw
 		byte_order.write_u32_little_endian(bad[0:], 0, bad_layout)
 		_, dec_ok := unlock_hints_decode(bad[:])
@@ -240,7 +240,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	}
 
 	// Unknown assistive bits are refused.
-	for bad_bits in ([?]u32{1 << 4, 1 << 31, max(u32)}) {
+	for bad_bits in (u32.[1 << 4, 1 << 31, max(u32)]) {
 		bad := raw
 		byte_order.write_u32_little_endian(bad[4:], 0, bad_bits)
 		_, dec_ok := unlock_hints_decode(bad[:])
@@ -266,7 +266,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	file.hints = valid
 	encoded: [FILE_SIZE]u8
 	file_encode(&file, &encoded)
-	for older in ([?]u32{1, 2}) {
+	for older in (u32.[1, 2]) {
 		old_bytes := encoded
 		byte_order.write_u32_little_endian(old_bytes[format_header.VERSION_OFFSET:], 0, older)
 		_, _, problem := file_decode(old_bytes[:])
@@ -294,7 +294,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	testing.expect_value(t, tpm_problem, File_Problem.None)
 	testing.expect_value(t, decoded_tpm.hints, valid)
 
-	for older in ([?]u32{1, 2}) {
+	for older in (u32.[1, 2]) {
 		old_tpm := tpm_encoded
 		byte_order.write_u32_little_endian(old_tpm[format_header.VERSION_OFFSET:], 0, older)
 		_, _, problem := principal_tpm_file_decode(old_tpm[:])
@@ -469,7 +469,7 @@ test_machine_tpm_file :: proc() -> (file: Machine_Tpm_File) {
 	// The creation data as the TPM gives it: the selection of PCR 7 and PCR
 	// 11 of SHA-256, a digest, the locality, the name of the parent and its
 	// qualified name, no outside information: 123 bytes with its size field.
-	creation := [?]u8{0x00, 0x79, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x80, 0x08, 0x00, 0x00, 0x20}
+	creation := u8.[0x00, 0x79, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x80, 0x08, 0x00, 0x00, 0x20]
 	place := copy(file.creation_data[:], creation[:])
 	for index in 0 ..< 32 {
 		file.creation_data[place + index] = u8(0x30 + index)
@@ -517,7 +517,7 @@ a_record_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, file.creation_bytes, 123)
 	testing.expect_value(t, file.ticket_bytes, MACHINE_TPM_TICKET_LIMIT)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
-	guide_offsets := [?][2]int {
+	guide_offsets := ([2]int ).[
 		{MACHINE_TPM_OFFSET_PUBLIC, 24},
 		{MACHINE_TPM_OFFSET_PRIVATE, 152},
 		{MACHINE_TPM_OFFSET_CREATION, 408},
@@ -527,7 +527,7 @@ a_record_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 		{MACHINE_TPM_OFFSET_RECOVERY_SEALED, 748},
 		{MACHINE_TPM_OFFSET_KEY_CHECK, 796},
 		{MACHINE_TPM_FILE_SIZE, 828},
-	}
+	]
 	for pair in guide_offsets {
 		testing.expect_value(t, pair[0], pair[1])
 	}
@@ -746,7 +746,7 @@ a_principal_file_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, kept == bytes)
 	testing.expect_value(t, string(bytes[:8]), format_header.identity(.Principal_Tpm_File).magic)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
-	guide_offsets := [?][2]int {
+	guide_offsets := ([2]int ).[
 		{OFFSET_IDENTIFIER, 44},
 		{OFFSET_UNLOCK_HINTS, 156},
 		{PRINCIPAL_TPM_OFFSET_PCRS, 180},
@@ -759,7 +759,7 @@ a_principal_file_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 		{PRINCIPAL_TPM_OFFSET_RECOVERY_NONCE, 996},
 		{PRINCIPAL_TPM_OFFSET_RECOVERY_SEALED, 1008},
 		{PRINCIPAL_TPM_FILE_SIZE, 1088},
-	}
+	]
 	for pair in guide_offsets {
 		testing.expect_value(t, pair[0], pair[1])
 	}
@@ -879,13 +879,13 @@ the_keys_of_a_principal_sealed_by_the_tpm_differ :: proc(t: ^testing.T) {
 // new seal by the TPM needs the right to seal.
 @(test)
 the_changes_that_a_file_takes :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		form:         Principal_Record_Form,
 		mode:         Unlock_Mode,
 		has_tpm:      bool,
 		seal_allowed: bool,
 		problem:      Change_Problem,
-	} {
+	} ).[
 		// The modes of unlock that are no change come first: each is refused.
 		{.Sealed_By_The_Tpm, .Unlock, true, true, .Unknown_Change},
 		{.Sealed_By_The_Tpm, .Unlock_Machine_Key_Held, true, true, .Unknown_Change},
@@ -913,7 +913,7 @@ the_changes_that_a_file_takes :: proc(t: ^testing.T) {
 		// The form under the passphrase alone needs no TPM.
 		{.Passphrase, .Change_Passphrase, false, false, .None},
 		{.Passphrase, .Change_Passphrase, true, true, .None},
-	}
+	]
 	for item in cases {
 		testing.expect_value(t, change_problem(item.form, item.mode, item.has_tpm, item.seal_allowed), item.problem)
 	}
@@ -933,7 +933,7 @@ the_changes_that_a_file_takes :: proc(t: ^testing.T) {
 // names no mode is refused, then each mode comes back from its own word.
 @(test)
 the_word_of_the_mode_of_unlock :: proc(t: ^testing.T) {
-	refused := [?]u64{u64(max(Unlock_Mode)) + 1, u64(max(Unlock_Mode)) + 2, 1 << 32, max(u64)}
+	refused := u64.[u64(max(Unlock_Mode)) + 1, u64(max(Unlock_Mode)) + 2, 1 << 32, max(u64)]
 	for word in refused {
 		_, ok := unlock_mode_of_word(word)
 		testing.expect(t, !ok, "invalid unlock mode word was accepted")
@@ -949,11 +949,11 @@ the_word_of_the_mode_of_unlock :: proc(t: ^testing.T) {
 // that has a copy under one, and only when it asks for the passphrase.
 @(test)
 the_prompts_that_offer_the_recovery_key :: proc(t: ^testing.T) {
-	cases := [?]struct {
+	cases := (struct {
 		form:    Principal_Record_Form,
 		has_tpm: bool,
 		offered: bool,
-	} {
+	} ).[
 		{.Sealed_By_The_Tpm, true, true},
 		// With no TPM service the prompt asks for the recovery key already.
 		{.Sealed_By_The_Tpm, false, false},
@@ -961,7 +961,7 @@ the_prompts_that_offer_the_recovery_key :: proc(t: ^testing.T) {
 		{.Passphrase, true, false},
 		{.Passphrase, false, false},
 		{.Unknown, true, false},
-	}
+	]
 	for item in cases {
 		testing.expect_value(t, recovery_key_offered_at_unlock(item.form, item.has_tpm), item.offered)
 	}
@@ -972,7 +972,7 @@ the_prompts_that_offer_the_recovery_key :: proc(t: ^testing.T) {
 // another principal never matches.
 @(test)
 change_principal_guard_refuses_invalid_and_mismatched_principals :: proc(t: ^testing.T) {
-	invalid_numbers := [?]u64{MACHINE, PRINCIPAL_CAPACITY, PRINCIPAL_CAPACITY + 1, 1 << 32, max(u64)}
+	invalid_numbers := u64.[MACHINE, PRINCIPAL_CAPACITY, PRINCIPAL_CAPACITY + 1, 1 << 32, max(u64)]
 	for bad in invalid_numbers {
 		testing.expect(t, !change_principal_valid(bad))
 		testing.expect(t, !change_principal_matches(bad, bad))
@@ -1237,7 +1237,7 @@ non_tpm_recovery_seal_and_open_enforces_strict_borders :: proc(t: ^testing.T) {
 // the border refuses it (the_word_of_the_mode_of_unlock).
 @(test)
 the_words_of_each_mode_of_unlock :: proc(t: ^testing.T) {
-	asked := [?]Unlock_Mode{.Create_Principal, .Set_Machine_Passphrase, .Seal_Machine_Key, .Change_Passphrase, .New_Recovery_Key, .Machine_Key_Without_Window, .Prove_Wide_Grant, .Remove_Principal}
+	asked := Unlock_Mode.[.Create_Principal, .Set_Machine_Passphrase, .Seal_Machine_Key, .Change_Passphrase, .New_Recovery_Key, .Machine_Key_Without_Window, .Prove_Wide_Grant, .Remove_Principal]
 	for mode, index in asked {
 		testing.expect(t, mode_words(mode) != mode_words(.Unlock))
 		for other in asked[index + 1:] {
@@ -1309,7 +1309,7 @@ a_record_sealed_by_the_tpm_with_the_machine_passphrase_round_trip :: proc(t: ^te
 	testing.expect(t, kept == bytes)
 	testing.expect_value(t, string(bytes[:8]), format_header.identity(.Machine_Tpm_Passphrase_Record).magic)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
-	guide_offsets := [?][2]int {
+	guide_offsets := ([2]int ).[
 		{MACHINE_OFFSET_SALT, 20},
 		{MACHINE_TPM_PASSPHRASE_OFFSET_PCRS, 36},
 		{MACHINE_TPM_PASSPHRASE_OFFSET_SEALED_OBJECT + SEALED_OBJECT_OFFSET_PUBLIC_BYTES, 40},
@@ -1322,7 +1322,7 @@ a_record_sealed_by_the_tpm_with_the_machine_passphrase_round_trip :: proc(t: ^te
 		{MACHINE_TPM_PASSPHRASE_OFFSET_RECOVERY_NONCE, 820},
 		{MACHINE_TPM_PASSPHRASE_OFFSET_RECOVERY_SEALED, 832},
 		{MACHINE_TPM_PASSPHRASE_FILE_SIZE, 880},
-	}
+	]
 	for pair in guide_offsets {
 		testing.expect_value(t, pair[0], pair[1])
 	}

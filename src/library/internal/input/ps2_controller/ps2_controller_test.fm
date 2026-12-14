@@ -10,7 +10,7 @@ _ft :: #import "std:testing"
 // in it.
 @(test)
 a_status_of_all_ones_is_no_controller :: proc(t: ^testing.T) {
-	counts := [?]u64{0, 1, CONTROLLER_POLLS - 1, CONTROLLER_POLLS, max(u64)}
+	counts := u64.[0, 1, CONTROLLER_POLLS - 1, CONTROLLER_POLLS, max(u64)]
 	for count in counts {
 		testing.expect_value(t, drain_step(STATUS_NO_CONTROLLER, count), Drain_Step.No_Controller)
 	}
@@ -21,8 +21,8 @@ a_status_of_all_ones_is_no_controller :: proc(t: ^testing.T) {
 // past it and the largest count stop the drain, with a byte waiting or not.
 @(test)
 the_bound_of_the_bytes_ends_the_drain :: proc(t: ^testing.T) {
-	statuses := [?]u8{STATUS_OUTPUT_FULL, STATUS_OUTPUT_FULL | STATUS_MOUSE, 0, STATUS_NO_CONTROLLER - 1}
-	counts := [?]u64{CONTROLLER_POLLS, CONTROLLER_POLLS + 1, max(u64)}
+	statuses := u8.[STATUS_OUTPUT_FULL, STATUS_OUTPUT_FULL | STATUS_MOUSE, 0, STATUS_NO_CONTROLLER - 1]
+	counts := u64.[CONTROLLER_POLLS, CONTROLLER_POLLS + 1, max(u64)]
 	for status in statuses {
 		for count in counts {
 			testing.expect_value(t, drain_step(status, count), Drain_Step.No_Controller)

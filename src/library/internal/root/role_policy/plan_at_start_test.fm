@@ -19,14 +19,14 @@ plan_at_start_skips_a_machine_that_cannot_hold_a_plan :: proc(t: ^testing.T) {
 		facts: Plan_At_Start_Facts,
 		skip:  Plan_At_Start_Skip,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{{rescue = true}, .Rescue},
 		{{rescue = true, data_disk = true, plans_module = true, storage_module = true}, .Rescue},
 		{{}, .No_Data_Disk},
 		{{plans_module = true, storage_module = true}, .No_Data_Disk},
 		{{data_disk = true, storage_module = true}, .No_Plans_Module},
 		{{data_disk = true, plans_module = true}, .No_Storage_Module},
-	}
+	]
 	for item in cases {
 		read: Plan_At_Start
 		skip, begun := plan_at_start_begin(&read, item.facts, 100, 60_000)

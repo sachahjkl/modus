@@ -5,7 +5,7 @@
 #import "std:os"
 #import "std:strings"
 
-USB_KIT_NAMES :: [?]string{"modus-usb.img", "modustool", "INSTALL.md"}
+USB_KIT_NAMES :: string.["modus-usb.img", "modustool", "INSTALL.md"]
 Usb_Kit_Files :: [len(USB_KIT_NAMES)]string
 
 usb_kit_manifest :: proc(arena: ^memory.Arena, files: Usb_Kit_Files) -> (string, bool) {

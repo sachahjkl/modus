@@ -44,7 +44,7 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 		problem: Table_File_Problem,
 	}
 	second_row := TABLE_HEADER_SIZE + ROW_SIZE
-	cases := [?]Case {
+	cases := Case .[
 		{0, 'X', .Wrong_Magic},
 		{format_header.MAGIC_SIZE - 1, 'X', .Wrong_Magic},
 		{format_header.VERSION_OFFSET, u8(format_header.identity(.Disk_Grant_Table).version + 1), .Wrong_Format},
@@ -79,7 +79,7 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 		{TABLE_OFFSET_CLIENT_KEYS + CLIENT_KEY_ROW_OFFSET_USES + 7, 0x80, .Bad_Client_Keys},
 		// The second row takes the nickname of the first.
 		{second_row + ROW_OFFSET_LENGTH, 7, .None},
-	}
+	]
 	for item, index in cases {
 		bytes := good_body(t)
 		bytes[item.offset] = item.value

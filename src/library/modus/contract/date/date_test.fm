@@ -46,7 +46,7 @@ pages_with_no_date :: proc(t: ^testing.T) {
 // no date from milliseconds_now.
 @(test)
 unknown_source_words_are_refused :: proc(t: ^testing.T) {
-	refused := [?]u32{u32(max(Source)) + 1, 256, max(u32)}
+	refused := u32.[u32(max(Source)) + 1, 256, max(u32)]
 	for word in refused {
 		member, ok := source_of_word(word)
 		testing.expect(t, !ok, "word %d must be refused")

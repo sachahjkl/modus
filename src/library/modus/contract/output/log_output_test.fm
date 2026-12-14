@@ -115,7 +115,7 @@ the_fact_of_a_log_record_passes_its_border :: proc(t: ^testing.T) {
 	testing.expect(t, made)
 	_, good_ok := log_output_fact(&good)
 	testing.expect(t, good_ok)
-	broken := [?]proc(record: ^Log_Output_Record) {
+	broken := (proc(record: ^Log_Output_Record) ).[
 		proc(record: ^Log_Output_Record) {record.form = .Text},
 		proc(record: ^Log_Output_Record) {record.text_count = 1},
 		proc(record: ^Log_Output_Record) {record.run_count = 1},
@@ -123,7 +123,7 @@ the_fact_of_a_log_record_passes_its_border :: proc(t: ^testing.T) {
 		proc(record: ^Log_Output_Record) {(^op.Log_Fact)(&record.body[0]).part_count = 0},
 		proc(record: ^Log_Output_Record) {(^op.Log_Fact)(&record.body[0]).part_count = u8(op.LOG_FACT_RECORDS_MOST + 1)},
 		proc(record: ^Log_Output_Record) {(^op.Log_Fact)(&record.body[0]).part = 1},
-	}
+	]
 	for change in broken {
 		record := good
 		change(&record)
@@ -142,7 +142,7 @@ a_text_of_log_is_cut_as_the_kernel_cuts_it :: proc(t: ^testing.T) {
 	for &value in text {
 		value = 'a'
 	}
-	for start in ([?]int{-1, len(text) + 1}) {
+	for start in (int.[-1, len(text) + 1]) {
 		record, next := log_output_text_part(text[:], nil, start, .Info, 0)
 		testing.expect(t, next == len(text) && record.text_count == 0, "invalid start gave a part")
 	}
@@ -190,7 +190,7 @@ a_fact_of_log_is_cut_as_the_kernel_cuts_it :: proc(t: ^testing.T) {
 	testing.expect(t, !long_ok)
 	one: [op.LOG_FACT_HEAD_BYTES + op.LOG_FACT_VALUE_CAPACITY]u8
 	one[0], one[32] = 0xAB, 9 // The first byte of the module hash and of the key.
-	for part in ([?]int{-1, 1}) {
+	for part in (int.[-1, 1]) {
 		_, part_ok := log_output_fact_part(one[:], part, .Info, 0)
 		testing.expect(t, !part_ok, "out-of-range part of a one-part fact was given")
 	}
@@ -222,7 +222,7 @@ a_gap_of_lost_records_counts_to_its_largest :: proc(t: ^testing.T) {
 	testing.expect(t, started == Gap_State{count = 1, first = 50} && started_step == .Counted)
 	grown, grown_step := gap_after_lost_records(waiting, 43, 5, false)
 	testing.expect(t, grown == Gap_State{count = 8, first = 40} && grown_step == .Counted)
-	for filtered in ([?]bool{false, true}) {
+	for filtered in (bool.[false, true]) {
 		most := gap_count_most(filtered)
 		full, full_step := gap_after_lost_records({}, 0, most, filtered)
 		testing.expect(t, full.count == most && full_step == .Counted, "largest count from no gap")
@@ -243,7 +243,7 @@ a_gap_of_lost_records_counts_to_its_largest :: proc(t: ^testing.T) {
 @(test)
 a_gap_of_lost_records_that_does_not_follow_its_gap :: proc(t: ^testing.T) {
 	waiting := Gap_State{count = 3, first = 40}
-	for first in ([?]u32{42, 44, 39, 0, max(u32)}) {
+	for first in (u32.[42, 44, 39, 0, max(u32)]) {
 		after, step := gap_after_lost_records(waiting, first, 1, false)
 		testing.expect(t, after == waiting && step == .Not_Contiguous, "non-contiguous lost records not refused")
 	}

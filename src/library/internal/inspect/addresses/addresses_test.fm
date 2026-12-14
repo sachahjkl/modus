@@ -10,11 +10,11 @@ op :: #import "modus:contract/operation"
 // of its fixed width; the parts fill the band, in order.
 @(test)
 band_folds_gaps :: proc(t: ^testing.T) {
-	mappings := [?]op.Process_Mapping {
+	mappings := op.Process_Mapping .[
 		{address = 0x400000, page_count = 10},
 		{address = 0x40A000, page_count = 30}, // Right after the first.
 		{address = 0x7FFF_0000_0000, page_count = 4}, // Far away: one folded gap.
-	}
+	]
 	segments: [8]Segment
 	count := band(mappings[:], 400, 16, 4, segments[:])
 	testing.expect_value(t, count, 4)
@@ -41,7 +41,7 @@ band_folds_gaps :: proc(t: ^testing.T) {
 // An address is "module + offset" in the record that holds it.
 @(test)
 module_offset :: proc(t: ^testing.T) {
-	modules := [?]op.Module_Record{{base = 0x400000, size = 0x20000}, {base = 0x430000, size = 0x8000}}
+	modules := op.Module_Record.[{base = 0x400000, size = 0x20000}, {base = 0x430000, size = 0x8000}]
 	index, offset := module_of(0x401234, modules[:])
 	testing.expect(t, index == 0 && offset == 0x1234)
 	index, offset = module_of(0x437FFF, modules[:])
@@ -54,7 +54,7 @@ module_offset :: proc(t: ^testing.T) {
 
 @(test)
 kinds :: proc(t: ^testing.T) {
-	modules := [?]op.Module_Record{{base = 0x400000, size = 0x20000}}
+	modules := op.Module_Record.[{base = 0x400000, size = 0x20000}]
 	testing.expect_value(t, kind_of({address = 0x400000, flags = {.Execute}}, modules[:]), Kind.Module_Code)
 	testing.expect_value(t, kind_of({address = 0x410000, flags = {.Write}}, modules[:]), Kind.Module_Data)
 	testing.expect_value(t, kind_of({address = 0x408000}, modules[:]), Kind.Module_Constants)

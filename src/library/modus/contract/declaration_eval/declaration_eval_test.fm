@@ -22,7 +22,7 @@ declaration_paths_at_the_border :: proc(t: ^testing.T) {
 	copy(over_buf[DECLARATION_PATH_LIMIT - 3:], ".lex")
 	over_limit := string(over_buf[:])
 
-	refused := [?]string {
+	refused := string .[
 		"",
 		".lex",
 		"/pins.lex",
@@ -39,7 +39,7 @@ declaration_paths_at_the_border :: proc(t: ^testing.T) {
 		"pins\x00.lex",
 		"pins\n.lex",
 		over_limit,
-	}
+	]
 	for path in refused {
 		testing.expect(t, !declaration_path_valid(path), "refused declaration path was accepted")
 	}
@@ -52,14 +52,14 @@ declaration_paths_at_the_border :: proc(t: ^testing.T) {
 	exact_limit := string(exact_buf[:])
 	testing.expect_value(t, len(exact_limit), DECLARATION_PATH_LIMIT)
 
-	accepted := [?]string {
+	accepted := string .[
 		"pins.lex",
 		"lexicon.lex",
 		"src/plan.lex",
 		"a/b/c/mod.lex",
 		"a..b.lex",
 		exact_limit,
-	}
+	]
 	for path in accepted {
 		testing.expect(t, declaration_path_valid(path), "accepted declaration path was refused")
 	}
@@ -413,7 +413,7 @@ declaration_reference_output_reads :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(whole), OUTPUT_HEADER_BYTES + 1 + blake3.HASH_SIZE + 4)
 	_, refusal := output_validate(whole)
 	testing.expect_value(t, refusal, Output_Refusal.None)
-	for cut in ([?]int{1, 4, 5, 4 + blake3.HASH_SIZE}) {
+	for cut in (int.[1, 4, 5, 4 + blake3.HASH_SIZE]) {
 		_, refusal = output_validate(whole[:len(whole) - cut])
 		testing.expect(t, refusal == .Truncated, "truncated declaration reference not refused")
 	}

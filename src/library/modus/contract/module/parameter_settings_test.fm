@@ -70,7 +70,7 @@ setter_with :: proc() -> (function: Function) {
 // Absent is 0, so a caller that gives zeros gives absence.
 @(test)
 a_presence_word_past_given_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u64{2, 3, 0x100, max(u64)}) {
+	for word in (u64.[2, 3, 0x100, max(u64)]) {
 		_, ok := presence_of_word(word)
 		testing.expect(t, !ok, "invalid presence word accepted")
 	}
@@ -88,7 +88,7 @@ a_presence_word_past_given_is_refused :: proc(t: ^testing.T) {
 // text; the bound of its bytes holds at the bound and not one past it.
 @(test)
 an_optional_pair_is_read_at_its_border :: proc(t: ^testing.T) {
-	for word in ([?]u64{2, max(u64)}) {
+	for word in (u64.[2, max(u64)]) {
 		some := "x"
 		_, text_given, text_ok := optional_text_of_arguments(Presence(word), &some)
 		testing.expect(t, !text_given && !text_ok, "invalid presence for text accepted")
@@ -107,7 +107,7 @@ an_optional_pair_is_read_at_its_border :: proc(t: ^testing.T) {
 		Vector = 0,
 		Spleen = 1,
 	}
-	for word in ([?]u64{2, max(u64)}) {
+	for word in (u64.[2, max(u64)]) {
 		_, given, ok := optional_member_of_arguments(Presence(word), Font.Spleen)
 		testing.expect(t, !given && !ok, "invalid presence for member accepted")
 		_, integer_given, integer_ok := optional_integer_of_arguments(Presence(word), 5)
@@ -145,8 +145,8 @@ a_need_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	last.parameter_needs[PARAMETER_CAPACITY - 1] = u8(Parameter_Need.Optional)
 	reserved := setter_with()
 	reserved.reserved = 1
-	cases := [?]Case{{past_member, 0}, {largest, 1}, {past_count, 2}, {last, PARAMETER_CAPACITY - 1}, {reserved, -1}}
-	for type in ([?]Type{.Record, .Table, .Bytes, .None}) {
+	cases := Case.[{past_member, 0}, {largest, 1}, {past_count, 2}, {last, PARAMETER_CAPACITY - 1}, {reserved, -1}]
+	for type in (Type.[.Record, .Table, .Bytes, .None]) {
 		wrong := setter_with()
 		wrong.parameters[1] = u8(type)
 		parameter, valid := function_needs_check(wrong)
@@ -156,7 +156,7 @@ a_need_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		parameter, valid := function_needs_check(item.function)
 		testing.expect(t, !valid && parameter == item.parameter, "invalid parameter need accepted")
 	}
-	for type in ([?]Type{.Integer, .Handle, .Enum, .Text}) {
+	for type in (Type.[.Integer, .Handle, .Enum, .Text]) {
 		taken := setter_with()
 		taken.parameters[1] = u8(type)
 		_, valid := function_needs_check(taken)
@@ -214,7 +214,7 @@ a_parameter_setting_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		row:     u32,
 	}
 	ranged := Parameter_Setting{export_index = 1, parameter = 0, has_range = 1, least = 1000, most = 60000}
-	cases := [?]Case {
+	cases := Case .[
 		{{{export_index = 0, parameter = 0, has_range = 1}, {}}, 1, .No_Export, 1},
 		{{{export_index = 6, parameter = 0, has_range = 1}, {}}, 1, .No_Export, 1},
 		// The bound of a Text: below 0, or least above most.
@@ -245,7 +245,7 @@ a_parameter_setting_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		{{{export_index = 1, parameter = 0, has_range = 1, reserved = 1}, {}}, 1, .Nothing, 1},
 		{{ranged, ranged}, 2, .Out_Of_Order, 2},
 		{{{export_index = 2, parameter = 0, has_range = 1}, ranged}, 2, .No_Parameter, 1},
-	}
+	]
 	for item in cases {
 		mark := memory.arena_mark(&arena)
 		rows := item.rows
@@ -298,14 +298,14 @@ range_stops_refuses_bad_bounds_and_covers_edges :: proc(t: ^testing.T) {
 		testing.expect_value(t, stops[i], i64(10 + i))
 	}
 	// Real module setting ranges: strictly increasing, exact endpoints.
-	ranges := [?][2]i64 {
+	ranges := ([2]i64 ).[
 		{1000, 60000},
 		{250, 5000},
 		{12, 64},
 		{500, 10000},
 		{-720, 840},
 		{min(i64), max(i64)},
-	}
+	]
 	for r in ranges {
 		count := range_stops(r[0], r[1], stops[:])
 		testing.expect(t, count >= 2 && count <= RANGE_STOP_CAPACITY, "range stop count out of bounds")

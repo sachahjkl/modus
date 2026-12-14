@@ -62,7 +62,7 @@ video_codec_keyframe_and_sparse_delta_lossless_round_trip :: proc(t: ^testing.T)
 
 	// Another version of the format: 0, the version before, the next one, the largest u32.
 	expected := format_header.identity(.Video_Frame).version
-	for version in ([?]u32{0, expected - 1, expected + 1, max(u32)}) {
+	for version in (u32.[0, expected - 1, expected + 1, max(u32)]) {
 		bad_wire[8], bad_wire[9], bad_wire[10], bad_wire[11] = u8(version), u8(version >> 8), u8(version >> 16), u8(version >> 24)
 		_, rv := decode_frame(bad_wire, W, H, recon[:])
 		testing.expect_value(t, rv, Codec_Refusal.Other_Version)

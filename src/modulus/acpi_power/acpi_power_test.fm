@@ -30,7 +30,7 @@ control_tables :: proc(t: ^testing.T) {
 		_, _, ok := fixed_control(table[:length])
 		testing.expect_value(t, ok, false)
 	}
-	for index in ([?]int{0, 8, 40, 64, 68, 89, 114, 140, 172, 173, 174, 175, 176, 188}) {
+	for index in (int.[0, 8, 40, 64, 68, 89, 114, 140, 172, 173, 174, 175, 176, 188]) {
 		bad := table
 		bad[index] += 16
 		seal(bad[:])
@@ -53,14 +53,14 @@ control_tables :: proc(t: ^testing.T) {
 @(private = "file")
 sleep_tables :: proc(t: ^testing.T) {
 	table := [80]u8{'D', 'S', 'D', 'T'}
-	name := [?]u8{8, '_', 'S', '5', '_', 0x12, 7, 4, 10, 7, 0, 0, 0}
+	name := u8.[8, '_', 'S', '5', '_', 0x12, 7, 4, 10, 7, 0, 0, 0]
 	copy(table[36:], name[:])
 	for length in 36 ..< 49 {
 		seal(table[:length])
 		_, ok := sleep_type(table[:length])
 		testing.expect_value(t, ok, false)
 	}
-	for index in ([?]int{0, 36, 37, 41, 42, 43, 44, 45, 48}) {
+	for index in (int.[0, 36, 37, 41, 42, 43, 44, 45, 48]) {
 		bad := table
 		bad[index] = 0x70
 		seal(bad[:49])
@@ -85,14 +85,14 @@ sleep_tables :: proc(t: ^testing.T) {
 	value, ok := sleep_type(table[:49])
 	testing.expect_value(t, ok, true)
 	testing.expect_value(t, value, 7)
-	root := [?]u8{8, 0x5c, '_', 'S', '5', '_', 0x12, 6, 4, 0, 0, 0, 0}
+	root := u8.[8, 0x5c, '_', 'S', '5', '_', 0x12, 6, 4, 0, 0, 0, 0]
 	copy(table[36:], root[:])
 	seal(table[:49])
 	zero, valid := sleep_type(table[:49])
 	testing.expect_value(t, valid, true)
 	testing.expect_value(t, zero, 0)
 	// Q35 puts the sleep packages in an explicit root scope.
-	scope := [?]u8{0x10,15,0x5c,0,8,'_','S','5','_',0x12,6,4,0,0,0,0}
+	scope := u8.[0x10,15,0x5c,0,8,'_','S','5','_',0x12,6,4,0,0,0,0]
 	copy(table[36:], scope[:])
 	table[37] -= 1
 	seal(table[:52])
@@ -105,7 +105,7 @@ sleep_tables :: proc(t: ^testing.T) {
 	testing.expect_value(t, scoped, 0)
 	// Mutex SyncFlags 14 is not a QWord prefix. The following Buffer
 	// contains an apparent S5 name, but it does not define one.
-	prefix := [?]u8{0x5b,1,'M','T','X','0',14,8,'B','U','F','0',0x11,17,10,14,0}
+	prefix := u8.[0x5b,1,'M','T','X','0',14,8,'B','U','F','0',0x11,17,10,14,0]
 	copy(table[36:], prefix[:])
 	copy(table[53:], name[:])
 	seal(table[:66])

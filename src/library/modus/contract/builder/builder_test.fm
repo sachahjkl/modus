@@ -70,7 +70,7 @@ a_context_whose_seed_is_not_the_recipe_is_refused :: proc(t: ^testing.T) {
 	refusal, _ := context_check(holds, values, other)
 	testing.expect_value(t, refusal, Context_Refusal.Wrong_Seed)
 
-	for strength in ([?]u64{u64(op.Seed_Strength.Weak), u64(op.Seed_Strength.Processor), u64(op.Seed_Strength.Entropy), 4, max(u64)}) {
+	for strength in (u64.[u64(op.Seed_Strength.Weak), u64(op.Seed_Strength.Processor), u64(op.Seed_Strength.Entropy), 4, max(u64)]) {
 		holds, values = context_whole(recipe)
 		values[op.CONTEXT_VALUE_SEED_STRENGTH] = strength
 		refusal, _ = context_check(holds, values, recipe)
@@ -84,7 +84,7 @@ a_context_whose_seed_is_not_the_recipe_is_refused :: proc(t: ^testing.T) {
 @(test)
 a_context_with_a_value_more_is_refused :: proc(t: ^testing.T) {
 	recipe := recipe_of_test()
-	for index in ([?]int{0, 1, 2, 3, VALUE_SOURCE_SIZE + 1, op.CONTEXT_VALUE_SEED - 1, op.CONTEXT_VALUE_SEED_STRENGTH + 1, op.CONTEXT_VALUES - 1}) {
+	for index in (int.[0, 1, 2, 3, VALUE_SOURCE_SIZE + 1, op.CONTEXT_VALUE_SEED - 1, op.CONTEXT_VALUE_SEED_STRENGTH + 1, op.CONTEXT_VALUES - 1]) {
 		holds, values := context_whole(recipe)
 		values[index] = 1
 		refusal, slot := context_check(holds, values, recipe)
@@ -106,7 +106,7 @@ the_context_of_a_builder_is_taken :: proc(t: ^testing.T) {
 @(test)
 source_mapping_stays_inside_the_storage_range :: proc(t: ^testing.T) {
 	span :: fixed_addresses.RANGE_SPAN
-	for pair in ([?][2]u64{{0, 1}, {1, 0}, {1, span - op.PAGE_SIZE + 1}, {span - 1, 1}, {max(u64), 1}, {1, max(u64)}}) {
+	for pair in (([2]u64).[{0, 1}, {1, 0}, {1, span - op.PAGE_SIZE + 1}, {span - 1, 1}, {max(u64), 1}, {1, max(u64)}]) {
 		_, ok := source_address(pair[0], pair[1])
 		testing.expect(t, !ok, "mapping outside the storage range")
 	}

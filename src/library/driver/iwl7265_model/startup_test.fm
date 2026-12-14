@@ -93,7 +93,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	radio_lifetime(t, &image, dma, storage[:])
 	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts: int}
 
-	cases := [?]Case{
+	cases := Case.[
 		{.Silent_Init, .Alive_Timeout, 1}, {.Rejected_Init, .Alive_Refused, 1},
 		{.Stop, .Stop, 1}, {.Wrong_Sequence, .Command, 1},
 		{.Bad_Scheduler, .Command, 1}, {.Short_Frame, .Command, 1},
@@ -119,7 +119,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		{.Missing_Group, .Calibration, 1}, {.Short_Coverage, .Calibration, 1},
 		{.Silent_Runtime, .Alive_Timeout, 2},
 		{.Stale_Init, .Alive_Refused, 2}, {.Replay, .Command, 2}, {.Runtime_Phy, .Command, 2},
-	}
+	]
 	for item in cases {
 		result := simulate(&image, dma, storage[:], item.fault)
 		testing.expect_value(t, result.refusal, item.refusal)
@@ -164,14 +164,14 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 
 check_startup_timeouts :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
 	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts, commands, responses: int}
-	for item in ([?]Case{
+	for item in (Case.[
 		{.Lost_Tx, .Init_Hardware_Nvm_Timeout, 1, 1, 0},
 		{.Software_Nvm_No_Reply, .Init_Software_Nvm_Timeout, 1, 2, 1},
 		{.Init_Antennas_No_Reply, .Init_Antennas_Timeout, 1, 3, 2},
 		{.No_Response, .Init_Phy_Reply_Timeout, 1, 4, 11},
 		{.No_Complete, .Init_Calibration_Timeout, 1, 4, 11},
 		{.Runtime_Antennas_No_Reply, .Command_Timeout, 2, 5, 12},
-	}) {
+	]) {
 		result := simulate(image, dma, storage, item.fault)
 		testing.expect_value(t, result.refusal, item.refusal)
 		testing.expect_value(t, result.starts, item.starts)
@@ -185,11 +185,11 @@ check_startup_timeouts :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: d
 
 test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
 	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal}
-	for item in ([?]Case{
+	for item in (Case.[
 		{.Wrong_Pmk, .Command_Timeout}, {.Bad_Mic, .Key_Exchange}, {.Stale_Key, .Key_Exchange},
 		{.Wrong_Key_Peer, .Key_Exchange}, {.Silent_Key, .Command_Timeout}, {.Final_Tx_Refused, .Transmit},
 		{.Pairwise_Refused, .Key_Installation}, {.Group_Refused, .Key_Installation}, {.Short_Key_Status, .Key_Installation},
-	}) {
+	]) {
 		result := simulate(image, dma, storage, item.fault, true)
 		testing.expect_value(t, result.refusal, item.refusal)
 		testing.expect(t, !result.bad_transfer && result.stops == 2 && !result.keys_verified)
@@ -197,7 +197,7 @@ test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 		testing.expect(t, result.installed_keys == (1 if incomplete else 0) && result.encrypted_frames == 0)
 		testing.expect(t, !result.active_association && result.association_id == 0)
 	}
-	for item in ([?]Case{{.Data_Refused, .Transmit}, {.Data_Silent, .Command_Timeout}}) {
+	for item in (Case.[{.Data_Refused, .Transmit}, {.Data_Silent, .Command_Timeout}]) {
 		result := simulate(image, dma, storage, item.fault, true)
 		testing.expect_value(t, result.refusal, item.refusal)
 		testing.expect(t, !result.bad_transfer && result.stops == 2 && result.installed_keys == 2)
@@ -208,7 +208,7 @@ test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 	testing.expect_value(t, interleaved.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !interleaved.bad_transfer && interleaved.downlink_frames == 2 && interleaved.downlink_bytes == 82 && interleaved.tx_completions == 6)
 	// Both replies have valid MICs. Reordering also preserves the wrapped length.
-	for mismatch_kind in ([?]Rsn_Fixture{.Transition_With_Psk_Reply, .Transition_With_Reordered_Reply}) {
+	for mismatch_kind in (Rsn_Fixture.[.Transition_With_Psk_Reply, .Transition_With_Reordered_Reply]) {
 		mismatch := simulate_fixture(image, dma, storage, .None, true, nil, mismatch_kind)
 		testing.expect_value(t, mismatch.refusal, iwl7265.Init_Refusal.Key_Exchange)
 		testing.expect(t, !mismatch.bad_transfer && mismatch.stops == 2 && mismatch.key_messages == 3)
@@ -216,7 +216,7 @@ test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_ha
 		testing.expect(t, mismatch.installed_keys == 0 && mismatch.encrypted_frames == 0)
 	}
 
-	for rsn in ([?]Rsn_Fixture{.Psk, .Transition}) {
+	for rsn in (Rsn_Fixture.[.Psk, .Transition]) {
 		result := simulate_fixture(image, dma, storage, .None, true, nil, rsn)
 		check_protected_exchange(t, result)
 	}
@@ -238,7 +238,7 @@ protected_send_refusals :: proc(t: ^testing.T) {
 	s := iwl7265.Radio_Session{state = .Associated, selected = {wpa2 = true, privacy = true}}
 	destination := [6]u8{2,0,0,0,0,3}
 	payload: [2305]u8
-	for number in ([?]u64{0, 1 << 48, max(u64)}) {
+	for number in (u64.[0, 1 << 48, max(u64)]) {
 		s.next_packet = number
 		testing.expect(t, iwl7265.send_protected(&s, destination, payload[:1], receiver) == .Configuration)
 		testing.expect(t, s.next_packet == number && s.state == .Associated && !s.management.outstanding)

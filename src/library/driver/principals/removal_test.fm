@@ -202,7 +202,7 @@ create_remove_crash_resume_and_recreate_cycle :: proc(t: ^testing.T) {
 @(test)
 removal_by_grant_rules_and_multi_slot_file_names :: proc(t: ^testing.T) {
 	// Actor and target slot boundaries: 0, capacity, max(u64).
-	for bad in ([?]u64{MACHINE, PRINCIPAL_CAPACITY, max(u64)}) {
+	for bad in (u64.[MACHINE, PRINCIPAL_CAPACITY, max(u64)]) {
 		testing.expect_value(t, removal_by_grant_allowed(bad, 2, true, true, false, 1, true), Removal_By_Grant_Refusal.Actor_Not_Named)
 		testing.expect_value(t, removal_by_grant_allowed(1, bad, true, true, false, 1, true), Removal_By_Grant_Refusal.Target_Not_Named)
 	}

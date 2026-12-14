@@ -74,7 +74,7 @@ wiring_tables_reserve :: proc "contextless" (tables: ^Wiring_Tables) -> bool {
 		return false
 	}
 	pages := system.arena_reservation_pages(budget_pages)
-	arenas := [?]^system.Arena{&tables.processes, &tables.handles, &tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions}
+	arenas := (^system.Arena).[&tables.processes, &tables.handles, &tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions]
 	for arena, index in arenas {
 		made, status := tables.reservation.arena_create(pages)
 		if status != .Succeeded {
@@ -142,13 +142,13 @@ wirings_grow :: proc "contextless" (user: rawptr, count: int, payer: int) -> []w
 		if payer < 0 || payer >= len(process_handles) || process_handles[payer].asker_budget == 0 {
 			return nil
 		}
-		arenas := [?]^system.Arena{&tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions}
+		arenas := (^system.Arena).[&tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions]
 		before := tables.wiring_count
 		grown := arena_extend(&tables.wirings, wiring_core.Wiring_Entry, before, count) && arena_extend(&tables.end_memory, system.Handle, before, count) && arena_extend(&tables.ring_memory, system.Handle, before, count) && arena_extend(&tables.ring_capacity, u32, before, count) && arena_extend(&tables.actions, wiring_core.Stop_Action, before, count)
 		if !grown {
 			// The tables that grew give their entries back: they keep one
 			// length.
-			sizes := [?]u64{size_of(wiring_core.Wiring_Entry), size_of(system.Handle), size_of(system.Handle), size_of(u32), size_of(wiring_core.Stop_Action)}
+			sizes := u64.[size_of(wiring_core.Wiring_Entry), size_of(system.Handle), size_of(system.Handle), size_of(u32), size_of(wiring_core.Stop_Action)]
 			for arena, index in arenas {
 				pushed := arena.used_bytes - u64(before) * sizes[index]
 				_ = system.arena_pop(arena, pushed)

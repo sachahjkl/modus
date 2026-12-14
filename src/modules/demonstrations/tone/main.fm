@@ -49,7 +49,7 @@ REGION_BYTES :: REGION_PAGES * system.PAGE_SIZE
 
 // The sample region allocated before ready; the tool counts the module, its
 // load and its thread.
-MODULE_START_OBJECTS :: [?]system.Start_Object{REGION_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[REGION_PAGES]
 
 TONE_HERTZ :: 440
 // The tone plays at this time after the frame 0 of the stream: past the
@@ -259,14 +259,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 
 	// The refusals first; the tone is the case that plays.
-	cases := [?]Refused_Case {
+	cases := Refused_Case .[
 		{"a record over the tone", {0 = tone_time + TONE_OFFSET_NANOSECONDS / 5, 1 = format, 2 = 1}, .Overlap, .Overlap, .Frames, 1},
 		{"a record at the frame 0", {0 = anchor.time, 1 = format, 2 = 1}, .Late, .Too_Small, .Nanoseconds, 1},
 		{"a record 20 s ahead", {0 = anchor.time + 20 * timed_stream.NANOSECONDS_IN_A_SECOND, 1 = format, 2 = 1}, .Too_Far, .Over_Limit, .Nanoseconds, 1},
 		{"a record of an unknown format", {0 = tone_time + timed_stream.NANOSECONDS_IN_A_SECOND, 1 = u64(max(timed_stream.Format)) + 1, 2 = 1}, .Bad_Command, .Bad_Value, .None, 2},
 		{"a record of too many frames", {0 = tone_time + timed_stream.NANOSECONDS_IN_A_SECOND, 1 = format, 2 = timed_stream.FRAME_COUNT_LIMIT + 1}, .Bad_Command, .Too_Long, .Frames, 3},
 		{"a record past the end of the region", {0 = tone_time + timed_stream.NANOSECONDS_IN_A_SECOND, 1 = format, 2 = 2, 3 = REGION_BYTES - timed_stream.FRAME_BYTES}, .Out_Of_Range, .Out_Of_Range, .Bytes, 4},
-	}
+	]
 	for refused, index in cases {
 		case_check(TAG_FIRST_CASE + u32(index), .Play, refused)
 	}

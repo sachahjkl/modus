@@ -39,7 +39,7 @@ git_store_closure :: proc(t: ^testing.T) {
 	pin, check := file_identity(blake3.hash(input))
 	if !testing.expect(t, check == .None) do return
 	zero: blake3.Hash
-	for bad in ([?]string{"", "0000000000000000000000000000000000000000", "3Adb83c9da1b9751776e0922d6a00ceb1f4702ac"}) {
+	for bad in (string.["", "0000000000000000000000000000000000000000", "3Adb83c9da1b9751776e0922d6a00ceb1f4702ac"]) {
 		result, problem, refusal := import_git(state, space[:], pack, bad, nil)
 		testing.expect(t, problem == .Bytes && refusal == .None && result == zero)
 		found, status := git_cached(state, bad, pin.tree)
@@ -47,7 +47,7 @@ git_store_closure :: proc(t: ^testing.T) {
 	}
 	wrong := pin.tree
 	wrong[31] ~= 1
-	for expected in ([?]blake3.Hash{zero, wrong}) {
+	for expected in (blake3.Hash.[zero, wrong]) {
 		want := expected
 		result, problem, refusal := import_git(state, space[:], pack, commit, &want)
 		testing.expect(t, problem == .Tree && refusal == .None && result == zero)
@@ -147,7 +147,7 @@ file_store_closure :: proc(t: ^testing.T) {
 	testing.expect(t, result.refusal == .None && result.removed == 1 && result.kept == 2)
 	found, check = file_cached(state, pin)
 	testing.expect(t, found && check == .None)
-	for hash in ([?]blake3.Hash{pin.bytes, pin.tree}) {
+	for hash in (blake3.Hash.[pin.bytes, pin.tree]) {
 		name := pr.blob_object_name(hash)
 		for index in 0 ..< store.count {
 			if store.entries[index].name != pr.private_object_name_text(&name) do continue
@@ -330,7 +330,7 @@ archive_store_closure :: proc(t: ^testing.T) {
 		bytes[len(bytes) - 1] ~= 1
 		found, check = archive_cached(state, pin)
 		testing.expect(t, !found && check == .Store_Damaged)
-		pins := [?]blake3.Hash{pin.tree}
+		pins := blake3.Hash.[pin.tree]
 		stopped := retention_collect(state, nil, nil, workspace, nil, pins[:])
 		testing.expect(t, stopped.refusal == .Store_Failed && stopped.removed == 0 && store.count == 5)
 		bytes[len(bytes) - 1] ~= 1
@@ -340,7 +340,7 @@ archive_store_closure :: proc(t: ^testing.T) {
 	for index in 0 ..< store.count {
 		if store.entries[index].name != pr.private_object_name_text(&receipt) do continue
 		bytes := store.entries[index].bytes
-		for offset in ([?]int{0, 8, ARCHIVE_RECEIPT_BODY - 1, ARCHIVE_RECEIPT_SIZE - 1}) {
+		for offset in (int.[0, 8, ARCHIVE_RECEIPT_BODY - 1, ARCHIVE_RECEIPT_SIZE - 1]) {
 			bytes[offset] ~= 1
 			found, check = archive_cached(state, pin)
 			testing.expect(t, !found && check == .Store_Damaged)

@@ -20,7 +20,7 @@ a_record_that_names_no_request_is_refused :: proc(t: ^testing.T) {
 		kind:   u32,
 		values: [7]u64,
 	}
-	refused := [?]Refused {
+	refused := Refused .[
 		{u32(max(Command)) + 1, {}},
 		{max(u32), {}},
 		{u32(Command.None), {}},
@@ -28,7 +28,7 @@ a_record_that_names_no_request_is_refused :: proc(t: ^testing.T) {
 		{u32(Command.Seal), {0 = max(u64)}},
 		{u32(Command.Unseal), {4 = u64(max(Authorization)) + 1}},
 		{u32(Command.Unseal), {4 = max(u64)}},
-	}
+	]
 	for item in refused {
 		for source in Request_Source {
 			values := item.values
@@ -75,7 +75,7 @@ a_record_that_names_no_request_is_refused :: proc(t: ^testing.T) {
 // 0 and 1, the start policy and the rescue, pass.
 @(test)
 a_third_extend_of_pcr_12_is_refused :: proc(t: ^testing.T) {
-	refused := [?]int{-1, min(int), MEASURE_LIMIT, MEASURE_LIMIT + 1, max(int)}
+	refused := int.[-1, min(int), MEASURE_LIMIT, MEASURE_LIMIT + 1, max(int)]
 	for count in refused {
 		testing.expect(t, measure_refusal(count) == .Budget_Or_Capacity_Exhausted, "the extend after %d extends is taken")
 	}
@@ -89,17 +89,17 @@ a_third_extend_of_pcr_12_is_refused :: proc(t: ^testing.T) {
 // largest word. Then each member comes back from its own word.
 @(test)
 a_word_of_the_ring_that_names_no_member_is_refused :: proc(t: ^testing.T) {
-	commands := [?]u32{u32(max(Command)) + 1, max(u32)}
+	commands := u32.[u32(max(Command)) + 1, max(u32)]
 	for word in commands {
 		_, ok := command_of_word(word)
 		testing.expect(t, !ok, "the command %d names no member, and it is taken")
 	}
-	authorizations := [?]u64{u64(max(Authorization)) + 1, 1 << 32, max(u64)}
+	authorizations := u64.[u64(max(Authorization)) + 1, 1 << 32, max(u64)]
 	for word in authorizations {
 		_, ok := authorization_of_word(word)
 		testing.expect(t, !ok, "the authorization %d names no member, and it is taken")
 	}
-	steps := [?]u64{u64(max(Device_Step)) + 1, max(u64)}
+	steps := u64.[u64(max(Device_Step)) + 1, max(u64)]
 	for word in steps {
 		_, ok := device_step_of_word(word)
 		testing.expect(t, !ok, "the step %d names no member, and it is taken")
@@ -129,7 +129,7 @@ a_word_of_the_ring_that_names_no_member_is_refused :: proc(t: ^testing.T) {
 // value: none of them is taken for one. The wrong value comes last.
 @(test)
 only_a_refused_authorization_value_is_a_wrong_authorization :: proc(t: ^testing.T) {
-	for argument in ([?]i64{0, UNSEAL_PUBLIC_AREA_ARGUMENT, 2, UNSEAL_CREATION_DATA_ARGUMENT, UNSEAL_CREATION_TICKET_ARGUMENT, UNSEAL_AUTHORIZATION_ARGUMENT + 1, -1, max(i64)}) {
+	for argument in (i64.[0, UNSEAL_PUBLIC_AREA_ARGUMENT, 2, UNSEAL_CREATION_DATA_ARGUMENT, UNSEAL_CREATION_TICKET_ARGUMENT, UNSEAL_AUTHORIZATION_ARGUMENT + 1, -1, max(i64)]) {
 		record := errors.error_make(.Not_Authentic, .None, argument)
 		testing.expect(t, !unseal_authorization_wrong(.Argument_Refused, record), "the argument %d is taken for the authorization")
 	}

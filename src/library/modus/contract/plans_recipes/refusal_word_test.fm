@@ -12,7 +12,7 @@ _ft :: #import "std:testing"
 @(test)
 a_refusal_word_that_names_no_refusal_is_refused :: proc(t: ^testing.T) {
 	last := u64(max(Recipe_Refusal))
-	for word in ([?]u64{0, last + 1, 256 + u64(Recipe_Refusal.Builder_Absent), max(u64)}) {
+	for word in (u64.[0, last + 1, 256 + u64(Recipe_Refusal.Builder_Absent), max(u64)]) {
 		_, ok := recipe_refusal_of_word(word)
 		testing.expect(t, !ok, "the word %d is refused")
 	}

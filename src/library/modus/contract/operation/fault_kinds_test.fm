@@ -103,7 +103,7 @@ the_record_keeps_its_size :: proc(t: ^testing.T) {
 // word. Each kind then reads back from its word.
 @(test)
 a_word_of_a_kind_of_a_record_that_names_no_kind :: proc(t: ^testing.T) {
-	refused_faults := [?]u64{2, u64(max(Fault_Kind)) + 1, 0x100, max(u64)}
+	refused_faults := u64.[2, u64(max(Fault_Kind)) + 1, 0x100, max(u64)]
 	for word in refused_faults {
 		_, ok := fault_kind_of_word(word)
 		testing.expect(t, !ok, "the word %d names no kind of a fault, and it is taken")

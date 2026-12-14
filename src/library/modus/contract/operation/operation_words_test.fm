@@ -19,7 +19,7 @@ Enumeration_With_A_Hole :: enum u64 {
 // hole, one past the last member, and the largest word.
 @(test)
 a_word_of_no_member_is_refused :: proc(t: ^testing.T) {
-	words := [?]u64{u64(Enumeration_With_A_Hole.First) - 1, u64(Enumeration_With_A_Hole.First) + 1, u64(Enumeration_With_A_Hole.Third) + 1, max(u64)}
+	words := u64.[u64(Enumeration_With_A_Hole.First) - 1, u64(Enumeration_With_A_Hole.First) + 1, u64(Enumeration_With_A_Hole.Third) + 1, max(u64)]
 	for word in words {
 		_, ok := enum_word.member_of_word(Enumeration_With_A_Hole, word)
 		testing.expect(t, !ok, "a word of no member is refused")

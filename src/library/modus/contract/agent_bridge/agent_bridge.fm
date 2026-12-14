@@ -321,7 +321,7 @@ Read_Only_Export :: struct {
 // rolls back, attaches, sets, clears, asks a dialog or reads the act
 // records or the memory of another process.
 @(rodata)
-READ_ONLY_EXPORTS := [?]Read_Only_Export {
+READ_ONLY_EXPORTS := Read_Only_Export .[
 	{"log", "records"},
 	{"log", "process_records"},
 	{"log", "value_runs"},
@@ -352,7 +352,7 @@ READ_ONLY_EXPORTS := [?]Read_Only_Export {
 	{"manual", "modules"},
 	{"manual", "exports"},
 	{"manual", "signature"},
-}
+]
 
 // Pure decision returned by bridge_authorize_command: the request may run
 // (Ended with Succeeded), it waits for the principal, or the bridge refused

@@ -40,7 +40,7 @@ reader_command :: proc() -> ring.Record {
 @(test)
 an_asker_end_names_no_record_input :: proc(t: ^testing.T) {
 	asker := given_end_record({command = .Asker_End, tag = 9, ring = 26, description = 27, end_words = 28})
-	for word in ([?]u64{1, module.RECORD_STREAM_INDEX_MOST, max(u64)}) {
+	for word in (u64.[1, module.RECORD_STREAM_INDEX_MOST, max(u64)]) {
 		record := asker
 		record.values[WIRING_VALUE_INDEX] = word
 		expect_end_refused(t, record, WIRING_VALUE_INDEX + 1, clamp_u64_to_i64(word), 0)
@@ -60,8 +60,8 @@ an_asker_end_names_no_record_input :: proc(t: ^testing.T) {
 // refused, as it would never read the end of its wiring.
 @(test)
 an_end_with_no_end_page_is_refused :: proc(t: ^testing.T) {
-	for command in ([?]ring.Record{writer_command(), reader_command()}) {
-		for word in ([?]u64{0, u64(max(u32)) + 1, max(u64)}) {
+	for command in (ring.Record.[writer_command(), reader_command()]) {
+		for word in (u64.[0, u64(max(u32)) + 1, max(u64)]) {
 			record := command
 			record.values[WIRING_VALUE_END_WORDS] = word
 			expect_end_refused(t, record, WIRING_VALUE_END_WORDS + 1, clamp_u64_to_i64(word), i64(max(u32)))
@@ -85,12 +85,12 @@ expect_end_refused :: proc(t: ^testing.T, record: ring.Record, argument: i64, va
 // is refused; 0 and the edge round-trip.
 @(test)
 a_reader_principal_past_the_field_is_refused :: proc(t: ^testing.T) {
-	for word in ([?]u64{READER_PRINCIPAL_LIMIT + 1, max(u64)}) {
+	for word in (u64.[READER_PRINCIPAL_LIMIT + 1, max(u64)]) {
 		record := writer_command()
 		record.values[WIRING_VALUE_READER_PRINCIPAL] = word
 		expect_end_refused(t, record, WIRING_VALUE_READER_PRINCIPAL + 1, clamp_u64_to_i64(word), i64(READER_PRINCIPAL_LIMIT))
 	}
-	for word in ([?]u64{0, 1, READER_PRINCIPAL_LIMIT}) {
+	for word in (u64.[0, 1, READER_PRINCIPAL_LIMIT]) {
 		record := writer_command()
 		record.values[WIRING_VALUE_READER_PRINCIPAL] = word
 		end, _, ok := given_end_of_record(record)
@@ -105,7 +105,7 @@ a_reader_principal_past_the_field_is_refused :: proc(t: ^testing.T) {
 @(test)
 a_command_whose_kind_names_no_member_is_refused :: proc(t: ^testing.T) {
 	largest := i64(max(Wiring_Command))
-	words := [?]u32{u32(Wiring_Command.None), u32(max(Wiring_Command)) + 1, max(u32)}
+	words := u32.[u32(Wiring_Command.None), u32(max(Wiring_Command)) + 1, max(u32)]
 	for word in words {
 		record := writer_command()
 		record.kind = word
@@ -117,8 +117,8 @@ a_command_whose_kind_names_no_member_is_refused :: proc(t: ^testing.T) {
 // is no handle, for each kind of end.
 @(test)
 a_ring_handle_of_zero_or_past_32_bits_is_refused :: proc(t: ^testing.T) {
-	words := [?]u64{0, u64(max(u32)) + 1, max(u64)}
-	for command in ([?]ring.Record{writer_command(), reader_command()}) {
+	words := u64.[0, u64(max(u32)) + 1, max(u64)]
+	for command in (ring.Record.[writer_command(), reader_command()]) {
 		for word in words {
 			record := command
 			record.values[WIRING_VALUE_RING] = word
@@ -131,8 +131,8 @@ a_ring_handle_of_zero_or_past_32_bits_is_refused :: proc(t: ^testing.T) {
 // a row past the 16 bits of a wiring names none.
 @(test)
 an_index_of_zero_or_past_the_most_is_refused :: proc(t: ^testing.T) {
-	words := [?]u64{0, module.RECORD_STREAM_INDEX_MOST + 1, max(u64)}
-	for command in ([?]ring.Record{writer_command(), reader_command()}) {
+	words := u64.[0, module.RECORD_STREAM_INDEX_MOST + 1, max(u64)]
+	for command in (ring.Record.[writer_command(), reader_command()]) {
 		for word in words {
 			record := command
 			record.values[WIRING_VALUE_INDEX] = word
@@ -148,23 +148,23 @@ an_index_of_zero_or_past_the_most_is_refused :: proc(t: ^testing.T) {
 // 1 and the largest word of 32 bits come back as they went.
 @(test)
 a_writer_end_with_an_unknown_pace_or_a_wrong_condition_is_refused :: proc(t: ^testing.T) {
-	paces := [?]u64{u64(max(Wiring_Pace)) + 1, max(u64)}
+	paces := u64.[u64(max(Wiring_Pace)) + 1, max(u64)]
 	for word in paces {
 		record := writer_command()
 		record.values[WIRING_VALUE_PACE] = word
 		expect_end_refused(t, record, WIRING_VALUE_PACE + 1, clamp_u64_to_i64(word), i64(max(Wiring_Pace)))
 	}
-	for word in ([?]u64{u64(max(u32)) + 1, max(u64)}) {
+	for word in (u64.[u64(max(u32)) + 1, max(u64)]) {
 		record := writer_command()
 		record.values[WIRING_VALUE_TERMS] = word
 		expect_end_refused(t, record, WIRING_VALUE_TERMS + 1, clamp_u64_to_i64(word), i64(max(u32)))
 	}
-	for word in ([?]u64{u64(max(u32)) + 1, max(u64)}) {
+	for word in (u64.[u64(max(u32)) + 1, max(u64)]) {
 		record := writer_command()
 		record.values[WIRING_VALUE_PAIR] = word
 		expect_end_refused(t, record, WIRING_VALUE_PAIR + 1, clamp_u64_to_i64(word), i64(max(u32)))
 	}
-	for word in ([?]u64{1, u64(max(u32))}) {
+	for word in (u64.[1, u64(max(u32))]) {
 		record := writer_command()
 		record.values[WIRING_VALUE_PAIR] = word
 		taken, _, ok := given_end_of_record(record)
@@ -181,13 +181,13 @@ a_writer_end_with_an_unknown_pace_or_a_wrong_condition_is_refused :: proc(t: ^te
 // refused too. Its terms handle is a handle: past 32 bits it is refused.
 @(test)
 a_reader_end_with_a_pace_or_terms_past_32_bits_is_refused :: proc(t: ^testing.T) {
-	paces := [?]u64{u64(Wiring_Pace.Never_Holds_Writer), u64(max(Wiring_Pace)), max(u64)}
+	paces := u64.[u64(Wiring_Pace.Never_Holds_Writer), u64(max(Wiring_Pace)), max(u64)]
 	for word in paces {
 		record := reader_command()
 		record.values[WIRING_VALUE_PACE] = word
 		expect_end_refused(t, record, WIRING_VALUE_PACE + 1, clamp_u64_to_i64(word), 0)
 	}
-	terms := [?]u64{u64(max(u32)) + 1, max(u64)}
+	terms := u64.[u64(max(u32)) + 1, max(u64)]
 	for word in terms {
 		record := reader_command()
 		record.values[WIRING_VALUE_TERMS] = word
@@ -200,7 +200,7 @@ a_reader_end_with_a_pace_or_terms_past_32_bits_is_refused :: proc(t: ^testing.T)
 // record: its word there is its reader principal (see below).
 @(test)
 a_description_file_belongs_to_a_reader_end_only :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, u64(max(u32)) + 1, max(u64)}) {
+	for word in (u64.[0, u64(max(u32)) + 1, max(u64)]) {
 		record := reader_command()
 		record.values[WIRING_VALUE_DESCRIPTION] = word
 		expect_end_refused(t, record, WIRING_VALUE_DESCRIPTION + 1, clamp_u64_to_i64(word), i64(max(u32)))
@@ -213,8 +213,8 @@ a_description_file_belongs_to_a_reader_end_only :: proc(t: ^testing.T) {
 @(test)
 a_filter_word_that_names_no_member_is_refused :: proc(t: ^testing.T) {
 	asker := given_end_record({command = .Asker_End, tag = 9, ring = 26, description = 27, end_words = 28})
-	for command in ([?]ring.Record{reader_command(), asker}) {
-		for word in ([?]u64{u64(max(Reader_Filter)) + 1, max(u64)}) {
+	for command in (ring.Record.[reader_command(), asker]) {
+		for word in (u64.[u64(max(Reader_Filter)) + 1, max(u64)]) {
 			record := command
 			record.values[WIRING_VALUE_FILTER] = word
 			expect_end_refused(t, record, WIRING_VALUE_FILTER + 1, clamp_u64_to_i64(word), i64(max(Reader_Filter)))
@@ -261,18 +261,18 @@ the_border_takes_each_valid_end_back_as_it_was :: proc(t: ^testing.T) {
 // 0, the answer Closed among them.
 @(test)
 a_completion_with_an_unknown_status_or_an_ok_with_values_is_refused :: proc(t: ^testing.T) {
-	words := [?]u32{u32(max(call_outcome.Call_Outcome)) + 1, max(u32)}
+	words := u32.[u32(max(call_outcome.Call_Outcome)) + 1, max(u32)]
 	for word in words {
 		_, _, _, _, ok := wiring_completion_of_record({kind = word, tag = 1})
 		testing.expect(t, !ok, "unknown outcome word was taken")
 	}
-	for answer in ([?]u64{u64(max(Wiring_Answer)) + 1, max(u64)}) {
+	for answer in (u64.[u64(max(Wiring_Answer)) + 1, max(u64)]) {
 		record := wiring_completion(5, .Succeeded)
 		record.values[WIRING_ANSWER_VALUE] = answer
 		_, _, _, _, ok := wiring_completion_of_record(record)
 		testing.expect(t, !ok, "unknown answer word was taken")
 	}
-	for base in ([?]ring.Record{wiring_completion(5, .Succeeded), wiring_closed_completion(5)}) {
+	for base in (ring.Record.[wiring_completion(5, .Succeeded), wiring_closed_completion(5)]) {
 		for index in WIRING_ANSWER_VALUE + 1 ..< 7 {
 			record := base
 			record.values[index] = 1
@@ -314,7 +314,7 @@ a_completion_comes_back_with_its_status_its_tag_and_its_record :: proc(t: ^testi
 // one more the next power of two, and the largest ring holds its capacity.
 @(test)
 the_capacity_of_a_wiring_ring_holds_the_ends_of_a_start :: proc(t: ^testing.T) {
-	for count in ([?]u64{ring.CAPACITY_LIMIT + 1, max(u64)}) {
+	for count in (u64.[ring.CAPACITY_LIMIT + 1, max(u64)]) {
 		_, ok := wiring_ring_capacity(count)
 		testing.expect(t, !ok, "too many ends accepted")
 	}
@@ -322,13 +322,13 @@ the_capacity_of_a_wiring_ring_holds_the_ends_of_a_start :: proc(t: ^testing.T) {
 		ends:     u64,
 		capacity: u32,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{0, WIRING_RING_CAPACITY},
 		{1, WIRING_RING_CAPACITY},
 		{WIRING_RING_CAPACITY, WIRING_RING_CAPACITY},
 		{WIRING_RING_CAPACITY + 1, 2 * WIRING_RING_CAPACITY},
 		{ring.CAPACITY_LIMIT, ring.CAPACITY_LIMIT},
-	}
+	]
 	for item in cases {
 		capacity, ok := wiring_ring_capacity(item.ends)
 		testing.expect(t, ok && capacity == item.capacity, "wiring ring capacity mismatch")
@@ -485,7 +485,7 @@ a_description_that_no_reader_takes_is_not_compared :: proc(t: ^testing.T) {
 	expect_difference(t, probe, 0, probe, 1, .Not_Described, 0)
 	expect_difference(t, probe, 2, probe, 1, .Not_Described, 0)
 	expect_difference(t, probe, max(u32), probe, 1, .Not_Described, 0)
-	handle_fields := [?]Test_Field{{name = "handle", type = .Handle}, {name = "rest", type = .Integer, detail = 4}}
+	handle_fields := Test_Field.[{name = "handle", type = .Handle}, {name = "rest", type = .Integer, detail = 4}]
 	with_handle := typed_file("Probe", handle_fields[:])
 	expect_difference(t, with_handle, 1, with_handle, 1, .Not_Described, 0)
 	expect_difference(t, with_handle, 1, probe, 1, .Not_Described, 0)
@@ -503,7 +503,7 @@ a_record_with_another_name_size_or_count_differs_as_a_whole :: proc(t: ^testing.
 	expect_difference(t, probe, 1, probe_file(longer), 1, .Size, 0)
 	// Two fields of 4 bytes in place of the first field of 8: the same size.
 	base := probe_fields()
-	split_fields := [?]Test_Field{{name = "bytes", type = .Integer, unsigned = true, detail = 4}, {name = "more", type = .Integer, unsigned = true, detail = 4}, base[1], base[2]}
+	split_fields := Test_Field.[{name = "bytes", type = .Integer, unsigned = true, detail = 4}, {name = "more", type = .Integer, unsigned = true, detail = 4}, base[1], base[2]]
 	split := typed_file("Probe", split_fields[:])
 	expect_difference(t, probe, 1, split, 1, .Field_Count, 0)
 }
@@ -544,8 +544,8 @@ each_property_of_a_field_is_part_of_the_type :: proc(t: ^testing.T) {
 	expect_difference(t, probe, 1, probe_file(hashed), 1, .Field, 3)
 
 	// The same sizes in another order: the first field that differs is 1.
-	reordered_fields := [?]Test_Field{{name = "first", type = .Integer, unsigned = true, detail = 4}, {name = "second", type = .Integer, unsigned = true, detail = 2}, {name = "third", type = .Integer, unsigned = true, detail = 2}}
-	in_order_fields := [?]Test_Field{{name = "first", type = .Integer, unsigned = true, detail = 2}, {name = "second", type = .Integer, unsigned = true, detail = 2}, {name = "third", type = .Integer, unsigned = true, detail = 4}}
+	reordered_fields := Test_Field.[{name = "first", type = .Integer, unsigned = true, detail = 4}, {name = "second", type = .Integer, unsigned = true, detail = 2}, {name = "third", type = .Integer, unsigned = true, detail = 2}]
+	in_order_fields := Test_Field.[{name = "first", type = .Integer, unsigned = true, detail = 2}, {name = "second", type = .Integer, unsigned = true, detail = 2}, {name = "third", type = .Integer, unsigned = true, detail = 4}]
 	reordered := typed_file("Probe", reordered_fields[:])
 	in_order := typed_file("Probe", in_order_fields[:])
 	expect_difference(t, reordered, 1, in_order, 1, .Field, 1)

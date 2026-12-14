@@ -116,7 +116,7 @@ selector_specificity_is_ids_classes_tags :: proc(t: ^testing.T) {
 		specificity: u32,
 		compounds:   u8,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"*", 0, 1},
 		{"p", SPECIFICITY_TAG, 1},
 		{".a", SPECIFICITY_CLASS, 1},
@@ -129,7 +129,7 @@ selector_specificity_is_ids_classes_tags :: proc(t: ^testing.T) {
 		{"div>p", 2 * SPECIFICITY_TAG, 2},
 		{".a.b.c.d", 4 * SPECIFICITY_CLASS, 1},
 		{"a b i u", 4 * SPECIFICITY_TAG, 4},
-	}
+	]
 	for item in cases {
 		stylesheet_clear(sheet)
 		parse_stylesheet(sheet, transmute([]u8)join(item.selector, " { color: red }"))
@@ -149,7 +149,7 @@ invalid_selectors_drop_their_rule :: proc(t: ^testing.T) {
 	css_join_reset()
 	sheet := test_sheet_make()
 	defer test_sheet_free(sheet)
-	refused := [?]string {
+	refused := string .[
 		"p, a:hover",
 		"div + p",
 		"div ~ p",
@@ -168,7 +168,7 @@ invalid_selectors_drop_their_rule :: proc(t: ^testing.T) {
 		"p,",
 		"p,p,p,p,p,p,p,p,p",
 		"@media screen",
-	}
+	]
 	for selector in refused {
 		stylesheet_clear(sheet)
 		parse_stylesheet(sheet, transmute([]u8)join(selector, " { color: red }"))
@@ -228,7 +228,7 @@ combinators_match_parents_and_ancestors :: proc(t: ^testing.T) {
 		deep:     bool,
 		near:     bool,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"section p", true, true},
 		{"section > p", false, true},
 		{"div p", true, false},
@@ -241,7 +241,7 @@ combinators_match_parents_and_ancestors :: proc(t: ^testing.T) {
 		{"section > .y .x > p", true, false},
 		{"p p", false, false},
 		{"* > p", true, true},
-	}
+	]
 	for item in cases {
 		css := join(item.selector, " { color: #FF0000 }")
 		fixture_lay_out(fixture, html, css)
@@ -323,18 +323,18 @@ box_shorthands_one_to_four_values :: proc(t: ^testing.T) {
 		value:                    string,
 		top, right, bottom, left: i32,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"1px", 1, 1, 1, 1},
 		{"1px 2px", 1, 2, 1, 2},
 		{"1px 2px 3px", 1, 2, 3, 2},
 		{"1px 2px 3px 4px", 1, 2, 3, 4},
 		{"0 65537px -3px 4", 0, MAX_LAYOUT_COORD, -3, 4},
-	}
+	]
 	for item in cases {
 		d := parse_declarations(transmute([]u8)join("margin: ", item.value))
 		testing.expect(t, d.has_margin_top && d.margin_top == item.top && d.margin_right == item.right && d.margin_bottom == item.bottom && d.margin_left == item.left, "margin shorthand mismatch")
 	}
-	for refused in ([?]string{"", "1px 2px 3px 4px 5px", "1em", "auto", "1px x"}) {
+	for refused in (string.["", "1px 2px 3px 4px 5px", "1em", "auto", "1px x"]) {
 		d := parse_declarations(transmute([]u8)join("margin: ", refused, "; padding: ", refused))
 		testing.expect(t, !d.has_margin_top && !d.has_padding_top, "invalid margin/padding accepted")
 	}

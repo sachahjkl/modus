@@ -56,7 +56,7 @@ op :: #import "modus:contract/operation"
 // One page of guest code/data memory created before ready.
 GUEST_MEMORY_PAGES :: 1
 // The switching pages and guest memory page allocated before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{SWITCHING_PAGES, GUEST_MEMORY_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[SWITCHING_PAGES, GUEST_MEMORY_PAGES]
 // The process itself and its guest; the tool counts the module, its load,
 // its thread and the start objects in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{processes = 2}
@@ -70,7 +70,7 @@ PORT :: 0x80
 VALUE :: 42
 // mov dx, 0x80 (ba 80 00); mov al, 42 (b0 2a); out dx, al (ee); hlt (f4);
 // then int1 (f1), which the process runs on its own after the hlt.
-GUEST_CODE :: [?]u8{0xBA, 0x80, 0x00, 0xB0, 0x2A, 0xEE, 0xF4, 0xF1}
+GUEST_CODE :: u8.[0xBA, 0x80, 0x00, 0xB0, 0x2A, 0xEE, 0xF4, 0xF1]
 HALT_ADDRESS :: CODE_ADDRESS + 6 // The address of hlt in the guest.
 DEBUG_ADDRESS :: CODE_ADDRESS + 7 // The address of int1 in the guest.
 // The exit code of the processor for the debug exception (0x40 plus the
@@ -81,7 +81,7 @@ DEBUG_EXCEPTION_EXIT_CODE :: 0x88 // The exit of the instruction int1 (icebp).
 // byte at 0x2010 in its own page: mov byte [0x2010], 0x90 (c6 06 10 20 90).
 SWITCHING_ADDRESS :: 0x2000
 SWITCHING_PAGES :: 2
-OWN_PAGE_CODE :: [?]u8{0xC6, 0x06, 0x10, 0x20, 0x90}
+OWN_PAGE_CODE :: u8.[0xC6, 0x06, 0x10, 0x20, 0x90]
 OWN_PAGE_TARGET :: SWITCHING_ADDRESS + 0x10
 
 // The runs of the guest that an interrupt of the machine ends with nothing

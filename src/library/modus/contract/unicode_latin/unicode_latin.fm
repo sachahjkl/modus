@@ -61,7 +61,7 @@ Composition_Pair :: struct {
 }
 
 @(rodata)
-LATIN_COMPOSITIONS := [?]Composition_Pair{
+LATIN_COMPOSITIONS := Composition_Pair.[
 	// Grave
 	{'A', COMBINING_GRAVE, 'À'}, {'a', COMBINING_GRAVE, 'à'},
 	{'E', COMBINING_GRAVE, 'È'}, {'e', COMBINING_GRAVE, 'è'},
@@ -96,7 +96,7 @@ LATIN_COMPOSITIONS := [?]Composition_Pair{
 	{'A', COMBINING_RING, 'Å'}, {'a', COMBINING_RING, 'å'},
 	// Cedilla
 	{'C', COMBINING_CEDILLA, 'Ç'}, {'c', COMBINING_CEDILLA, 'ç'},
-}
+]
 
 latin_compose :: proc "contextless" (base, mark: rune) -> (composed: rune, ok: bool) {
 	for pair in LATIN_COMPOSITIONS {

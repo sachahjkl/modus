@@ -62,11 +62,11 @@ build_simple_role_contract_and_module :: proc(t: ^testing.T, arena: ^memory.Aren
 
 @(test)
 origin_and_scope_borders_refuse_invalid_values :: proc(t: ^testing.T) {
-	for bad in ([?]u64{0, u64(Holder_Origin.Disk_Module) + 1, 255, max(u64)}) {
+	for bad in (u64.[0, u64(Holder_Origin.Disk_Module) + 1, 255, max(u64)]) {
 		origin, ok := holder_origin_from_word(bad)
 		testing.expect(t, !ok && origin == .None, "origin word must be refused")
 	}
-	for valid in ([?]Holder_Origin{.Boot_Image, .Disk_Module}) {
+	for valid in (Holder_Origin.[.Boot_Image, .Disk_Module]) {
 		origin, ok := holder_origin_from_word(u64(valid))
 		testing.expect(t, ok && origin == valid)
 	}
@@ -139,7 +139,7 @@ bind_holder_enforces_trusted_path_rescue_and_contract_verification :: proc(t: ^t
 	testing.expect_value(t, bind_holder(&registry, mismatch_role).refusal, Bind_Refusal.Role_Contract_Mismatch)
 
 	// Non-principal-0 refused for Display disk holder.
-	for bad_principal in ([?]u64{1, 2, max(u64)}) {
+	for bad_principal in (u64.[1, 2, max(u64)]) {
 		non_zero := base
 		non_zero.chosen_by_principal = bad_principal
 		testing.expect_value(t, bind_holder(&registry, non_zero).refusal, Bind_Refusal.Trusted_Path_Requires_Principal_Zero)
@@ -342,7 +342,7 @@ a_second_display_holder_takes_the_routing_of_the_role :: proc(t: ^testing.T) {
 	_, assistive_ok := target_resolve(&names, "assistive")
 	testing.expect(t, !assistive_ok, "a role with no holder falls through to a module of its name")
 	testing.expect_value(t, role_of_module(&names, ""), role_contract.Role.None)
-	for text in ([?]string{"compositor", "Display", "display ", "displays"}) {
+	for text in (string.["compositor", "Display", "display ", "displays"]) {
 		testing.expect(t, role_of_name(text) == .None, "unexpected text names a role")
 	}
 

@@ -52,7 +52,7 @@ BUILD_TIME_BOUND_MILLISECONDS :: 60_000
 // 28.39 s for 379,216 bytes on the host. Allow one second per KiB
 // because the interpreter took six times as long in the stage machine.
 STAGE_WORKLOAD :: "stage_workload"
-STAGE_WORKLOADS :: [?]string{"M2-0.c", "mes.c", "mescc.sources", STAGE_WORKLOAD}
+STAGE_WORKLOADS :: string.["M2-0.c", "mes.c", "mescc.sources", STAGE_WORKLOAD]
 
 stage_time_bound :: proc "contextless" (workload_bytes: u64) -> u64 {
 	return BUILD_TIME_BOUND_MILLISECONDS + (workload_bytes / 1024) * 1000

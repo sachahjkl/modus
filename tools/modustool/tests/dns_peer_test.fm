@@ -163,7 +163,7 @@ viewer_facts :: proc(t: ^testing.T) {
 	payload :: "31323334353637383930616263646566" + "31323334353637383930616263646566" + "31323334353637383930616263646566" + "31323334353637383930616263646566"
 	key :: "[remote_display] #00000000:33c617 " + payload + "\r\n"
 	listening :: "[remote_display] #00000000:45f792 bd1bl08\r"
-	refused := [?]string{key, listening + key, key + key + listening, "[other] #00000000:33c617 " + payload + "\r\n" + listening}
+	refused := string.[key, listening + key, key + key + listening, "[other] #00000000:33c617 " + payload + "\r\n" + listening]
 	for log in refused {
 		_, ok := commands.viewer_machine_key(&arena, log)
 		testing.expect(t, !ok)
@@ -177,7 +177,7 @@ viewer_revocation :: proc(t: ^testing.T) {
 	storage: [8192]u8
 	arena := memory.arena_make(storage[:])
 	success :: "[console] 0 connections to services ended"
-	responses := [?]string{success + "; the disk grant table did not take the revocation\r", "[other] 0 connections to services ended\r", success + "\r"}
+	responses := string.[success + "; the disk grant table did not take the revocation\r", "[other] 0 connections to services ended\r", success + "\r"]
 	for line, index in responses {
 		reader, writer, opened := linux.pipe_open(linux.O_NONBLOCK)
 		if !testing.expect(t, opened) do return
@@ -196,7 +196,7 @@ viewer_revocation :: proc(t: ^testing.T) {
 arp :: proc(t: ^testing.T) {
 	frame, reply: [commands.DNS_PEER_FRAME]u8
 	peer: commands.Dns_Peer
-	targets := [?]u32{commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, commands.DNS_PEER_ROUTER, commands.DNS_PEER_SERVER}
+	targets := u32.[commands.DNS_PEER_GUEST, commands.DNS_PEER_SOURCE, commands.DNS_PEER_ROUTER, commands.DNS_PEER_SERVER]
 	for target in targets {
 		size := network.arp_frame(frame[:], network.ARP_REQUEST, GUEST, commands.DNS_PEER_GUEST, {}, target)
 		count := commands.dns_peer_reply(&peer, frame[:size], reply[:])
@@ -286,7 +286,7 @@ handshake :: proc(t: ^testing.T, peer: ^commands.Dns_Peer) {
 
 @(test)
 https :: proc(t: ^testing.T) {
-	cases := [?]struct{fixture: commands.Https_Case, refusal: tls.Tls_Error, wrong_request, damaged_alert: bool}{
+	cases := (struct{fixture: commands.Https_Case, refusal: tls.Tls_Error, wrong_request, damaged_alert: bool}).[
 		{fixture = .Wrong_San, refusal = .Bad_Certificate},
 		{fixture = .Expired, refusal = .Certificate_Expired},
 		{fixture = .Wrong_Store, refusal = .Unknown_Ca},
@@ -294,7 +294,7 @@ https :: proc(t: ^testing.T) {
 		{wrong_request = true},
 		{damaged_alert = true},
 		{},
-	}
+	]
 	for scenario in cases {
 		peer: commands.Dns_Peer
 		_, early := commands.dns_peer_https(&peer)
@@ -350,7 +350,7 @@ https :: proc(t: ^testing.T) {
 		}
 		if !testing.expect(t, stream.terminal == .None && transmit(&link, stream.outbound) && next_segment(&link) && len(link.data) == 0) do return
 		stream.outbound = nil
-		hosts := [?]string{"source.test"}
+		hosts := string.["source.test"]
 		target: [len("/source")]u8
 		request, made := http_client.request_make(target[:], hosts[:], "https://source.test/source", .Get)
 		if !testing.expect(t, made == .None) do return

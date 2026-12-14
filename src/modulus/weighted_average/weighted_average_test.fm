@@ -64,7 +64,7 @@ the_mean_holds_at_the_edges :: proc(t: ^testing.T) {
 
 	weights := test_weights_buf[:]
 	keys := test_keys_buf[:]
-	for sign in ([?]i64{1, -1}) {
+	for sign in (i64.[1, -1]) {
 		for index in 0 ..< THREADS_MOST {
 			weights[index] = op.WEIGHT_FULL
 			keys[index] = sign * KEY_LIMIT

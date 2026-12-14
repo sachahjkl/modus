@@ -59,7 +59,7 @@ resumable_put_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 		testing.expect(t, ok)
 		testing.expect_value(t, got, member)
 	}
-	bad_words := [?]u64{12, 255, max(u64)}
+	bad_words := u64.[12, 255, max(u64)]
 	for bad in bad_words {
 		_, ok := resumable_put_refusal_of_word(bad)
 		testing.expect(t, !ok, "word must not map to Resumable_Put_Refusal")

@@ -38,17 +38,17 @@ interface_widgets_produce_valid_zero_audit_semantic_tree :: proc(t: ^testing.T) 
 	typed_count := copy(typed[:], "hello")
 	secret: [32]u8
 	secret_count := copy(secret[:], "s3cr3t")
-	names := [?]string{"alpha", "beta", "gamma", "delta"}
+	names := string.["alpha", "beta", "gamma", "delta"]
 	choice := 1
-	rows := [?]List_Row{
+	rows := List_Row.[
 		{kind = .Heading, name = "Section"},
 		{kind = .Entry, name = "item one", detail = "ready"},
 		{kind = .Entry, name = "item two", detail = "idle"},
-	}
-	actions := [?]Action_Bar_Item{
+	]
+	actions := Action_Bar_Item.[
 		action_bar_item("save", 2, "Ctrl", "s"),
 		action_bar_item("close", 1, "Esc"),
-	}
+	]
 
 	frame := frame_begin(&table, &state, &input)
 	draw_heading(&frame, 8, 8, 300, "Dashboard", graphics.colors.text)
@@ -156,7 +156,7 @@ interface_widget_interactions_emit_semantic_diff_events :: proc(t: ^testing.T) {
 	typed_count := copy(typed[:], "go")
 	secret: [32]u8
 	secret_count := copy(secret[:], "pw")
-	names := [?]string{"one", "two", "three"}
+	names := string.["one", "two", "three"]
 	choice := 0
 	toggled := false
 	scroll_first := 0

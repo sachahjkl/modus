@@ -6,7 +6,7 @@
 stage_contract :: #import "modus:contract/builder"
 
 @(rodata)
-TINYCC_UNITS := [?]string{"tccelf.c", "tccrun.c", "x86_64-link.c", "i386-asm.c", "tccasm.c", "libtcc.c", "tcc.c", "x86_64-gen.c", "tccpp.c", "tccgen.c"}
+TINYCC_UNITS := string.["tccelf.c", "tccrun.c", "x86_64-link.c", "i386-asm.c", "tccasm.c", "libtcc.c", "tcc.c", "x86_64-gen.c", "tccpp.c", "tccgen.c"]
 
 mes_record :: proc(record: ^strings.Builder, name, data: string) -> bool {
 	header: [16]u8
@@ -23,7 +23,7 @@ mes_driver :: proc(arena: ^memory.Arena, folder: string) -> (string, bool) {
 	input := read_file_bytes(arena, path) or { return "", false }
 	alloc := memory.arena_allocator(arena)
 	text := transmute(string)input
-	for pair in ([?][2]string{{"@mes_cpu@", "x86_64"}, {"@mes_kernel@", "linux"}, {"@VERSION@", "0.28"}}) {
+	for pair in (([2]string).[{"@mes_cpu@", "x86_64"}, {"@mes_kernel@", "linux"}, {"@VERSION@", "0.28"}]) {
 		parts, issue := strings.split(text, pair[0], alloc)
 		if issue != .None || len(parts) < 2 do return "", false
 		result := strings.builder_make(0, alloc)
@@ -52,7 +52,7 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 
 	// Mes overrides some nyacc modules. Preserve both roots and the loader order.
 	files := strings.builder_make(0, alloc)
-	for name in ([?]string{
+	for name in (string.[
 		"mes/module/ice-9/getopt-long.scm",
 		"mes/module/ice-9/optargs.scm",
 		"mes/module/ice-9/popen.scm",
@@ -132,7 +132,7 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 		"nyacc/module/nyacc/lex.scm",
 		"nyacc/module/nyacc/parse.scm",
 		"nyacc/module/nyacc/version.scm",
-	}) {
+	]) {
 		root, relative := folder, name
 		if strings.has_prefix(name, "nyacc/") {
 			root = nyacc
@@ -150,7 +150,7 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 	if !mes_record(&probe, "probe.c", "int answer(void) { return 20 + 22; }\n") do return false
 	if collections.append(resources, Boot_Image_File{name = "mescc.input", data = transmute([]u8)strings.to_string(&probe)}) != .None do return false
 	unit := strings.builder_make(0, alloc)
-	for name in ([?]string{
+	for name in (string.[
 		"include/alloca.h",
 		"include/assert.h",
 		"include/endian.h",
@@ -181,7 +181,7 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 		"tinycc/tcctok.h",
 		"tinycc/x86_64-asm.h",
 		"tinycc/tcctools.c",
-	}) {
+	]) {
 		root, relative := folder, name
 		if strings.has_prefix(name, "tinycc/") {
 			root = tcc
@@ -226,7 +226,7 @@ tinycc_generator :: proc(arena: ^memory.Arena, folder: string, files: ^strings.B
 tinycc_arguments :: proc(arena: ^memory.Arena, name, path: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
 	alloc := memory.arena_allocator(arena)
 	args := strings.builder_make(0, alloc)
-	for argument in ([?]string{
+	for argument in (string.[
 		"mes", "-e", "main", "-s", "mescc.scm", "--arch=x86_64", "-m64", "-S",
 		"-I", "tcc",
 		"-I", "lib",
@@ -248,7 +248,7 @@ tinycc_arguments :: proc(arena: ^memory.Arena, name, path: string, resources: ^c
 		"-D", "TCC_LIBGCC=\"lib/libc.a\"",
 		"-D", "TCC_LIBTCC1_MES=\"libtcc1-mes.a\"",
 		"-o", "result.M1", path,
-	}) {
+	]) {
 		if !sb_append_str(&args, argument) || !sb_append_str(&args, "\x00") do return false
 	}
 	record := strings.builder_make(0, alloc)

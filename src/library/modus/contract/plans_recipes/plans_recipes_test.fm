@@ -587,7 +587,7 @@ test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_idx, u32(1))
 
 	// Unknown store rights words (0, 3, max(u64)) refused.
-	for bad_word in ([?]u64{0, 3, max(u64)}) {
+	for bad_word in (u64.[0, 3, max(u64)]) {
 		bad_rights := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(61), principal = 1, store_count = 1}
 		bad_rights.stores[0], _ = lexicon_development_store_make("kernel", .Read_Only)
 		bad_rights.stores[0].rights_word = bad_word
@@ -760,7 +760,7 @@ the_script_font_set_of_a_plan :: proc(t: ^testing.T) {
 		change:  proc(plan: ^Plan_Spec),
 		refusal: Plan_Refusal,
 	}
-	cases := [?]Broken {
+	cases := Broken .[
 		{proc(plan: ^Plan_Spec) {plan.principal = 1}, .Machine_Only},
 		{proc(plan: ^Plan_Spec) {plan.entries[1] = plan.entries[0]; plan.entries[1].module_hash = make_hash(2); plan.entry_count = 2}, .Duplicate_Entry},
 		{proc(plan: ^Plan_Spec) {plan.entries[0].name_length = u8(copy(plan.entries[0].name_bytes[:], "fonts"))}, .Invalid_Name},
@@ -770,7 +770,7 @@ the_script_font_set_of_a_plan :: proc(t: ^testing.T) {
 		{proc(plan: ^Plan_Spec) {plan.entries[0].start_grants_mask = 1}, .Bad_Start_Grant},
 		{proc(plan: ^Plan_Spec) {plan.entries[0].store_rights_word = 1}, .Bad_Store_Rights},
 		{proc(plan: ^Plan_Spec) {plan.entries[0].kind_word = u64(max(Plan_Entry_Kind)) + 1}, .Bad_Entry_Kind},
-	}
+	]
 	for broken in cases {
 		changed := test_plan_copy(&plan)
 		broken.change(&changed)

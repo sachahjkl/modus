@@ -15,11 +15,11 @@ _rt :: #import "base:runtime"
 a_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 	good, made := plan_entry_make_value("display", "bar_edge", 2, .Plan_Default)
 	testing.expect(t, made)
-	for name in ([?][2]string{{"Display", "bar_edge"}, {"display", ""}, {"", "bar_edge"}, {"display", "9edge"}}) {
+	for name in (([2]string).[{"Display", "bar_edge"}, {"display", ""}, {"", "bar_edge"}, {"display", "9edge"}]) {
 		_, refused := plan_entry_make_value(name[0], name[1], 1, .Plan_Default)
 		testing.expect(t, !refused, "invalid value name was taken")
 	}
-	for layer in ([?]chosen_values.Layer{.Contract_Default, .Chosen}) {
+	for layer in (chosen_values.Layer.[.Contract_Default, .Chosen]) {
 		_, refused := plan_entry_make_value("display", "bar_edge", 1, layer)
 		testing.expect(t, !refused, "invalid layer was taken")
 	}
@@ -32,7 +32,7 @@ a_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 		change:  proc(entry: ^Plan_Entry),
 		refusal: Plan_Refusal,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{proc(entry: ^Plan_Entry) {entry.value_layer_word = 0}, .Bad_Value},
 		{proc(entry: ^Plan_Entry) {entry.value_layer_word = 2}, .Bad_Value},
 		{proc(entry: ^Plan_Entry) {entry.value_layer_word = 4}, .Bad_Value},
@@ -41,7 +41,7 @@ a_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 		{proc(entry: ^Plan_Entry) {entry.store_rights_word = 1}, .Bad_Value},
 		{proc(entry: ^Plan_Entry) {entry.module_hash[0] = 1}, .Bad_Value},
 		{proc(entry: ^Plan_Entry) {entry.name_bytes[7] = '_'}, .Bad_Value},
-	}
+	]
 	for item in cases {
 		entry := good
 		item.change(&entry)
@@ -102,7 +102,7 @@ a_text_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 	}
 	_, past := plan_entry_make_text_value("browser", "home", string(long[:]), .Plan_Default)
 	testing.expect(t, !past)
-	for text in ([?]string{"\xff", "a\xc3", "\xed\xa0\x80", "a\nb", "a\rb", "\tx", "\x00", "x\x7f", "\x1b[2J"}) {
+	for text in (string.["\xff", "a\xc3", "\xed\xa0\x80", "a\nb", "a\rb", "\tx", "\x00", "x\x7f", "\x1b[2J"]) {
 		_, refused := plan_entry_make_text_value("browser", "home", text, .Plan_Default)
 		testing.expect(t, !refused, "invalid text value was taken")
 	}
@@ -114,7 +114,7 @@ a_text_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 		plan.entries[0] = entry
 		return plan
 	}
-	for entry in ([?]Plan_Entry{empty, most}) {
+	for entry in (Plan_Entry.[empty, most]) {
 		plan := plan_of(entry)
 		refusal, _ := plan_validate(&plan)
 		testing.expect_value(t, refusal, Plan_Refusal.None)
@@ -124,7 +124,7 @@ a_text_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 		change: proc(entry: ^Plan_Entry),
 		about:  string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{proc(entry: ^Plan_Entry) {entry.value_word = 1}, "a text with a word"},
 		{proc(entry: ^Plan_Entry) {entry.value_text[PLAN_VALUE_TEXT_BYTES - 1] = 'x'}, "a byte after the text"},
 		{proc(entry: ^Plan_Entry) {entry.value_text_length = PLAN_VALUE_TEXT_BYTES + 1}, "a length past the bound"},
@@ -134,7 +134,7 @@ a_text_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 		{proc(entry: ^Plan_Entry) {entry.value_kind_word = 3}, "a kind of no member"},
 		{proc(entry: ^Plan_Entry) {entry.value_kind_word = max(u64)}, "the largest kind"},
 		{proc(entry: ^Plan_Entry) {entry.value_kind_word = u64(chosen_values.Entry_Kind.Word)}, "a word that holds a text"},
-	}
+	]
 	for item in cases {
 		entry := home
 		item.change(&entry)
@@ -172,7 +172,7 @@ a_text_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 	back := test_plan(0, 0)
 	refusal, _ := plan_of_rows(0, rows[:count], &back)
 	testing.expect(t, refusal == .None && back.entry_count == 1 && plan_value_text(&back.entries[0]) == string(long[:PLAN_VALUE_TEXT_BYTES]))
-	for text in ([?]string{"", "0123456789012345678901234567890123456789"}) {
+	for text in (string.["", "0123456789012345678901234567890123456789"]) {
 		edge, _ := plan_entry_make_text_value("browser", "home", text, .Plan_Default)
 		testing.expect_value(t, plan_rows_of_entry(&edge, rows[:]), 1)
 		edge_refusal, _ := plan_of_rows(0, rows[:1], &back)
@@ -184,14 +184,14 @@ a_text_plan_value_is_read_at_its_border :: proc(t: ^testing.T) {
 		about:  string,
 		row:    u32,
 	}
-	part_cases := [?]Part_Case {
+	part_cases := Part_Case .[
 		{proc(rows: []Plan_Entry_Row) {rows[1].value_word = 2}, "a part out of order", 1},
 		{proc(rows: []Plan_Entry_Row) {rows[1].name[0] = 'x'}, "a part of another name", 1},
 		{proc(rows: []Plan_Entry_Row) {rows[1].value_layer_word = 3}, "a part of another layer", 1},
 		{proc(rows: []Plan_Entry_Row) {rows[0].value_text[39] = 0}, "a short part before another", 1},
 		{proc(rows: []Plan_Entry_Row) {rows[2] = {}; rows[2] = rows[1]; rows[2].value_word = 2; rows[2].value_text = {}}, "an empty part", 2},
 		{proc(rows: []Plan_Entry_Row) {rows[1].value_text[0] = 0; rows[1].value_text[1] = 'a'}, "bytes after the zero of a part", 1},
-	}
+	]
 	for item in part_cases {
 		broken_rows: [PLAN_TEXT_ROWS_MOST]Plan_Entry_Row
 		broken_count := plan_rows_of_entry(&long_entry, broken_rows[:])

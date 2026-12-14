@@ -11,7 +11,7 @@ SPDX_LIST_VERSION :: "3.26"
 
 // Known SPDX license identifiers, in strict ascending ASCII byte order.
 @(rodata)
-SPDX_LICENSES := [?]string {
+SPDX_LICENSES := string .[
 	"0BSD",
 	"AAL",
 	"ADSL",
@@ -212,11 +212,11 @@ SPDX_LICENSES := [?]string {
 	"libtiff",
 	"xpp",
 	"zlib-acknowledgement",
-}
+]
 
 // Known SPDX license exceptions, in strict ascending ASCII byte order.
 @(rodata)
-SPDX_EXCEPTIONS := [?]string {
+SPDX_EXCEPTIONS := string .[
 	"389-exception",
 	"Autoconf-exception-2.0",
 	"Autoconf-exception-3.0",
@@ -257,7 +257,7 @@ SPDX_EXCEPTIONS := [?]string {
 	"i2p-gpl-java-exception",
 	"mif-exception",
 	"u-boot-exception-2.0",
-}
+]
 
 @(private = "file")
 sorted_contains :: proc "contextless" (list: []string, target: string) -> bool {

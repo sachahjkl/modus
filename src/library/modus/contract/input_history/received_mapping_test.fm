@@ -662,8 +662,8 @@ shared_mapping_access_of_map_flags_refuses_each_other_flag :: proc(t: ^testing.T
 	testing.expect(t, ok && access == .Read_Write)
 	access, ok = shared_mapping_access_of_map_flags({.Receive_Handles})
 	testing.expect(t, ok && access == .Read)
-	for refused in ([?]op.Map_Flag{.Execute, .No_Access, .At_Address_Zero, .Write_Combining}) {
-		for other in ([?]op.Map_Flags{{}, {.Write}, {.Receive_Handles}, {.Write, .Receive_Handles}}) {
+	for refused in (op.Map_Flag.[.Execute, .No_Access, .At_Address_Zero, .Write_Combining]) {
+		for other in (op.Map_Flags.[{}, {.Write}, {.Receive_Handles}, {.Write, .Receive_Handles}]) {
 			access, ok = shared_mapping_access_of_map_flags(other + {refused})
 			testing.expect(t, !ok)
 			testing.expect_value(t, access, Shared_Mapping_Access.None)
@@ -690,7 +690,7 @@ replay_shared_mapping_check_refuses_each_difference :: proc(t: ^testing.T) {
 	other[1] = 4
 	refused(t, other, 0x60_0000, entry, .Read_Write, 0, 4)
 	// An unknown flag, Execute, No_Access, At_Address_Zero.
-	for word in ([?]u64{1 << 63, RECEIVED_WRITE_FLAG | 1 << u64(op.Map_Flag.Execute), 1 << u64(op.Map_Flag.No_Access), 1 << u64(op.Map_Flag.At_Address_Zero)}) {
+	for word in (u64.[1 << 63, RECEIVED_WRITE_FLAG | 1 << u64(op.Map_Flag.Execute), 1 << u64(op.Map_Flag.No_Access), 1 << u64(op.Map_Flag.At_Address_Zero)]) {
 		bad := values
 		bad[3] = word
 		refused(t, bad, 0x60_0000, entry, .Read_Write, u64(Shared_Mapping_Access.Read_Write), word)
@@ -708,7 +708,7 @@ replay_shared_mapping_check_refuses_each_difference :: proc(t: ^testing.T) {
 	asked[2] = 0x70_0000
 	refused(t, asked, 0x60_0000, entry, .Read_Write, 0x60_0000, 0x70_0000)
 	// One page less, one page more, the largest count.
-	for count in ([?]u64{2, 4, max(u64)}) {
+	for count in (u64.[2, 4, max(u64)]) {
 		bad := values
 		bad[5] = count
 		refused(t, bad, 0x60_0000, entry, .Read_Write, 3, count)

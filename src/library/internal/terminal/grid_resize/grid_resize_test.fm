@@ -16,7 +16,7 @@ make_cell :: proc(ch: rune) -> interface.Text_Grid_Cell {
 @(test)
 dimensions_from_pixels_refuses_edges_and_accepts_bounds :: proc(t: ^testing.T) {
 	// Zero and negative cell sizes.
-	for bad_cell in ([?]int{min(int), -16, -1, 0}) {
+	for bad_cell in (int.[min(int), -16, -1, 0]) {
 		c, r, err := grid_dimensions_from_pixels(640, 480, bad_cell, 16)
 		testing.expect(t, err == .Invalid_Cell_Size && c == 0 && r == 0, "cell_width=%d must fail")
 		c, r, err = grid_dimensions_from_pixels(640, 480, 8, bad_cell)
@@ -24,7 +24,7 @@ dimensions_from_pixels_refuses_edges_and_accepts_bounds :: proc(t: ^testing.T) {
 	}
 
 	// Zero, negative, and oversized pixel sizes (0x0, negative, one past SURFACE_LIMIT, max(int)).
-	for bad_px in ([?]int{min(int), -1, 0, display.SURFACE_LIMIT + 1, max(int)}) {
+	for bad_px in (int.[min(int), -1, 0, display.SURFACE_LIMIT + 1, max(int)]) {
 		c, r, err := grid_dimensions_from_pixels(bad_px, 16, 8, 16)
 		testing.expect(t, err == .Invalid_Pixels && c == 0 && r == 0, "pixel_width=%d must fail")
 		c, r, err = grid_dimensions_from_pixels(8, bad_px, 8, 16)
@@ -75,14 +75,14 @@ dimensions_from_pixels_refuses_edges_and_accepts_bounds :: proc(t: ^testing.T) {
 	}
 
 	// Invalid bounds rejected.
-	bad_bounds := [?]Grid_Bounds{
+	bad_bounds := Grid_Bounds.[
 		{0, 10, 1, 10},
 		{1, 10, 0, 10},
 		{10, 5, 1, 10},
 		{1, 10, 10, 5},
 		{1, terminal.COLUMNS_LIMIT + 1, 1, 10},
 		{1, 10, 1, terminal.ROWS_LIMIT + 1},
-	}
+	]
 	for b in bad_bounds {
 		_, _, err := grid_dimensions_from_pixels(80, 80, 8, 16, b)
 		testing.expect_value(t, err, Resize_Error.Invalid_Bounds)
@@ -110,7 +110,7 @@ grid_init_and_resize_refusals_do_not_corrupt_state :: proc(t: ^testing.T) {
 	grid_damage_clear(&grid)
 
 	// Adversarial resizes must fail without mutating dimensions, cursor, cells, or damage.
-	bad_sizes := [?][2]int{
+	bad_sizes := ([2]int).[
 		{0, 0},
 		{-5, 4},
 		{4, -1},
@@ -119,7 +119,7 @@ grid_init_and_resize_refusals_do_not_corrupt_state :: proc(t: ^testing.T) {
 		{terminal.COLUMNS_LIMIT + 1, 6},
 		{10, terminal.ROWS_LIMIT + 1},
 		{max(int), max(int)},
-	}
+	]
 	for s in bad_sizes {
 		err := grid_resize_cells(&grid, s[0], s[1])
 		testing.expect(t, err != .None, "resize to %dx%d must fail")

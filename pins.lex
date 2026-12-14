@@ -1,9 +1,9 @@
 {
   formula_compiler = {
     address = "https://github.com/sachahjkl/formula",
-    commit = "3e8fdff039f59300a029ef83fbb6c5c9385de9b3",
+    commit = "7f3d8ec1e0cd691df0d9a434283a13668e960027",
     path = "src",
-    tree = blake3:3f9304756d63b881f39a2f8f9f834c9babe901d825fead47f8d4cb6cd7e027d7,
+    tree = blake3:131fb9623bd0c949e0eca82b55a71702caffaecb9681f47a0a83f52372876583,
   },
   lexpkgs = {
     address = "https://github.com/sachahjkl/lexpkgs",
@@ -13,9 +13,9 @@
   },
   std = {
     address = "https://github.com/sachahjkl/formula",
-    commit = "3e8fdff039f59300a029ef83fbb6c5c9385de9b3",
+    commit = "7f3d8ec1e0cd691df0d9a434283a13668e960027",
     path = "library",
-    tree = blake3:9f2a29d128e78c3d3f35836fa477493e8a2439429358d85cbcbc068e3c21f01f,
+    tree = blake3:1092c6ce60225aa92168fcd76739a4e1a5208170faa4c2ef5497d9ba3d55e948,
   },
   trame = {
     address = "https://github.com/sachahjkl/trame",

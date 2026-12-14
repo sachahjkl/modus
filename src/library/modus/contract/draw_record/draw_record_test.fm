@@ -252,13 +252,13 @@ gradient_level_of_each_line_and_at_the_bounds :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, wrong, 0)
 	SPAN :: GRADIENT_SPAN_LIMIT * UNITS_PER_PIXEL
-	extremes := [?]Draw_Gradient {
+	extremes := Draw_Gradient .[
 		{start_x = -COORDINATE_UNIT_LIMIT, start_y = -COORDINATE_UNIT_LIMIT, end_x = -COORDINATE_UNIT_LIMIT + SPAN, end_y = -COORDINATE_UNIT_LIMIT + SPAN},
 		{start_x = COORDINATE_UNIT_LIMIT, start_y = COORDINATE_UNIT_LIMIT, end_x = COORDINATE_UNIT_LIMIT - SPAN, end_y = COORDINATE_UNIT_LIMIT - 7},
 		{start_x = 0, start_y = 0, end_x = SPAN, end_y = -SPAN},
 		{start_x = 3, start_y = 0, end_x = 2, end_y = 0},
-	}
-	places := [?]i64{-COORDINATE_UNIT_LIMIT, -COORDINATE_UNIT_LIMIT / 3, 0, 17, COORDINATE_UNIT_LIMIT / 2 + 5, COORDINATE_UNIT_LIMIT}
+	]
+	places := i64.[-COORDINATE_UNIT_LIMIT, -COORDINATE_UNIT_LIMIT / 3, 0, 17, COORDINATE_UNIT_LIMIT / 2 + 5, COORDINATE_UNIT_LIMIT]
 	for gradient, index in extremes {
 		testing.expect(t, gradient_line_valid(gradient), "the gradient %d is not valid")
 		for x in places {
@@ -368,7 +368,7 @@ read_refuses_each_unknown_kind :: proc(t: ^testing.T) {
 @(test)
 read_refuses_a_pattern_past_its_bounds :: proc(t: ^testing.T) {
 	pixel :: UNITS_PER_PIXEL
-	refused := [?]Repetition {
+	refused := Repetition .[
 		{step_x = 24 * pixel, cell_width = 2 * pixel, cell_height = 2 * pixel},
 		{step_y = 24 * pixel, cell_width = 2 * pixel, cell_height = 2 * pixel},
 		{cell_x = pixel},
@@ -397,17 +397,17 @@ read_refuses_a_pattern_past_its_bounds :: proc(t: ^testing.T) {
 		{cell_x = max(i32), cell_width = 2 * pixel, cell_height = 2 * pixel, step_x = 24 * pixel, step_y = 24 * pixel},
 		// A step of 63 units under a cell of 1 pixel.
 		{cell_width = pixel, cell_height = pixel, step_x = pixel - 1, step_y = 24 * pixel},
-	}
+	]
 	for pattern, index in refused {
 		_, problem := read(sample_record(Draw_Rectangle{color = SAMPLE_COLOR, repetition = pattern}))
 		testing.expect(t, problem == .Field_Past_Bound, "the pattern %d: %v")
 	}
 	largest := u16(max(u16) / pixel * pixel)
-	accepted := [?]Repetition {
+	accepted := Repetition .[
 		SAMPLE_PATTERN,
 		{cell_width = pixel, cell_height = pixel, step_x = pixel, step_y = pixel},
 		{cell_x = -COORDINATE_UNIT_LIMIT, cell_y = COORDINATE_UNIT_LIMIT, cell_width = largest, cell_height = largest, step_x = largest, step_y = largest},
-	}
+	]
 	for pattern, index in accepted {
 		_, problem := read(sample_record(Draw_Rectangle{color = SAMPLE_COLOR, repetition = pattern}))
 		testing.expect(t, problem == .None, "the pattern %d at its bounds: %v")
@@ -502,12 +502,12 @@ read_refuses_each_byte_that_the_kind_does_not_name :: proc(t: ^testing.T) {
 @(test)
 read_refuses_an_inverted_box :: proc(t: ^testing.T) {
 	for primitive in sample_primitives() {
-		inverted := [?][4]i32 {
+		inverted := ([4]i32 ).[
 			{units_of_pixels(10), 0, units_of_pixels(9), units_of_pixels(5)},
 			{0, units_of_pixels(10), units_of_pixels(5), units_of_pixels(9)},
 			{COORDINATE_UNIT_LIMIT, 0, -COORDINATE_UNIT_LIMIT, units_of_pixels(1)},
 			{0, COORDINATE_UNIT_LIMIT, units_of_pixels(1), -COORDINATE_UNIT_LIMIT},
-		}
+		]
 		for box in inverted {
 			record := record_of(primitive, 0, box[0], box[1], box[2], box[3])
 			_, problem := read(record)
@@ -520,7 +520,7 @@ read_refuses_an_inverted_box :: proc(t: ^testing.T) {
 // value of an i32, is refused on each side.
 @(test)
 read_refuses_a_box_past_the_coordinate_limit :: proc(t: ^testing.T) {
-	past := [?]i32{COORDINATE_UNIT_LIMIT + UNITS_PER_PIXEL, -COORDINATE_UNIT_LIMIT - UNITS_PER_PIXEL, max(i32) - (UNITS_PER_PIXEL - 1), min(i32)}
+	past := i32.[COORDINATE_UNIT_LIMIT + UNITS_PER_PIXEL, -COORDINATE_UNIT_LIMIT - UNITS_PER_PIXEL, max(i32) - (UNITS_PER_PIXEL - 1), min(i32)]
 	for value in past {
 		for side in 0 ..< 4 {
 			box := [4]i32{0, 0, units_of_pixels(4), units_of_pixels(4)}
@@ -538,7 +538,7 @@ read_refuses_a_box_past_the_coordinate_limit :: proc(t: ^testing.T) {
 // rectangle with a pattern refuse it, each other field valid.
 @(test)
 read_takes_a_box_inside_a_pixel_for_a_rectangle_and_a_gradient :: proc(t: ^testing.T) {
-	parts := [?]i32{1, UNITS_PER_PIXEL - 1, UNITS_PER_PIXEL / 3}
+	parts := i32.[1, UNITS_PER_PIXEL - 1, UNITS_PER_PIXEL / 3]
 	samples := sample_primitives()
 	for primitive in samples {
 		whole := sample_record(primitive)
@@ -588,7 +588,7 @@ REFUSED_TEXT_SIZES :: [5]u16{0, 1, TEXT_SIZE_MINIMUM - 1, TEXT_SIZE_LIMIT + 1, m
 @(test)
 read_refuses_a_text_past_its_bounds :: proc(t: ^testing.T) {
 	sizes := REFUSED_TEXT_SIZES
-	weights := [?]u8{u8(max(Font_Weight)) + 1, max(u8)}
+	weights := u8.[u8(max(Font_Weight)) + 1, max(u8)]
 	for size in sizes {
 		record := sample_record(Draw_Text{origin_x = units_of_pixels(10), first = 0, count = 1, color = SAMPLE_COLOR, size = SAMPLE_SIZE})
 		fields := transmute(Text_Fields)record.fields
@@ -623,14 +623,14 @@ read_refuses_a_text_past_its_bounds :: proc(t: ^testing.T) {
 // samples starts at the pixel 10.
 @(test)
 read_refuses_an_interface_text_past_its_bounds :: proc(t: ^testing.T) {
-	counts := [?]u32{INTERFACE_TEXT_LIMIT + 1, max(u32)}
+	counts := u32.[INTERFACE_TEXT_LIMIT + 1, max(u32)]
 	for count in counts {
 		record := sample_record(Draw_Text{font = .Interface, count = count, color = SAMPLE_COLOR, origin_x = units_of_pixels(10), size = SAMPLE_SIZE})
 		_, problem := read(record)
 		testing.expect(t, problem == .Field_Past_Bound, "an interface text of %d bytes: %v")
 	}
 	left := units_of_pixels(10)
-	origins := [?]i32 {
+	origins := i32 .[
 		left - UNITS_PER_PIXEL, // One pixel before the box.
 		left - UNITS_PER_PIXEL / 3, // A third of a pixel before the box: on a third, and outside.
 		left + i32(INK_MARGIN_LIMIT + 1) * UNITS_PER_PIXEL, // One pixel past the largest margin.
@@ -638,7 +638,7 @@ read_refuses_an_interface_text_past_its_bounds :: proc(t: ^testing.T) {
 		left + UNITS_PER_PIXEL / 3 + 1, // One unit past the first third.
 		max(i32),
 		min(i32),
-	}
+	]
 	for origin in origins {
 		record := sample_record(Draw_Text{font = .Interface, count = 1, color = SAMPLE_COLOR, origin_x = origin, size = SAMPLE_SIZE})
 		_, problem := read(record)
@@ -685,7 +685,7 @@ read_refuses_a_grid_past_its_size :: proc(t: ^testing.T) {
 @(test)
 read_refuses_a_path_past_its_bounds :: proc(t: ^testing.T) {
 	TWO :: 2 * PATH_POINT_SIZE
-	refused := [?]Draw_Path {
+	refused := Draw_Path .[
 		{first = 1, count = TWO, fill_color = SAMPLE_COLOR},
 		{first = 2, count = TWO, fill_color = SAMPLE_COLOR},
 		{first = max(u32), count = TWO, fill_color = SAMPLE_COLOR},
@@ -700,7 +700,7 @@ read_refuses_a_path_past_its_bounds :: proc(t: ^testing.T) {
 		{count = TWO, stroke_color = SAMPLE_COLOR, stroke_width = max(u32)},
 		{count = TWO, fill_color = Draw_Color(0x0012_3456)},
 		{count = TWO, stroke_color = Draw_Color(0x0012_3456), stroke_width = UNITS_PER_PIXEL},
-	}
+	]
 	for path, index in refused {
 		primitive, problem := read(sample_record(path))
 		testing.expect(t, problem == .Field_Past_Bound && primitive == nil, "the path %d: %v")
@@ -708,13 +708,13 @@ read_refuses_a_path_past_its_bounds :: proc(t: ^testing.T) {
 	// The bounds themselves are read: 2 and PATH_POINT_LIMIT points, a
 	// width of 1 unit and STROKE_WIDTH_UNIT_LIMIT, no fill and no stroke, the
 	// largest first byte that is a multiple of 4.
-	accepted := [?]Draw_Path {
+	accepted := Draw_Path .[
 		{count = TWO, fill_color = SAMPLE_COLOR},
 		{first = max(u32) - 3, count = PATH_POINT_LIMIT * PATH_POINT_SIZE, fill_color = SAMPLE_COLOR},
 		{count = TWO, stroke_color = SAMPLE_COLOR, stroke_width = 1},
 		{count = TWO, stroke_color = SAMPLE_COLOR, stroke_width = STROKE_WIDTH_UNIT_LIMIT},
 		{count = TWO},
-	}
+	]
 	for path, index in accepted {
 		primitive, problem := read(sample_record(path))
 		read_path, is_path := primitive.(Draw_Path)
@@ -747,23 +747,23 @@ read_refuses_the_word_of_the_line :: proc(t: ^testing.T) {
 // the refusals.
 @(test)
 read_takes_each_bound :: proc(t: ^testing.T) {
-	accepted := [?]Draw_Primitive {
+	accepted := Draw_Primitive .[
 		Draw_Text{origin_x = units_of_pixels(10), count = 1, color = SAMPLE_COLOR, size = SAMPLE_SIZE},
 		Draw_Text{origin_x = units_of_pixels(10), count = 1, color = SAMPLE_COLOR, size = TEXT_SIZE_MINIMUM},
 		Draw_Text{origin_x = units_of_pixels(10), count = 1, color = SAMPLE_COLOR, size = TEXT_SIZE_LIMIT, weight = max(Font_Weight)},
 		Draw_Text{font = .Interface, count = INTERFACE_TEXT_LIMIT, color = SAMPLE_COLOR, origin_x = units_of_pixels(10), size = TEXT_SIZE_LIMIT},
 		Draw_Text{font = .Interface, count = 0, color = SAMPLE_COLOR, origin_x = units_of_pixels(10 + INK_MARGIN_LIMIT) + UNITS_PER_PIXEL * 2 / 3, size = SAMPLE_SIZE, weight = .Bold},
 		Draw_Path{count = PATH_POINT_LIMIT * PATH_POINT_SIZE, stroke_color = SAMPLE_COLOR, stroke_width = STROKE_WIDTH_UNIT_LIMIT},
-	}
+	]
 	for primitive in accepted {
 		record := sample_record(primitive)
 		_, problem := read(record)
 		testing.expect(t, problem == .None, "%v at its bound: %v")
 	}
-	edges := [?][4]i32 {
+	edges := ([4]i32 ).[
 		{-COORDINATE_UNIT_LIMIT, -COORDINATE_UNIT_LIMIT, COORDINATE_UNIT_LIMIT, COORDINATE_UNIT_LIMIT},
 		{0, 0, 0, 0}, // An empty box: a record that draws nothing.
-	}
+	]
 	for box in edges {
 		record := record_of(Draw_Rectangle{color = SAMPLE_COLOR}, 0, box[0], box[1], box[2], box[3])
 		_, problem := read(record)
@@ -1033,14 +1033,14 @@ read_states_the_order_of_its_checks :: proc(t: ^testing.T) {
 	inside_and_field := record_of(Draw_Text{count = 1, color = SAMPLE_COLOR, size = 0}, 0, 1, 0, units_of_pixels(4), units_of_pixels(4))
 	field_reserved_and_bound := sample_record(Draw_Text{count = 1, color = SAMPLE_COLOR, size = 0})
 	field_reserved_and_bound.fields[FIELDS_SIZE - 1] = 1
-	cases := [?]Case {
+	cases := Case .[
 		{unknown_and_reserved, .Unknown_Kind},
 		{reserved_and_past, .Reserved_Not_Zero},
 		{past_and_inverted, .Box_Past_Coordinate_Limit},
 		{inverted_and_inside, .Box_Inverted},
 		{inside_and_field, .Box_Not_On_Whole_Pixels},
 		{field_reserved_and_bound, .Reserved_Not_Zero},
-	}
+	]
 	for item, index in cases {
 		_, problem := read(item.record)
 		testing.expect(t, problem == item.expected, "the case %d: %v, not %v")

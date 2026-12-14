@@ -196,7 +196,7 @@ a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 		offset: int,
 		length: int,
 	}
-	damages := [?]Damage_Case{
+	damages := Damage_Case.[
 		{0, -1}, // The magic.
 		{8, -1}, // The length of the name.
 		{12, -1}, // The length of the evaluation.
@@ -207,7 +207,7 @@ a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 		{-1, head - 1}, // Shorter than its head.
 		{-1, saved.length - 1}, // One byte of the pins missing.
 		{-1, saved.length + 1}, // One byte more.
-	}
+	]
 	for damage in damages {
 		object^ = saved^
 		if damage.offset >= 0 {
@@ -224,7 +224,7 @@ a_damaged_lexicon_object_is_refused_whole :: proc(t: ^testing.T) {
 	// and an output whose pins are not the one form.
 	bad_eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 	bad_eval := store_test_pins_evaluation("{ kernel = { tree = blake3:0000000000000000000000000000000000000000000000000000000000000001 } }", bad_eval_buf[:])
-	bad_pins := [?][]u8{transmute([]u8)string("{ kernel = nonsense }"), bad_eval}
+	bad_pins := ([]u8).[transmute([]u8)string("{ kernel = nonsense }"), bad_eval]
 	for bytes in bad_pins {
 		object^ = saved^
 		written, encoded := pr.encode_lexicon_object(kernel, fixture.evaluation[:fixture.evaluation_length], bytes, object.bytes[:])
@@ -295,14 +295,14 @@ an_invalid_lexicon_or_pins_lex_writes_nothing :: proc(t: ^testing.T) {
 		text:    string,
 		refusal: lexicon_pins.Pins_Refusal,
 	}
-	bad_pins := [?]Bad_Pins_Case{
+	bad_pins := Bad_Pins_Case.[
 		{"{ kernel = nonsense }", .Evaluation_Refused},
 		{"{ kernel = { source = blake3:00, tree = blake3:00 } }", .Evaluation_Refused},
 		{"{", .Evaluation_Refused},
 		{"{ kernel = { source = " + HASH + ", tree = " + HASH + " } }", .Field_Unknown},
 		{"{ kernel = { address = \"https://github.com/a/b\", tree = " + HASH + " } }", .Field_Missing},
 		{"[]", .Not_A_Record},
-	}
+	]
 	eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 	for item in bad_pins {
 		problem: lexicon_pins.Pins_Problem

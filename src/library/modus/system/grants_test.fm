@@ -18,7 +18,7 @@ op :: #import "modus:contract/operation"
 grant_put_refuses_a_slot_that_is_taken :: proc(t: ^testing.T) {
 	first := Grant{handle = 1, rights = {.Read}}
 	second := Grant{handle = 2, rights = {.Read, .Write}}
-	outside := [?]int{-1, op.CONTEXT_HANDLES, op.CONTEXT_HANDLES + 1, max(int), min(int), op.CONTEXT_BUDGET, op.CONTEXT_WIRING_RING, op.CONTEXT_LOG_OUTPUT, op.CONTEXT_LOG_OUTPUT_END}
+	outside := int.[-1, op.CONTEXT_HANDLES, op.CONTEXT_HANDLES + 1, max(int), min(int), op.CONTEXT_BUDGET, op.CONTEXT_WIRING_RING, op.CONTEXT_LOG_OUTPUT, op.CONTEXT_LOG_OUTPUT_END]
 	empty: Context_Grants
 	for slot in outside {
 		context_grants: Context_Grants
@@ -32,7 +32,7 @@ grant_put_refuses_a_slot_that_is_taken :: proc(t: ^testing.T) {
 	grant_put(&kept, -1, first)
 	grant_put(&kept, op.CONTEXT_HANDLES, first)
 	testing.expect_value(t, kept.refusal, Context_Refusal{refused = true, place = -1})
-	shared := [?][2]int {
+	shared := ([2]int ).[
 		{GRANT_ROOT, GRANT_TERMINAL_PROCESS},
 		{GRANT_LOG_RECORDS, GRANT_TERMINAL_TEXT},
 		{GRANT_TERMINAL_RING, GRANT_DEVICE_RING},
@@ -44,7 +44,7 @@ grant_put_refuses_a_slot_that_is_taken :: proc(t: ^testing.T) {
 		{GRANT_DATAGRAM_REGION, GRANT_TPM_REGION},
 		{GRANT_REPLACEMENTS, GRANT_DEVICE_SERVICE},
 		{op.CONTEXT_LOG, op.CONTEXT_LOG},
-	}
+	]
 	for pair in shared {
 		testing.expect_value(t, pair[0], pair[1])
 		one: Context_Grants
@@ -57,7 +57,7 @@ grant_put_refuses_a_slot_that_is_taken :: proc(t: ^testing.T) {
 		testing.expect_value(t, one.grants[pair[0]], first)
 	}
 	// The terminal and the private store: each slot holds its own handle.
-	terminal_and_store := [?]int{GRANT_TERMINAL_RING, GRANT_TERMINAL_TEXT, GRANT_STORAGE_RING, GRANT_STORAGE_REGION, GRANT_STORAGE_SERVICE}
+	terminal_and_store := int.[GRANT_TERMINAL_RING, GRANT_TERMINAL_TEXT, GRANT_STORAGE_RING, GRANT_STORAGE_REGION, GRANT_STORAGE_SERVICE]
 	both: Context_Grants
 	for slot, index in terminal_and_store {
 		testing.expect(t, grant_put(&both, slot, Grant{handle = Handle(index + 1)}), "a terminal/store slot was refused")
@@ -70,7 +70,7 @@ grant_put_refuses_a_slot_that_is_taken :: proc(t: ^testing.T) {
 	// The slot after those of a wiring list, which no role takes yet, and
 	// the last slot below the budget: a starter writes each of them.
 	edges: Context_Grants
-	for slot in ([?]int{op.CONTEXT_LOG_OUTPUT_END + 1, op.CONTEXT_BUDGET - 1}) {
+	for slot in (int.[op.CONTEXT_LOG_OUTPUT_END + 1, op.CONTEXT_BUDGET - 1]) {
 		testing.expect(t, op.CONTEXT_LOG_OUTPUT_END + 1 < op.CONTEXT_HANDLES && grant_put(&edges, slot, first), "an edge slot was refused")
 	}
 }
@@ -130,14 +130,14 @@ values_put_writes_all_the_words_or_none :: proc(t: ^testing.T) {
 		count: int,
 		place: int,
 	}
-	refused := [?]Refused_Write {
+	refused := Refused_Write .[
 		{first = 0, count = 0, place = 0},
 		{first = -1, count = 1, place = -1},
 		{first = op.CONTEXT_VALUES, count = 1, place = op.CONTEXT_VALUES},
 		{first = max(int), count = 1, place = max(int)},
 		{first = op.CONTEXT_VALUES - 3, count = 4, place = op.CONTEXT_VALUES},
 		{first = op.CONTEXT_VALUE_SEED - 1, count = 2, place = op.CONTEXT_VALUE_SEED},
-	}
+	]
 	empty: Context_Values
 	for write in refused {
 		context_values: Context_Values
@@ -229,10 +229,10 @@ range_mapped_put_refuses_a_range_twice :: proc(t: ^testing.T) {
 // the start grant sets of the console and of remote, and no grant.
 @(test)
 a_start_grant_set_whose_handles_meet_is_refused :: proc(t: ^testing.T) {
-	meeting := [?]struct {
+	meeting := (struct {
 		start_grant_set: bit_set[start_grant.Grant],
 		slot:            int,
-	} {
+	} ).[
 		{{.Clock, .Store}, GRANT_STORAGE_RING},
 		{{.Clock, .Read_Only_Trees}, GRANT_STORAGE_RING},
 		{{.Clock, .Data_Disk}, GRANT_DEVICE_RING},
@@ -243,13 +243,13 @@ a_start_grant_set_whose_handles_meet_is_refused :: proc(t: ^testing.T) {
 		{{.Terminal, .Log_Records}, GRANT_LOG_RECORDS},
 		{{.Replacements, .Data_Disk}, GRANT_DEVICE_SERVICE},
 		{{.Replacements, .Network_Device}, GRANT_DEVICE_SERVICE},
-	}
+	]
 	for case_of in meeting {
 		slot, twice := start_grant_set_slot_taken_twice(case_of.start_grant_set)
 		testing.expect(t, twice, "a conflicting start grant set was not refused")
 		testing.expect_value(t, slot, case_of.slot)
 	}
-	apart := [?]bit_set[start_grant.Grant] {
+	apart := (bit_set[start_grant.Grant] ).[
 		{.Terminal, .Store},
 		{.Root_Ring, .Inspect, .Stop, .Image, .Terminal, .Store, .Acts_For_Principal, .Replacements, .Replace, .History_Store, .Debug_Image, .Palette},
 		{.Connect, .Network, .Acts_For_Principal, .Remote_Clients},
@@ -259,7 +259,7 @@ a_start_grant_set_whose_handles_meet_is_refused :: proc(t: ^testing.T) {
 		{.Read_Only_Trees},
 		{.Store, .Read_Only_Trees},
 		{},
-	}
+	]
 	for start_grant_set in apart {
 		_, twice := start_grant_set_slot_taken_twice(start_grant_set)
 		testing.expect(t, !twice, "a disjoint start grant set collided in one slot")

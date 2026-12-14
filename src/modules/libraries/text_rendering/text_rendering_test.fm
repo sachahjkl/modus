@@ -155,7 +155,7 @@ the_three_ways_give_the_same_records :: proc(t: ^testing.T) {
 		face: text_rendering.Face,
 		size: int,
 	}
-	cases := [?]Case{{.Interface, 1024}, {.Interface, 2048}, {.Interface, 3072}, {.Interface, 1280}, {.Interface_Bold, 1024}, {.Cells, 1024}, {.Cells_Bold, 1536}}
+	cases := Case.[{.Interface, 1024}, {.Interface, 2048}, {.Interface, 3072}, {.Interface, 1280}, {.Interface_Bold, 1024}, {.Cells, 1024}, {.Cells_Bold, 1536}]
 	pf_slab, pf_ok := os.memory_allocate(size_of(Package_Fonts))
 	testing.expect(t, pf_ok)
 	if !pf_ok do return
@@ -255,7 +255,7 @@ hostile_callers_are_refused :: proc(t: ^testing.T) {
 		}
 	}
 	// The face: the words around the members.
-	for word in ([?]i64{i64(text_rendering.Face.None), -1, i64(max(text_rendering.Face)) + 1, max(i64), min(i64)}) {
+	for word in (i64.[i64(text_rendering.Face.None), -1, i64(max(text_rendering.Face)) + 1, max(i64), min(i64)]) {
 		expect_error(t, answer_of(shape_text(&outlines.table, word, size, &text, &placed, &error)), error, .Bad_Value, 2)
 		testing.expect_value(t, error.value, word)
 		unchanged(t, placed, room, sentinel)
@@ -263,12 +263,12 @@ hostile_callers_are_refused :: proc(t: ^testing.T) {
 	// The size: 0, 1, one under the least, a negative size and the least
 	// i64 are too small; one past the largest and the largest i64 are past
 	// the bound.
-	for small in ([?]i64{0, 1, text_rendering.TEXT_SIZE_MINIMUM - 1, -1, min(i64)}) {
+	for small in (i64.[0, 1, text_rendering.TEXT_SIZE_MINIMUM - 1, -1, min(i64)]) {
 		expect_error(t, answer_of(shape_text(&outlines.table, face, small, &text, &placed, &error)), error, .Too_Small, 3)
 		testing.expect_value(t, error.limit, i64(text_rendering.TEXT_SIZE_MINIMUM))
 		unchanged(t, placed, room, sentinel)
 	}
-	for large_size in ([?]i64{text_rendering.TEXT_SIZE_LIMIT + 1, max(i64)}) {
+	for large_size in (i64.[text_rendering.TEXT_SIZE_LIMIT + 1, max(i64)]) {
 		expect_error(t, answer_of(shape_text(&outlines.table, face, large_size, &text, &placed, &error)), error, .Bad_Value, 3)
 		testing.expect_value(t, error.limit, i64(text_rendering.TEXT_SIZE_LIMIT))
 		unchanged(t, placed, room, sentinel)
@@ -331,7 +331,7 @@ hostile_callers_are_refused :: proc(t: ^testing.T) {
 	expect_error(t, answer_of(break_text(&outlines.table, face, size, &large_text, 0, &line_table, &error)), error, .Too_Long, 4)
 	testing.expect_value(t, line_table.count, u64(0))
 	// The edges that pass, last: the least size and the largest size.
-	for edge in ([?]i64{text_rendering.TEXT_SIZE_MINIMUM, text_rendering.TEXT_SIZE_LIMIT}) {
+	for edge in (i64.[text_rendering.TEXT_SIZE_MINIMUM, text_rendering.TEXT_SIZE_LIMIT]) {
 		error = {}
 		placed.count = 0
 		testing.expect_value(t, answer_of(shape_text(&outlines.table, face, edge, &text, &placed, &error)), Answer{.Succeeded, 2})
@@ -356,7 +356,7 @@ the_lines_of_a_text :: proc(t: ^testing.T) {
 	table := system.Table_To_Append(text_rendering.Text_Range){records = &lines[0], count = 0, capacity = 16}
 	testing.expect_value(t, answer_of(break_text(&outlines.table, face, size, &empty, 100, &table, &error)), Answer{.Succeeded, 0})
 	euros := bytes_to_read_string("€€€")
-	for room in ([?]i64{0, -1, min(i64)}) {
+	for room in (i64.[0, -1, min(i64)]) {
 		table.count = 0
 		testing.expect_value(t, answer_of(break_text(&outlines.table, face, size, &euros, room, &table, &error)), Answer{.Succeeded, 3})
 		for line, index in lines[:3] {
@@ -410,8 +410,8 @@ the_bounds_hold_at_each_size :: proc(t: ^testing.T) {
 	if !placed_ok do return
 	defer _ = os.memory_free(placed_slab)
 	placed := ([^]text_rendering.Placed_Glyph)(raw_data(placed_slab))[:text_rendering.TEXT_LIMIT]
-	for size in ([?]i64{text_rendering.TEXT_SIZE_MINIMUM, text_rendering.TEXT_SIZE_LIMIT}) {
-		for face in ([?]text_rendering.Face{.Interface, .Interface_Bold, .Cells}) {
+	for size in (i64.[text_rendering.TEXT_SIZE_MINIMUM, text_rendering.TEXT_SIZE_LIMIT]) {
+		for face in (text_rendering.Face.[.Interface, .Interface_Bold, .Cells]) {
 			table := system.Table_To_Append(text_rendering.Placed_Glyph){records = raw_data(placed), count = 0, capacity = u64(len(placed))}
 			testing.expect_value(t, answer_of(shape_text(&outlines.table, i64(face), size, &wide_text, &table, &error)), Answer{.Succeeded, i64(text_rendering.TEXT_LIMIT)})
 			sum: i64
@@ -555,7 +555,7 @@ a_font_that_lies_keeps_the_bounds :: proc(t: ^testing.T) {
 		defer test_outlines_free(&outlines)
 		switch lie {
 		case .Advance_Of_The_Largest:
-			for line in ([?]int{size, text_rendering.TEXT_SIZE_LIMIT}) {
+			for line in (int.[size, text_rendering.TEXT_SIZE_LIMIT]) {
 				_, _ = shape_through_module(t, &outlines, "W", line, placed[:])
 				testing.expect(t, placed[0].advance == i32(line), "largest advance must clamp to one line")
 			}
@@ -813,7 +813,7 @@ stack_calls_measure :: proc(t: ^testing.T, outlines: ^Test_Outlines) {
 	testing.expect(t, p_ok && l_ok)
 	if !(p_ok && l_ok) do return
 	ranges := [4]text_rendering.Text_Range{{start = 0, count = u32(len(line))}, {start = 0, count = u32(len(text))}, {start = 3, count = 40}, {start = 0, count = 0}}
-	for face in ([?]i64{i64(text_rendering.Face.Interface), i64(text_rendering.Face.Cells_Bold)}) {
+	for face in (i64.[i64(text_rendering.Face.Interface), i64(text_rendering.Face.Cells_Bold)]) {
 		for export in 0 ..< 3 {
 			// The exports over the bytes of the caller.
 			call := Stack_Call {
@@ -1089,7 +1089,7 @@ the_exports_over_the_fonts_of_the_process :: proc(t: ^testing.T) {
 	// The answers: the line of the export is the line of the package.
 	spacing, ok := text_rendering.spacing_of(.Interface, int(size))
 	testing.expect(t, ok)
-	for line in ([?]string{devanagari, "שלום (abc) بيت", "é q̣̂ 中文 ⬛", "Settings"}) {
+	for line in (string.[devanagari, "שלום (abc) بيت", "é q̣̂ 中文 ⬛", "Settings"]) {
 		bytes := bytes_to_read_string(line)
 		placed_table.count = 0
 		count := value_of(line_shape(iface, size, &bytes, &placed_table, &error))
@@ -1171,7 +1171,7 @@ the_exports_over_the_fonts_of_the_process :: proc(t: ^testing.T) {
 	testing.expect(t, lp_ok)
 	if !lp_ok do return
 	long_range := [1]text_rendering.Text_Range{{start = 0, count = u32(len(long_line))}}
-	for face in ([?]i64{iface, i64(text_rendering.Face.Cells_Bold)}) {
+	for face in (i64.[iface, i64(text_rendering.Face.Cells_Bold)]) {
 		for export in 3 ..< 8 {
 			call := Stack_Call {
 				face     = face,

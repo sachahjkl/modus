@@ -128,7 +128,7 @@ test_enum_border_parsers_refuse_zero_and_unknown_values :: proc(t: ^testing.T) {
 	if _, ok := bridge_permission_from_word(max(u64)); ok {
 		testing.fail_now(t, "bridge_permission_from_word accepted max(u64)")
 	}
-	bad_masks := [?]u64{0, 1, 1 << 6, 1 << 63, BRIDGE_PERMISSION_KNOWN_MASK | 1, BRIDGE_PERMISSION_KNOWN_MASK | (1 << 7), max(u64)}
+	bad_masks := u64.[0, 1, 1 << 6, 1 << 63, BRIDGE_PERMISSION_KNOWN_MASK | 1, BRIDGE_PERMISSION_KNOWN_MASK | (1 << 7), max(u64)]
 	for mask in bad_masks {
 		if _, ok := bridge_permissions_from_word(mask); ok {
 			testing.fail_now(t, "bridge_permissions_from_word accepted invalid mask")
@@ -531,7 +531,7 @@ test_lex_line_classification_is_a_strict_read_only_allowlist :: proc(t: ^testing
 
 	// Comments, second lines, pipes, chains and nested calls are refused:
 	// a comment can no longer hide the call after it.
-	malformed := [?]string {
+	malformed := string .[
 		"# comment\nplans.apply(1)",
 		"-- comment\nstorage.write(\"a\", \"b\")",
 		"// comment\nsettings.appearance(1)",
@@ -571,7 +571,7 @@ test_lex_line_classification_is_a_strict_read_only_allowlist :: proc(t: ^testing
 		"monitor.count(blake3:00)",
 		"monitor.count(blake3:" + "AA" + "00000000000000000000000000000000000000000000000000000000000000)",
 		"monitor.count(.a.b)",
-	}
+	]
 	for line in malformed {
 		testing.expect(t, classify(line) == .Malformed, "malformed line was not refused")
 	}
@@ -581,7 +581,7 @@ test_lex_line_classification_is_a_strict_read_only_allowlist :: proc(t: ^testing
 	testing.expect_value(t, classify(`monitor.counts("a\") plans.apply("b")`), Lex_Line_Class.Malformed)
 
 	// One call of an export outside the read-only list waits for the principal.
-	needs_approval := [?]string {
+	needs_approval := string .[
 		"plans.apply(1)",
 		"plans.apply()",
 		"plans.apply",
@@ -605,21 +605,21 @@ test_lex_line_classification_is_a_strict_read_only_allowlist :: proc(t: ^testing
 		"manual.running()",
 		"manual.edges()",
 		"unknown.export()",
-	}
+	]
 	for line in needs_approval {
 		testing.expect(t, classify(line) == .Requires_Principal_Approval, "line was not held for approval")
 	}
 
 	// No export that changes a state is on the read-only list.
 	for entry in READ_ONLY_EXPORTS {
-		for word in ([?]string{"apply", "rollback", "write", "set", "attach", "detach", "indicator", "load", "update", "register", "revoke", "notify", "ask", "open", "hold", "release"}) {
+		for word in (string.["apply", "rollback", "write", "set", "attach", "detach", "indicator", "load", "update", "register", "revoke", "notify", "ask", "open", "hold", "release"]) {
 			testing.expect(t, !contains_word(entry.export, word), "read-only export contains mutating word")
 		}
 		testing.expect(t, entry.service != "storage" && entry.service != "settings" && entry.service != "debugger" && entry.service != "collector", "mutating service is on read-only list")
 	}
 
 	// Read-only calls with literal arguments run, last.
-	read_only := [?]string {
+	read_only := string .[
 		"monitor.processes()",
 		"monitor.processes",
 		"  monitor.processes ( )  ",
@@ -632,7 +632,7 @@ test_lex_line_classification_is_a_strict_read_only_allowlist :: proc(t: ^testing
 		"manual.modules()",
 		"manual.exports(\"monitor\")",
 		"manual.signature(\"monitor\", 1)",
-	}
+	]
 	for line in read_only {
 		testing.expect(t, classify(line) == .Read_Only, "read-only line was not accepted")
 	}
@@ -658,7 +658,7 @@ test_authorization_enforces_permissions_wide_grants_and_principal_approval :: pr
 
 	// 1. plans.apply and plans.rollback ALWAYS stop with
 	// Awaiting_Principal_Approval: the request has no flag that can change it.
-	for line in ([?]string{"plans.apply(1)", "plans.apply()", "plans.rollback()", "plans.rollback(1)"}) {
+	for line in (string.["plans.apply(1)", "plans.apply()", "plans.rollback()", "plans.rollback(1)"]) {
 		req := Bridge_Authorization_Request {
 			command  = .Eval_Lex,
 			now_ms   = 2_000,
@@ -670,7 +670,7 @@ test_authorization_enforces_permissions_wide_grants_and_principal_approval :: pr
 	}
 
 	// 2. A comment, a second line or a chain is refused, never run.
-	for line in ([?]string{"# comment\nplans.apply(1)", "-- comment\nstorage.write(\"a\", \"b\")", "// comment\nsettings.appearance(1)", "monitor.processes() |> plans.apply()"}) {
+	for line in (string.["# comment\nplans.apply(1)", "-- comment\nstorage.write(\"a\", \"b\")", "// comment\nsettings.appearance(1)", "monitor.processes() |> plans.apply()"]) {
 		req := Bridge_Authorization_Request {
 			command  = .Eval_Lex,
 			now_ms   = 2_000,

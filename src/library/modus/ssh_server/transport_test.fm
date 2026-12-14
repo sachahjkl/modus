@@ -103,7 +103,7 @@ transport_guess :: proc(t: ^testing.T) {
 	defer runtime.heap_free(s)
 	wire: [512]u8
 	padding: [16]u8
-	ignored := [?]u8{u8(ssh.Message_Type.Ignore),0,0,0,1,7}
+	ignored := u8.[u8(ssh.Message_Type.Ignore),0,0,0,1,7]
 	for wrong in 0 ..< 3 {
 		destroy(s)
 		s.phase = .Proposal
@@ -117,7 +117,7 @@ transport_guess :: proc(t: ^testing.T) {
 		ssh.encode_raw(&proposal, cookie[:])
 		ssh.encode_ssh_string(&proposal, "other," + ssh.ALG_KEX if wrong == 1 else ssh.ALG_KEX)
 		ssh.encode_ssh_string(&proposal, "other," + ssh.ALG_HOST_KEY if wrong == 2 else ssh.ALG_HOST_KEY)
-		for name in ([?]string{ssh.ALG_CIPHER, "none", "none", ""}) {
+		for name in (string.[ssh.ALG_CIPHER, "none", "none", ""]) {
 			ssh.encode_ssh_string(&proposal, name)
 			ssh.encode_ssh_string(&proposal, name)
 		}

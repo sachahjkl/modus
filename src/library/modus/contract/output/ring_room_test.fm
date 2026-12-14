@@ -17,7 +17,7 @@ a_read_past_the_write_breaks_the_ring :: proc(t: ^testing.T) {
 	Case :: struct {
 		write, read: u32,
 	}
-	cases := [?]Case{{10, 11}, {0, 1}, {CAPACITY + 1, 0}, {max(u32), max(u32) - CAPACITY - 1}}
+	cases := Case.[{10, 11}, {0, 1}, {CAPACITY + 1, 0}, {max(u32), max(u32) - CAPACITY - 1}]
 	for item in cases {
 		for pace in Wiring_Pace {
 			room := ring_room_of(item.write, item.read, CAPACITY, 1, pace)
@@ -63,12 +63,12 @@ the_step_of_a_write_follows_the_rings_that_hold_it :: proc(t: ^testing.T) {
 @(test)
 a_hostile_writer_is_refused_before_a_read :: proc(t: ^testing.T) {
 	CAPACITY :: 32
-	for write in ([?]u32{CAPACITY + 1, max(u32)}) {
+	for write in (u32.[CAPACITY + 1, max(u32)]) {
 		fault, refusal := reader_ring_fault_of(write, 0, CAPACITY, 0, 0, CAPACITY)
 		testing.expect_value(t, fault, Reader_Ring_Fault.Count_Past_Capacity)
 		testing.expect_value(t, refusal, errors.error_make(.Bad_Value, .Records, 0, i64(write), CAPACITY))
 	}
-	for completions in ([?]u32{CAPACITY, CAPACITY + 1, max(u32)}) {
+	for completions in (u32.[CAPACITY, CAPACITY + 1, max(u32)]) {
 		fault, refusal := reader_ring_fault_of(1, 0, CAPACITY, completions, 0, CAPACITY)
 		testing.expect_value(t, fault, Reader_Ring_Fault.Completions_Full)
 		testing.expect_value(t, refusal, errors.error_make(.Full, .Records, 0, i64(completions), CAPACITY))
@@ -86,12 +86,12 @@ a_hostile_writer_is_refused_before_a_read :: proc(t: ^testing.T) {
 @(test)
 a_gap_count_stops_at_its_largest_count :: proc(t: ^testing.T) {
 	CAPACITY :: 32
-	for filtered in ([?]bool{false, true}) {
+	for filtered in (bool.[false, true]) {
 		most := gap_count_most(filtered)
 		at_most := Gap_State{count = most, first = 7}
 		after, step := gap_after_refused_record(at_most, 9, filtered)
 		testing.expect(t, step == .Past_The_Count && after == at_most, "filtered %v: the largest count gave %v and %v")
-		for count in ([?]u32{1, CAPACITY - 1, CAPACITY, most - 1}) {
+		for count in (u32.[1, CAPACITY - 1, CAPACITY, most - 1]) {
 			after, step = gap_after_refused_record({count = count, first = 7}, 9, filtered)
 			testing.expect(t, step == .Counted && after.count == count + 1 && after.first == 7, "filtered %v: the count %d gave %v and %v")
 		}
@@ -224,14 +224,14 @@ a_record_that_each_ring_refused_is_discarded :: proc(t: ^testing.T) {
 		written:   u64,
 		discarded: u64,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{rings = {.Refuses, .Refuses, .Refuses}, written = 10, discarded = 3},
 		{rings = {.Refuses, .Broken, .Refuses}, written = 10, discarded = 3},
 		{rings = {.Room, .Room, .Room}, skips = {true, true, true}, written = 10, discarded = 3},
 		{rings = {.Refuses, .Room, .Refuses}, skips = {false, true, false}, written = 10, discarded = 3},
 		{rings = {.Refuses, .Room, .Refuses}, written = 11, discarded = 2},
 		{rings = {.Room, .Room, .Room}, written = 11, discarded = 2},
-	}
+	]
 	for item in cases {
 		taken := false
 		for room, index in item.rings {
@@ -259,7 +259,7 @@ a_reader_waits_for_its_full_ring_on_the_words :: proc(t: ^testing.T) {
 		now, deadline: u64,
 		step:          Full_Wait_Step,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// A read past the write, and a count one past the capacity.
 		{write = 5, read = 6, now = 0, deadline = 10, step = .Broken},
 		{write = CAPACITY + 1, read = 0, writer_waits = true, now = 0, deadline = 10, step = .Broken},
@@ -277,7 +277,7 @@ a_reader_waits_for_its_full_ring_on_the_words :: proc(t: ^testing.T) {
 		{write = CAPACITY, read = 0, writer_waits = true, now = 0, deadline = 10, step = .Held},
 		{write = CAPACITY - 1, read = max(u32), writer_waits = true, now = 20, deadline = 10, step = .Held},
 		{write = 0, read = 0, now = 0, deadline = max(u64), step = .Wait},
-	}
+	]
 	// No end, and an end that ended, whatever the counters say: hostile,
 	// full with the writer that waits, past the deadline.
 	for item in cases {

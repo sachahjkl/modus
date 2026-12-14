@@ -512,7 +512,7 @@ parse_refusals_with_their_places :: proc(t: ^testing.T) {
 		column:  u32,
 		form:    string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"f(", .Line_Ends_Too_Soon, 3, "f(!Line_Ends_Too_Soon)"},
 		{"f(1", .Comma_Or_Close_Missing, 4, "f(1, !Comma_Or_Close_Missing)"},
 		{"f(1,", .Line_Ends_Too_Soon, 5, "f(1, !Line_Ends_Too_Soon)"},
@@ -562,7 +562,7 @@ parse_refusals_with_their_places :: proc(t: ^testing.T) {
 		{"where(t, a < ", .Condition_Head_Refused, 10, "where(t, [!No_Value])"},
 		{"where(t, a = 1", .Comma_Or_Close_Missing, 15, "where(t, [a = 1], !Comma_Or_Close_Missing)"},
 		{"where(t, a = (1", .Close_Parenthesis_Missing, 16, "where(t, [a = !Close_Parenthesis_Missing(1)])"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -625,7 +625,7 @@ parse_trees_of_each_form :: proc(t: ^testing.T) {
 		text: string,
 		form: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"42", "42"},
 		{"0", "0"},
 		{"9223372036854775807", "9223372036854775807"},
@@ -662,7 +662,7 @@ parse_trees_of_each_form :: proc(t: ^testing.T) {
 		{".french", ".french"},
 		{"settings.set(keyboard_layout = .french)", "settings.set(keyboard_layout = .french)"},
 		{"f(.a_1, b = .c)", "f(.a_1, b = .c)"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -775,14 +775,14 @@ parse_places_and_conditions :: proc(t: ^testing.T) {
 		text:         string,
 		member_alone: bool,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"where(t, level = Warning)", true},
 		{"where(t, level = Warning )", true},
 		{"where(t, level = Warning, 1)", true},
 		{"where(t, level = Warning + 1)", false},
 		{"where(t, level = Warning(1))", false},
 		{"where(t, level = \"Warning\")", true},
-	}
+	]
 	for item in cases {
 		tree = parse_of(item.text)
 		cond_idx := node_children(tree, tree.root)[1]
@@ -807,7 +807,7 @@ parse_native_pipe_and_placeholders :: proc(t: ^testing.T) {
 		text: string,
 		form: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"processes() |> where(name = \"server\")", "(processes() |> where([name = \"server\"]))"},
 		{"processes() |> where(_, name = \"server\")", "(processes() |> where(_, [name = \"server\"]))"},
 		{"processes() |> columns(name, slot)", "(processes() |> columns({name, slot}))"},
@@ -822,7 +822,7 @@ parse_native_pipe_and_placeholders :: proc(t: ^testing.T) {
 		{"f(n = x |> g)", "f(n = (x |> g()))"},
 		{"{a = x |> g, b = 2}", "#{a = (x |> g()), b = 2}"},
 		{"let a = x |> g in a |> h", "let(a = (x |> g()); (@a |> h()))"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -842,7 +842,7 @@ parse_native_pipe_and_placeholders :: proc(t: ^testing.T) {
 		text:    string,
 		refusal: Refusal,
 	}
-	refusals := [?]Refusal_Case {
+	refusals := Refusal_Case .[
 		{"|> f", .Pipe_No_Left},
 		{"a |>", .Pipe_Line_End},
 		{"a |> 12", .Pipe_Not_A_Call},
@@ -861,7 +861,7 @@ parse_native_pipe_and_placeholders :: proc(t: ^testing.T) {
 		{"a |> f(g(_))", .Placeholder_Nested},
 		{"f(_)", .Placeholder_Without_Pipe},
 		{"a |> f(1,2,3,4,5,6,7,8,9,10,11,12)", .Too_Many_Arguments},
-	}
+	]
 	for item in refusals {
 		rt := parse_of(item.text)
 		testing.expect(t, rt.refusal.refusal == item.refusal, "pipe refusal mismatch")
@@ -877,7 +877,7 @@ parse_flag_sets :: proc(t: ^testing.T) {
 		text: string,
 		form: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{".read | .write", "(.read | .write)"},
 		{".read|.write", "(.read | .write)"},
 		{".read | .write | .run", "((.read | .write) | .run)"},
@@ -891,7 +891,7 @@ parse_flag_sets :: proc(t: ^testing.T) {
 		{"a|>f", "(a |> f())"},
 		{"a | b |> f", "((a | b) |> f())"},
 		{"store(\"kiln\", .Read | .Write)", "store(\"kiln\", (.Read | .Write))"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -908,7 +908,7 @@ parse_refusals_of_the_forms :: proc(t: ^testing.T) {
 		column:  u32,
 		form:    string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"{", .Literal_Name_Missing, 2, "#{!Literal_Name_Missing}"},
 		{"{= 1}", .Literal_Name_Missing, 2, "#{!Literal_Name_Missing}"},
 		{"{1}", .Literal_Name_Missing, 2, "#{!Literal_Name_Missing}"},
@@ -950,7 +950,7 @@ parse_refusals_of_the_forms :: proc(t: ^testing.T) {
 		{"_ = 1", .Word_As_Name, 1, "!Word_As_Name"},
 		{"let = 1", .Word_As_Name, 1, "!Word_As_Name"},
 		{"with = 1", .Word_As_Name, 1, "!Word_As_Name"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -1024,7 +1024,7 @@ parse_trees_of_the_forms :: proc(t: ^testing.T) {
 		text: string,
 		form: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"{a = 1}", "#{a = 1}"},
 		{"{ a = 1 , b = 2 }", "#{a = 1, b = 2}"},
 		{"{a = 1, b = \"x\", c = f(2)}", "#{a = 1, b = \"x\", c = f(2)}"},
@@ -1045,7 +1045,7 @@ parse_trees_of_the_forms :: proc(t: ^testing.T) {
 		{"let a = 1 in f(a = a)", "let(a = 1; f(a = @a))"},
 		{"let a = 1 in b", "let(a = 1; b)"},
 		{"let a = a in a", "let(a = @a; @a)"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -1094,7 +1094,7 @@ parse_refusals_of_functions_and_lists :: proc(t: ^testing.T) {
 		column:  u32,
 		form:    string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"(1) => 2", .Parameter_Name_Missing, 2, "fn(!Parameter_Name_Missing)"},
 		{"(x,) => 1", .Parameter_Name_Missing, 4, "fn(x, !Parameter_Name_Missing)"},
 		{"(, x) => 1", .Parameter_Name_Missing, 2, "fn(!Parameter_Name_Missing)"},
@@ -1121,7 +1121,7 @@ parse_refusals_of_functions_and_lists :: proc(t: ^testing.T) {
 		{"[,1]", .Unexpected, 2, "[!Unexpected]"},
 		{"]", .Unexpected, 1, "!Unexpected"},
 		{"[1})", .List_Close_Missing, 3, "[1, !List_Close_Missing]"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -1140,7 +1140,7 @@ parse_trees_of_functions_and_lists :: proc(t: ^testing.T) {
 		text: string,
 		form: string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"(x) => x + 1", "fn(x => (@x + 1))"},
 		{"() => 1", "fn( => 1)"},
 		{"( ) => 1", "fn( => 1)"},
@@ -1164,7 +1164,7 @@ parse_trees_of_functions_and_lists :: proc(t: ^testing.T) {
 		{"(a) + 1", "(a + 1)"},
 		{"(x)", "x"},
 		{"f(x) + 1", "(f(x) + 1)"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -1209,7 +1209,7 @@ parse_comments :: proc(t: ^testing.T) {
 		column:  u32,
 		form:    string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"1 + 2 // three", .None, 0, "(1 + 2)"},
 		{"f(1) // f(2", .None, 0, "f(1)"},
 		{"x = 1 // a variable", .None, 0, "1"},
@@ -1221,7 +1221,7 @@ parse_comments :: proc(t: ^testing.T) {
 		{"/", .Unexpected, 1, "!Unexpected"},
 		{"1 / / 2", .Unexpected, 5, "(1 / !Unexpected)"},
 		{"/ / 2", .Unexpected, 1, "!Unexpected"},
-	}
+	]
 	for item in cases {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -1282,7 +1282,7 @@ parse_layer5_forms_and_refusals :: proc(t: ^testing.T) {
 		refusal: Refusal,
 		column:  u32,
 	}
-	refusals := [?]Refusal_Case {
+	refusals := Refusal_Case .[
 		{"blake3:", .Hash_Not_Valid, 1},
 		{"blake3:0", .Hash_Not_Valid, 1},
 		{"blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde", .Hash_Not_Valid, 1},
@@ -1300,7 +1300,7 @@ parse_layer5_forms_and_refusals :: proc(t: ^testing.T) {
 		{"{then = 1}", .Word_As_Name, 2},
 		{"let else = 1 in 2", .Word_As_Name, 5},
 		{"(true) => 1", .Word_As_Name, 2},
-	}
+	]
 	for item in refusals {
 		tree := parse_of(item.text)
 		testing.expect(t, tree.refusal.refusal == item.refusal && tree.refusal.place.column == item.column, "layer5 refusal mismatch")
@@ -1310,7 +1310,7 @@ parse_layer5_forms_and_refusals :: proc(t: ^testing.T) {
 		text: string,
 		form: string,
 	}
-	forms := [?]Form_Case {
+	forms := Form_Case .[
 		{VALID_HASH, VALID_HASH},
 		{"module(" + VALID_HASH + ")", "module(" + VALID_HASH + ")"},
 		{"declaration(" + VALID_HASH + ")", "declaration(" + VALID_HASH + ")"},
@@ -1325,7 +1325,7 @@ parse_layer5_forms_and_refusals :: proc(t: ^testing.T) {
 		{"({good = 42, bad = 1 / 0}).good", "#{good = 42, bad = (1 / 0)}.good"},
 		{"(r with {a = 1}).a", "(r with #{a = 1}).a"},
 		{"import(\"pins.lex\").gt.tree", "import(\"pins.lex\").gt.tree"},
-	}
+	]
 	for item in forms {
 		tree := parse_of(item.text)
 		form := tree_form(tree, tree.root)
@@ -1396,7 +1396,7 @@ lex_v2_l4_parser_forms_and_refusals :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expect_value(t, string(buf[:w]), "a\\b\"c$dA😀")
 
-	bad_escapes := [?]string{
+	bad_escapes := string.[
 		`\q`,
 		`\n`,
 		`\r`,
@@ -1415,7 +1415,7 @@ lex_v2_l4_parser_forms_and_refusals :: proc(t: ^testing.T) {
 		`\u{110000}`,
 		`\u{41`,
 		`\u41`,
-	}
+	]
 	for bad in bad_escapes {
 		_, _, bok := decode_text_escapes(bad, buf[:])
 		testing.expect(t, !bok, "bad escape should be refused")
@@ -1426,7 +1426,7 @@ lex_v2_l4_parser_forms_and_refusals :: proc(t: ^testing.T) {
 		text:    string,
 		refusal: Refusal,
 	}
-	bad_cases := [?]Refusal_Case {
+	bad_cases := Refusal_Case .[
 		{`"bad \q"`, .Escape_Not_Valid},
 		{`"ctl \n"`, .Escape_Not_Valid},
 		{`"ctl \r"`, .Escape_Not_Valid},
@@ -1445,7 +1445,7 @@ lex_v2_l4_parser_forms_and_refusals :: proc(t: ^testing.T) {
 		{`({ a, a }) => a`, .Pattern_Field_Twice},
 		{`({ ..., a }) => a`, .Pattern_Rest_Not_Last},
 		{`(r @ x) => r`, .Pattern_At_Missing_Brace},
-	}
+	]
 	bufs, _ := memory.arena_allocate(arena, Console_Tree_Buffers)
 	tree, _ := memory.arena_allocate(arena, Syntax_Tree)
 	for bc in bad_cases {
@@ -1454,7 +1454,7 @@ lex_v2_l4_parser_forms_and_refusals :: proc(t: ^testing.T) {
 	}
 
 	// Accepted forms & precedence.
-	ok_cases := [?]string {
+	ok_cases := string .[
 		`"hello \"world\" \\ \$1 \u{41}"`,
 		`"a ${1 + 2} b ${"nested"} c"`,
 		`!true && false || 1 = 1`,
@@ -1463,7 +1463,7 @@ lex_v2_l4_parser_forms_and_refusals :: proc(t: ^testing.T) {
 		`let whole @ { a, b } = r in a`,
 		`({ a, b = 2 }) => a + b`,
 		`(r @ { a, ... }) => a`,
-	}
+	]
 	for src in ok_cases {
 		parse_console(src, {}, bufs, tree)
 		testing.expect(t, tree.refusal.refusal == .None, "L4 valid form refused")
@@ -1477,7 +1477,7 @@ lex_v3_grammar_parse_and_refusals :: proc(t: ^testing.T) {
 		text:    string,
 		refusal: Refusal,
 	}
-	bad_cases := [?]Bad_Case {
+	bad_cases := Bad_Case .[
 		{`{ a.b = 1, a.b = 2 }`, .Literal_Field_Twice},
 		{`{ a = { b = 1 }, a.b = 2 }`, .Literal_Path_Conflict},
 		{`{ a.b = 1, a = { b = 2 } }`, .Literal_Path_Conflict},
@@ -1501,7 +1501,7 @@ lex_v3_grammar_parse_and_refusals :: proc(t: ^testing.T) {
 		{`(x: Text[MiB]) => x`, .Param_Unit_Not_Valid},
 		{`(x: Integer[MiB 1]) => x`, .Param_Unit_Not_Valid},
 		{`({ x: BadKind }) => x`, .Param_Kind_Unknown},
-	}
+	]
 	bufs, _ := memory.arena_allocate(arena, Console_Tree_Buffers)
 	tree, _ := memory.arena_allocate(arena, Syntax_Tree)
 	for bc in bad_cases {
@@ -1509,7 +1509,7 @@ lex_v3_grammar_parse_and_refusals :: proc(t: ^testing.T) {
 		testing.expect(t, tree.refusal.refusal == bc.refusal, "v3 refusal mismatch")
 	}
 
-	ok_cases := [?]string {
+	ok_cases := string .[
 		`{ host, port, src }`,
 		`{ host, port = 8080 }`,
 		`plan with { display.font = .spleen, net.port = 8080 }`,
@@ -1522,7 +1522,7 @@ lex_v3_grammar_parse_and_refusals :: proc(t: ^testing.T) {
 		`cfg.net.port ?? fallback.port ?? 8080`,
 		`(src: Tree_Ref, size: Integer[MiB], opt: Enum = .Speed) => size`,
 		`({ src: Tree_Ref, opt: Enum = .Speed, ... }) => src`,
-	}
+	]
 	for src in ok_cases {
 		parse_console(src, {}, bufs, tree)
 		testing.expect(t, tree.refusal.refusal == .None, "v3 valid form refused")

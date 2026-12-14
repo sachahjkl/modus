@@ -48,7 +48,7 @@ cldr_tags_refuse_malformed_and_canonicalize_aliases :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref, Tag_Refusal.Too_Many_Variants)
 
 	// Canonical alias mappings (`iw`->`he`, `in`->`id`, `ji`->`yi`, `mo`->`ro`, `sr-YU`->`sr-RS`, `FR-latn-ca`->`fr-Latn-CA`).
-	cases := [?][2]string{
+	cases := ([2]string).[
 		{"iw", "he"},
 		{"in", "id"},
 		{"ji", "yi"},
@@ -56,7 +56,7 @@ cldr_tags_refuse_malformed_and_canonicalize_aliases :: proc(t: ^testing.T) {
 		{"sr-YU", "sr-RS"},
 		{"FR-latn-ca", "fr-Latn-CA"},
 		{"en-1997-1996", "en-1996-1997"},
-	}
+	]
 	buf: [CLDR_TAG_TEXT_LIMIT]u8
 	for pair in cases {
 		parsed, ok_ref := cldr_tag_parse(pair[0])
@@ -92,12 +92,12 @@ compiled_english_mf2_messages_format_plurals_and_refuse_faults :: proc(t: ^testi
 		count:    u64,
 		expected: string,
 	}
-	cases := [?]Plural_Case{
+	cases := Plural_Case.[
 		{0, "0 blocks"},
 		{1, "1 block"},
 		{2, "2 blocks"},
 		{max(u64), "18446744073709551615 blocks"},
-	}
+	]
 	for c in cases {
 		args := [1]Message_Arg{{kind = .Unsigned, unsigned_value = c.count}}
 		n, fmt_ref := message_table_format(table, u32(English_Message_Id.Disk_Blocks_Free), args[:], out[:])
@@ -134,7 +134,7 @@ compiled_english_mf2_messages_format_plurals_and_refuse_faults :: proc(t: ^testi
 	_, v_err := message_table_validate(corrupt)
 	testing.expect_value(t, v_err, Message_Resource_Refusal.Bad_Magic)
 
-	for version in ([?]u32{0, 99, max(u32)}) {
+	for version in (u32.[0, 99, max(u32)]) {
 		copy(corrupt, table)
 		byte_order.write_u32_little_endian(corrupt, 8, version)
 		_, v_err = message_table_validate(corrupt)
@@ -245,7 +245,7 @@ each_manifest_refuses_a_broken_format_header :: proc(t: ^testing.T) {
 		changed[place] ~= 0x20
 		testing.expect_value(t, language_pack_manifest_decode(changed[:], &decoded_language), Pack_Manifest_Refusal.Bad_Magic)
 	}
-	for version in ([?]u32{0, format_header.identity(.Language_Pack_Manifest).version + 1, max(u32)}) {
+	for version in (u32.[0, format_header.identity(.Language_Pack_Manifest).version + 1, max(u32)]) {
 		changed := language_bytes
 		byte_order.write_u32_little_endian(changed[:], 8, version)
 		testing.expect_value(t, language_pack_manifest_decode(changed[:], &decoded_language), Pack_Manifest_Refusal.Unsupported_Version)

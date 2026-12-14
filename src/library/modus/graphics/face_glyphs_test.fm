@@ -148,7 +148,7 @@ the_glyphs_of_the_tests_refuse_what_they_lack :: proc(t: ^testing.T) {
 		character:       rune,
 		scale, position: int,
 	}
-	refused := [?]Refused{{'A', 0, 0}, {'A', TEST_SCALE_COUNT + 1, 0}, {'A', 1, -1}, {'A', 1, 1}, {font_characters.ASCII_FIRST - 1, 1, 0}, {font_characters.ASCII_LAST + 1, 1, 0}, {'é', 1, 0}, {-1, 1, 0}}
+	refused := Refused.[{'A', 0, 0}, {'A', TEST_SCALE_COUNT + 1, 0}, {'A', 1, -1}, {'A', 1, 1}, {font_characters.ASCII_FIRST - 1, 1, 0}, {font_characters.ASCII_LAST + 1, 1, 0}, {'é', 1, 0}, {-1, 1, 0}]
 	for each in refused {
 		_, _, found := test_glyph(glyphs, each.character, each.scale, each.position)
 		testing.expect(t, !found, "character, scale, or position should not be in the copy")

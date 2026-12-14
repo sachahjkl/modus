@@ -237,7 +237,7 @@ the_outputs_of_a_lexicon_are_its_value :: proc(t: ^testing.T) {
 	files := []Test_File{{path = "pins.lex", content = pins_text("lexpkgs=lexpkgs")}, {tree = "lexpkgs", path = "lexicon.lex", content = LEXPKGS_LEXICON}}
 	expect_refusal(t, evaluate(evaluation_make(files), ROOT_LEXICON, "outputs.sub_outputs"), .Outputs_Read, "outputs")
 
-	for reserved in ([?]string{"inputs", "source", "outputs"}) {
+	for reserved in (string.["inputs", "source", "outputs"]) {
 		sub := lr_concat({"lexicon {\n  outputs = {\n    zstd = 1,\n    ", reserved, " = 2,\n  },\n}\n"})
 		reserved_files := []Test_File{{path = "pins.lex", content = pins_text("lexpkgs=lexpkgs")}, {tree = "lexpkgs", path = "lexicon.lex", content = sub}}
 		expect_refusal(t, evaluate(evaluation_make(reserved_files), ROOT_LEXICON, "outputs.zstd"), .Output_Name_Reserved, reserved, 4)
@@ -257,7 +257,7 @@ file_tree_names_the_source_object :: proc(t: ^testing.T) {
 	under_test := evaluation_make(nil)
 	under_test.config = {stack_bytes = REFERENCE_TEST_STACK}
 	blob := literal_of("file bytes")
-	for argument in ([?]string{hash_literal({}), "1", `"text"`, lr_concat({"module(", blob, ")"}), lr_concat({"file_tree(", blob, ")"})}) {
+	for argument in (string.[hash_literal({}), "1", `"text"`, lr_concat({"module(", blob, ")"}), lr_concat({"file_tree(", blob, ")"})]) {
 		source := lr_concat({"file_tree(", argument, ")"})
 		expect_refusal(t, evaluate(under_test, source, ""), .Type_Error, "file_tree", 1)
 	}
@@ -288,7 +288,7 @@ file_tree_names_the_source_object :: proc(t: ^testing.T) {
 @(test)
 an_input_with_a_reserved_name_is_refused :: proc(t: ^testing.T) {
 	_ = lr_arena_reset()
-	for reserved in ([?]string{"here", "file_tree", "github", "declaration", "inputs", "lexicon", "import"}) {
+	for reserved in (string.["here", "file_tree", "github", "declaration", "inputs", "lexicon", "import"]) {
 		root := lr_concat({"lexicon {\n  inputs = {\n    ", reserved, " = github(\"a/b\", branch = \"main\"),\n  },\n}\n"})
 		expect_refusal(t, evaluate(evaluation_make(nil), root, "inputs"), .Input_Name_Reserved, reserved, 3)
 	}
@@ -303,11 +303,11 @@ the_catalog_is_refused_in_a_lexicon :: proc(t: ^testing.T) {
 		source: string,
 		field:  string,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{"lexicon {\n  outputs = { default = catalog.c.module(\"main.c\") },\n}\n", "outputs.default"},
 		{"lexicon {\n  inputs = { modus = catalog },\n}\n", "inputs.modus"},
 		{"catalog\n", ""},
-	}
+	]
 	for item in cases {
 		expect_refusal(t, evaluate(evaluation_make(nil), item.source, item.field), .Unknown_Name, "modus.catalog")
 	}
@@ -350,15 +350,15 @@ an_input_is_a_source_or_a_declaration :: proc(t: ^testing.T) {
 	_ = lr_arena_reset()
 	two := "lexicon {\n  inputs = { lexpkgs = github(\"o/r\", branch = \"a\", tag = \"b\") },\n  outputs = { x = lexpkgs.zstd },\n}\n"
 	expect_refusal(t, evaluate(evaluation_make({{path = "pins.lex", content = pins_text("lexpkgs=lexpkgs")}}), two, "outputs.x"), .Type_Error, "branch and tag")
-	for value in ([?]string{"3", "\"lexpkgs\"", "{ kind = \"github\", repository = \"o/r\", branch = \"main\" }"}) {
+	for value in (string.["3", "\"lexpkgs\"", "{ kind = \"github\", repository = \"o/r\", branch = \"main\" }"]) {
 		root := lr_concat({"lexicon {\n  inputs = {\n    lexpkgs = ", value, ",\n  },\n  outputs = { x = lexpkgs.zstd },\n}\n"})
 		files := []Test_File{{path = "pins.lex", content = pins_text("lexpkgs=lexpkgs")}, {tree = "lexpkgs", path = "lexicon.lex", content = LEXPKGS_LEXICON}}
 		expect_refusal(t, evaluate(evaluation_make(files), root, "outputs.x"), .Type_Error, "lexpkgs", 3)
 	}
-	for value in ([?]string{
+	for value in (string.[
 		`{ kind = "git", address = "https://example.org/repo", branch = "main", provenance = .Source }`,
 		`{ kind = "github", repository = "o/r", branch = "main", provenance = .Source }`,
-	}) {
+	]) {
 		root := lr_concat({"lexicon { inputs = { lib = ", value, " } }"})
 		under_test := evaluation_make(nil)
 		serialized: [1024]u8
@@ -398,7 +398,7 @@ here_is_the_tree_of_its_own_declaration :: proc(t: ^testing.T) {
 		field: string,
 		tree:  string,
 	}
-	for item in ([?]Case{{"outputs.mine", "root"}, {"outputs.sub_tree", "sub"}, {"outputs.sub_imported", "sub"}, {"outputs.sub_function", "sub"}, {"outputs.sub_source", "sub"}}) {
+	for item in (Case.[{"outputs.mine", "root"}, {"outputs.sub_tree", "sub"}, {"outputs.sub_imported", "sub"}, {"outputs.sub_function", "sub"}, {"outputs.sub_source", "sub"}]) {
 		result := evaluate(under_test, root, item.field)
 		testing.expect(t, result.ok && result.value.kind == .Tree_Ref, "here() field must be Tree_Ref")
 		got, _ := hash_of(&under_test.workspace.evaluation, result.value)
@@ -645,7 +645,7 @@ an_input_override_replaces_the_pin :: proc(t: ^testing.T) {
 	expect_refusal(t, evaluate(under_test, lr_concat({"(", sub_ref, " with { inputs.modus = { name = \"forged\" } }).name"}), ""), .Type_Error, "modus")
 
 	// A whole reference crosses the output and cache borders without reading .name.
-	for replacement in ([?]string{"false", "{ name = \"forged\" }"}) {
+	for replacement in (string.["false", "{ name = \"forged\" }"]) {
 		bad := lr_concat({sub_ref, " with { inputs.modus = ", replacement, " }"})
 		lazy := evaluate(under_test, bad, "")
 		testing.expect(t, lazy.ok)
@@ -775,13 +775,13 @@ archive_input_uses_only_its_matching_pin :: proc(t: ^testing.T) {
 }`
 	expect_refusal(t, evaluate(evaluation_make(nil), `archive("http://example.org/lib.tar", provenance = .Source)`, ""), .Type_Error, "address")
 	expect_refusal(t, evaluate(evaluation_make(nil), ROOT, "outputs.x"), .Input_Not_Pinned, "lib", 2)
-	for fields in ([?]string{
+	for fields in (string.[
 		`address = "https://example.org/lib.tar"`,
 		`address = "https://example.org/lib.tar", bytes = "wrong"`,
 		`address = "https://example.org/other.tar", bytes = blake3:0100000000000000000000000000000000000000000000000000000000000000`,
 		`address = "https://example.org/lib.tar", bytes = blake3:0000000000000000000000000000000000000000000000000000000000000000`,
 		`address = "https://example.org/lib.tar", bytes = blake3:0100000000000000000000000000000000000000000000000000000000000000, branch = "main"`,
-	}) {
+	]) {
 		_ = lr_arena_reset()
 		content := lr_concat({"{ lib = { ", fields, ", tree = ", literal_of("lib"), " } }"})
 		under_test := evaluation_make({{path = "pins.lex", content = content}})
@@ -839,12 +839,12 @@ git_input_requires_an_exact_branch_pin :: proc(t: ^testing.T) {
   outputs = { x = lib.zstd },
 }`
 	FIELDS :: `address = "https://github.com/a/b", branch = "main", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e", `
-	for fields in ([?]string{
+	for fields in (string.[
 		`address = "https://github.com/a/c", branch = "main", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"`,
 		`address = "https://github.com/a/b", branch = "other", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"`,
 		`address = "https://github.com/a/b", branch = "main", commit = "0000000000000000000000000000000000000000"`,
 		`address = "https://github.com/a/b", branch = "main", commit = "short"`,
-	}) {
+	]) {
 		_ = lr_arena_reset()
 		pins := lr_concat({"{ lib = { ", fields, ", tree = ", literal_of("lib"), " } }"})
 		expect_refusal(t, evaluate(evaluation_make({{path = "pins.lex", content = pins}}), ROOT, "outputs.x"), .Type_Error, "pins.lex", 2)
@@ -856,19 +856,19 @@ git_input_requires_an_exact_branch_pin :: proc(t: ^testing.T) {
 		{tree = "nested", path = "lexicon.lex", content = ROOT},
 		{tree = "nested", path = "pins.lex", content = pins},
 	})
-	for source in ([?]string{
+	for source in (string.[
 		`github("a/b")`,
 		`github("a/b", tag = "main")`,
 		`github("a/b", path = "", branch = "main")`,
 		`git("https://github.com/a/b", branch = "main", path = "sub")`,
 		`git("https://github.com/a/b", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e")`,
-	}) {
+	]) {
 		root := lr_concat({"lexicon { inputs = { lib = ", source, " }, outputs = { x = lib.zstd } }"})
 		expect_refusal(t, evaluate(under_test, root, "outputs.x"), .Tree_Absent, literal_of("lib"))
 	}
 	nested := lr_concat({"declaration(", literal_of("nested"), ").x"})
 	expect_refusal(t, evaluate(under_test, nested, ""), .Tree_Absent, literal_of("lib"), 2)
-	for fields in ([?]string{"", lr_concat({FIELDS, `path = "sub", `})}) {
+	for fields in (string.["", lr_concat({FIELDS, `path = "sub", `})]) {
 		local := lr_concat({"{ lib = { ", fields, "tree = ", literal_of("lib"), " } }"})
 		folder := evaluation_make({{path = "pins.lex", content = local}})
 		expect_refusal(t, evaluate(folder, ROOT, "outputs.x"), .Tree_Absent, literal_of("lib"), 2)
@@ -898,7 +898,7 @@ git_tag_requires_the_exact_name :: proc(t: ^testing.T) {
 
 @(test)
 release_input_checks_the_initial_address :: proc(t: ^testing.T) {
-	for item in ([?]struct { call, field: string }{
+	for item in ((struct { call, field: string }).[
 		{`github_release("a/b/c", "v1", "x.tar", .Source)`, "repository"},
 		{`github_release("a/..", "v1", "x.tar", .Source)`, "repository"},
 		{`github_release("a/b", "", "x.tar", .Source)`, "tag"},
@@ -907,7 +907,7 @@ release_input_checks_the_initial_address :: proc(t: ^testing.T) {
 		{`github_release("a/b", "v1", "..", .Source)`, "file"},
 		{`github_release("a/b", "v1", "dir/x.tar", .Source)`, "file"},
 		{`github_release("a/b", "v1", "x.tar", .Unknown)`, "provenance"},
-	}) {
+	]) {
 		_ = lr_arena_reset()
 		expect_refusal(t, evaluate(evaluation_make(nil), item.call, ""), .Type_Error, item.field)
 	}
@@ -924,7 +924,7 @@ release_input_checks_the_initial_address :: proc(t: ^testing.T) {
   inputs = { lib = { kind = "github_release", repository = "a/b", tag = "v/1+", file = "é #?%.tar", provenance = .Source, address = "https://github.com/a/b/releases/download/v%2F1%2B/%C3%A9%20%23%3F%25.tar" } },
   outputs = { x = lib.zstd },
 }`
-	for address in ([?]string{"https://release-assets.githubusercontent.com/download", "https://github.com/a/b/releases/download/v%2F1%2B/%C3%A9%20%23%3F%25.tar"}) {
+	for address in (string.["https://release-assets.githubusercontent.com/download", "https://github.com/a/b/releases/download/v%2F1%2B/%C3%A9%20%23%3F%25.tar"]) {
 		_ = lr_arena_reset()
 		content := lr_concat({`{ lib = { address = "`, address, `", bytes = `, literal_of("download"), ", tree = ", literal_of("lib"), " } }"})
 		folder := evaluation_make({{path = "pins.lex", content = content}})
@@ -983,12 +983,12 @@ lexicon { inputs = { left = shared, right = shared }, outputs = { first = left, 
 	}
 	testing.expect(t, identities[0] != identities[1] && identities[0] == identities[2])
 
-	for source in ([?]string{
+	for source in (string.[
 		`github("a/wrong", branch = "main")`,
 		`github("a/new", branch = "other")`,
 		`github("a/new", tag = "main")`,
 		`github("a/new", commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e")`,
-	}) {
+	]) {
 		bad := lr_concat({`lexicon { inputs = { left = github("a/b") with { inputs.dep = `, source, ` }, right = github("a/b") }, outputs = { result = left.name } }`})
 		expect_refusal(t, evaluate(folder, bad, "outputs.result"), .Type_Error, "pins.lex")
 	}
@@ -1100,7 +1100,7 @@ source_overrides_on_the_wire :: proc(t: ^testing.T) {
 		},
 		outputs = {},
 	}`})
-	for selection in ([?]string{"", "inputs"}) {
+	for selection in (string.["", "inputs"]) {
 		size, fits = declaration_evaluate_to_buffer(folder.workspace, root, selection, folder.config, output[:])
 		header, issue = declaration_eval.output_validate(output[:size])
 		testing.expect(t, fits && issue == .None && header.status == .Ok, "the source needs no pins or trees")
@@ -1111,7 +1111,7 @@ source_overrides_on_the_wire :: proc(t: ^testing.T) {
 		dep := wire_field(overrides, "dep", 2)
 		inner := wire_field(wire_field(dep, "overrides", 4), "inner", 1)
 		leaf := wire_field(overrides, "gt.inputs.modus", 2)
-		for source, index in ([?]declaration_eval.Output_Reader{inner, leaf}) {
+		for source, index in (declaration_eval.Output_Reader.[inner, leaf]) {
 			repository := wire_field(source, "repository", 3)
 			tag, _ := declaration_eval.output_read_tag(&repository)
 			name, _ := declaration_eval.output_read_string(&repository)
@@ -1153,7 +1153,7 @@ source_override_ancestors_on_the_wire :: proc(t: ^testing.T) {
 	testing.expect(t, fits && issue == .None && header.status == .Ok, "metadata needs neither a pin nor the old input")
 	reader := declaration_eval.Output_Reader{bytes = output[:size], offset = declaration_eval.OUTPUT_HEADER_BYTES}
 	overrides := wire_field(wire_field(reader, "lib", 3), "overrides", 4)
-	for key, index in ([?]string{"a", "keep", "remove", "deep.inputs.a", "shadow", "dep.inputs.child"}) {
+	for key, index in (string.["a", "keep", "remove", "deep.inputs.a", "shadow", "dep.inputs.child"]) {
 		source := wire_field(overrides, key, 6)
 		if index == 0 || index == 1 || index == 3 {
 			source = wire_field(wire_field(source, "overrides", 4), "b", 1)
@@ -1161,7 +1161,7 @@ source_override_ancestors_on_the_wire :: proc(t: ^testing.T) {
 		repository := wire_field(source, "repository", 3)
 		tag, _ := declaration_eval.output_read_tag(&repository)
 		name, _ := declaration_eval.output_read_string(&repository)
-		expected := [?]string{"new/b", "old/b", "a/shared", "new/deep", "a/local", "new/dotted"}
+		expected := string.["new/b", "old/b", "a/shared", "new/deep", "a/local", "new/dotted"]
 		testing.expect(t, tag == .Text && name == expected[index], key)
 	}
 }

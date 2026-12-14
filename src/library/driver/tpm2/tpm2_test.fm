@@ -15,7 +15,7 @@ info :: #import "modus:contract/boot_info"
 the_storage_key_command_has_its_bytes :: proc(t: ^testing.T) {
 	buffer: [256]u8
 	count := create_primary_command(buffer[:])
-	expected := [?]u8 {
+	expected := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x43, 0x00, 0x00, 0x01, 0x31, // The header: 67 bytes.
 		0x40, 0x00, 0x00, 0x01, // The owner hierarchy.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, // The empty password.
@@ -27,7 +27,7 @@ the_storage_key_command_has_its_bytes :: proc(t: ^testing.T) {
 		0x00, 0x00, 0x00, 0x00, // The empty unique point.
 		0x00, 0x00, // No outside information.
 		0x00, 0x00, 0x00, 0x00, // No PCR.
-	}
+	]
 	testing.expect_value(t, count, len(expected))
 	testing.expect(t, string(buffer[:count]) == string(expected[:]))
 	// A buffer one byte too small gives no command.
@@ -38,7 +38,7 @@ the_storage_key_command_has_its_bytes :: proc(t: ^testing.T) {
 the_session_commands_have_their_bytes :: proc(t: ^testing.T) {
 	buffer: [256]u8
 	count := start_session_command(buffer[:], .Trial)
-	expected_start := [?]u8 {
+	expected_start := u8 .[
 		0x80, 0x01, 0x00, 0x00, 0x00, 0x2B, 0x00, 0x00, 0x01, 0x76,
 		0x40, 0x00, 0x00, 0x07, 0x40, 0x00, 0x00, 0x07, // No key, no bind.
 		0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // The nonce: 16 zero bytes.
@@ -46,7 +46,7 @@ the_session_commands_have_their_bytes :: proc(t: ^testing.T) {
 		0x03, // Trial.
 		0x00, 0x10, // No symmetric algorithm.
 		0x00, 0x0B, // SHA-256.
-	}
+	]
 	testing.expect_value(t, count, len(expected_start))
 	testing.expect(t, string(buffer[:count]) == string(expected_start[:]))
 	count = start_session_command(buffer[:], .Policy)
@@ -54,21 +54,21 @@ the_session_commands_have_their_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, buffer[38], u8(Session_Kind.Policy)) // After the header, the two handles, the nonce and the salt.
 
 	count = policy_pcr_command(buffer[:], 0x0300_0000)
-	expected_pcr := [?]u8 {
+	expected_pcr := u8 .[
 		0x80, 0x01, 0x00, 0x00, 0x00, 0x1A, 0x00, 0x00, 0x01, 0x7F,
 		0x03, 0x00, 0x00, 0x00, // The session.
 		0x00, 0x00, // No digest: the values of now.
 		0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x80, 0x08, 0x00, // PCR 7 and PCR 11 of SHA-256.
-	}
+	]
 	testing.expect_value(t, count, len(expected_pcr))
 	testing.expect(t, string(buffer[:count]) == string(expected_pcr[:]))
 
 	count = policy_get_digest_command(buffer[:], 0x0300_0000)
-	expected_digest := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x89, 0x03, 0x00, 0x00, 0x00}
+	expected_digest := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x89, 0x03, 0x00, 0x00, 0x00]
 	testing.expect(t, string(buffer[:count]) == string(expected_digest[:]))
 
 	count = flush_command(buffer[:], 0x8000_0001)
-	expected_flush := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x65, 0x80, 0x00, 0x00, 0x01}
+	expected_flush := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x65, 0x80, 0x00, 0x00, 0x01]
 	testing.expect(t, string(buffer[:count]) == string(expected_flush[:]))
 }
 
@@ -82,48 +82,48 @@ the_seal_and_the_unseal_have_their_bytes :: proc(t: ^testing.T) {
 	}
 	count := create_sealed_command(buffer[:], 0x8000_0000, &secret, &policy, nil)
 	testing.expect_value(t, count, 125)
-	header := [?]u8 {
+	header := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x7D, 0x00, 0x00, 0x01, 0x53,
 		0x80, 0x00, 0x00, 0x00, // The storage key.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x24, 0x00, 0x00, 0x00, 0x20, // 36 bytes: no authorization value, 32 bytes of data.
-	}
+	]
 	testing.expect(t, string(buffer[:len(header)]) == string(header[:]))
 	testing.expect(t, string(buffer[len(header):][:32]) == string(secret[:]))
 	public_start := len(header) + 32
-	public_head := [?]u8 {
+	public_head := u8 .[
 		0x00, 0x2E, // 46 bytes.
 		0x00, 0x08, 0x00, 0x0B, 0x00, 0x00, 0x04, 0x92, // Keyed hash, SHA-256, the attributes: userWithAuth clear, adminWithPolicy set.
 		0x00, 0x20, // The policy: 32 bytes.
-	}
+	]
 	testing.expect(t, string(buffer[public_start:][:len(public_head)]) == string(public_head[:]))
 	testing.expect(t, string(buffer[public_start + len(public_head):][:32]) == string(policy[:]))
-	tail := [?]u8 {
+	tail := u8 .[
 		0x00, 0x10, 0x00, 0x00, // No scheme, no unique bytes.
 		0x00, 0x00, // No outside information.
 		0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x80, 0x08, 0x00, // PCR 7 and PCR 11 in the creation data.
-	}
+	]
 	testing.expect(t, string(buffer[public_start + len(public_head) + 32:count]) == string(tail[:]))
 
 	count = unseal_command(buffer[:], 0x8000_0001, 0x0300_0000, nil)
-	expected_unseal := [?]u8 {
+	expected_unseal := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x1B, 0x00, 0x00, 0x01, 0x5E,
 		0x80, 0x00, 0x00, 0x01, // The sealed object.
 		0x00, 0x00, 0x00, 0x09, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, // The policy session: no nonce, continue, an empty HMAC.
-	}
+	]
 	testing.expect_value(t, count, len(expected_unseal))
 	testing.expect(t, string(buffer[:count]) == string(expected_unseal[:]))
 
-	private_area := [?]u8{0x00, 0x02, 0xAA, 0xBB}
-	public_area := [?]u8{0x00, 0x01, 0xCC}
+	private_area := u8.[0x00, 0x02, 0xAA, 0xBB]
+	public_area := u8.[0x00, 0x01, 0xCC]
 	count = load_command(buffer[:], 0x8000_0000, public_area[:], private_area[:])
-	expected_load := [?]u8 {
+	expected_load := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x22, 0x00, 0x00, 0x01, 0x57,
 		0x80, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x02, 0xAA, 0xBB, // The private area first,
 		0x00, 0x01, 0xCC, // then the public area.
-	}
+	]
 	testing.expect_value(t, count, len(expected_load))
 	testing.expect(t, string(buffer[:count]) == string(expected_load[:]))
 }
@@ -131,7 +131,7 @@ the_seal_and_the_unseal_have_their_bytes :: proc(t: ^testing.T) {
 @(test)
 the_answers_are_read_and_checked :: proc(t: ^testing.T) {
 	// A session: the handle, then the nonce of the TPM.
-	session_answer := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}
+	session_answer := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 	handle, code, problem := handle_answer(session_answer[:])
 	testing.expect_value(t, problem, Answer_Problem.None)
 	testing.expect_value(t, handle, u32(0x0300_0000))
@@ -139,7 +139,7 @@ the_answers_are_read_and_checked :: proc(t: ^testing.T) {
 
 	// A storage key: the handle, the size of the parameters, and the area of
 	// the sessions.
-	primary_answer := [?]u8{0x80, 0x02, 0x00, 0x00, 0x00, 0x1B, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 9, 9, 9, 9, 0x00, 0x00, 0x01, 0x00, 0x00}
+	primary_answer := u8.[0x80, 0x02, 0x00, 0x00, 0x00, 0x1B, 0x00, 0x00, 0x00, 0x00, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 9, 9, 9, 9, 0x00, 0x00, 0x01, 0x00, 0x00]
 	handle, _, problem = handle_answer(primary_answer[:])
 	testing.expect_value(t, problem, Answer_Problem.None)
 	testing.expect_value(t, handle, u32(0x8000_0000))
@@ -150,7 +150,7 @@ the_answers_are_read_and_checked :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, Answer_Problem.Malformed)
 
 	// A refusal: the policy does not hold for session 1.
-	refusal := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x9D}
+	refusal := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x9D]
 	_, code, problem = handle_answer(refusal[:])
 	testing.expect_value(t, problem, Answer_Problem.Refused)
 	testing.expect_value(t, code, u32(0x99D))
@@ -174,7 +174,7 @@ the_answers_are_read_and_checked :: proc(t: ^testing.T) {
 
 	// A digest of 32 bytes, and one of 31.
 	digest_bytes: [44]u8
-	digest_head := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20}
+	digest_head := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20]
 	copy(digest_bytes[:], digest_head[:])
 	for index in 0 ..< 32 {
 		digest_bytes[12 + index] = u8(index)
@@ -252,7 +252,7 @@ the_policy_and_the_creation_hash_have_their_digests :: proc(t: ^testing.T) {
 	policy := policy_pcr_digest(&pcr_digest)
 	expected_policy := [DIGEST_SIZE]u8{0x55, 0x67, 0x25, 0x1b, 0x09, 0x1e, 0xe9, 0xdb, 0xb8, 0x8c, 0xae, 0x8c, 0x84, 0x05, 0x79, 0xa3, 0xbc, 0xa3, 0xd7, 0x9f, 0x1a, 0xdb, 0x61, 0xd6, 0x99, 0x86, 0x35, 0x07, 0x5f, 0xf2, 0x68, 0x63}
 	testing.expect(t, policy == expected_policy)
-	sized := [?]u8{0x00, 0x0D, 'c', 'r', 'e', 'a', 't', 'i', 'o', 'n', ' ', 'd', 'a', 't', 'a'}
+	sized := u8.[0x00, 0x0D, 'c', 'r', 'e', 'a', 't', 'i', 'o', 'n', ' ', 'd', 'a', 't', 'a']
 	hash := creation_hash(sized[:])
 	expected_hash := [DIGEST_SIZE]u8{0x73, 0x25, 0x9d, 0x8f, 0x35, 0x25, 0x86, 0x4f, 0xa8, 0xe6, 0x29, 0x20, 0xb2, 0xbd, 0x0e, 0x9f, 0xbf, 0xd3, 0x08, 0xfd, 0x65, 0x57, 0x51, 0xad, 0xcd, 0x0a, 0xef, 0x6e, 0x1b, 0x18, 0xbc, 0x43}
 	testing.expect(t, hash == expected_hash)
@@ -318,13 +318,13 @@ a_forged_sealed_object_is_refused :: proc(t: ^testing.T) {
 	command: [256]u8
 	hash := creation_hash(creation)
 	count := certify_creation_command(command[:], 0x8000_0001, &hash, ticket)
-	expected_head := [?]u8 {
+	expected_head := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x6D, 0x00, 0x00, 0x01, 0x4A, // 109 bytes.
 		0x40, 0x00, 0x00, 0x07, 0x80, 0x00, 0x00, 0x01, // No signing key, the object.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, // The empty password of the handle NULL.
 		0x00, 0x00, // No qualifying data.
 		0x00, 0x20, // The creation hash: 32 bytes.
-	}
+	]
 	testing.expect_value(t, count, 109)
 	testing.expect(t, string(command[:len(expected_head)]) == string(expected_head[:]))
 	testing.expect(t, string(command[len(expected_head):][:32]) == string(hash[:]))
@@ -418,7 +418,7 @@ the_areas_and_the_secret_are_taken_within_their_limits :: proc(t: ^testing.T) {
 	writer := begin(answer[:], TAG_SESSIONS, RESPONSE_SUCCESS)
 	put_u32(&writer, 0)
 	parameters_start := writer.count
-	private_bytes := [?]u8{0xAA, 0xBB, 0xCC, 0xDD}
+	private_bytes := u8.[0xAA, 0xBB, 0xCC, 0xDD]
 	put_sized(&writer, private_bytes[:])
 	public_buffer: [PUBLIC_AREA_LIMIT]u8
 	this_system: [DIGEST_SIZE]u8
@@ -433,12 +433,12 @@ the_areas_and_the_secret_are_taken_within_their_limits :: proc(t: ^testing.T) {
 	ticket := ticket_write(ticket_buffer[:])
 	put_bytes(&writer, ticket)
 	set_u32_at(&writer, parameters_start - 4, u32(writer.count - parameters_start))
-	sessions := [?]u8{0x00, 0x00, 0x01, 0x00, 0x00}
+	sessions := u8.[0x00, 0x00, 0x01, 0x00, 0x00]
 	put_bytes(&writer, sessions[:])
 	count := end(&writer)
 	created, _, problem := create_answer(answer[:count])
 	testing.expect_value(t, problem, Answer_Problem.None)
-	expected_private := [?]u8{0x00, 0x04, 0xAA, 0xBB, 0xCC, 0xDD}
+	expected_private := u8.[0x00, 0x04, 0xAA, 0xBB, 0xCC, 0xDD]
 	testing.expect(t, string(created.private_area) == string(expected_private[:]))
 	testing.expect(t, string(created.public_area) == string(public_area))
 	testing.expect(t, string(created.creation_data) == string(creation))
@@ -453,7 +453,7 @@ the_areas_and_the_secret_are_taken_within_their_limits :: proc(t: ^testing.T) {
 
 	// A private area larger than the record keeps.
 	large: [512]u8
-	large_head := [?]u8{0x80, 0x02, 0x00, 0x00, 0x01, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x16, 0x01, 0x12}
+	large_head := u8.[0x80, 0x02, 0x00, 0x00, 0x01, 0x24, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x16, 0x01, 0x12]
 	copy(large[:], large_head[:])
 	// 10 + 4 + 276 + 2 = 292 bytes: a private area of 276 bytes with its
 	// size field, and an empty public area; the answer ends there.
@@ -462,7 +462,7 @@ the_areas_and_the_secret_are_taken_within_their_limits :: proc(t: ^testing.T) {
 
 	// The unseal: 32 bytes of secret.
 	unseal_bytes: [53]u8
-	unseal_head := [?]u8{0x80, 0x02, 0x00, 0x00, 0x00, 0x35, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x20}
+	unseal_head := u8.[0x80, 0x02, 0x00, 0x00, 0x00, 0x35, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x22, 0x00, 0x20]
 	copy(unseal_bytes[:], unseal_head[:])
 	for index in 0 ..< 32 {
 		unseal_bytes[16 + index] = u8(0x40 + index)
@@ -478,7 +478,7 @@ the_areas_and_the_secret_are_taken_within_their_limits :: proc(t: ^testing.T) {
 	testing.expect_value(t, unseal_problem, Answer_Problem.Malformed)
 
 	// An area of the record: its size field must count its bytes.
-	good := [?]u8{0x00, 0x02, 1, 2}
+	good := u8.[0x00, 0x02, 1, 2]
 	testing.expect(t, area_fits(good[:], PUBLIC_AREA_LIMIT))
 	testing.expect(t, !area_fits(good[:3], PUBLIC_AREA_LIMIT))
 	testing.expect(t, !area_fits(good[:1], PUBLIC_AREA_LIMIT))
@@ -524,21 +524,21 @@ the_seal_with_an_authorization_value_has_its_bytes :: proc(t: ^testing.T) {
 	empty_count := unseal_command(buffer[:], 0x8000_0001, 0x0300_0000, nil)
 	count = unseal_command(buffer[:], 0x8000_0001, 0x0300_0000, authorization[:])
 	testing.expect_value(t, count, empty_count + AUTHORIZATION_VALUE_SIZE)
-	expected_head := [?]u8 {
+	expected_head := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, u8(count), 0x00, 0x00, 0x01, 0x5E,
 		0x80, 0x00, 0x00, 0x01, // The sealed object.
 		0x00, 0x00, 0x00, u8(9 + AUTHORIZATION_VALUE_SIZE), 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, SESSION_CONTINUE, 0x00, u8(AUTHORIZATION_VALUE_SIZE), // The policy session: no nonce, continue, the value as the password.
-	}
+	]
 	testing.expect(t, string(buffer[:len(expected_head)]) == string(expected_head[:]))
 	testing.expect(t, string(buffer[len(expected_head):count]) == string(authorization[:]))
 	testing.expect_value(t, unseal_command(buffer[:], 0x8000_0001, 0x0300_0000, too_long[:]), 0)
 
 	count = policy_password_command(buffer[:], 0x0300_0000)
-	expected_password := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x8C, 0x03, 0x00, 0x00, 0x00}
+	expected_password := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x8C, 0x03, 0x00, 0x00, 0x00]
 	testing.expect_value(t, count, len(expected_password))
 	testing.expect(t, string(buffer[:count]) == string(expected_password[:]))
 	count = shutdown_command(buffer[:])
-	expected_shutdown := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x01, 0x45, 0x00, 0x00}
+	expected_shutdown := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0C, 0x00, 0x00, 0x01, 0x45, 0x00, 0x00]
 	testing.expect_value(t, count, len(expected_shutdown))
 	testing.expect(t, string(buffer[:count]) == string(expected_shutdown[:]))
 }
@@ -555,19 +555,19 @@ the_measure_commands_have_their_bytes :: proc(t: ^testing.T) {
 		digest[index] = u8(0xC0 + index)
 	}
 	count := pcr_extend_command(buffer[:], &digest)
-	expected_head := [?]u8 {
+	expected_head := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x41, 0x00, 0x00, 0x01, 0x82, // The header: 65 bytes.
 		0x00, 0x00, 0x00, 0x0C, // PCR 12.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, // The empty password.
 		0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, // One digest of SHA-256.
-	}
+	]
 	testing.expect_value(t, count, len(expected_head) + DIGEST_SIZE)
 	testing.expect(t, string(buffer[:len(expected_head)]) == string(expected_head[:]))
 	testing.expect(t, string(buffer[len(expected_head):count]) == string(digest[:]))
 	testing.expect_value(t, pcr_extend_command(buffer[:count - 1], &digest), 0)
 
 	count = pcr_read_command(buffer[:])
-	expected_read := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x01, 0x7E, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x00, 0x10, 0x00}
+	expected_read := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x01, 0x7E, 0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x00, 0x10, 0x00]
 	testing.expect_value(t, count, len(expected_read))
 	testing.expect(t, string(buffer[:count]) == string(expected_read[:]))
 	testing.expect_value(t, pcr_read_command(buffer[:count - 1]), 0)
@@ -591,12 +591,12 @@ the_measure_commands_have_their_bytes :: proc(t: ^testing.T) {
 a_pcr_read_answer_that_is_not_pcr_12_is_refused :: proc(t: ^testing.T) {
 	ANSWER_SIZE :: 10 + 4 + 10 + 4 + 2 + DIGEST_SIZE
 	good: [ANSWER_SIZE]u8
-	head := [?]u8 {
+	head := u8 .[
 		0x80, 0x01, 0x00, 0x00, 0x00, u8(ANSWER_SIZE), 0x00, 0x00, 0x00, 0x00, // The header: a success.
 		0x00, 0x00, 0x00, 0x07, // The update counter.
 		0x00, 0x00, 0x00, 0x01, 0x00, 0x0B, 0x03, 0x00, 0x10, 0x00, // PCR 12 of SHA-256.
 		0x00, 0x00, 0x00, 0x01, 0x00, 0x20, // One digest of 32 bytes.
-	}
+	]
 	copy(good[:], head[:])
 	for index in 0 ..< DIGEST_SIZE {
 		good[len(head) + index] = u8(0x40 + index)
@@ -606,7 +606,7 @@ a_pcr_read_answer_that_is_not_pcr_12_is_refused :: proc(t: ^testing.T) {
 		value:  u8,
 		what:   string,
 	}
-	changes := [?]Change {
+	changes := Change .[
 		{22, 0x00, "an empty selection"},
 		{22, 0x08, "PCR 11"},
 		{19, 0x04, "the bank of SHA-1"},
@@ -614,7 +614,7 @@ a_pcr_read_answer_that_is_not_pcr_12_is_refused :: proc(t: ^testing.T) {
 		{27, 0x02, "two digests"},
 		{29, 0x1F, "a digest of 31 bytes"},
 		{9, 0x01, "a response code that is not a success"},
-	}
+	]
 	for change in changes {
 		changed := good
 		changed[change.offset] = change.value
@@ -728,12 +728,12 @@ the_codes_of_an_authorization_value_are_named :: proc(t: ^testing.T) {
 the_commands_of_the_lockout_hierarchy_have_their_bytes :: proc(t: ^testing.T) {
 	buffer: [256]u8
 	count := properties_command(buffer[:], PROPERTY_LOCKOUT_COUNTER, u32(COUNT_LIMIT_PROPERTIES))
-	expected_properties := [?]u8 {
+	expected_properties := u8 .[
 		0x80, 0x01, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x01, 0x7A, // The header: 22 bytes, TPM2_GetCapability.
 		0x00, 0x00, 0x00, 0x06, // TPM_CAP_TPM_PROPERTIES.
 		0x00, 0x00, 0x02, 0x0E, // From TPM_PT_LOCKOUT_COUNTER,
 		0x00, 0x00, 0x00, 0x04, // four properties.
-	}
+	]
 	testing.expect_value(t, count, len(expected_properties))
 	testing.expect(t, string(buffer[:count]) == string(expected_properties[:]))
 	count = properties_command(buffer[:], PROPERTY_PERMANENT, 1)
@@ -748,12 +748,12 @@ the_commands_of_the_lockout_hierarchy_have_their_bytes :: proc(t: ^testing.T) {
 		value[index] = u8(0xC0 + index)
 	}
 	count = lockout_authorization_change_command(buffer[:], value[:])
-	expected_change_head := [?]u8 {
+	expected_change_head := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x3D, 0x00, 0x00, 0x01, 0x29, // The header: 61 bytes, TPM2_HierarchyChangeAuth.
 		0x40, 0x00, 0x00, 0x0A, // The lockout hierarchy.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, // The empty password: the value of now.
 		0x00, 0x20, // The new value: 32 bytes.
-	}
+	]
 	testing.expect_value(t, count, len(expected_change_head) + AUTHORIZATION_VALUE_SIZE)
 	testing.expect(t, string(buffer[:len(expected_change_head)]) == string(expected_change_head[:]))
 	testing.expect(t, string(buffer[len(expected_change_head):count]) == string(value[:]))
@@ -765,11 +765,11 @@ the_commands_of_the_lockout_hierarchy_have_their_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, lockout_authorization_change_command(buffer[:len(expected_change_head)], value[:]), 0)
 
 	count = dictionary_attack_lock_reset_command(buffer[:])
-	expected_reset := [?]u8 {
+	expected_reset := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x1B, 0x00, 0x00, 0x01, 0x39, // The header: 27 bytes, TPM2_DictionaryAttackLockReset.
 		0x40, 0x00, 0x00, 0x0A, // The lockout hierarchy.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, // The empty password.
-	}
+	]
 	testing.expect_value(t, count, len(expected_reset))
 	testing.expect(t, string(buffer[:count]) == string(expected_reset[:]))
 }
@@ -796,12 +796,12 @@ properties_answer_write :: proc(buffer: []u8, capability: u32, pairs: [][2]u32) 
 @(test)
 the_answer_of_the_properties_is_read_and_checked :: proc(t: ^testing.T) {
 	buffer: [256]u8
-	limits := [?][2]u32 {
+	limits := ([2]u32 ).[
 		{PROPERTY_LOCKOUT_COUNTER, 0},
 		{PROPERTY_MAXIMUM_AUTHORIZATION_FAILURES, 3},
 		{PROPERTY_LOCKOUT_INTERVAL, 1000},
 		{PROPERTY_LOCKOUT_RECOVERY, 1000},
-	}
+	]
 	answer := properties_answer_write(buffer[:], CAPABILITY_TPM_PROPERTIES, limits[:])
 	testing.expect_value(t, len(answer), 10 + 1 + 4 + 4 + COUNT_LIMIT_PROPERTIES * 8)
 	values: [COUNT_LIMIT_PROPERTIES]u32
@@ -835,12 +835,12 @@ the_answer_of_the_properties_is_read_and_checked :: proc(t: ^testing.T) {
 	// A property missing: the TPM gives three of the four.
 	expect_refused(t, properties_answer_write(other_buffer[:], CAPABILITY_TPM_PROPERTIES, limits[:3]), .Malformed)
 	// One property more than asked.
-	more := [?][2]u32{limits[0], limits[1], limits[2], limits[3], {PROPERTY_LOCKOUT_RECOVERY + 1, 0}}
+	more := ([2]u32).[limits[0], limits[1], limits[2], limits[3], {PROPERTY_LOCKOUT_RECOVERY + 1, 0}]
 	expect_refused(t, properties_answer_write(other_buffer[:], CAPABILITY_TPM_PROPERTIES, more[:]), .Malformed)
 	// Two properties in the wrong order, and one property twice.
-	swapped := [?][2]u32{limits[0], limits[2], limits[1], limits[3]}
+	swapped := ([2]u32).[limits[0], limits[2], limits[1], limits[3]]
 	expect_refused(t, properties_answer_write(other_buffer[:], CAPABILITY_TPM_PROPERTIES, swapped[:]), .Malformed)
-	twice := [?][2]u32{limits[0], limits[1], limits[1], limits[3]}
+	twice := ([2]u32).[limits[0], limits[1], limits[1], limits[3]]
 	expect_refused(t, properties_answer_write(other_buffer[:], CAPABILITY_TPM_PROPERTIES, twice[:]), .Malformed)
 	// Another capability.
 	expect_refused(t, properties_answer_write(other_buffer[:], CAPABILITY_TPM_PROPERTIES + 1, limits[:]), .Malformed)
@@ -865,7 +865,7 @@ the_answer_of_the_properties_is_read_and_checked :: proc(t: ^testing.T) {
 	with_sessions[1] = 0x02
 	expect_refused(t, with_sessions[:len(answer)], .Malformed)
 	// A refusal of the TPM gives its code.
-	refusal := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0xC4}
+	refusal := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0xC4]
 	expect_refused(t, refusal[:], .Refused)
 	_, code, _ = answer_begin(refusal[:])
 	testing.expect_value(t, code, u32(0x1C4))
@@ -877,17 +877,17 @@ the_answer_of_the_properties_is_read_and_checked :: proc(t: ^testing.T) {
 // hierarchy that waits after such a failure answers TPM_RC_LOCKOUT.
 @(test)
 the_refusals_of_the_lockout_hierarchy_are_named :: proc(t: ^testing.T) {
-	refused := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x8E}
+	refused := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x8E]
 	code, problem := status_answer(refused[:])
 	testing.expect_value(t, problem, Answer_Problem.Refused)
 	testing.expect(t, authorization_fails(code))
-	waits := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x21}
+	waits := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x21]
 	code, problem = status_answer(waits[:])
 	testing.expect_value(t, problem, Answer_Problem.Refused)
 	testing.expect(t, locked_out(code))
 	// The answer of a change that the TPM took: no parameter, and the area
 	// of the session of the password.
-	taken := [?]u8{0x80, 0x02, 0x00, 0x00, 0x00, 0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00}
+	taken := u8.[0x80, 0x02, 0x00, 0x00, 0x00, 0x13, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00]
 	code, problem = status_answer(taken[:])
 	testing.expect_value(t, problem, Answer_Problem.None)
 	testing.expect_value(t, code, RESPONSE_SUCCESS)
@@ -900,17 +900,17 @@ the_refusals_of_the_lockout_hierarchy_are_named :: proc(t: ^testing.T) {
 the_floor_commands_have_their_bytes :: proc(t: ^testing.T) {
 	buffer: [256]u8
 	count := nv_read_public_command(buffer[:], info.KEY_FLOOR_INDEX)
-	expected_public := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x69, 0x01, 0x80, 0x6D, 0x00}
+	expected_public := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0E, 0x00, 0x00, 0x01, 0x69, 0x01, 0x80, 0x6D, 0x00]
 	testing.expect_value(t, count, len(expected_public))
 	testing.expect(t, string(buffer[:count]) == string(expected_public[:]))
 
 	count = nv_read_command(buffer[:], info.version_floor_index(1))
-	expected_read := [?]u8 {
+	expected_read := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x23, 0x00, 0x00, 0x01, 0x4E,
 		0x01, 0x80, 0x6D, 0x01, 0x01, 0x80, 0x6D, 0x01, // The index authorizes its own read.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, // The empty password.
 		0x00, 0x08, 0x00, 0x00, // 8 bytes from the first.
-	}
+	]
 	testing.expect_value(t, count, len(expected_read))
 	testing.expect(t, string(buffer[:count]) == string(expected_read[:]))
 
@@ -919,7 +919,7 @@ the_floor_commands_have_their_bytes :: proc(t: ^testing.T) {
 		policy[index] = u8(0xB0 + index)
 	}
 	count = floor_define_command(buffer[:], info.KEY_FLOOR_INDEX, &policy)
-	expected_define_head := [?]u8 {
+	expected_define_head := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x4D, 0x00, 0x00, 0x01, 0x2A,
 		0x40, 0x00, 0x00, 0x01, // The owner hierarchy.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -928,7 +928,7 @@ the_floor_commands_have_their_bytes :: proc(t: ^testing.T) {
 		0x01, 0x80, 0x6D, 0x00, 0x00, 0x0B, // The index, SHA-256.
 		0x02, 0x04, 0x00, 0x28, // POLICYWRITE, the type bits, AUTHREAD, NO_DA.
 		0x00, 0x20, // The policy: 32 bytes.
-	}
+	]
 	testing.expect_value(t, count, len(expected_define_head) + DIGEST_SIZE + 2)
 	testing.expect(t, string(buffer[:len(expected_define_head)]) == string(expected_define_head[:]))
 	testing.expect(t, string(buffer[len(expected_define_head):][:DIGEST_SIZE]) == string(policy[:]))
@@ -937,21 +937,21 @@ the_floor_commands_have_their_bytes :: proc(t: ^testing.T) {
 	testing.expect_value(t, floor_define_command(buffer[:count - 1], info.KEY_FLOOR_INDEX, &policy), 0)
 
 	count = nv_undefine_command(buffer[:], info.version_floor_index(1))
-	expected_undefine := [?]u8 {
+	expected_undefine := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x01, 0x22,
 		0x40, 0x00, 0x00, 0x01, 0x01, 0x80, 0x6D, 0x01, // The owner hierarchy, then the index.
 		0x00, 0x00, 0x00, 0x09, 0x40, 0x00, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00,
-	}
+	]
 	testing.expect_value(t, count, len(expected_undefine))
 	testing.expect(t, string(buffer[:count]) == string(expected_undefine[:]))
 
 	count = floor_set_bits_command(buffer[:], info.KEY_FLOOR_INDEX, 0x0300_0000, floor_bit(2))
-	expected_set_bits := [?]u8 {
+	expected_set_bits := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x27, 0x00, 0x00, 0x01, 0x35,
 		0x01, 0x80, 0x6D, 0x00, 0x01, 0x80, 0x6D, 0x00,
 		0x00, 0x00, 0x00, 0x09, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, // The policy session: no nonce, continue, an empty HMAC.
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, // Bit 1: the floor 2.
-	}
+	]
 	testing.expect_value(t, count, len(expected_set_bits))
 	testing.expect(t, string(buffer[:count]) == string(expected_set_bits[:]))
 	count = floor_set_bits_command(buffer[:], info.KEY_FLOOR_INDEX, 0x0300_0000, floor_bit(info.FLOOR_LIMIT))
@@ -980,11 +980,11 @@ each_finding_of_a_floor_has_its_step :: proc(t: ^testing.T) {
 	public: Nv_Public
 	index := info.KEY_FLOOR_INDEX
 
-	absent := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x8B}
+	absent := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x8B]
 	_, code, problem := nv_public_answer(absent[:])
 	testing.expect_value(t, floor_state_of_public(problem, code, &public, index, &policy), info.Floor_State.Absent)
 	// A failure of the TPM that names no handle: the floor is not read.
-	failed := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x01}
+	failed := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x09, 0x01]
 	_, code, problem = nv_public_answer(failed[:])
 	testing.expect_value(t, floor_state_of_public(problem, code, &public, index, &policy), info.Floor_State.Not_Read)
 	testing.expect_value(t, floor_state_of_public(.Malformed, 0, &public, index, &policy), info.Floor_State.Not_Read)
@@ -1088,13 +1088,13 @@ a_foreign_index_is_no_floor :: proc(t: ^testing.T) {
 	NV_OWNER_WRITE :: u32(1 << 1)
 	NV_TYPE_COUNTER :: u32(1 << 4)
 	NV_TYPE_ORDINARY :: u32(0)
-	foreign_attributes := [?]u32 {
+	foreign_attributes := u32 .[
 		FLOOR_ATTRIBUTES | NV_AUTHORIZATION_WRITE, // Anyone with the empty value raises it.
 		FLOOR_ATTRIBUTES | NV_OWNER_WRITE, // Any system with the owner value raises it.
 		FLOOR_ATTRIBUTES &~ NV_TYPE_MASK | NV_TYPE_COUNTER, // A counter: another meaning of its value.
 		FLOOR_ATTRIBUTES &~ NV_TYPE_MASK | NV_TYPE_ORDINARY, // An ordinary index: a writer sets it lower.
 		FLOOR_ATTRIBUTES &~ NV_NO_DICTIONARY_ATTACK,
-	}
+	]
 	for attributes in foreign_attributes {
 		answer = floor_public_answer_write(buffer[:], info.KEY_FLOOR_INDEX, attributes, policy[:], FLOOR_DATA_SIZE)
 		public, _, problem = nv_public_answer(answer)
@@ -1159,7 +1159,7 @@ a_hostile_answer_of_an_index_gives_nothing :: proc(t: ^testing.T) {
 	_, _, problem = nv_public_answer(answer)
 	testing.expect_value(t, problem, Answer_Problem.Malformed)
 	// The answer of an index that is not defined: TPM_RC_HANDLE of handle 1.
-	absent := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x8B}
+	absent := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x8B]
 	code: u32
 	_, code, problem = nv_public_answer(absent[:])
 	testing.expect_value(t, problem, Answer_Problem.Refused)
@@ -1169,12 +1169,12 @@ a_hostile_answer_of_an_index_gives_nothing :: proc(t: ^testing.T) {
 
 	// The answer of TPM2_NV_Read: the size of the parameters, 8 bytes, then
 	// the area of the session.
-	read := [?]u8 {
+	read := u8 .[
 		0x80, 0x02, 0x00, 0x00, 0x00, 0x1D, 0x00, 0x00, 0x00, 0x00,
 		0x00, 0x00, 0x00, 0x0A, 0x00, 0x08,
 		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, // Bits 0 and 2: the floor 3.
 		0x00, 0x00, 0x01, 0x00, 0x00,
-	}
+	]
 	bits, read_code, read_problem := nv_read_answer(read[:])
 	testing.expect_value(t, read_problem, Answer_Problem.None)
 	testing.expect_value(t, read_code, RESPONSE_SUCCESS)
@@ -1194,7 +1194,7 @@ a_hostile_answer_of_an_index_gives_nothing :: proc(t: ^testing.T) {
 	_, _, read_problem = nv_read_answer(past_read[:])
 	testing.expect_value(t, read_problem, Answer_Problem.Malformed)
 	// The refusal of a read of an index that was never written.
-	uninitialized := [?]u8{0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x4A}
+	uninitialized := u8.[0x80, 0x01, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x01, 0x4A]
 	_, read_code, read_problem = nv_read_answer(uninitialized[:])
 	testing.expect_value(t, read_problem, Answer_Problem.Refused)
 	testing.expect_value(t, read_code, u32(0x14A))

@@ -1358,7 +1358,7 @@ surface_create_answer_wait :: proc "contextless" (window: ^Window, deadline: u64
 // The names of the arguments of open, for the sentence of a record that
 // open wrote: system.wrapper_error_text(writer, &error, "display.open", display.OPEN_ARGUMENTS[:]).
 @(rodata)
-OPEN_ARGUMENTS := [?]string{"ctx", "width", "height", "title"}
+OPEN_ARGUMENTS := string.["ctx", "width", "height", "title"]
 
 // The pictures of a surface: the one that the compositor reads and the one
 // that the process draws. The compositor refuses a surface with less

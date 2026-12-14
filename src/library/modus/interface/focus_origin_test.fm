@@ -158,7 +158,7 @@ the_keys_that_show_the_outline :: proc(t: ^testing.T) {
 		modifiers: u32,
 		shown:     bool,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{"a character", 0x1E, 'a', 0, true},
 		{"a capital, with Shift", 0x1E, 'A', display.MODIFIER_SHIFT, true},
 		{"an arrow", display.KEY_RIGHT, 0, 0, true},
@@ -167,7 +167,7 @@ the_keys_that_show_the_outline :: proc(t: ^testing.T) {
 		{"Alt+F", 0x21, 'f', display.MODIFIER_ALT, false},
 		{"Control+Alt+Delete", display.KEY_DELETE, 0, display.MODIFIER_CONTROL | display.MODIFIER_ALT, false},
 		{"Control+Tab", KEY_TAB, 0, display.MODIFIER_CONTROL, true},
-	}
+	]
 	for each in cases {
 		state: Interface_State
 		input: Input

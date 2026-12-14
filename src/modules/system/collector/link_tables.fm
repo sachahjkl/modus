@@ -47,7 +47,7 @@ link_tables_ensure :: proc "contextless" (count: int) -> bool {
 			return false
 		}
 		pages := system.arena_reservation_pages(amounts.pages)
-		arenas := [?]^system.Arena{&tables.links, &tables.held, &tables.source_tags, &tables.closed, &tables.pair_tags, &tables.pair_sources}
+		arenas := (^system.Arena).[&tables.links, &tables.held, &tables.source_tags, &tables.closed, &tables.pair_tags, &tables.pair_sources]
 		for arena in arenas {
 			made, status := system.arena_create(pages)
 			if status != .Succeeded {
@@ -78,7 +78,7 @@ link_tables_ensure :: proc "contextless" (count: int) -> bool {
 		done = 1
 		grown = extend(&tables.held, u32, before, count)
 	}
-	tag_arenas := [?]^system.Arena{&tables.source_tags, &tables.closed, &tables.pair_tags, &tables.pair_sources}
+	tag_arenas := (^system.Arena).[&tables.source_tags, &tables.closed, &tables.pair_tags, &tables.pair_sources]
 	for arena in tag_arenas {
 		if !grown {
 			break
@@ -87,8 +87,8 @@ link_tables_ensure :: proc "contextless" (count: int) -> bool {
 		grown = extend(arena, u32, before, count)
 	}
 	if !grown {
-		all := [?]^system.Arena{&tables.links, &tables.held, &tables.source_tags, &tables.closed, &tables.pair_tags, &tables.pair_sources}
-		sizes := [?]u64{size_of(wide_grants.Source_Link), size_of(u32), size_of(u32), size_of(u32), size_of(u32), size_of(u32)}
+		all := (^system.Arena).[&tables.links, &tables.held, &tables.source_tags, &tables.closed, &tables.pair_tags, &tables.pair_sources]
+		sizes := u64.[size_of(wide_grants.Source_Link), size_of(u32), size_of(u32), size_of(u32), size_of(u32), size_of(u32)]
 		for index in 0 ..< done {
 			_ = system.arena_pop(all[index], u64(count - before) * sizes[index])
 		}

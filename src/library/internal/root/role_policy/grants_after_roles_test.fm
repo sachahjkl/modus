@@ -15,7 +15,7 @@ grants_room_short_refuses_a_ring_with_less_room_than_its_grants :: proc(t: ^test
 		room:    []u32,
 		ring:    int,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		// A full ring.
 		{{1}, {0}, 0},
 		// Room for one less than the grants of the ring.
@@ -24,7 +24,7 @@ grants_room_short_refuses_a_ring_with_less_room_than_its_grants :: proc(t: ^test
 		{{2, 4}, {2, 3}, 1},
 		// A ring with grants and no room given.
 		{{0, 1}, {5}, 1},
-	}
+	]
 	for item in cases {
 		short, ring := grants_room_short(item.changed, item.room)
 		testing.expect(t, short, "the grants %v with the room %v are short")

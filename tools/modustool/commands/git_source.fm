@@ -51,10 +51,10 @@ git_peer :: proc(arena: ^memory.Arena, state: ^Dns_Peer_Https, update: bool, bui
 	if update {
 		// Independent tree oracle: neither the foreign commit nor the LFS object is in the pack.
 		pointer :: "version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 12\n"
-		entries := [?]tree.Entry{
+		entries := tree.Entry.[
 			{kind = .Object, name = "asset", digest = blake3.hash(transmute([]u8)pointer)},
 			{kind = .Object, name = "dep", digest = blake3.hash(transmute([]u8)string("abcdef0123456789abcdef0123456789abcdef01"))},
-		}
+		]
 		digest, issue := tree.hash_entries(entries[:], memory.arena_allocator(arena))
 		if issue != .None do return false
 		state.tree_hash = blake3_hex(arena, digest) or_return

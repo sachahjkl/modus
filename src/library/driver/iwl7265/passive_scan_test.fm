@@ -12,15 +12,15 @@ passive_request_refuses_before_writing :: proc(t: ^testing.T) {
 	for &value in buffer do value = 0xa5
 	before := buffer
 	too_many: [41]u16
-	bad := [?][]u16{
+	bad := ([]u16).[
 		nil, {0}, {15}, {35}, {37}, {68}, {96}, {101}, {145}, {148}, {150}, {166},
 		{max(u16)}, {1, 36, 1}, too_many[:40], too_many[:],
-	}
+	]
 	for channels in bad {
 		payload, ok := passive_request(buffer[:], channels, 3, 0x330018)
 		testing.expect(t, !ok && len(payload) == 0 && buffer == before)
 	}
-	both := [?]u16{1, 36}
+	both := u16.[1, 36]
 	for sku in ([4]u16{0, 1, 2, 0xffff}) {
 		payload, ok := passive_request(buffer[:], both[:], sku, 0x330018)
 		testing.expect(t, !ok && len(payload) == 0 && buffer == before)
@@ -35,10 +35,10 @@ passive_request_refuses_before_writing :: proc(t: ^testing.T) {
 
 @(test)
 passive_request_listens_once_without_probes :: proc(t: ^testing.T) {
-	channels := [?]u16{
+	channels := u16.[
 		36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128,
 		132, 136, 140, 144, 149, 153, 157, 161, 165, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-	}
+	]
 	buffer: [1773]u8
 	for &value in buffer do value = 0xa5
 	payload, ok := passive_request(buffer[:], channels[:], 3, 0x330018)
@@ -52,7 +52,7 @@ passive_request_listens_once_without_probes :: proc(t: ^testing.T) {
 	testing.expect(t, payload[740] == 1 && payload[750] == 1 && payload[751] == 1)
 	for channel, index in channels {
 		offset := 764 + index * 12
-		record := [?]u8{0, 0, 0, 0x10, u8(channel), 0, 1, 0, 0, 0, 0, 0}
+		record := u8.[0, 0, 0, 0x10, u8(channel), 0, 1, 0, 0, 0, 0, 0]
 		for value, field in record do testing.expect(t, payload[offset + field] == value)
 	}
 	for value in payload[1232:] do testing.expect(t, value == 0)

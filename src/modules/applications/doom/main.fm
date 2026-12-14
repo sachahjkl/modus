@@ -24,7 +24,7 @@
 #import "modus:system"
 
 // The circular audio sample region shared with the sound service before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{SOUND_REGION_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[SOUND_REGION_PAGES]
 
 // The tool counts the module, its load, its thread, its 2560x1440 window at the
 // largest scale, and the sound sample region. The WAD and Doom zone arena
@@ -109,13 +109,13 @@ state: Doom_State
 
 // Candidate IWAD object names checked in priority order in the private store.
 @(rodata)
-WAD_CANDIDATES := [?]cstring{
+WAD_CANDIDATES := cstring.[
 	"freedoom1.wad",
 	"doom1.wad",
 	"doom.wad",
 	"freedoom2.wad",
 	"doom2.wad",
-}
+]
 
 // The WAD that the image ships, in the read-only tree that the start grant set
 // of doom grants (src/md/features/doom.md, "The game data that ships:

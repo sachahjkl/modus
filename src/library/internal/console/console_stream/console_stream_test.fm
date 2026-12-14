@@ -128,7 +128,7 @@ test_file :: proc(arena: ^memory.Arena, parts: ^CS_Test_File) -> []u8 {
 // a dot first or last, two dots and an empty name are refused.
 @(test)
 a_typed_name_with_no_owner_or_no_stream_is_refused :: proc(t: ^testing.T) {
-	for name in ([?]string{"", ".", "server", ".requests", "server.", "a.b.c", "server..requests"}) {
+	for name in (string.["", ".", "server", ".requests", "server.", "a.b.c", "server..requests"]) {
 		_, _, ok := typed_name_split(name)
 		testing.expect(t, !ok, "invalid typed name must be refused")
 	}
@@ -147,7 +147,7 @@ a_record_output_is_found_only_by_its_whole_name :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing[:])
 	parts := test_file_parts()
 	file := test_file(&arena, &parts)
-	for name in ([?]string{"", "count", "countss", "Counts", "counts ", "requests"}) {
+	for name in (string.["", "count", "countss", "Counts", "counts ", "requests"]) {
 		_, _, found := record_output_find(file, name)
 		testing.expect_value(t, found, Output_Find.Absent)
 	}
@@ -326,7 +326,7 @@ a_record_input_is_found_only_by_its_whole_name :: proc(t: ^testing.T) {
 	arena := memory.arena_make(backing[:])
 	parts := test_file_parts()
 	file := test_file(&arena, &parts)
-	for name in ([?]string{"", "order", "Orders", "counts", "orders "}) {
+	for name in (string.["", "order", "Orders", "counts", "orders "]) {
 		_, _, found := record_input_find(file, name)
 		testing.expect_value(t, found, Output_Find.Absent)
 	}
@@ -372,7 +372,7 @@ a_row_of_a_start_names_the_module_at_one_end :: proc(t: ^testing.T) {
 // a condition for each row, which fits the list page.
 @(test)
 a_list_of_a_start_fits_its_bounds :: proc(t: ^testing.T) {
-	refused := [?][3]int{{0, 0, 0}, {-1, 0, 0}, {output.WIRING_LIST_ROW_LIMIT + 1, 0, 0}, {1, output.WIRING_LIST_HANDLE_LIMIT + 1, 0}, {1, -1, 0}, {1, 0, 2}, {1, 0, -1}}
+	refused := ([3]int).[{0, 0, 0}, {-1, 0, 0}, {output.WIRING_LIST_ROW_LIMIT + 1, 0, 0}, {1, output.WIRING_LIST_HANDLE_LIMIT + 1, 0}, {1, -1, 0}, {1, 0, 2}, {1, 0, -1}]
 	for counts in refused {
 		_, fits := start_list_fits(counts[0], counts[1], counts[2])
 		testing.expect(t, !fits, "out-of-bounds list counts must not fit")

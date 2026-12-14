@@ -97,7 +97,7 @@ management_descriptor :: proc "contextless" (dma: driver_harness.Dma_Memory, tab
 	descriptor := ([^]u8)(dma.virt + uintptr(index) * 128)[:128]
 	for &value in descriptor do value = 0
 	descriptor[3] = 3
-	lengths := [?]int{20, 64, len(frame) - 24}
+	lengths := int.[20, 64, len(frame) - 24]
 	for length, slot in lengths {
 		offset := 4 + slot * 6
 		byte_order.write_u32_little_endian(descriptor, offset, u32(address))

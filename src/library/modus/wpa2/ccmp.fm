@@ -32,7 +32,7 @@ ccmp_packet_number :: proc "contextless" (frame, output: []u8, size: int, direct
 		// The MIC does not cover the key ID. Bind it to the destination group bit.
 		if frame[27] != 0x20 | ((frame[4] & 1) << 6) do return 0
 	}
-	for offset in ([?]int{4,10,16}) {
+	for offset in (int.[4,10,16]) {
 		combined: u8
 		for value in frame[offset:offset+6] do combined |= value
 		if combined == 0 do return 0

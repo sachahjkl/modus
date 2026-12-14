@@ -466,12 +466,12 @@ command_run :: proc "contextless" (epoch: u64) -> (status: u32, ok: bool) {
 	}
 	copy(command[:], rest)
 	command[len(rest)] = 0
-	shell := [?]u8{'/', 'b', 'i', 'n', '/', 's', 'h', 0}
-	dash_c := [?]u8{'-', 'c', 0}
+	shell := u8.['/', 'b', 'i', 'n', '/', 's', 'h', 0]
+	dash_c := u8.['-', 'c', 0]
 	epoch_text: [64]u8
 	epoch_digits: [24]u8
 	epoch_pointer, _ := c_text(epoch_text[:], "SOURCE_DATE_EPOCH=", decimal(epoch_digits[:], epoch))
-	path_variable := [?]u8{'P', 'A', 'T', 'H', '=', '/', 'b', 'i', 'n', 0}
+	path_variable := u8.['P', 'A', 'T', 'H', '=', '/', 'b', 'i', 'n', 0]
 	environment := [3]uintptr{uintptr(&path_variable[0]), epoch_pointer, 0}
 	arguments := [4]uintptr{uintptr(&shell[0]), uintptr(&dash_c[0]), uintptr(&command[0]), 0}
 	return run(arguments[:], environment[:], "/inputs", true)
@@ -479,10 +479,10 @@ command_run :: proc "contextless" (epoch: u64) -> (status: u32, ok: bool) {
 
 // busybox_install makes the links of the applets of busybox in /bin.
 busybox_install :: proc "contextless" () -> bool {
-	busybox := [?]u8{'/', 'b', 'i', 'n', '/', 'b', 'u', 's', 'y', 'b', 'o', 'x', 0}
-	install := [?]u8{'-', '-', 'i', 'n', 's', 't', 'a', 'l', 'l', 0}
-	symbolic := [?]u8{'-', 's', 0}
-	folder := [?]u8{'/', 'b', 'i', 'n', 0}
+	busybox := u8.['/', 'b', 'i', 'n', '/', 'b', 'u', 's', 'y', 'b', 'o', 'x', 0]
+	install := u8.['-', '-', 'i', 'n', 's', 't', 'a', 'l', 'l', 0]
+	symbolic := u8.['-', 's', 0]
+	folder := u8.['/', 'b', 'i', 'n', 0]
 	arguments := [5]uintptr{uintptr(&busybox[0]), uintptr(&install[0]), uintptr(&symbolic[0]), uintptr(&folder[0]), 0}
 	environment := [1]uintptr{0}
 	status, ok := run(arguments[:], environment[:], "/", false)

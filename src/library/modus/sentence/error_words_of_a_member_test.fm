@@ -14,7 +14,7 @@ op :: #import "modus:contract/operation"
 @(test)
 a_record_value_that_names_no_member_is_said :: proc(t: ^testing.T) {
 	buffer: [512]u8
-	no_member := [?]i64{i64(max(errors.Unanswered)) + 1, -1, max(i64)}
+	no_member := i64.[i64(max(errors.Unanswered)) + 1, -1, max(i64)]
 	for found in no_member {
 		writer := Writer{buffer = buffer[:]}
 		record := errors.error_make(.No_Answer, .Milliseconds, 0, 0, 1000, found)
@@ -23,7 +23,7 @@ a_record_value_that_names_no_member_is_said :: proc(t: ^testing.T) {
 		testing.expect(t, strings.contains(line, "which names nothing"))
 		testing.expect(t, !strings.contains(line, "echo came back") && !strings.contains(line, "ARP") && !strings.contains(line, "device did not"))
 	}
-	strengths := [?]i64{i64(max(op.Seed_Strength)) + 1, -1, max(i64)}
+	strengths := i64.[i64(max(op.Seed_Strength)) + 1, -1, max(i64)]
 	for strength in strengths {
 		writer := Writer{buffer = buffer[:]}
 		record := errors.error_make(.Seed_Too_Weak, .None, 0, strength, i64(op.Seed_Strength.Processor))

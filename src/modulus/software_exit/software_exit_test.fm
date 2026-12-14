@@ -28,14 +28,14 @@ a_stale_fault_reaches_no_other_exit :: proc(t: ^testing.T) {
 		outcome: software.Step_Outcome,
 		want:    Exit,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{.Syscall, {kind = .Kernel_Enter}},
 		{.Step_Budget_Exhausted, {kind = .Slice_End}},
 		{.Halted, {kind = .Exception, vector = .General_Protection}},
 		{.Invalid_Opcode, {kind = .Exception, vector = .Invalid_Opcode}},
 		{.Breakpoint, {kind = .Exception, vector = .Breakpoint}},
 		{.Divide_Error, {kind = .Exception, vector = .Divide_Error}},
-	}
+	]
 	for c in cases {
 		exit, ok := exit_of(&cpu, c.outcome)
 		testing.expect(t, ok, "outcome is refused")
@@ -59,7 +59,7 @@ each_outcome_is_named :: proc(t: ^testing.T) {
 @(private = "file")
 faults_keep_their_error_code_and_address :: proc(t: ^testing.T) {
 	cpu: software.Processor_State
-	for address in ([?]u64{0, 1, software.CANONICAL_LOWER_MAX, software.CANONICAL_UPPER_MIN, max(u64)}) {
+	for address in (u64.[0, 1, software.CANONICAL_LOWER_MAX, software.CANONICAL_UPPER_MIN, max(u64)]) {
 		cpu.fault_error_code = software.PAGE_FAULT_USER | software.PAGE_FAULT_WRITE
 		cpu.fault_address = address
 		exit, ok := exit_of(&cpu, .Page_Fault)

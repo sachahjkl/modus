@@ -63,7 +63,7 @@ SPACE_BOUND_RECORDS :: 32
 // wiring list page mapped before system.ready().
 BOOT_IMAGE_AND_CONNECTION_PAGES :: 32
 // Boot image page tables, display connection, and wiring list page mapped before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{BOOT_IMAGE_AND_CONNECTION_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[BOOT_IMAGE_AND_CONNECTION_PAGES]
 
 requests: ring.Ring
 requests_memory: system.Handle

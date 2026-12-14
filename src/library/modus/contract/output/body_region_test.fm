@@ -43,19 +43,19 @@ body_region_init_refuses_bad_alignment_and_size :: proc(t: ^testing.T) {
 	buf: [BODY_REGION_HEADER_SIZE + 128]u8
 	sentinel_fill(buf[:], 0xCC)
 
-	for bad_align in ([?]u32{0, 1, 2, 4, 7, 9, 12, 24, 63, 65, 128, max(u32)}) {
+	for bad_align in (u32.[0, 1, 2, 4, 7, 9, 12, 24, 63, 65, 128, max(u32)]) {
 		testing.expect_value(t, body_region_init(buf[:], bad_align), Body_Region_Fault.Bad_Alignment)
 	}
-	for small in ([?]int{0, 1, BODY_REGION_HEADER_SIZE - 1, BODY_REGION_HEADER_SIZE, BODY_REGION_HEADER_SIZE + 7}) {
+	for small in (int.[0, 1, BODY_REGION_HEADER_SIZE - 1, BODY_REGION_HEADER_SIZE, BODY_REGION_HEADER_SIZE + 7]) {
 		testing.expect_value(t, body_region_init(buf[:small], 8), Body_Region_Fault.Region_Too_Small)
 	}
-	for misaligned in ([?]int{BODY_REGION_HEADER_SIZE + 9, BODY_REGION_HEADER_SIZE + 15, BODY_REGION_HEADER_SIZE + 63}) {
+	for misaligned in (int.[BODY_REGION_HEADER_SIZE + 9, BODY_REGION_HEADER_SIZE + 15, BODY_REGION_HEADER_SIZE + 63]) {
 		testing.expect_value(t, body_region_init(buf[:misaligned], 8), Body_Region_Fault.Misaligned)
 	}
 	testing.expect(t, is_all(buf[:], 0xCC))
 
 	// Valid alignments: 8, 16, 32, 64.
-	for valid_align in ([?]u32{8, 16, 32, 64}) {
+	for valid_align in (u32.[8, 16, 32, 64]) {
 		testing.expect_value(t, body_region_init(buf[:], valid_align), Body_Region_Fault.None)
 		header, fault := body_region_header_read(buf[:])
 		testing.expect_value(t, fault, Body_Region_Fault.None)
@@ -85,7 +85,7 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	// Nonzero words at the head.
 	h := valid
 	for index in 0 ..< len(h.reserved_head) {
-		for bad_word in ([?]u32{1, max(u32)}) {
+		for bad_word in (u32.[1, max(u32)]) {
 			h = valid
 			h.reserved_head[index] = bad_word
 			write_raw_header(region[:], h)
@@ -111,7 +111,7 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	testing.expect_value(t, fault, Body_Region_Fault.Bad_Alignment)
 
 	// Capacity mismatch against slice size.
-	for bad_cap in ([?]u32{0, 56, 72, max(u32)}) {
+	for bad_cap in (u32.[0, 56, 72, max(u32)]) {
 		h = valid
 		h.data_capacity = bad_cap
 		write_raw_header(region[:], h)
@@ -220,7 +220,7 @@ body_region_read_refuses_invalid_references_without_touching_destination :: proc
 	testing.expect_value(t, fault, Body_Region_Fault.Zero_Length)
 
 	// Misaligned offsets.
-	for bad_off in ([?]u32{1, 4, 7, 9, max(u32)}) {
+	for bad_off in (u32.[1, 4, 7, 9, max(u32)]) {
 		_, fault = body_region_read(region[:], {offset = bad_off, length = 4, generation = 1, serial = 0}, dst[:])
 		testing.expect_value(t, fault, Body_Region_Fault.Misaligned)
 	}
@@ -242,7 +242,7 @@ body_region_read_refuses_invalid_references_without_touching_destination :: proc
 	// Stale generation 0 and future generations.
 	_, fault = body_region_read(region[:], {offset = 0, length = 13, generation = 0, serial = 0}, dst[:])
 	testing.expect_value(t, fault, Body_Region_Fault.Stale_Generation)
-	for future in ([?]u32{2, max(u32)}) {
+	for future in (u32.[2, max(u32)]) {
 		_, fault = body_region_read(region[:], {offset = 0, length = 13, generation = future, serial = 0}, dst[:])
 		testing.expect_value(t, fault, Body_Region_Fault.Future_Generation)
 	}

@@ -138,7 +138,7 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	testing.expect(t, problem.refusal == .Pin_Not_A_Record && problem.pin == "lexpkgs")
 
 	// Names: upper case, a digit first, a word of Lex, one past the bound.
-	bad_names := [?]string{"Lexpkgs", "1lexpkgs", "let", "match", "_x", repeat_byte_string(&arena, 'a', NAME_BYTES_MOST + 1)}
+	bad_names := string.["Lexpkgs", "1lexpkgs", "let", "match", "_x", repeat_byte_string(&arena, 'a', NAME_BYTES_MOST + 1)]
 	for name in bad_names {
 		pins_in := [1]Test_Pin{{name = name, fields = good_fields(&arena)}}
 		problem = read_refusal(test_output(&arena, pins_in[:]))
@@ -146,28 +146,28 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	}
 
 	// The fields of the old form of the service, and a field missing.
-	old_fields := [?]Test_Field{{name = "ref", text = "main"}, {name = "source", hash = TREE_A}, {name = "tree", hash = TREE_A}}
+	old_fields := Test_Field.[{name = "ref", text = "main"}, {name = "source", hash = TREE_A}, {name = "tree", hash = TREE_A}]
 	old_pins := [1]Test_Pin{{name = "lexpkgs", fields = old_fields[:]}}
 	problem = read_refusal(test_output(&arena, old_pins[:]))
 	testing.expect(t, problem.refusal == .Field_Unknown && problem.pin == "lexpkgs" && problem.field == "ref")
 
-	no_commit := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "tree", hash = TREE_A}}
+	no_commit := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "tree", hash = TREE_A}]
 	no_commit_pins := [1]Test_Pin{{name = "lexpkgs", fields = no_commit[:]}}
 	problem = read_refusal(test_output(&arena, no_commit_pins[:]))
 	testing.expect(t, problem.refusal == .Field_Missing && problem.field == "commit")
 
-	no_tree := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}}
+	no_tree := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}]
 	no_tree_pins := [1]Test_Pin{{name = "lexpkgs", fields = no_tree[:]}}
 	problem = read_refusal(test_output(&arena, no_tree_pins[:]))
 	testing.expect(t, problem.refusal == .Field_Missing && problem.field == "tree")
 
 	// A field of the wrong kind: a tree as a text, a commit as a hash.
-	tree_text := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "tree", text = "blake3:00"}}
+	tree_text := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "tree", text = "blake3:00"}]
 	tree_text_pins := [1]Test_Pin{{name = "lexpkgs", fields = tree_text[:]}}
 	problem = read_refusal(test_output(&arena, tree_text_pins[:]))
 	testing.expect(t, problem.refusal == .Field_Wrong_Kind && problem.field == "tree")
 
-	commit_hash := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", hash = TREE_A}, {name = "tree", hash = TREE_A}}
+	commit_hash := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", hash = TREE_A}, {name = "tree", hash = TREE_A}]
 	commit_hash_pins := [1]Test_Pin{{name = "lexpkgs", fields = commit_hash[:]}}
 	problem = read_refusal(test_output(&arena, commit_hash_pins[:]))
 	testing.expect(t, problem.refusal == .Field_Wrong_Kind && problem.field == "commit")
@@ -177,7 +177,7 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	commit_41 := concat_strings(&arena, commit_41_parts[:])
 	commit_upper, upper_err := strings.to_upper(COMMIT_A, memory.arena_allocator(&arena))
 	testing.expect(t, upper_err == .None)
-	for commit in ([?]string{COMMIT_A[:39], commit_41, commit_upper, "0000000000000000000000000000000000000000"}) {
+	for commit in (string.[COMMIT_A[:39], commit_41, commit_upper, "0000000000000000000000000000000000000000"]) {
 		pins_in := [1]Test_Pin{{name = "lexpkgs", fields = good_fields(&arena, commit = commit)}}
 		problem = read_refusal(test_output(&arena, pins_in[:]))
 		testing.expect(t, problem.refusal == .Commit_Not_Valid && problem.field == "commit", "invalid commit must be refused")
@@ -185,7 +185,7 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 
 	// Addresses: no scheme, http, a scheme alone, a space, a quote, one past the bound.
 	long_addr_parts := [2]string{"https://", repeat_byte_string(&arena, 'a', ADDRESS_BYTES_MOST - len("https://") + 1)}
-	addresses := [?]string{"github.com/a/b", "http://github.com/a/b", "https://", "https:///a", "https://github.com/a b", concat_strings(&arena, long_addr_parts[:])}
+	addresses := string.["github.com/a/b", "http://github.com/a/b", "https://", "https:///a", "https://github.com/a b", concat_strings(&arena, long_addr_parts[:])]
 	for address in addresses {
 		pins_in := [1]Test_Pin{{name = "lexpkgs", fields = good_fields(&arena, address = address)}}
 		problem = read_refusal(test_output(&arena, pins_in[:]))
@@ -196,7 +196,7 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem.refusal, Pins_Refusal.Text_Not_Literal)
 
 	// A zero tree, a zero signature.
-	empty_tree_fields := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "tree", text = ""}}
+	empty_tree_fields := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "tree", text = ""}]
 	empty_tree_pins := [1]Test_Pin{{name = "lexpkgs", fields = empty_tree_fields[:]}}
 	problem = read_refusal(test_output(&arena, empty_tree_pins[:]))
 	testing.expect(t, problem.refusal == .Field_Wrong_Kind)
@@ -219,42 +219,42 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	// The Nix archive hash: no padding, one character short.
 	bad_nix_1_parts := [2]string{NIX_HASH_A[:len(NIX_HASH_A) - 1], "A"}
 	bad_nix_3_parts := [2]string{"sha512-", NIX_HASH_A[7:]}
-	for text in ([?]string{concat_strings(&arena, bad_nix_1_parts[:]), NIX_HASH_A[:len(NIX_HASH_A) - 1], concat_strings(&arena, bad_nix_3_parts[:])}) {
-		fields := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "nix_archive_hash", text = text}, {name = "tree", hash = TREE_A}}
+	for text in (string.[concat_strings(&arena, bad_nix_1_parts[:]), NIX_HASH_A[:len(NIX_HASH_A) - 1], concat_strings(&arena, bad_nix_3_parts[:])]) {
+		fields := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "nix_archive_hash", text = text}, {name = "tree", hash = TREE_A}]
 		pins_in := [1]Test_Pin{{name = "lexpkgs", fields = fields[:]}}
 		problem = read_refusal(test_output(&arena, pins_in[:]))
 		testing.expect(t, problem.refusal == .Nix_Archive_Hash_Not_Valid, "invalid nix archive hash must be refused")
 	}
 
 	// A branch one past its bound, and empty branch/version.
-	long_branch := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = repeat_byte_string(&arena, 'b', REFERENCE_BYTES_MOST + 1)}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}}
+	long_branch := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = repeat_byte_string(&arena, 'b', REFERENCE_BYTES_MOST + 1)}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}]
 	long_branch_pins := [1]Test_Pin{{name = "lexpkgs", fields = long_branch[:]}}
 	problem = read_refusal(test_output(&arena, long_branch_pins[:]))
 	testing.expect(t, problem.refusal == .Text_Too_Long && problem.field == "branch")
 
-	empty_branch := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = ""}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}}
+	empty_branch := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = ""}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}]
 	empty_branch_pins := [1]Test_Pin{{name = "lexpkgs", fields = empty_branch[:]}}
 	problem = read_refusal(test_output(&arena, empty_branch_pins[:]))
 	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "branch")
 
-	empty_version := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}, {name = "version", text = ""}}
+	empty_version := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}, {name = "version", text = ""}]
 	empty_version_pins := [1]Test_Pin{{name = "lexpkgs", fields = empty_version[:]}}
 	problem = read_refusal(test_output(&arena, empty_version_pins[:]))
 	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "version")
 
 	// Path: empty, too long, leading/trailing slash, double slash, parent segment.
-	empty_path := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = ""}, {name = "tree", hash = TREE_A}}
+	empty_path := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = ""}, {name = "tree", hash = TREE_A}]
 	empty_path_pins := [1]Test_Pin{{name = "std", fields = empty_path[:]}}
 	problem = read_refusal(test_output(&arena, empty_path_pins[:]))
 	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "path")
 
-	long_path := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = repeat_byte_string(&arena, 'p', PATH_BYTES_MOST + 1)}, {name = "tree", hash = TREE_A}}
+	long_path := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = repeat_byte_string(&arena, 'p', PATH_BYTES_MOST + 1)}, {name = "tree", hash = TREE_A}]
 	long_path_pins := [1]Test_Pin{{name = "std", fields = long_path[:]}}
 	problem = read_refusal(test_output(&arena, long_path_pins[:]))
 	testing.expect(t, problem.refusal == .Text_Too_Long && problem.field == "path")
 
-	for bad_p in ([?]string{"/library", "library/", "a//b", "..", "../a", "a/..", "a/../b"}) {
-		fields := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = bad_p}, {name = "tree", hash = TREE_A}}
+	for bad_p in (string.["/library", "library/", "a//b", "..", "../a", "a/..", "a/../b"]) {
+		fields := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "path", text = bad_p}, {name = "tree", hash = TREE_A}]
 		pins_in := [1]Test_Pin{{name = "std", fields = fields[:]}}
 		problem = read_refusal(test_output(&arena, pins_in[:]))
 		testing.expect(t, problem.refusal == .Path_Not_Valid && problem.field == "path", "invalid path must be refused")
@@ -285,7 +285,7 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 	count: int
 	count, problem = pins_read(test_output(&arena, many[:PINS_MOST]), room)
 	testing.expect(t, problem.refusal == .None && count == PINS_MOST)
-	at_bound := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = repeat_byte_string(&arena, 'b', REFERENCE_BYTES_MOST)}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}}
+	at_bound := Test_Field.[{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = repeat_byte_string(&arena, 'b', REFERENCE_BYTES_MOST)}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}]
 	at_bound_pins := [1]Test_Pin{{name = "lexpkgs", fields = at_bound[:]}}
 	count, problem = pins_read(test_output(&arena, at_bound_pins[:]), room)
 	testing.expect(t, problem.refusal == .None && count == 1 && room[0].branch_length == REFERENCE_BYTES_MOST)
@@ -373,12 +373,12 @@ pins_writers_refuse_each_fault :: proc(t: ^testing.T) {
 pin_tag_limits_and_conflicts :: proc(t: ^testing.T) {
 	scratch: [512 * 1024]u8
 	arena := memory.arena_make(scratch[:])
-	fields := [?]Test_Field{
+	fields := Test_Field.[
 		{name = "address", text = "https://github.com/a/b"},
 		{name = "commit", text = COMMIT_A},
 		{name = "tag"},
 		{name = "tree", hash = TREE_A},
-	}
+	]
 	given := [1]Test_Pin{{name = "src", fields = fields[:]}}
 	problem := read_refusal(test_output(&arena, given[:]))
 	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "tag")
@@ -539,7 +539,7 @@ pins_at_their_bounds_fit_the_computed_sizes :: proc(t: ^testing.T) {
 archive_pins_bind_bytes_and_tree :: proc(t: ^testing.T) {
 	ADDRESS :: "https://example.org/src.tar.gz"
 	BYTES :: blake3.Hash{0 = 1}
-	for address in ([?]string{"http://example.org/a", "https:///a", "https://?a", "https://u@example.org/a", "https://a/b#c", "https://a/b c", "https://a/b%", "https://a/b%0x", "https://a/b|c"}) {
+	for address in (string.["http://example.org/a", "https:///a", "https://?a", "https://u@example.org/a", "https://a/b#c", "https://a/b c", "https://a/b%", "https://a/b%0x", "https://a/b|c"]) {
 		_, refusal, field := archive_pin_make("src", address, BYTES, TREE_A)
 		testing.expect(t, refusal == .Address_Not_Valid && field == "address")
 	}
@@ -550,7 +550,7 @@ archive_pins_bind_bytes_and_tree :: proc(t: ^testing.T) {
 
 	scratch: [256 * 1024]u8
 	arena := memory.arena_make(scratch[:])
-	fields := [?]Test_Field{{name = "address", text = ADDRESS}, {name = "bytes", hash = BYTES}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}}
+	fields := Test_Field.[{name = "address", text = ADDRESS}, {name = "bytes", hash = BYTES}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}]
 	problem := read_refusal(test_output(&arena, {{name = "src", fields = fields[:]}}))
 	testing.expect(t, problem.refusal == .Field_Not_Allowed && problem.field == "commit")
 	fields[1].text = "not a hash"
@@ -593,7 +593,7 @@ git_tag_names :: proc(t: ^testing.T) {
 	testing.expect(t, !git_reference_matches(&pin, .Tag, "v2"))
 	testing.expect(t, !git_reference_matches(&pin, .Branch, "v1"))
 	testing.expect(t, git_reference_matches(&pin, .Tag, "v1"))
-	bad := [?]string{"", "-v1", ".v1", "v.", "a/.v", "a..b", "v@{1}", "v.lock/x", "v.lock", "a//b", "/a", "a/", "a b", "a~", "a^", "a:", "a?", "a*", "a[", "a\\"}
+	bad := string.["", "-v1", ".v1", "v.", "a/.v", "a..b", "v@{1}", "v.lock/x", "v.lock", "a//b", "/a", "a/", "a b", "a~", "a^", "a:", "a?", "a*", "a[", "a\\"]
 	for name in bad do testing.expect(t, !git_tag_valid(name))
 	buffer: [REFERENCE_BYTES_MOST + 1]u8
 	for index in 0 ..< len(buffer) do buffer[index] = 'a'

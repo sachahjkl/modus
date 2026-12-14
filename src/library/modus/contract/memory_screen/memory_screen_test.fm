@@ -9,7 +9,7 @@ op :: #import "modus:contract/operation"
 
 @(test)
 source_of_word_refuses_unknown_and_none :: proc(t: ^testing.T) {
-	refused := [?]u64{u64(Source.None), u64(max(Source)) + 1, 1 << 32, max(u64)}
+	refused := u64.[u64(Source.None), u64(max(Source)) + 1, 1 << 32, max(u64)]
 	for word in refused {
 		src, ok := source_of_word(word)
 		testing.expect(t, !ok && src == .None, "word %d must be refused")
@@ -38,47 +38,47 @@ geometry_validate_refuses_zero_overflow_misaligned_and_oversized :: proc(t: ^tes
 	}
 
 	// Integer overflow in width * 4, width * height, width * height * 4, or height * stride.
-	overflow_cases := [?][3]u64{
+	overflow_cases := ([3]u64).[
 		{max(u64), 1, 4},
 		{(u64(1) << 62) + 1, 1, 4},
 		{u64(1) << 32, u64(1) << 32, 4},
 		{u64(1) << 31, u64(1) << 32, 4},
 		{MAX_WIDTH, MAX_HEIGHT, max(u64)},
 		{MAX_WIDTH, MAX_HEIGHT, (max(u64) / MAX_HEIGHT) + 1},
-	}
+	]
 	for item in overflow_cases {
 		geo, err := geometry_validate(item[0], item[1], item[2])
 		testing.expect(t, err == .Size_Overflow && geo == Geometry{}, "case %v must return Size_Overflow, got %v")
 	}
 
 	// Below minimum pixel bounds.
-	for item in ([?][3]u64{
+	for item in (([3]u64).[
 		{1, 1, 4},
 		{MIN_WIDTH - 1, MIN_HEIGHT, (MIN_WIDTH - 1) * BYTES_PER_PIXEL},
 		{MIN_WIDTH, MIN_HEIGHT - 1, MIN_WIDTH * BYTES_PER_PIXEL},
-	}) {
+	]) {
 		geo, err := geometry_validate(item[0], item[1], item[2])
 		testing.expect(t, err == .Below_Minimum && geo == Geometry{}, "case %v must return Below_Minimum, got %v")
 	}
 
 	// Above maximum pixel bounds (one past MAX_WIDTH and MAX_HEIGHT).
-	for item in ([?][3]u64{
+	for item in (([3]u64).[
 		{MAX_WIDTH + 1, MAX_HEIGHT, (MAX_WIDTH + 1) * BYTES_PER_PIXEL},
 		{MAX_WIDTH, MAX_HEIGHT + 1, MAX_WIDTH * BYTES_PER_PIXEL},
 		{MAX_WIDTH + 1, MAX_HEIGHT + 1, (MAX_WIDTH + 1) * BYTES_PER_PIXEL},
-	}) {
+	]) {
 		geo, err := geometry_validate(item[0], item[1], item[2])
 		testing.expect(t, err == .Above_Maximum && geo == Geometry{}, "case %v must return Above_Maximum, got %v")
 	}
 
 	// Misaligned strides (+1, +2, +3 bytes).
-	for offset in ([?]u64{1, 2, 3}) {
+	for offset in (u64.[1, 2, 3]) {
 		geo, err := geometry_validate(640, 480, 640 * BYTES_PER_PIXEL + offset)
 		testing.expect(t, err == .Stride_Misaligned && geo == Geometry{}, "offset %d must return Stride_Misaligned, got %v")
 	}
 
 	// Stride too small (0, or 4 bytes short).
-	for bad_stride in ([?]u64{0, 640 * BYTES_PER_PIXEL - 4}) {
+	for bad_stride in (u64.[0, 640 * BYTES_PER_PIXEL - 4]) {
 		geo, err := geometry_validate(640, 480, bad_stride)
 		testing.expect(t, err == .Stride_Too_Small && geo == Geometry{}, "stride %d must return Stride_Too_Small, got %v")
 	}
@@ -253,7 +253,7 @@ memory_screen_takes_screens_up_to_8k_within_its_byte_budget :: proc(t: ^testing.
 	testing.expect_value(t, MAX_WIDTH, 7680)
 	testing.expect_value(t, MAX_HEIGHT, 4320)
 	testing.expect_value(t, DEFAULT_WIDTH, 1920)
-	sizes := [?][2]u64{{1920, 1080}, {2560, 1440}, {3840, 2160}, {5120, 2880}, {7680, 4320}}
+	sizes := ([2]u64).[{1920, 1080}, {2560, 1440}, {3840, 2160}, {5120, 2880}, {7680, 4320}]
 	for size in sizes {
 		bytes := size[0] * size[1] * BYTES_PER_PIXEL
 		geo, err := geometry_validate(size[0], size[1], size[0] * BYTES_PER_PIXEL, bytes)
@@ -271,7 +271,7 @@ memory_screen_takes_screens_up_to_8k_within_its_byte_budget :: proc(t: ^testing.
 // takes each member.
 @(test)
 resize_refusal_words_at_their_edges :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, u64(max(Resize_Refusal)) + 1, u64(max(Resize_Refusal)) + 2, u64(max(u32)), max(u64)}) {
+	for word in (u64.[0, u64(max(Resize_Refusal)) + 1, u64(max(Resize_Refusal)) + 2, u64(max(u32)), max(u64)]) {
 		_, ok := resize_refusal_of_word(word)
 		testing.expect(t, !ok, "the word %d was taken as a cause")
 	}
@@ -292,7 +292,7 @@ resize_refusal_words_at_their_edges :: proc(t: ^testing.T) {
 resize_decide_refuses_at_each_edge :: proc(t: ^testing.T) {
 	refusal, same := resize_decide(false, 1920, 1080, 1920, 1080, max(u64))
 	testing.expect(t, refusal == .Device_Screen && !same)
-	sizes_out := [?][2]u64{{0, 1080}, {1920, 0}, {MIN_WIDTH - 1, 1080}, {1920, MIN_HEIGHT - 1}, {MAX_WIDTH + 1, 1080}, {1920, MAX_HEIGHT + 1}, {max(u64), max(u64)}}
+	sizes_out := ([2]u64).[{0, 1080}, {1920, 0}, {MIN_WIDTH - 1, 1080}, {1920, MIN_HEIGHT - 1}, {MAX_WIDTH + 1, 1080}, {1920, MAX_HEIGHT + 1}, {max(u64), max(u64)}]
 	for size in sizes_out {
 		refusal, same = resize_decide(true, size[0], size[1], 1920, 1080, max(u64))
 		testing.expect(t, refusal == .Outside_Bounds && !same, "%v gave %v")
@@ -318,7 +318,7 @@ resize_decide_refuses_at_each_edge :: proc(t: ^testing.T) {
 	testing.expect(t, refusal == .Compositor_Budget && !same)
 	refusal, same = resize_decide(true, 2560, 1440, 1920, 1080, needed)
 	testing.expect(t, refusal == .None && !same)
-	for size in ([?][2]u64{{MIN_WIDTH, MIN_HEIGHT}, {MAX_WIDTH, MAX_HEIGHT}}) {
+	for size in (([2]u64).[{MIN_WIDTH, MIN_HEIGHT}, {MAX_WIDTH, MAX_HEIGHT}]) {
 		refusal, same = resize_decide(true, size[0], size[1], 1920, 1080, max(u64))
 		testing.expect(t, refusal == .None && !same)
 	}
@@ -362,10 +362,10 @@ a_growth_of_the_budgets_is_refused_at_each_edge :: proc(t: ^testing.T) {
 	service_pages := service_copies_pages(2560, 1440)
 	testing.expect_value(t, compositor_pages, 2 * op.memory_cost(3600))
 	testing.expect_value(t, service_pages, op.memory_cost(1 + 7200) + op.memory_cost(3600))
-	cases := [?]struct {
+	cases := (struct {
 		change:  proc(facts: ^Grow_Facts),
 		refusal: Grow_Refusal,
-	} {
+	} ).[
 		{proc(facts: ^Grow_Facts) {facts.from_service = false}, .Not_The_Service},
 		{proc(facts: ^Grow_Facts) {facts.screen_of_memory = false}, .No_Screen_Of_Memory},
 		{proc(facts: ^Grow_Facts) {facts.width = MAX_WIDTH + 1}, .Outside_Bounds},
@@ -384,7 +384,7 @@ a_growth_of_the_budgets_is_refused_at_each_edge :: proc(t: ^testing.T) {
 		{proc(facts: ^Grow_Facts) {facts.compositor_paid = max(u64)}, .Past_Compositor_Share},
 		{proc(facts: ^Grow_Facts) {facts.service_paid = facts.share - service_copies_pages(2560, 1440) + 1}, .Past_Service_Share},
 		{proc(facts: ^Grow_Facts) {facts.service_paid = max(u64)}, .Past_Service_Share},
-	}
+	]
 	for item in cases {
 		facts := good
 		item.change(&facts)
@@ -438,7 +438,7 @@ a_grown_screen_grows_again_when_the_share_pays_both :: proc(t: ^testing.T) {
 // gets for each refusal.
 @(test)
 a_grow_refusal_word_at_its_border :: proc(t: ^testing.T) {
-	for word in ([?]u64{0, u64(max(Grow_Refusal)) + 1, max(u64)}) {
+	for word in (u64.[0, u64(max(Grow_Refusal)) + 1, max(u64)]) {
 		_, ok := grow_refusal_of_word(word)
 		testing.expect(t, !ok, "the word %d was taken")
 	}

@@ -31,7 +31,7 @@ value_contrast_ratio :: proc(first, second: Color) -> f64 {
 value_colors_keep_their_contrast :: proc(t: ^testing.T) {
 	for of in Appearance {
 		tokens := color_tokens_of(of)
-		surfaces := [?]Color{tokens.background, tokens.card_top, tokens.card_bottom}
+		surfaces := Color.[tokens.background, tokens.card_top, tokens.card_bottom]
 		for kind in value_kinds.Value_Kind {
 			c := value_kind_color(kind, of)
 			for surface in surfaces {

@@ -1104,14 +1104,14 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 			for i in 0 ..< ws.binding_count {
 				console_language.nearest_name_offer(&nearest, ws.bindings[i].name)
 			}
-			for std_name in ([?]string{
+			for std_name in (string.[
 				MAP_NAME, FILTER_NAME, FOLD_NAME, ZIP_NAME, FIELDS_NAME, VALUES_NAME, HAS_NAME, EXTEND_NAME, MERGE_DEEP_NAME, ASSERT_NAME, TRACE_NAME,
 				FROM_ENTRIES_NAME, LEN_NAME, AT_NAME, SLICE_NAME, ANY_NAME, ALL_NAME, FLAT_MAP_NAME, UNIQUE_NAME, SORT_BY_NAME,
 				SPLIT_NAME, JOIN_TEXT_NAME, STARTS_WITH_NAME, ENDS_WITH_NAME, CONTAINS_NAME, REPLACE_TEXT_NAME,
 				"module", "file_tree", "recipe", "plan", "lexicon", "import", "declaration", "here", "store",
 				"github", "git", "archive", "github_release", "inputs",
 				"subtree", "entries", "field", "module_build",
-			}) {
+			]) {
 				console_language.nearest_name_offer(&nearest, std_name)
 			}
 			out.suggestion_count = nearest.count

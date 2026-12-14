@@ -223,7 +223,7 @@ generate_w1_graph :: proc(total_files: int, arena: ^memory.Arena) -> (root_sourc
 // Ten thousand console lines.
 @(private = "file")
 generate_w3_lines :: proc(arena: ^memory.Arena) -> []string {
-	templates := [?]string{
+	templates := string.[
 		"1 + 2 * 3 - 4",
 		"let x = 10, y = x * 2 in x + y",
 		"[1, 2, 3, 4, 5, 6] |> filter((x) => x > 2) |> map((x) => x * 10)",
@@ -232,7 +232,7 @@ generate_w3_lines :: proc(arena: ^memory.Arena) -> []string {
 		"let a = 7, b = a + 3, c = b * 2 in c - a",
 		"map([10, 20, 30, 40], (n) => n / 5 + 1)",
 		"filter([1, 2, 3, 4, 5, 6, 7, 8], (n) => n % 2 = 0)",
-	}
+	]
 	lines, _ := memory.arena_allocate_slice(arena, string, 10_000)
 	for i in 0 ..< len(lines) {
 		lines[i] = templates[i % len(templates)]
@@ -367,7 +367,7 @@ lex_measure_suite :: proc(t: ^testing.T) {
 	}
 
 	// ---- M2: 1024-field base + 64 with overlays + 1024 and 4096 lookups
-	for queries in ([?]int{1024, 4096}) {
+	for queries in (int.[1024, 4096]) {
 		mark := memory.arena_mark(&arena)
 		ws, _ := measure_workspace_make(&arena, 3)
 		src := generate_m2_source(1024, 64, queries, &arena)
@@ -385,7 +385,7 @@ lex_measure_suite :: proc(t: ^testing.T) {
 	}
 
 	// ---- M3: list pipeline
-	for count in ([?]int{512, 4096}) {
+	for count in (int.[512, 4096]) {
 		mark := memory.arena_mark(&arena)
 		ws, _ := measure_workspace_make(&arena, 3)
 		src := generate_m3_source(count, &arena)
@@ -429,7 +429,7 @@ lex_measure_suite :: proc(t: ^testing.T) {
 	}
 
 	// ---- M5: strings + equality
-	for count in ([?]int{512, 4096}) {
+	for count in (int.[512, 4096]) {
 		mark := memory.arena_mark(&arena)
 		ws, _ := measure_workspace_make(&arena, 3)
 		src := generate_m5_source(count, &arena)

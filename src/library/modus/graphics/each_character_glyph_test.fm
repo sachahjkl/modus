@@ -45,12 +45,12 @@ PRINTABLE_LAST :: 126
 each_printable_character_draws_its_own_glyph_in_each_face :: proc(t: ^testing.T) {
 	sync.spin_lock_acquire(&fallback_test_lock)
 	defer sync.spin_lock_release(&fallback_test_lock)
-	faces := [?]Face_Font {
+	faces := Face_Font .[
 		{.Interface, .B612, b612_file},
 		{.Interface_Bold, .B612_Bold, b612_bold_file},
 		{.Cells, .Paper_Mono, paper_mono_file},
 		{.Cells_Bold, .Paper_Mono_Semibold, paper_mono_semibold_file},
-	}
+	]
 	for item in faces {
 		glyphs := test_glyphs_of(t, item.face)
 		defer test_glyphs_free(glyphs)
@@ -75,12 +75,12 @@ the_drawing_maps_each_printable_character_as_its_font_file :: proc(t: ^testing.T
 	outline_slab := fallback_open_for_test(t)
 	defer if len(outline_slab) > 0 { _ = os.memory_free(outline_slab) }
 	defer text_rendering.state = {}
-	faces := [?]Face_Font {
+	faces := Face_Font .[
 		{.Interface, .B612, b612_file},
 		{.Interface_Bold, .B612_Bold, b612_bold_file},
 		{.Cells, .Paper_Mono, paper_mono_file},
 		{.Cells_Bold, .Paper_Mono_Semibold, paper_mono_semibold_file},
-	}
+	]
 	for item in faces {
 		file, problem := vector_font.font_open(item.bytes)
 		testing.expect(t, problem == .None, "the font file does not open")

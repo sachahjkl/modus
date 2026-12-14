@@ -15,7 +15,7 @@ _ft :: #import "std:testing"
 // mistake cannot draw at a scale that it did not get.
 @(test)
 the_border_refuses_a_word_that_names_no_count_of_the_range :: proc(t: ^testing.T) {
-	refused := [?]u64{0, 1, EIGHTHS_OF_ONE - 1, u64(Scale.Sixteen_Eighths) + 1, u64(max(u8)), 256 + u64(Scale.Ten_Eighths), 256 + EIGHTHS_OF_ONE, u64(max(u32)), max(u64)}
+	refused := u64.[0, 1, EIGHTHS_OF_ONE - 1, u64(Scale.Sixteen_Eighths) + 1, u64(max(u8)), 256 + u64(Scale.Ten_Eighths), 256 + EIGHTHS_OF_ONE, u64(max(u32)), max(u64)]
 	for word in refused {
 		scale, problem := scale_of_word(word)
 		testing.expect(t, problem == .No_Member, "the word %d gave %v")
@@ -36,7 +36,7 @@ the_border_takes_each_scale_from_one_to_two :: proc(t: ^testing.T) {
 		testing.expect_value(t, problem, Scale_Problem.None)
 		testing.expect_value(t, u64(scale), word)
 	}
-	for scale in ([?]Scale{DEFAULT, LARGEST}) {
+	for scale in (Scale.[DEFAULT, LARGEST]) {
 		_, problem := scale_of_word(u64(scale))
 		testing.expect_value(t, problem, Scale_Problem.None)
 	}

@@ -341,20 +341,20 @@ Service_Ring_Status :: enum u32 {
 // Closed allowlist of services that a running process can request a caller-only
 // connection to through the powerbox. Privileged machine services are excluded.
 @(rodata)
-REQUESTABLE_SERVICES := [?]string {
+REQUESTABLE_SERVICES := string .[
 	"settings",
 	"date",
 	"manual",
 	"sound",
 	"speech",
-}
+]
 
 // Reserved system service ports that no powerbox Network_Endpoint item may name.
 @(rodata)
-RESERVED_SYSTEM_PORTS := [?]u16 {
+RESERVED_SYSTEM_PORTS := u16 .[
 	remote.LISTEN_PORT,
 	remote_display.LISTEN_PORT,
-}
+]
 
 // One requested capability item in a grouped consent batch. There is no
 // free-text reason field; reasons use Grant_Reason only.

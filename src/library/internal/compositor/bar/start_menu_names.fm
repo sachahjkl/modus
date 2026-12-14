@@ -6,7 +6,7 @@
 // The modules of the start menu: the applications, then the tools, then
 // the demonstrations, each section in the order of the alphabet.
 @(rodata)
-names := [?]string {
+names := string .[
 	"assistant",
 	"code",
 	"doom",
@@ -69,11 +69,11 @@ names := [?]string {
 	"tone",
 	"vector_glyphs",
 	"workers",
-}
+]
 
 // The icon of each module of names, at the same index (icon_of).
 @(rodata)
-name_icons := [?]Icon {
+name_icons := Icon .[
 	.Window,
 	.Document,
 	.Window,
@@ -136,7 +136,7 @@ name_icons := [?]Icon {
 	.Sound,
 	.Picture,
 	.Monitor,
-}
+]
 #assert(len(name_icons) == len(names))
 
 APPLICATION_COUNT :: 7 // The applications: the first names.

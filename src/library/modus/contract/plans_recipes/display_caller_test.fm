@@ -10,7 +10,7 @@ _ft :: #import "std:testing"
 @(test)
 plan_display_caller_refuses_each_grant_that_names_no_holder_of_plans :: proc(t: ^testing.T) {
 	principal_zero := isolated.caller_grant_make(0, 0, false)
-	refused := [?]u64 {
+	refused := u64 .[
 		0,
 		principal_zero,
 		// Another amount: the amount of a store, or one past the holder.
@@ -22,7 +22,7 @@ plan_display_caller_refuses_each_grant_that_names_no_holder_of_plans :: proc(t: 
 		isolated.CALLER_ERASES_VERSIONS,
 		isolated.CALLER_PRINCIPAL_MASK,
 		isolated.CALLER_READS_ONLY | isolated.CALLER_ERASES_VERSIONS | isolated.CALLER_PRINCIPAL_MASK,
-	}
+	]
 	for grant in refused {
 		testing.expect(t, !plan_display_caller_allowed(grant), "the grant %x names no holder of Plans")
 	}
@@ -40,7 +40,7 @@ plan_display_caller_serves_the_holder_of_plans_and_a_caller_that_acts_for_its_pr
 // amount of an asker of acts opens no dialog of a plan.
 @(test)
 act_display_caller_refuses_each_grant_that_names_no_asker_of_acts :: proc(t: ^testing.T) {
-	refused := [?]u64 {
+	refused := u64 .[
 		0,
 		isolated.caller_grant_make(0, 0, false),
 		isolated.caller_grant_make(DISPLAY_AMOUNT_PLANS_HOLDER, 0, false),
@@ -48,7 +48,7 @@ act_display_caller_refuses_each_grant_that_names_no_asker_of_acts :: proc(t: ^te
 		isolated.caller_grant_make(DISPLAY_AMOUNT_ACT_ASKER | DISPLAY_AMOUNT_PLANS_HOLDER, 0, false),
 		isolated.caller_grant_make(isolated.CALLER_AMOUNT_MASK, 0, false),
 		isolated.CALLER_READS_ONLY | isolated.CALLER_ERASES_VERSIONS | isolated.CALLER_PRINCIPAL_MASK,
-	}
+	]
 	for grant in refused {
 		testing.expect(t, !act_display_caller_allowed(grant), "the grant %x names no asker of acts")
 	}
@@ -59,7 +59,7 @@ act_display_caller_refuses_each_grant_that_names_no_asker_of_acts :: proc(t: ^te
 
 @(test)
 nested_console_grant_only_allows_differences :: proc(t: ^testing.T) {
-	others := [?]u64{0, DISPLAY_AMOUNT_PLANS_HOLDER, DISPLAY_AMOUNT_ACT_ASKER, DISPLAY_AMOUNT_LEXICONS_HOLDER + 1, isolated.CALLER_AMOUNT_MASK}
+	others := u64.[0, DISPLAY_AMOUNT_PLANS_HOLDER, DISPLAY_AMOUNT_ACT_ASKER, DISPLAY_AMOUNT_LEXICONS_HOLDER + 1, isolated.CALLER_AMOUNT_MASK]
 	for amount in others {
 		testing.expect(t, !nested_console_caller(isolated.caller_grant_make(amount, 3, false)))
 	}

@@ -33,13 +33,13 @@ raw_syn :: proc() -> virtio_input.Raw_Event {
 // width or height, leaving a zero uninitialized state.
 @(test)
 tablet_state_init_refuses_bad_ranges_and_zero_screen :: proc(t: ^testing.T) {
-	bad_cases := [?]struct {
+	bad_cases := (struct {
 		x_range: virtio_input.Axis_Range,
 		y_range: virtio_input.Axis_Range,
 		width:   u32,
 		height:  u32,
 		problem: virtio_input.Scale_Problem,
-	}{
+	}).[
 		{{0, 0}, QEMU_RANGE, 1280, 800, .Bad_Axis_Range},
 		{{10, 5}, QEMU_RANGE, 1280, 800, .Bad_Axis_Range},
 		{QEMU_RANGE, {32767, 32767}, 1280, 800, .Bad_Axis_Range},
@@ -47,7 +47,7 @@ tablet_state_init_refuses_bad_ranges_and_zero_screen :: proc(t: ^testing.T) {
 		{QEMU_RANGE, QEMU_RANGE, 0, 800, .Zero_Screen_Extent},
 		{QEMU_RANGE, QEMU_RANGE, 1280, 0, .Zero_Screen_Extent},
 		{QEMU_RANGE, QEMU_RANGE, 0, 0, .Zero_Screen_Extent},
-	}
+	]
 	for c in bad_cases {
 		state, problem := tablet_state_init(c.x_range, c.y_range, c.width, c.height)
 		testing.expect(t, problem == c.problem && !state.initialized, "case %v gave %v")
@@ -119,16 +119,16 @@ tablet_state_refuses_unknown_events_and_clamps_out_of_range :: proc(t: ^testing.
 
 	// Inject hostile unknown events mid-frame.
 	before_pending_x, before_pending_y := state.pending_x, state.pending_y
-	hostile := [?]struct {
+	hostile := (struct {
 		raw:     virtio_input.Raw_Event,
 		problem: virtio_input.Decode_Problem,
-	}{
+	}).[
 		{{type_word = 0x99, code_word = 0, value = 1}, .Unknown_Event_Type},
 		{{type_word = u16(virtio_input.Event_Type.Abs), code_word = 99, value = 123}, .Unknown_Event_Code},
 		{{type_word = u16(virtio_input.Event_Type.Key), code_word = 0x1E, value = 1}, .Unknown_Event_Code},
 		{{type_word = u16(virtio_input.Event_Type.Key), code_word = u16(virtio_input.Button_Code.Right), value = 2}, .Bad_Button_Value},
 		{{type_word = u16(virtio_input.Event_Type.Syn), code_word = 1, value = 0}, .Unknown_Event_Code},
-	}
+	]
 	for h in hostile {
 		ev, ev_ready, ev_problem := tablet_state_feed(&state, h.raw)
 		testing.expect(t, !ev_ready && ev_problem == h.problem && ev == (Tablet_Event{}))

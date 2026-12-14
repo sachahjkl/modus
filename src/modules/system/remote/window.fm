@@ -121,14 +121,14 @@ window_content :: proc "contextless" (frame: ^interface.Frame, width, height: in
 		value: u64,
 		unit:  string,
 	}
-	facts := [?]Fact {
+	facts := Fact .[
 		{"whole requests", counts.requests, ""},
 		{"refused by this process", counts.refused, ""},
 		{"streams reset", counts.too_large + counts.timeouts, ""},
 		{"given up by the host", counts.cancelled, ""},
 		{"bytes in", counts.bytes_in, " B"},
 		{"bytes out", counts.bytes_out, " B"},
-	}
+	]
 	for item, index in facts {
 		color := (item.name == "refused by this process" || item.name == "streams reset") && item.value != 0 ? graphics.Color(graphics.colors.failed) : graphics.colors.text
 		interface.label_value_line(frame, {inside.x + COLUMN, inside.y + index * LINE, VALUE + 64 - COLUMN, LINE}, item.name, system.format(buffer[:], item.value, item.unit), color)

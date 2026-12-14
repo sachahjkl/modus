@@ -43,9 +43,9 @@ make_synthetic_repo :: proc(file_count: int) -> Synthetic_Repo {
 	files, files_ok := memory.arena_allocate_slice(&arena, []u8, file_count)
 	assert(files_ok)
 
-	modules := [?]string{"kernel", "storage", "compositor", "console", "network", "quic", "draw_table", "powerbox", "debugger", "remote_display"}
-	verbs := [?]string{"validate", "encode", "decode", "commit", "schedule", "present", "verify", "revoke", "connect", "flush"}
-	nouns := [?]string{"handle", "budget", "ring", "region", "surface", "record", "block", "frame", "grant", "snapshot"}
+	modules := string.["kernel", "storage", "compositor", "console", "network", "quic", "draw_table", "powerbox", "debugger", "remote_display"]
+	verbs := string.["validate", "encode", "decode", "commit", "schedule", "present", "verify", "revoke", "connect", "flush"]
+	nouns := string.["handle", "budget", "ring", "region", "surface", "record", "block", "frame", "grant", "snapshot"]
 
 	for index in 0 ..< file_count {
 		builder := strings.builder_make(0, memory.arena_allocator(&arena))
@@ -68,7 +68,7 @@ make_synthetic_repo :: proc(file_count: int) -> Synthetic_Repo {
 		}
 		if index == 199 {
 			// Include UTF-8 and raw binary bytes (non-UTF-8).
-			raw := [?]u8{0x00, 0xFF, 0xFE, 0x80, 'B', 'i', 'n', 'X', 0xC3, 0xA9, 0x00, 0x7F}
+			raw := u8.[0x00, 0xFF, 0xFE, 0x80, 'B', 'i', 'n', 'X', 0xC3, 0xA9, 0x00, 0x7F]
 			{ _, _werr := strings.builder_write_bytes(&builder, raw[:]); assert(_werr == .None) }
 		}
 		files[index] = transmute([]u8)strings.to_string(&builder)
@@ -167,10 +167,10 @@ query_edges_and_binary_non_utf8_content :: proc(t: ^testing.T) {
 	testing.expect(t, signature_may_contain_query(&sig_one, transmute([]u8)string("x")))
 	testing.expect(t, !signature_may_contain_query(&sig_one, transmute([]u8)string("xy")))
 
-	binary_bytes := [?]u8{0x00, 0xFF, 0xFE, 0x80, 'Q', 'z', 0xC3, 0xA9, 0x01}
+	binary_bytes := u8.[0x00, 0xFF, 0xFE, 0x80, 'Q', 'z', 0xC3, 0xA9, 0x01]
 	sig_bin := index_build_for_file(binary_bytes[:])
-	q_ff_fe := [?]u8{0xFF, 0xFE}
-	q_c3_a9 := [?]u8{0xC3, 0xA9}
+	q_ff_fe := u8.[0xFF, 0xFE]
+	q_c3_a9 := u8.[0xC3, 0xA9]
 	testing.expect(t, signature_may_contain_query(&sig_bin, q_ff_fe[:]))
 	testing.expect(t, signature_may_contain_query(&sig_bin, transmute([]u8)string("qZ")))
 	testing.expect(t, signature_may_contain_query(&sig_bin, q_c3_a9[:]))
@@ -184,7 +184,7 @@ query_edges_and_binary_non_utf8_content :: proc(t: ^testing.T) {
 	f2 := transmute([]u8)string("ab")
 	f3 := transmute([]u8)string("Hello World From Modus Store")
 	f4 := binary_bytes[:]
-	files := [?][]u8{f0, f1, f2, f3, f4}
+	files := ([]u8).[f0, f1, f2, f3, f4]
 	for content in files {
 		_, r := index_add_file(index, blake3.hash(content), content)
 		testing.expect_value(t, r, Search_Refusal.None)
@@ -215,7 +215,7 @@ query_edges_and_binary_non_utf8_content :: proc(t: ^testing.T) {
 	testing.expect_value(t, results[0].byte_offset, u32(6))
 
 	// Binary non-UTF-8 query finds exact byte sequence in f4.
-	q_bin := [?]u8{0xFF, 0xFE, 0x80}
+	q_bin := u8.[0xFF, 0xFE, 0x80]
 	m4, _, r4 := index_search_content(index, files[:], q_bin[:], results[:])
 	testing.expect_value(t, r4, Search_Refusal.None)
 	testing.expect_value(t, m4, 1)
@@ -338,10 +338,10 @@ zero_false_negatives_against_brute_force_over_200_files :: proc(t: ^testing.T) {
 		testing.expect_value(t, r, Search_Refusal.None)
 	}
 
-	raw_q1 := [?]u8{0x00, 0xFF, 0xFE, 0x80}
-	raw_q2 := [?]u8{0xC3, 0xA9}
-	raw_q3 := [?]u8{'b', 'i', 'n', 'x'}
-	queries := [?][]u8 {
+	raw_q1 := u8.[0x00, 0xFF, 0xFE, 0x80]
+	raw_q2 := u8.[0xC3, 0xA9]
+	raw_q3 := u8.['b', 'i', 'n', 'x']
+	queries := ([]u8 ).[
 		transmute([]u8)string("q"),
 		transmute([]u8)string("Z"),
 		transmute([]u8)string("ax"),
@@ -360,7 +360,7 @@ zero_false_negatives_against_brute_force_over_200_files :: proc(t: ^testing.T) {
 		raw_q1[:],
 		raw_q2[:],
 		raw_q3[:],
-	}
+	]
 
 	indexed_results: [FILE_COUNT]Search_Match
 	brute_results: [FILE_COUNT]Search_Match
@@ -406,11 +406,11 @@ measure_store_search_speedup :: proc(t: ^testing.T) {
 	}
 	build_ms := f64(os.monotonic_nanoseconds() - build_start) / 1_000_000.0
 
-	queries := [?]string {
+	queries := string .[
 		"Unique_BinaryFuse_Needle_Alpha_99",
 		"Multi Word Kernel Ring Completion Query",
 		"nonexistent_symbol_xyz_404",
-	}
+	]
 
 	results: [FILE_COUNT]Search_Match
 	brute_results: [FILE_COUNT]Search_Match

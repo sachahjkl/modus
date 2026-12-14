@@ -103,12 +103,12 @@ font_with_gsub :: proc(table: []u8, glyph_count := 400) -> Font_File {
 a_single_substitution_in_each_form :: proc(t: ^testing.T) {
 	backing: [4096]u8
 	arena := memory.arena_make(backing[:])
-	forms := [?]Gsub_Form {
+	forms := Gsub_Form .[
 		{false, 1, 1, {'D', 'F', 'L', 'T'}},
 		{false, 2, 1, {'D', 'F', 'L', 'T'}},
 		{false, 1, 2, {'l', 'a', 't', 'n'}},
 		{true, 2, 2, {'D', 'F', 'L', 'T'}},
-	}
+	]
 	for form in forms {
 		memory.arena_clear(&arena)
 		table := gsub_of(&arena, form)
@@ -147,7 +147,7 @@ a_damaged_substitution_table :: proc(t: ^testing.T) {
 		value:  int,
 		kind:   Font_Problem,
 	}
-	damages := [?]Damage {
+	damages := Damage .[
 		{0, 2, .Unknown_Format}, // major version 2
 		{6, 0xFFFF, .Too_Short}, // the feature list past the end
 		{28, 3, .Unknown_Format}, // the feature index 3 of a list of 1
@@ -156,7 +156,7 @@ a_damaged_substitution_table :: proc(t: ^testing.T) {
 		{62, 3, .Unknown_Format}, // coverage format 3
 		{56, 3, .Unknown_Format}, // subtable format 3
 		{54, 0xFFFF, .Too_Short}, // the subtable past the end
-	}
+	]
 	table, allocated := memory.arena_allocate_slice(&arena, u8, len(good))
 	testing.expect(t, allocated)
 	for damage in damages {

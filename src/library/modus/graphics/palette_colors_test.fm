@@ -61,7 +61,7 @@ palette_colors_keep_their_contrast :: proc(t: ^testing.T) {
 palette_icon_colors_keep_their_contrast :: proc(t: ^testing.T) {
 	for of in Appearance {
 		tokens := color_tokens_of(of)
-		icon_colors := [?]Color {
+		icon_colors := Color .[
 			value_kind_color(.Module, of), // A module whose process has a window, an export.
 			value_kind_color(.Command, of), // A command.
 			value_kind_color(.Grant, of), // A grant, as a candidate of a field.
@@ -69,7 +69,7 @@ palette_icon_colors_keep_their_contrast :: proc(t: ^testing.T) {
 			tokens.text, // The value of a setting that the machine uses.
 			tokens.dim, // The quiet state of each of them.
 			tokens.stop_process_pointer_over, // An entry that destroys.
-		}
+		]
 		for surface in ([2]Color{tokens.card_top, tokens.card_bottom}) {
 			for color in icon_colors {
 				expect_contrast(t, of, "an icon on the card", color, surface, GRAPHIC_CONTRAST_LEAST)

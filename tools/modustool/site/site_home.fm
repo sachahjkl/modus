@@ -24,7 +24,7 @@ Site_Boot_Stage_Text :: struct {
 	heading: string, // A heading of that guide, or "".
 }
 
-site_boot_stage_texts := [?]Site_Boot_Stage_Text {
+site_boot_stage_texts := Site_Boot_Stage_Text .[
 	{
 		stage = "firmware",
 		does = "The UEFI firmware of the machine runs before any code of the system. With Secure Boot on, it verifies the signature of the boot program before it starts it. The time is from the start of the machine to the first instruction of the boot program: the system does not decide it.",
@@ -74,7 +74,7 @@ site_boot_stage_texts := [?]Site_Boot_Stage_Text {
 		guide = "docs/ARCHITECTURE.md",
 		heading = "U2. Root service",
 	},
-}
+]
 
 // The stages that the style sheet has rules for: a rule shows the card of
 // a stage by the place of the stage. The kernel logs seven stages; a
@@ -393,7 +393,7 @@ Site_Measure_Chart :: struct {
 	bars:       [SITE_CHART_BAR_LIMIT]Site_Chart_Bar, // A bar with no label is no bar.
 }
 
-site_measure_charts := [?]Site_Measure_Chart {
+site_measure_charts := Site_Measure_Chart .[
 	{
 		pattern = "locks: kernel entries in one second",
 		title = "Kernel entries in one second, by the count of processes",
@@ -411,7 +411,7 @@ site_measure_charts := [?]Site_Measure_Chart {
 		about = "A glyph of the vector font drawn from its outline at three scales, the same glyph copied from the private glyph cache of the process, and a glyph of the bitmap font. A process draws each glyph from its outline once, then copies it at each frame.",
 		bars = {{"Outline, scale 1", "scale 1 "}, {"Outline, scale 2", "scale 2 "}, {"Outline, scale 3", "scale 3 "}, {"Private glyph cache", "from the private glyph cache: "}, {"Bitmap font", "Spleen 8x16: "}},
 	},
-}
+]
 
 // site_chart_values reads the number of each bar of a chart from the line
 // of the log. It fails when a number is absent or is not followed by the

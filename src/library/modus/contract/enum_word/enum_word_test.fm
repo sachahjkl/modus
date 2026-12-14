@@ -24,17 +24,17 @@ member_of_word_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) {
 		Below = -2,
 		Zero  = 0,
 	}
-	from_one_refused := [?]u64{0, u64(max(From_One)) + 1, 1 << 32, max(u64)}
+	from_one_refused := u64.[0, u64(max(From_One)) + 1, 1 << 32, max(u64)]
 	for word in from_one_refused {
 		_, ok := member_of_word(From_One, word)
 		testing.expect(t, !ok, "the word %d names no member, and it is taken")
 	}
-	gap_refused := [?]u64{0, u64(With_A_Gap.First) + 1, u64(max(With_A_Gap)) + 1, max(u64)}
+	gap_refused := u64.[0, u64(With_A_Gap.First) + 1, u64(max(With_A_Gap)) + 1, max(u64)]
 	for word in gap_refused {
 		_, ok := member_of_word(With_A_Gap, word)
 		testing.expect(t, !ok, "the word %d names no member, and it is taken")
 	}
-	negative_refused := [?]u64{transmute(u64)i64(-1), transmute(u64)i64(-3), 1, max(u64) - 2}
+	negative_refused := u64.[transmute(u64)i64(-1), transmute(u64)i64(-3), 1, max(u64) - 2]
 	for word in negative_refused {
 		_, ok := member_of_word(Negative, word)
 		testing.expect(t, !ok, "the word %d names no member, and it is taken")
@@ -73,15 +73,15 @@ member_of_argument_refuses_a_value_past_the_enum :: proc(t: ^testing.T) {
 		Below = -2,
 		Zero  = 0,
 	}
-	for word in ([?]u32{2, 0xFFFF_FFFE, 0xFFFF_FFFF, 0x0000_00FF, 0xFF00_0000, 0x7FFF_FFFF}) {
+	for word in (u32.[2, 0xFFFF_FFFE, 0xFFFF_FFFF, 0x0000_00FF, 0xFF00_0000, 0x7FFF_FFFF]) {
 		_, ok := member_of_argument(Font(word))
 		testing.expect(t, !ok, "the argument %d of Font is taken")
 	}
-	for word in ([?]u8{0, 9, 12, 0xFE, 0xFF}) {
+	for word in (u8.[0, 9, 12, 0xFE, 0xFF]) {
 		_, ok := member_of_argument(Scale(word))
 		testing.expect(t, !ok, "the argument %d of Scale is taken")
 	}
-	for word in ([?]i16{-1, -3, 1, max(i16), min(i16)}) {
+	for word in (i16.[-1, -3, 1, max(i16), min(i16)]) {
 		_, ok := member_of_argument(Signed(word))
 		testing.expect(t, !ok, "the argument %d of Signed is taken")
 	}
@@ -109,13 +109,13 @@ set_of_argument_refuses_a_bit_that_names_no_member :: proc(t: ^testing.T) {
 		First = 0,
 		Third = 2,
 	}
-	for word in ([?]u64{1 << 2, 1 << 62, max(u64), 0b111}) {
+	for word in (u64.[1 << 2, 1 << 62, max(u64), 0b111]) {
 		_, ok := set_of_argument(transmute(bit_set[Right; u64])word)
 		testing.expect(t, !ok, "the word %b of Right is taken")
 	}
 	_, gap_ok := set_of_argument(transmute(bit_set[With_A_Gap; u64])u64(0b010))
 	testing.expect(t, !gap_ok)
-	for set in ([?]bit_set[Right; u64]{{}, {.Read}, {.Read, .Write}, {.Last}, {.Read, .Write, .Last}}) {
+	for set in ((bit_set[Right; u64]).[{}, {.Read}, {.Read, .Write}, {.Last}, {.Read, .Write, .Last}]) {
 		read, ok := set_of_argument(set)
 		testing.expect(t, ok && read == set)
 	}

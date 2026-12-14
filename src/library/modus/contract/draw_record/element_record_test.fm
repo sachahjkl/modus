@@ -175,7 +175,7 @@ element_push_border_refuses_hostile_fields :: proc(t: ^testing.T) {
 // Element_Pop refuses any non-zero box edge or field byte, matching Clip_Pop.
 @(test)
 element_pop_border_refuses_nonzero_box_or_fields :: proc(t: ^testing.T) {
-	values := [?]i32{1, UNITS_PER_PIXEL, COORDINATE_UNIT_LIMIT}
+	values := i32.[1, UNITS_PER_PIXEL, COORDINATE_UNIT_LIMIT]
 	for value in values {
 		for side in 0 ..< 4 {
 			record := element_pop_record()

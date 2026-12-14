@@ -132,14 +132,14 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 		is_part: bool,
 		outcome: call_outcome.Call_Outcome,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{.Asked_By_The_Sender, false, .Name_Already_Taken},
 		{.Asked_By_The_Sender, true, .Name_Already_Taken},
 		{.Asked_By_Another, true, .Name_Already_Taken},
 		{.Asked_By_Another, false, .Succeeded},
 		{.Not_Running, true, .Succeeded},
 		{.Not_Running, false, .Succeeded},
-	}
+	]
 	for item in cases {
 		facts := RUNS
 		facts.name_runs = item.runs
@@ -342,7 +342,7 @@ the_rescue_after_the_machine_is_usable_says_machine_usable_once :: proc(t: ^test
 // whatever its count.
 @(test)
 a_restart_past_the_bound_of_a_start_policy_from_the_disk_is_refused :: proc(t: ^testing.T) {
-	refused := [?]u64{start_list.RESTART_LIMIT + 1, start_list.RESTART_LIMIT + 2, max(u64)}
+	refused := u64.[start_list.RESTART_LIMIT + 1, start_list.RESTART_LIMIT + 2, max(u64)]
 	for earlier in refused {
 		testing.expect(t, restart_refusal(true, earlier, false) == .Budget_Or_Capacity_Exhausted, "the start after %d starts is taken")
 		record := errors.completion_record(restart_record(earlier, false))
@@ -352,7 +352,7 @@ a_restart_past_the_bound_of_a_start_policy_from_the_disk_is_refused :: proc(t: ^
 		testing.expect_value(t, record.operation, i64(root_ring.Root_Command.Start))
 		testing.expect_value(t, restart_refusal(false, earlier, false), call_outcome.Call_Outcome.Succeeded)
 	}
-	full := [?]u64{0, 1, start_list.RESTART_LIMIT}
+	full := u64.[0, 1, start_list.RESTART_LIMIT]
 	for earlier in full {
 		testing.expect_value(t, restart_refusal(true, earlier, true), call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
 		record := errors.completion_record(restart_record(earlier, true))
@@ -438,13 +438,13 @@ a_choice_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 		refusal: Choice_Refusal,
 		kind:    errors.Kind,
 	}
-	cases := [?]Case {
+	cases := Case .[
 		{{caller_is_principal_0 = false, machine_key_record = true, machine_key_without_passphrase = true}, .Named_Principal, .No_Grant},
 		{{caller_is_principal_0 = false}, .Named_Principal, .No_Grant},
 		{{caller_is_principal_0 = true}, .No_Machine_Key, .Refused},
 		{{caller_is_principal_0 = true, machine_key_without_passphrase = true}, .No_Machine_Key, .Refused},
 		{{caller_is_principal_0 = true, machine_key_record = true}, .Passphrase, .Refused},
-	}
+	]
 	for item in cases {
 		refusal := choice_refusal(item.facts)
 		testing.expect(t, refusal == item.refusal, "%v: %v, expected %v")
@@ -482,17 +482,17 @@ a_screen_of_memory_in_a_start_is_refused_outside_its_case :: proc(t: ^testing.T)
 	size := root_ring.screen_of_memory_word(1920, 1080)
 	_, _, ok := screen_of_memory_of_start(size, false, "display", false)
 	testing.expect(t, !ok, "a sender that is not a start policy gave a size")
-	for name in ([?]string{"console", "compositor", "input", ""}) {
+	for name in (string.["console", "compositor", "input", ""]) {
 		_, _, ok = screen_of_memory_of_start(size, true, name, false)
 		testing.expect(t, !ok, "the name %q took a size")
 	}
 	_, _, ok = screen_of_memory_of_start(size, true, "display", true)
 	testing.expect(t, !ok, "a machine with a screen took a size")
-	for word in ([?]u64{root_ring.screen_of_memory_word(319, 240), root_ring.screen_of_memory_word(7681, 4320), root_ring.screen_of_memory_word(1920, 0), max(u64)}) {
+	for word in (u64.[root_ring.screen_of_memory_word(319, 240), root_ring.screen_of_memory_word(7681, 4320), root_ring.screen_of_memory_word(1920, 0), max(u64)]) {
 		_, _, ok = screen_of_memory_of_start(word, true, "display", false)
 		testing.expect(t, !ok, "the word %x was taken")
 	}
-	for sender in ([?]bool{false, true}) {
+	for sender in (bool.[false, true]) {
 		width, height, none_ok := screen_of_memory_of_start(0, sender, "console", true)
 		testing.expect(t, none_ok && width == 0 && height == 0)
 	}

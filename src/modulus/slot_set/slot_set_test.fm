@@ -9,7 +9,7 @@
 @(private = "file")
 a_slot_past_the_capacity_is_refused_and_changes_nothing :: proc(t: ^testing.T) {
 	set: Slot_Set(256)
-	for slot in ([?]u32{256, 257, 1 << 16, max(u32)}) {
+	for slot in (u32.[256, 257, 1 << 16, max(u32)]) {
 		testing.expect(t, !add(&set, slot))
 		testing.expect(t, !has(&set, slot))
 		remove(&set, slot)
@@ -40,14 +40,14 @@ the_zero_set_is_empty :: proc(t: ^testing.T) {
 @(private = "file")
 the_slots_at_the_edges_of_the_words_come_back_in_order :: proc(t: ^testing.T) {
 	set: Slot_Set(256)
-	slots := [?]u32{255, 64, 63, 0, 128, 191}
+	slots := u32.[255, 64, 63, 0, 128, 191]
 	for slot in slots {
 		testing.expect(t, add(&set, slot))
 		testing.expect(t, has(&set, slot))
 	}
 	testing.expect(t, !has(&set, 1))
 	testing.expect(t, !has(&set, 65))
-	order := [?]u32{0, 63, 64, 128, 191, 255}
+	order := u32.[0, 63, 64, 128, 191, 255]
 	for expected in order {
 		slot, found := take(&set)
 		testing.expect(t, found)
@@ -76,11 +76,11 @@ a_remove_takes_only_its_slot :: proc(t: ^testing.T) {
 @(private = "file")
 the_place_of_a_slot_keeps_the_rules :: proc(t: ^testing.T) {
 	set: Slot_Set(1024)
-	for slot in ([?]u32{1024, 1025, max(u32)}) {
+	for slot in (u32.[1024, 1025, max(u32)]) {
 		word, bit, ok := word_place(&set, slot)
 		testing.expect(t, !ok && word == nil && bit == 0)
 	}
-	for slot in ([?]u32{0, 1, 63, 64, 1023}) {
+	for slot in (u32.[0, 1, 63, 64, 1023]) {
 		word, bit, ok := word_place(&set, slot)
 		testing.expect(t, ok)
 		word^ |= bit

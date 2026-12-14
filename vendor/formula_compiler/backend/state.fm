@@ -1419,16 +1419,17 @@ write_const_expr_into :: proc(cg: ^Codegen, dst: []u8, relocs: ^Data_Reloc_List,
 				target_idx := idx
 				val_node := cur
 				if en.kind == .Field_Init {
-					cval, _ := checker.eval_field_init_key_int(p, fi, cur, t.index_enum)
+					cval, last, _ := checker.array_key_bounds(p, fi, cur, t.index_enum)
 					kv := cval - (t.array_low if t.index_enum != 0 else 0)
 					target_idx = u32(kv)
-					idx = target_idx + 1
+					idx = target_idx + u32(last - cval) + 1
 					val_node = en.a
 				} else {
 					idx += 1
 				}
-				if target_idx < t.array_length {
+				for target_idx < idx && target_idx < t.array_length {
 					write_const_expr_into(cg, dst, relocs, fi, t.element_type, val_node, base_off + target_idx * elem_size)
+					target_idx += 1
 				}
 				cur = en.next
 			}

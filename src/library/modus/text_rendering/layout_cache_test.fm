@@ -18,7 +18,7 @@ the_cache_of_each_font_of_the_set :: proc(t: ^testing.T) {
 	defer test_slab_free(script_words)
 	testing.expect_value(t, missing, Outline_Fonts{})
 	testing.expect_value(t, layout_refused_fonts(), Outline_Fonts{})
-	tags := [?]vector_font.Feature_Tag{
+	tags := vector_font.Feature_Tag.[
 		{'l', 'a', 't', 'n'},
 		{'D', 'F', 'L', 'T'},
 		{'a', 'r', 'a', 'b'},
@@ -27,8 +27,8 @@ the_cache_of_each_font_of_the_set :: proc(t: ^testing.T) {
 		{'t', 'm', 'l', '2'},
 		{'m', 'l', 'm', '2'},
 		{'h', 'a', 'n', 'i'},
-	}
-	features := [?]vector_font.Feature_Tag{
+	]
+	features := vector_font.Feature_Tag.[
 		{'c', 'c', 'm', 'p'},
 		{'l', 'o', 'c', 'l'},
 		{'i', 'n', 'i', 't'},
@@ -38,7 +38,7 @@ the_cache_of_each_font_of_the_set :: proc(t: ^testing.T) {
 		{'m', 'a', 'r', 'k'},
 		{'k', 'e', 'r', 'n'},
 		{'v', 'e', 'r', 't'},
-	}
+	]
 	for font in SCRIPT_FONTS {
 		file := &font_at(&state.font_set, font).file
 		testing.expect(t, file.layout_cache != nil, "script font must keep layout cache")

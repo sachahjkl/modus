@@ -38,7 +38,7 @@ blend_error_against_srgb :: proc(t: ^testing.T) {
 	Pair :: struct {
 		front, back: Color,
 	}
-	pairs := [?]Pair{{DARK_TEXT, DARK_CARD_BOTTOM}, {DARK_DIM, DARK_BACKGROUND}, {DARK_PROCESS, DARK_CARD_TOP}, {DARK_BACKGROUND, DARK_TEXT}}
+	pairs := Pair.[{DARK_TEXT, DARK_CARD_BOTTOM}, {DARK_DIM, DARK_BACKGROUND}, {DARK_PROCESS, DARK_CARD_TOP}, {DARK_BACKGROUND, DARK_TEXT}]
 	for pair in pairs {
 		worst_gamma_two, worst_plain: f64
 		for coverage in u32(0) ..= 255 {
@@ -104,7 +104,7 @@ a_text_of_cells_at_its_sizes :: proc(t: ^testing.T) {
 	first, second: [48 * 32]Color
 	a := Canvas{pixels = raw_data(first[:]), width = 48, height = 32, stride = 48}
 	b := Canvas{pixels = raw_data(second[:]), width = 48, height = 32, stride = 48}
-	refused := [?]int{0, 1, text_rendering.TEXT_SIZE_MINIMUM - 1, text_rendering.TEXT_SIZE_LIMIT + 1, -text_rendering.TEXT_SIZE_OF_SCALE_ONE, max(int)}
+	refused := int.[0, 1, text_rendering.TEXT_SIZE_MINIMUM - 1, text_rendering.TEXT_SIZE_LIMIT + 1, -text_rendering.TEXT_SIZE_OF_SCALE_ONE, max(int)]
 	for size in refused {
 		end := text_sized(a, 5, 2, "gM", DARK_TEXT, size)
 		testing.expect(t, end == 5, "a refused text size returned a different x")
@@ -212,7 +212,7 @@ fast_blend_is_the_reference :: proc(t: ^testing.T) {
 	if !(tables_ok && first_ok && second_ok) do return
 	a := Canvas{pixels = raw_data(first), width = WIDTH, height = 48, stride = WIDTH}
 	b := Canvas{pixels = raw_data(second), width = WIDTH, height = 48, stride = WIDTH}
-	text_colors := [?]Color{DARK_TEXT, DARK_DIM, DARK_PROCESS, DARK_BACKGROUND, COLOR_WHITE}
+	text_colors := Color.[DARK_TEXT, DARK_DIM, DARK_PROCESS, DARK_BACKGROUND, COLOR_WHITE]
 	differences := 0
 	for background in Speed_Background {
 		for order in Subpixel_Order {
@@ -268,7 +268,7 @@ fast_blend_with_alpha_is_the_reference :: proc(t: ^testing.T) {
 	if !(tables_ok && first_ok && second_ok && untouched_ok) do return
 	a := Canvas{pixels = raw_data(first), width = WIDTH, height = 48, stride = WIDTH}
 	b := Canvas{pixels = raw_data(second), width = WIDTH, height = 48, stride = WIDTH}
-	alphas := [?]u32{1, 2, 128, 254}
+	alphas := u32.[1, 2, 128, 254]
 	differences := 0
 	for background in Speed_Background {
 		for order in Subpixel_Order {
@@ -326,7 +326,7 @@ painted_text_with_alpha_blends_each_pixel_once :: proc(t: ^testing.T) {
 		path:  Path,
 		scale: int,
 	}
-	cases := [?]Case{{.Spleen, 1}, {.Spleen_Enlarged, 2}, {.Spleen_Enlarged, 3}, {.Replacement, 1}, {.Replacement, 3}}
+	cases := Case.[{.Spleen, 1}, {.Spleen_Enlarged, 2}, {.Spleen_Enlarged, 3}, {.Replacement, 1}, {.Replacement, 3}]
 	draw :: proc(path: Path, canvas: Canvas, scale: int, c: Color, alpha: u32, table: ^[4096]u8) {
 		characters := [3]rune{'A', 'g', '#'}
 		for character, index in characters {

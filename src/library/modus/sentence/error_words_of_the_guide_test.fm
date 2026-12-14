@@ -15,7 +15,7 @@ op :: #import "modus:contract/operation"
 // in a sentence for a reader. "error" stays a noun ("error record"), so
 // it is not in the list.
 @(private = "file")
-REFUSED_WORDS :: [?]string{"invalid", "illegal", "fatal", "please", "sorry", "n't", "abort", "kill"}
+REFUSED_WORDS :: string.["invalid", "illegal", "fatal", "please", "sorry", "n't", "abort", "kill"]
 
 @(private = "file")
 contains_any_byte :: proc(text: string, chars: string) -> bool {
@@ -84,7 +84,7 @@ a_refusal_with_no_cause_says_who_refused :: proc(t: ^testing.T) {
 
 	// A word of Kernel_Status that names no outcome, a negative word and the
 	// largest word give the sentence with no cause: never a number.
-	for word in ([?]i64{i64(max(call_outcome.Call_Outcome)) + 1, -1, max(i64)}) {
+	for word in (i64.[i64(max(call_outcome.Call_Outcome)) + 1, -1, max(i64)]) {
 		writer = Writer{buffer = buffer[:]}
 		record = errors.error_make(.Refused, .Kernel_Status, 0, 0, 0, word)
 		error_text(&writer, &record, "monitor.count", "")
@@ -105,7 +105,7 @@ no_status_or_kind_is_written_as_a_number :: proc(t: ^testing.T) {
 		code:   i64,
 	}
 	CODE :: 4242
-	cases := [?]Coded {
+	cases := Coded .[
 		{errors.error_make(.Refused, .None, 0, 0, 0, CODE), CODE},
 		{errors.error_make(.Refused, .Kernel_Status, 0, 0, 0, CODE), CODE},
 		{errors.error_make(.Device, .None, 0, 0, 0, CODE), CODE},
@@ -113,7 +113,7 @@ no_status_or_kind_is_written_as_a_number :: proc(t: ^testing.T) {
 		{{kind = i64(max(errors.Kind)) + CODE}, i64(max(errors.Kind)) + CODE},
 		{errors.error_make(.No_Grant, .Debug_Access, 0, 0, 0, 1 + i64(max(start_grant.Grant)) + CODE), i64(max(start_grant.Grant)) + CODE},
 		{errors.error_make(.No_Answer, .Milliseconds, 0, 0, 500, i64(max(errors.Unanswered)) + CODE), i64(max(errors.Unanswered)) + CODE},
-	}
+	]
 	for &item in cases {
 		writer := Writer{buffer = buffer[:]}
 		error_text(&writer, &item.record, "call", "")

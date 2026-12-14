@@ -14,7 +14,7 @@ the_position_of_a_place :: proc(t: ^testing.T) {
 		pixel:    i64,
 		position: int,
 	}
-	cases := [?]Case{
+	cases := Case.[
 		{0, 0, 0},
 		{10, 0, 0},
 		{11, 0, 1},
@@ -26,7 +26,7 @@ the_position_of_a_place :: proc(t: ^testing.T) {
 		{-1, 0, 0},
 		{-40, -1, 1},
 		{-64, -1, 0},
-	}
+	]
 	for item in cases {
 		pixel, position := position_of(item.place, POSITION_LIMIT)
 		testing.expect(t, pixel == item.pixel && position == item.position, "position_of mismatch")

@@ -119,7 +119,7 @@ indexed_row_2x_and_scaled_blit_match_scalar :: proc(t: ^testing.T) {
 	}
 
 	// Scaled row across edge widths and HiDPI widths (320, 640, 800, 960, 1280).
-	dst_widths := [?]int{0, 1, 2, 3, 4, 5, 15, 16, 17, 63, 64, 65, 67, 320, 640, 800, 960, 1280}
+	dst_widths := int.[0, 1, 2, 3, 4, 5, 15, 16, 17, 63, 64, 65, 67, 320, 640, 800, 960, 1280]
 	for dst_w in dst_widths {
 		scalar_buf := blit_test_scalar_row[:dst_w + 16]
 		vector_buf := blit_test_vector_row[:dst_w + 16]
@@ -157,7 +157,7 @@ full_frame_blit_matches_scalar_at_all_scales :: proc(t: ^testing.T) {
 	Size_Case :: struct {
 		w, h, stride: int,
 	}
-	cases := [?]Size_Case{
+	cases := Size_Case.[
 		{0, 0, 0},
 		{1, 1, 4},
 		{67, 31, 72},
@@ -167,7 +167,7 @@ full_frame_blit_matches_scalar_at_all_scales :: proc(t: ^testing.T) {
 		{800, 500, 800},
 		{960, 600, 960},
 		{1280, 800, 1280},
-	}
+	]
 	for c in cases {
 		total := max(c.stride * c.h, 0) + 16
 		scalar_pixels := blit_test_scalar_pixels[:total]

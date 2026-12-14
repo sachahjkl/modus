@@ -1581,4 +1581,4 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 // The contiguous frame region created before ready; the tool counts the
 // module, its load and its thread.
-MODULE_START_OBJECTS :: [?]system.Start_Object{REGION_PAGES}
+MODULE_START_OBJECTS :: system.Start_Object.[REGION_PAGES]

@@ -115,7 +115,7 @@ catalog_parse :: proc(job: ^Job) -> bool {
 	r := lex.Output_Reader{bytes = c.arguments}
 	if tag, issue := lex.output_read_tag(&r); issue != .None || tag != .Record do return false
 	if count, issue := lex.output_read_u32(&r); issue != .None || count != 3 do return false
-	for key in ([?]string{"description", "folder", "mode"}) {
+	for key in (string.["description", "folder", "mode"]) {
 		field := lex.output_read_string(&r) or { return false }
 		if field != key do return false
 		if key == "description" {
@@ -202,7 +202,7 @@ prepare :: proc(job: ^Job, view: string) -> bool {
 	library := input_hash(c, "library", .Tree) or { return false }
 	standard := input_hash(c, "standard_library", .Tree) or { return false }
 	_ = input_hash(c, "runtime", .Tree) or { return false }
-	for name in ([?]string{"trame", "trame_vendor"}) {
+	for name in (string.["trame", "trame_vendor"]) {
 		tree := input_hash(c, name, .Tree) or { return false }
 		prefix := strings.concatenate({"vendor/", name, "/"}, alloc) or { return false }
 		if !read_sources(job, tree, prefix) do return false

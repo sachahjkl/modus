@@ -154,7 +154,7 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 	offset = put_point(text[:], offset, .Line, 20, 4)
 	offset = put_point(text[:], offset, .Line, 12, 20)
 	offset = put_point(text[:], offset, .Close, 0, 0)
-	records := [?]draw_record.Draw_Record {
+	records := draw_record.Draw_Record .[
 		rectangle(0xFF20_4080, 0, 0, 64, 48),
 		rectangle(0x8000_FF00, 4, 4, 30, 30),
 		draw_record.record_of(draw_record.Draw_Clip_Push{}, 0, pixels(8), pixels(8), pixels(40), pixels(40)),
@@ -175,7 +175,7 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 			first = u32(path_first), count = u32(offset - path_first),
 			stroke_color = draw_record.opaque(0xFFFFFF), stroke_width = u32(pixels(2)),
 		}, 0, pixels(0), pixels(0), pixels(24), pixels(24)),
-	}
+	]
 	scratch: [65536]u8
 	destination: [32768]u8
 	result, draw_problem, problem := draw_table_to_venus(records[:], text[:], TARGET, scratch[:], destination[:])
@@ -191,13 +191,13 @@ draw_table_becomes_the_exact_venus_frame :: proc(t: ^testing.T) {
 	commands: [64]Decoded_Command
 	count := decode_all(t, destination[:result.written], commands[:])
 	testing.expect_value(t, u32(count), result.venus_command_count)
-	prologue := [?]Command_Type {
+	prologue := Command_Type .[
 		.Begin_Command_Buffer, .Cmd_Update_Buffer, .Cmd_Update_Buffer, .Cmd_Pipeline_Barrier, .Cmd_Set_Viewport,
 		.Cmd_Push_Constants, .Cmd_Begin_Render_Pass, .Cmd_Bind_Pipeline, .Cmd_Bind_Vertex_Buffers, .Cmd_Bind_Index_Buffer,
-	}
-	epilogue := [?]Command_Type {
+	]
+	epilogue := Command_Type .[
 		.Cmd_End_Render_Pass, .Cmd_Pipeline_Barrier, .Cmd_Copy_Image_To_Buffer, .Cmd_Pipeline_Barrier, .End_Command_Buffer, .Queue_Submit,
-	}
+	]
 	testing.expect(t, count > len(prologue) + len(epilogue))
 	expect_types(t, commands[:len(prologue)], prologue[:])
 	expect_types(t, commands[count - len(epilogue):count], epilogue[:])

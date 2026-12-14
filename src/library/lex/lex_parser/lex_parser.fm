@@ -429,7 +429,7 @@ char_is_space_h :: #force_inline proc "contextless" (c: u8) -> bool {
 }
 
 @(rodata)
-WORDS_OF_LEX := [?]string{"_", "let", "in", "with", "if", "then", "else", "true", "false", "match"}
+WORDS_OF_LEX := string.["_", "let", "in", "with", "if", "then", "else", "true", "false", "match"]
 
 name_valid :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || !char_is_name_first(name[0]) || word_of_lex(name) {

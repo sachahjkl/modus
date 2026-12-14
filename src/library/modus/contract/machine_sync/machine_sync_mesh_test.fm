@@ -47,7 +47,7 @@ cross_grant_refuses_more_than_one_day_expiry_tampering_and_replay :: proc(t: ^te
 
 	// Each field changed after the tag, and another secret, are refused.
 	base := grant_for(7, now + 10)
-	changed := [?]Cross_Machine_Grant{base, base, base, base, base}
+	changed := Cross_Machine_Grant.[base, base, base, base, base]
 	changed[0].scope_flags = 3
 	changed[1].expiry_seconds += 1
 	changed[2].role_word = u16(role_contract.Role.Network)
