@@ -64,6 +64,12 @@ isolated Recipes machine tests a smaller selection independently. A reader
 derives the recipes from its source checkout and verifies the signed trees
 and frame proofs without the publisher's disk.
 
+Before signing a release module, ask for its recipe. Only an explicit
+`Not_Found` permits a new signature. An existing record must match the
+locally built tree, the publisher key and every object frame. A conflicting
+record or a transport error stops publication. Replacing a different tree
+for the same recipe hides a non-reproducible build.
+
 1. **Each file of the release boot image** (`build/boot_volume_release.image`, the signed image of the release volume): each module and each resource, as a blob, under the BLAKE3 hash that its entry states, the hash by which the loader finds it. The tool checks each hash against the bytes before any upload: a damaged image uploads nothing. The resources are published too: a machine that takes a system by its hashes needs the system description and the start list as much as the modules.
 2. **The realisation of the cache test recipe**, its recipe object, its input and its output.
 3. **The release tree and its signed release pointer**: a tree `files` naming each file of the boot image, a release tree naming `boot.image` (by hash) and `files`, and a signed `Release_Pointer` under the name `release` with the release number ([cache_browser.md](cache_browser.md), "The release pointers").

@@ -144,11 +144,12 @@ cache_release_modules :: proc(arena: ^memory.Arena, opts: Cli_Options, address: 
 		out_fmt(arena, "modustool: [PASS] {} release modules and debug objects, catalog {}\n", len(items), catalog)
 		if opts.subcommand == "build" do return ""
 	}
+	reused := 0
 	for &item in items {
 		mark := memory.arena_mark(arena)
 		out_fmt(arena, "modustool: {}\n", item.name)
 		if key != nil {
-			if reason := cache_exchange_output(arena, address, public, key, item.digest, item.files[:]); reason != "" do return reason
+			if reason := cache_exchange_output(arena, address, public, key, item.digest, item.files[:], reused = &reused); reason != "" do return reason
 		} else {
 			if reason := verify_cached_module(arena, address, public, item.digest, item.files[0], &pack if save else nil); reason != "" do return reason
 		}
@@ -158,6 +159,7 @@ cache_release_modules :: proc(arena: ^memory.Arena, opts: Cli_Options, address: 
 		file := installed_encode(&pack, tree.root) or { return "cannot encode installed modules" }
 		if os.write_entire_file(opts.out_path, file.data) != .None do return "cannot write installed modules"
 	}
+	if key != nil do out_fmt(arena, "modustool: {} signatures reused, {} new signatures\n", reused, len(items)-reused)
 	out_fmt(arena, "modustool: [PASS] {} signed release recipes, {} objects verified\n", len(items), 4*len(items))
 	return ""
 }

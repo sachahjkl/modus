@@ -119,7 +119,7 @@ read_library_tree :: proc(arena: ^memory.Arena, client: ^Cache_Connection, files
 	return library_builder.library_valid(output.bytes, entry.hash)
 }
 
-cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed, digest: [32]u8, files: []Cache_File, verify_library: bool = false) -> string {
+cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed, digest: [32]u8, files: []Cache_File, verify_library: bool = false, reused: ^int = nil) -> string {
 	root := files[len(files)-1]
 	client: Cache_Connection
 	client.send = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_REQUEST_BODY_BYTES, 8) or { return "cannot reserve the request frame" }
@@ -128,7 +128,15 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 	defer socket.tcp_close(&client.stream)
 	// Match the TCP server's idle deadline.
 	if socket.tcp_set_timeout(client.stream, 30 * temporal.Second) != .None do return "cannot set the cache timeout"
-	if key != nil {
+	get: cache.Cache_Response
+	if reused != nil {
+		// Only a decoded miss permits signing. A transport error returns no record.
+		reply, ok := cache_exchange(&client, {kind = .Get_Realisation, recipe_hash = digest})
+		if reply.status != .Not_Found && (!ok || reply.status != .Ok) do return "cannot check the published recipe"
+		get = reply
+	}
+	existing := reused != nil && get.status == .Ok
+	if key != nil && !existing {
 		for file in files {
 			if !cache_upload_object(&client, file, key, public) do return "the cache did not accept the object"
 		}
@@ -138,7 +146,9 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 		put := cache_exchange(&client, {kind = .Put_Realisation, realisation = record}) or { return "the cache did not accept the realisation" }
 		if put.status != .Ok do return "the cache did not store the realisation"
 	}
-	get := cache_exchange(&client, {kind = .Get_Realisation, recipe_hash = digest}) or { return "cannot retrieve the realisation" }
+	if !existing {
+		get = cache_exchange(&client, {kind = .Get_Realisation, recipe_hash = digest}) or { return "cannot retrieve the realisation" }
+	}
 	record := get.realisation
 	if record.recipe_hash != digest || (!verify_library && record.output_hash != root.hash) || record.output_kind != root.kind || record.signer_public_key != public do return "the cache returned another realisation or signer"
 	message := cache.realisation_signing_bytes(&record) or { return "cannot read the signing bytes" }
@@ -151,6 +161,7 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 	for file in remaining {
 		if !cache_check_object(&client, file) do return "the cache did not reproduce the objects"
 	}
+	if existing do reused^ += 1
 	text := blake3_hex(arena, digest) or { return "cannot format the recipe hash" }
 	out_fmt(arena, "modustool: [PASS] signed recipe {}: {} objects, all frames verified\n", text, len(files))
 	return ""
