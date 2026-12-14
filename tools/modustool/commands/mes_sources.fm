@@ -5,6 +5,9 @@
 #import "std:strings"
 stage_contract :: #import "modus:contract/builder"
 
+@(rodata)
+TINYCC_UNITS := [?]string{"tccelf.c", "tccrun.c", "x86_64-link.c", "i386-asm.c", "tccasm.c", "libtcc.c", "tcc.c", "x86_64-gen.c", "tccpp.c", "tccgen.c"}
+
 @(private = "file")
 mes_record :: proc(record: ^strings.Builder, name, data: string) -> bool {
 	header: [16]u8
@@ -165,6 +168,7 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 		"include/stdlib.h",
 		"include/string.h",
 		"include/sys/time.h",
+		"include/sys/mman.h",
 		"include/sys/types.h",
 		"include/time.h",
 		"include/unistd.h",
@@ -176,7 +180,7 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 		"tinycc/tcc.h",
 		"tinycc/tcctok.h",
 		"tinycc/x86_64-asm.h",
-		"tinycc/x86_64-link.c",
+		"tinycc/tcctools.c",
 	}) {
 		root, relative := folder, name
 		if strings.has_prefix(name, "tinycc/") {
@@ -188,6 +192,16 @@ mes_sources :: proc(arena: ^memory.Arena, folder, nyacc, tcc: string, resources:
 		if !mes_record(&unit, name, string(data)) do return false
 	}
 	if !mes_record(&unit, "tcc/config.h", "#define TCC_VERSION \"0.9.27\"\n") || !tinycc_generator(arena, tcc, &unit) do return false
+	for name in TINYCC_UNITS {
+		path := join_path(arena, tcc, name) or { return false }
+		bytes := read_file_bytes(arena, path) or { return false }
+		include_name := join_path(arena, "tinycc", name) or { return false }
+		if !mes_record(&unit, include_name, string(bytes)) do return false
+		// tcc.h includes the generator for its declarations. Compile its
+		// corrected implementation under the same name as the reference.
+		if name == "x86_64-gen.c" do include_name = "tcc/x86_64-gen.c"
+		if !tinycc_arguments(arena, name, include_name, resources) do return false
+	}
 	return collections.append(resources, Boot_Image_File{name = stage_contract.STAGE_WORKLOAD, data = transmute([]u8)strings.to_string(&unit)}) == .None
 }
 
@@ -205,7 +219,12 @@ tinycc_generator :: proc(arena: ^memory.Arena, folder: string, files: ^strings.B
 	text := strings.builder_make(0, alloc)
 	if !sb_append_str(&text, parts[0]) || !sb_append_str(&text, "SValue tmp;\n            tmp = vtop[0];") ||
 	   !sb_append_str(&text, parts[1]) do return false
-	if !mes_record(files, "tcc/x86_64-gen.c", strings.to_string(&text)) do return false
+	return mes_record(files, "tcc/x86_64-gen.c", strings.to_string(&text))
+}
+
+@(private = "file")
+tinycc_arguments :: proc(arena: ^memory.Arena, name, path: string, resources: ^collections.Array(Boot_Image_File)) -> bool {
+	alloc := memory.arena_allocator(arena)
 	args := strings.builder_make(0, alloc)
 	for argument in ([?]string{
 		"mes", "-e", "main", "-s", "mescc.scm", "--arch=x86_64", "-m64", "-S",
@@ -228,9 +247,11 @@ tinycc_generator :: proc(arena: ^memory.Arena, folder: string, files: ^strings.B
 		"-D", "CONFIG_TCC_SYSINCLUDEPATHS=\"include:{B}/include\"",
 		"-D", "TCC_LIBGCC=\"lib/libc.a\"",
 		"-D", "TCC_LIBTCC1_MES=\"libtcc1-mes.a\"",
-		"-o", "result.M1", "tcc/x86_64-gen.c",
+		"-o", "result.M1", path,
 	}) {
 		if !sb_append_str(&args, argument) || !sb_append_str(&args, "\x00") do return false
 	}
-	return mes_record(files, "arguments", strings.to_string(&args))
+	record := strings.builder_make(0, alloc)
+	if !mes_record(&record, "arguments", strings.to_string(&args)) do return false
+	return collections.append(resources, Boot_Image_File{name = name, data = transmute([]u8)strings.to_string(&record)}) == .None
 }

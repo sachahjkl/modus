@@ -81,11 +81,17 @@ call %FUNCTION_stage_read
 '4885D2' '0F88' %M2_error
 lea_rax,[rip+DWORD] %GLOBAL_stage_argc
 '48833800' '0F84' %M2_write
+# The type printer writes part of the diagnostic to stdout.
+'4883FF01' '0F84' %Mes_diagnostic
+'4883FF02' '0F84' %Mes_diagnostic
 '4883FF03' '0F85' %M2_error
 lea_rax,[rip+DWORD] %GLOBAL_stage_output
 '483938' '0F85' %M2_error
 'BF01000000'
 jmp %M2_write
 
+:Mes_diagnostic
+# The assembly stream excludes the type warnings of tccpp and tccelf.
+'4889D0C3'
 :Mes_unavailable
 '48C7C0DAFFFFFFC3' # -ENOSYS: no clock or terminal

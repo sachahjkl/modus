@@ -1443,14 +1443,22 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		// Reset the stall bound at each compiler boundary.
 		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
 		offset := 0
-		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] TinyCC AMD64 generator bytes", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
+		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] TinyCC unit bytes", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
 			wait := bound
-			if marker == "[bootstrap_chain] TinyCC AMD64 generator bytes" && opts.timeout_seconds == 0 do wait += stage_bound
-			offset = qemu_session_wait_for(arena, &sess, marker, offset, wait) or {
-				print_session_failure(arena, "stages", &sess)
-				return false
+			repeat := 1
+			if marker == "[bootstrap_chain] TinyCC unit bytes" {
+				repeat = len(TINYCC_UNITS)
+				if opts.timeout_seconds == 0 do wait += stage_bound
 			}
-			formula_phase(arena, &since, marker)
+			for index in 0 ..< repeat {
+				offset = qemu_session_wait_for(arena, &sess, marker, offset, wait) or {
+					print_session_failure(arena, "stages", &sess)
+					return false
+				}
+				name := marker
+				if repeat > 1 do name = TINYCC_UNITS[index]
+				formula_phase(arena, &since, name)
+			}
 		}
 		out_str("modustool: [PASS] stages: hex0 through native M2-Planet, GNU Mes, mescc and Formula, compiler fixed point and cache hits\n")
 	}

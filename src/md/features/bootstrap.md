@@ -172,6 +172,13 @@ per KiB of the signed workload
 in addition to the usual build time. Retries share the same deadline.
 An untrusted recipe cannot increase its time by padding its input.
 
+All ten TinyCC units share one signed source archive. A separate
+argument record selects each source. Compare every output before
+accepting the set. Diagnostics from the pinned mescc on tccpp and
+tccelf use both standard streams. Only result.M1 is assembly. Handle the diagnostic
+write separately and require both a successful exit and the output
+digest. A matching assembly is not a test of the linked compiler.
+
 M2 emits absolute pointers for two static arrays. An address inside the
 reference executable cannot name the writable copy in a stage. Bind
 both pointers to their storage labels after copying the data suffix.

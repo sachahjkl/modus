@@ -1391,10 +1391,11 @@ The test requires exactly the two bytes `42`. It also checks that the stage refu
 The same interpreter loads mescc and nyacc from the pinned sources.
 It compiles `int answer(void) { return 20 + 22; }` for AMD64.
 The test compares the BLAKE3 digest of the complete assembly with the reference from the host.
-It then compiles TinyCC's AMD64 generator with a separate assignment for the 42-byte stack value.
-Both runs use `result.M1` because mescc includes that name in its assembly labels.
-The signed stage image gives this translation unit one extra second per KiB of input.
-The rest of TinyCC still needs compilation and linking.
+The test compiles ten TinyCC translation units separately. The AMD64 generator uses a separate assignment for the 42-byte stack value.
+The reference and the guest use `result.M1` because mescc includes that name in its assembly labels.
+The signed stage image gives each compilation one extra second per KiB of the shared TinyCC source archive.
+The test checks each assembly digest and replays its recipe from the cache.
+The ten assembly files still need linking and an execution test.
 The separate `chibicc` build still starts with clang.
 
 ## The self-hosting of the C compiler
