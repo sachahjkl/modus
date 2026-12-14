@@ -44,7 +44,12 @@ wifi_failure :: proc "contextless" (word, stage_word: u64) -> wifi_profile.Statu
 	switch issue {
 	case .None, .Stop: return .Stopped
 	case .Bad_Mapping: return .Mapping
-	case .Power, .Receive, .Configuration, .Command, .Command_Timeout, .Transmit: return .Startup
+	case .Power: return .Init_Power if stage == .Init else .Runtime_Power
+	case .Receive: return .Init_Receive if stage == .Init else .Runtime_Receive
+	case .Configuration: return .Init_Configuration if stage == .Init else .Runtime_Configuration
+	case .Command: return .Init_Command if stage == .Init else .Runtime_Command
+	case .Command_Timeout: return .Init_Command_Timeout if stage == .Init else .Runtime_Command_Timeout
+	case .Transmit: return .Init_Transmit if stage == .Init else .Runtime_Transmit
 	case .Transfer: return .Init_Transfer if stage == .Init else .Runtime_Transfer
 	case .Transfer_Timeout: return .Init_Transfer_Timeout if stage == .Init else .Runtime_Transfer_Timeout
 	case .Device_Error: return .Init_Device_Error if stage == .Init else .Runtime_Device_Error

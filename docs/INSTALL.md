@@ -356,6 +356,8 @@ Click **Show password** or press F3 to reveal the password.
 Escape closes the list. With the list closed, Escape clears the field.
 After submission, the window shows the connection stage or the reason the adapter stopped.
 If the firmware stops, note the stage (INIT or runtime) and the message.
+The Wi-Fi line distinguishes a command timeout from a queue or configuration problem.
+The shared DMA group message on the USB line applies to the USB controller.
 The USB line reports the controller and input services. It does not confirm
 that a particular mouse is connected.
 An IPv4 address confirms local configuration. It does not confirm Internet access.

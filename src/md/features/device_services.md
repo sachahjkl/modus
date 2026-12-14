@@ -356,6 +356,9 @@ each transfer. Either a fresh flow-handler TX cause or its summary
 confirms the transfer. Device errors take priority over completion.
 Keep INIT and runtime distinct when reporting transfer errors, a missing
 ALIVE or a rejected ALIVE. A password change cannot fix these failures.
+Keep the firmware stage for power, receive, configuration, command,
+timeout and transmit failures. A network service start refusal has no
+firmware stage. Show the USB isolation result on its own line.
 
 ## Intel 7265 calibration and runtime
 
