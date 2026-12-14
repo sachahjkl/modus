@@ -1,6 +1,9 @@
 #module commands
 
 #import "std:memory"
+#import "std:os"
+#import "modus:contract/tree_hash"
+#import "sysmod:library_builder"
 #import "std:hash/blake3"
 #import "std:net/socket"
 #import "std:temporal"
@@ -51,13 +54,16 @@ cache_upload_object :: proc(client: ^Cache_Connection, file: Cache_File, key: ^e
 	return true
 }
 
-cache_check_object :: proc(client: ^Cache_Connection, file: Cache_File) -> bool {
+cache_check_object :: proc(client: ^Cache_Connection, file: Cache_File, arena: ^memory.Arena = nil, result: ^[]u8 = nil) -> bool {
 	// Verification can start with only the pinned builder digest.
 	size := u64(len(file.bytes))
-	progress: u64
+	progress, announced: u64
 	for offset := u64(0); ; {
 		reply := cache_exchange(client, {kind = .Get_Object, object_kind = file.kind, object_hash = file.hash, offset = offset}) or { return false }
 		if reply.status == .Busy {
+			if reply.frame_count > cache.MAX_OBJECT_BYTES/cache.FRAME_PAYLOAD_BYTES do return false
+			if announced != 0 && reply.frame_count != announced do return false
+			announced = reply.frame_count
 			if size != 0 {
 				count := cache.object_frame_count(size) or { return false }
 				if reply.frame_count != count do return false
@@ -67,10 +73,21 @@ cache_check_object :: proc(client: ^Cache_Connection, file: Cache_File) -> bool 
 			continue
 		}
 		if reply.status != .Ok || reply.object_kind != file.kind || reply.offset != offset do return false
-		if size == 0 do size = reply.object_size
+		if size == 0 {
+			size = reply.object_size
+			count := cache.object_frame_count(size) or { return false }
+			if announced != 0 && count != announced do return false
+		}
 		if reply.object_size != size || len(reply.payload) == 0 || u64(len(reply.payload)) > size - offset do return false
 		if cache.object_frame_verify(file.kind, file.hash, size, offset / cache.FRAME_PAYLOAD_BYTES, reply.proof, reply.payload) != .Trust_By_Hash do return false
 		if file.bytes != nil && !memory.bytes_equal(reply.payload, file.bytes[offset:][:len(reply.payload)]) do return false
+		if result != nil {
+			if offset == 0 {
+				if size > u64(max(int)) || (file.kind == .Tree && size > cache.MAX_TREE_PAYLOAD_BYTES) do return false
+				result^ = memory.arena_allocate_bytes(arena, int(size)) or { return false }
+			}
+			copy(result^[offset:], reply.payload)
+		}
 		offset += u64(len(reply.payload))
 		if offset == size do return true
 	}
@@ -85,7 +102,24 @@ cache_formula_exchange :: proc(arena: ^memory.Arena, address: net.Socket_Address
 	return cache_exchange_output(arena, address, public, key, digest, files[:])
 }
 
-cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed, digest: [32]u8, files: []Cache_File) -> string {
+// A verifier needs only the catalog and public key. Authenticate the tree
+// before trusting the module digest, then verify every frame of the module.
+read_library_tree :: proc(arena: ^memory.Arena, client: ^Cache_Connection, files: []Cache_File, hash: [32]u8) -> bool {
+	root := &files[len(files)-1]
+	root.hash = hash
+	if !cache_check_object(client, root^, arena, &root.bytes) do return false
+	digest := tree_hash.tree_hash(root.bytes) or { return false }
+	if digest != hash do return false
+	entry, end := tree_hash.tree_entry_next(root.bytes, tree_hash.HEADER_SIZE) or { return false }
+	if end != len(root.bytes) || entry.kind != .Object || tree_hash.tree_entry_name(&entry) != "module" do return false
+	output := &files[len(files)-2]
+	if output.hash != {} && output.hash != entry.hash do return false
+	output.hash = entry.hash
+	if !cache_check_object(client, output^, arena, &output.bytes) do return false
+	return library_builder.library_valid(output.bytes, entry.hash)
+}
+
+cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed, digest: [32]u8, files: []Cache_File, verify_library: bool = false) -> string {
 	root := files[len(files)-1]
 	client: Cache_Connection
 	client.send = memory.arena_allocate_bytes(arena, cache.FRAME_HEADER_SIZE + cache.MAX_REQUEST_BODY_BYTES, 8) or { return "cannot reserve the request frame" }
@@ -106,10 +140,15 @@ cache_exchange_output :: proc(arena: ^memory.Arena, address: net.Socket_Address,
 	}
 	get := cache_exchange(&client, {kind = .Get_Realisation, recipe_hash = digest}) or { return "cannot retrieve the realisation" }
 	record := get.realisation
-	if record.recipe_hash != digest || record.output_hash != root.hash || record.output_kind != root.kind || record.signer_public_key != public do return "the cache returned another realisation or signer"
+	if record.recipe_hash != digest || (!verify_library && record.output_hash != root.hash) || record.output_kind != root.kind || record.signer_public_key != public do return "the cache returned another realisation or signer"
 	message := cache.realisation_signing_bytes(&record) or { return "cannot read the signing bytes" }
 	if !cache_serve_verify_ed25519(public, message[:], record.signature) do return "the realisation signature does not match"
-	for file in files {
+	remaining := files
+	if verify_library {
+		if key != nil || !read_library_tree(arena, &client, files, record.output_hash) do return "the cache did not reproduce the library tree"
+		remaining = files[:len(files)-2]
+	}
+	for file in remaining {
 		if !cache_check_object(&client, file) do return "the cache did not reproduce the objects"
 	}
 	text := blake3_hex(arena, digest) or { return "cannot format the recipe hash" }
@@ -121,11 +160,19 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	publish := opts.subcommand == "publish"
 	libraries := opts.command == .Cache_Libraries
 	if libraries && opts.subcommand == "native" do return native_library_check(arena, opts)
+	batch: Library_Batch
+	if libraries && opts.subcommand == "pins" {
+		if len(opts.positional) < 3 || !opts.release || len(opts.signer_keys) != 0 do return EXIT_USAGE
+		folder :: WORK_MACHINE_DIR + "/libraries"
+		if os.make_directory_all(folder) != .None || !prepare_source_view(arena, opts.clean) do return EXIT_FAILURE
+		_, ok := library_batch(arena, discover_toolchain(arena), opts.positional[1], folder, opts.positional[2:])
+		return EXIT_OK if ok else EXIT_FAILURE
+	}
 	build := libraries && opts.subcommand == "build"
 	if (libraries && (len(opts.positional) < 3 || !opts.release)) || (!libraries && len(opts.positional) != 1) ||
 	   (!publish && !build && opts.subcommand != "verify") || len(opts.signer_keys) != (1 if publish else 0) {
 		if libraries {
-			err_str("modustool: cache-libraries build|publish|verify DIR NAME... --release [--endpoint=IP:PORT] [--signer-key PATH]\n")
+			err_str("modustool: cache-libraries pins|build|publish|verify DIR NAME... --release [--endpoint=IP:PORT] [--signer-key PATH]\n")
 		} else {
 			err_str("modustool: cache-formula|cache-modules publish|verify --endpoint=IP:PORT [--signer-key PATH]\n")
 		}
@@ -141,7 +188,7 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		if build || publish {
 			tc := discover_toolchain(arena)
 			folder :: WORK_MACHINE_DIR + "/libraries"
-			volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Recipes, libraries = opts.positional[1:])
+			volume, count, ok := build_console_scenario_volume(arena, tc, folder, opts.release, opts.jobs, opts.clean, scenario = .Recipes, libraries = opts.positional[1:], library_batch_out = &batch)
 			if !ok || !boot_console_volume(arena, tc, opts, folder, volume, "10240", count, 0, scenario = .Recipes) do return EXIT_FAILURE
 		}
 	} else if publish {
@@ -158,7 +205,7 @@ cmd_cache_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		if ed25519.public_key(private) != public { err_str("modustool: the key does not match the cache signer\n"); return EXIT_FAILURE }
 	}
 	if libraries {
-		if reason := cache_library_outputs(arena, address, public, &private if publish else nil, opts); len(reason) > 0 {
+		if reason := cache_library_outputs(arena, address, public, &private if publish else nil, opts, batch); len(reason) > 0 {
 			err_fmt(arena, "modustool: {}\n", reason)
 			return EXIT_FAILURE
 		}

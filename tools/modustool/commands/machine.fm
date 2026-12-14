@@ -918,6 +918,7 @@ build_console_scenario_volume :: proc(
 	scenario: Console_Test = .None,
 	libraries: []string = nil,
 	native_library: bool = false,
+	library_batch_out: ^Library_Batch = nil,
 ) -> (vol_path: string, mod_count: int, ok: bool) {
 	formula := native_reference != nil
 	if os.make_directory_all(work_dir) != .None do return "", 0, false
@@ -967,10 +968,14 @@ build_console_scenario_volume :: proc(
 			project := join_path(arena, libraries[0], "project.lex") or { return "", 0, false }
 			text := read_file_bytes(arena, project) or { return "", 0, false }
 			if collections.append(&extra, Boot_Image_File{name = "library_catalog", data = text}) != .None do return "", 0, false
-			for name in targets {
-				data := library_bytes(arena, libraries[0], name) or { return "", 0, false }
-				if collections.append(&extra, Boot_Image_File{name = name, data = data}) != .None do return "", 0, false
+			batch := library_batch(arena, tc, libraries[0], work_dir, targets) or { return "", 0, false }
+			if batch.builder != nil {
+				if collections.append(&bmods, Boot_Image_File{name = "source_builder", data = batch.builder}) != .None do return "", 0, false
 			}
+			for file in batch.resources {
+				if collections.append(&extra, file) != .None do return "", 0, false
+			}
+			if library_batch_out != nil do library_batch_out^ = batch
 		}
 		probe := build_recipe_probe(arena, tc, work_dir, release, targets) or { return "", 0, false }
 		if collections.append(&bmods, probe) != .None do return "", 0, false
@@ -1421,7 +1426,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if opts.command == .Cache_Libraries && opts.subcommand == "native" {
 			out_fmt(arena, "modustool: [PASS] native {} exports and refusals\n", opts.positional[2])
 		} else if opts.command == .Cache_Libraries {
-			out_str("modustool: [PASS] library recipes built, compared with inputs and read from the guest cache\n")
+			out_str("modustool: [PASS] library recipes built, tested and read from the guest cache\n")
 		} else {
 			out_str("modustool: [PASS] recipes: calendar, agenda, math, drawing and c_compiler cache miss, isolated build, module and debug verified, cache-only hit\n")
 		}

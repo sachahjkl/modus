@@ -1,0 +1,68 @@
+#module c_units
+
+#import "std:memory"
+#import "std:strings"
+#import "modus:system"
+module :: #import "modus:contract/module"
+#import "modus:contract/fixed_addresses"
+writer :: #import "std:binary/modus"
+
+compile_package :: proc(work: ^memory.Arena, seed, sources: []u8) -> (file: []u8, problem: string) {
+	if len(sources) == 0 || sources[len(sources)-1] != 0 do return nil, "unterminated package"
+	fields, err := strings.split(transmute(string)sources[:len(sources)-1], "\x00", memory.arena_allocator(work))
+	if err != .None || len(fields) < 5 || len(fields)%2 != 1 do return nil, "package fields"
+	name := fields[0]
+	if _, known := library_of(name); !known do return nil, "unknown package"
+	parts := manifest_parts(work, name, fields[1]) or { return nil, "C manifest" }
+	entries := memory.arena_allocate_slice(work, string, len(parts.exports)) or { return nil, "C export names" }
+	for item, index in parts.exports do entries[index] = item.name
+	prefix := ""
+	if fields[2] != "" {
+		prefix = package_prefix(work, fields[2]) or { return nil, "package flags" }
+	}
+	files := memory.arena_allocate_slice(work, File, (len(fields)-3)/2) or { return nil, "C files" }
+	for &unit, index in files {
+		path := fields[3+2*index]
+		if len(path) == 0 || path[0] == '/' || strings.contains(path, "..") || strings.contains(path, "//") ||
+		   strings.has_prefix(path, "./") || strings.contains(path, "/./") do return nil, "package path"
+		for earlier in files[:index] {
+			if earlier.name == path do return nil, "duplicate package path"
+		}
+		unit.name = path
+		unit.data = transmute([]u8)fields[4+2*index]
+		if len(unit.data) == 0 do return nil, "empty package file"
+		if strings.has_suffix(path, ".h") || strings.has_suffix(path, ".s") do continue
+		if !strings.has_suffix(path, ".c") do return nil, "unknown package file"
+		if strings.has_prefix(path, "modus_thin_libc") do continue
+		flags := prefix
+		if path == "stb_dxt_entry.c" {
+			// chibicc has no clang intrinsic for the absolute value of a double.
+			flags = "static double __builtin_fabs(double x) { union { double d; unsigned long u; } v; v.d = x; v.u &= ~(1UL << 63); return v.d; }\n"
+		}
+		if len(flags) > 0 {
+			source := memory.arena_allocate_bytes(work, len(flags)+len(unit.data)) or { return nil, "C source" }
+			copy(source, transmute([]u8)flags)
+			copy(source[len(flags):], unit.data)
+			unit.data = source
+		}
+	}
+	// The isolated host already maps its builder at the start of the module range.
+	head := module.header(seed) or { return nil, "compiler header" }
+	space := system.Module_Space{next = fixed_addresses.MODULES_END - system.PAGE_SIZE - head.memory_size}
+	compiler := C_Compiler{&space, seed}
+	result, place, issue := build(work, files, entries, invoke_unit, &compiler)
+	if len(issue) > 0 {
+		system.log_text(place)
+		return nil, issue
+	}
+	parts.segments = result.segments
+	parts.rebases = result.rebases
+	for &item, index in parts.exports do item.code_offset = result.offsets[index]
+	size, layout := writer.file_size_needed(parts)
+	if layout.refusal != .None do return nil, "library layout"
+	file = memory.arena_allocate_bytes(work, int(size)) or { return nil, "library bytes" }
+	_, layout = writer.write(parts, file)
+	if layout.refusal != .None || module.validate(file) != .None do return nil, "library format"
+	system.log(.Info, "peak C unit bytes ", u64(result.peak_unit_bytes), " assembly bytes ", u64(result.assembly_bytes))
+	return file, ""
+}

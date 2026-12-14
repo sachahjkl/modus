@@ -34,7 +34,9 @@ The compiler allocates linked chunks for one unit at a time and releases
 them after copying the assembly. This makes the peak depend on the largest
 unit, not a fixed reservation or the sum of all units.
 The host extracts both modules from separate stores and compares every byte.
-This proof does not publish a packaging receipt as evidence of compilation.
+The standalone proof signs nothing. The isolated Lex builder compiles the
+same source object and returns a tree. The publisher checks the tested
+module against that tree before signing the recipe and tree digests.
 
 The module `c_compiler` compiles a C source into a text of assembly that the assembler module reads. It is the step "3. `chibicc`, ported" of [first_compiler.md](first_compiler.md), with the part of the step "4. A thin libc over the handles" that `chibicc` calls. With the assembler, a machine of modus turns a C function into a module, and calls it.
 

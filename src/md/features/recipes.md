@@ -124,17 +124,24 @@ The native builder `nss_builder` takes one tree named `source` with one blob nam
 
 The host command checks its own SHA-256 pin. Both paths use the same conversion and read back the encoded roots before publishing them. This keeps server trust decisions, distrust dates and record order identical. The builder writes only `mozilla.roots` to the output store. The service freezes that store as usual.
 
-### Library packaging
+### Library compilation and packaging
 
 A builder shares the remaining memory of Recipes. Remaining pages
 include elastic capacity. Reserve only the normal call host budget
 at startup and use the available share as the growth limit.
 
-Compilation and packaging have different inputs. The pinned external
-compiler supplies a library module. A recipe names the exact module
-and the exact library_builder by hash. The builder validates the library
-in a fresh call host before writing the module to its output store.
-Only the packaging result is a guest realisation.
+Only the Formula SDK uses library_builder to package an existing module.
+A C recipe binds the exact source_builder, the compiler module and the
+closed source object. The latter holds the package name, manifest, recipe
+flags and ordered path and content pairs, each terminated by a zero byte.
+No source field contains an embedded zero. Both the probe and the isolated
+builder use the same reader. The builder checks its own compiler pin before
+loading executable code. Neither input contains the result module.
+
+Recipes gives the builder read-only input objects and an empty output store.
+Only the probe reads the resulting module to exercise it. The receipt binds
+the recipe, output tree and module digest. The host exports the actual object
+from Recipes and reconstructs the tree before signing the whole batch.
 
 An immutable tree identifies a file by the BLAKE3 of its logical bytes.
 A mutable store can omit zero blocks. Its internal hash then differs
@@ -146,7 +153,7 @@ together so a read error cannot leave a partial object.
 
 Before signing, check the whole batch. Each recipe must bind the
 requested library to the selected builder. Each output must reproduce
-those same bytes under module. Include the builder in cache verification
+the tested bytes under module. Include the builder in cache verification
 so a reader can fetch both inputs without a private key.
 A verifier uses the builder digest from the evaluated recipe. It checks
 the proof of each frame without requiring a local copy of the builder.
