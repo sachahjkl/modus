@@ -19,6 +19,9 @@ without a title bar. Recompute the origin when the screen, scale or card
 size changes. The bar and any tile left by a previous occupant of the
 client slot have no part in this placement. A work area fit alone keeps
 the old origin when the screen grows.
+The external window manager also places surfaces outside the tiling tree.
+Do not announce protected cards to it. Refuse commands that target
+those cards, even when the sender knows the surface identifier.
 
 The choices must fit without a resize. If the account names
 do not fit in one row, show the selected name between controls for the

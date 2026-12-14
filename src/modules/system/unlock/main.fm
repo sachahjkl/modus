@@ -145,7 +145,7 @@ MODULE_START_OBJECTS :: [?]system.Start_Object{DERIVATION_MEMORY_PAGES}
 
 // The tool counts the module, its stack, its window at the largest scale and
 // the Argon2id work buffer in MODULE_START_OBJECTS.
-MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WIDTH, window_height = HEIGHT}
+MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = WIDTH, window_height = WIFI_HEIGHT}
 
 // The cost record of the export argon2id of the module cryptography: the
 // same fields, in the same order (src/modules/libraries/cryptography).
@@ -171,6 +171,10 @@ Argon2id_Cost :: struct {
 
 WIDTH :: 580
 HEIGHT :: 324
+// Reserve the dropdown below the trigger, including its border and shadow.
+WIFI_HEIGHT :: WIFI_LAYOUT_Y + WIFI_LAYOUT_HEIGHT + 2 + interface.PICKER_ROW_HEIGHT * interface.PICKER_MAX_VISIBLE_ROWS + 8 + 4
+WIFI_LAYOUT_Y :: 138
+WIFI_LAYOUT_HEIGHT :: 30
 KEY_F2 :: 0x3C // PS/2 set-1 scan code for F2: cycle session on the login manager.
 
 Login_Rect :: struct {
@@ -2808,7 +2812,12 @@ login_manager_pointer :: proc "contextless" (window: ^display.Window, x, y: int,
 	}
 	if mode == .Wifi {
 		if login_rect_contains(wifi_layout_box, x, y) {
-			wifi_layout_next()
+			wifi_layout_toggle()
+			return true
+		}
+		if wifi_layout_menu.open {
+			// Resolve this click before another key in the batch can submit the field.
+			draw(window)
 			return true
 		}
 		if login_rect_contains(wifi_preview_box, x, y) {
@@ -2874,11 +2883,11 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		drawing = interface.window_drawing_of(records_now[:], records_before[:], text_now, text_before)
 	}
 	frame := interface.window_frame_begin(&drawing, window)
-	interface.action_bar_input_take(&frame, &bar)
+	if !wifi_layout_menu.open do interface.action_bar_input_take(&frame, &bar)
 	table := frame.table
 	// Dark Login Manager card surface with crisp accent border.
-	interface.draw_rectangle(table, 0, 0, WIDTH, HEIGHT, graphics.Color(0x11161F))
-	interface.draw_outline(table, 0, 0, WIDTH, HEIGHT, 1, graphics.Color(0x285577))
+	interface.draw_rectangle(table, 0, 0, WIDTH, window.height, graphics.Color(0x11161F))
+	interface.draw_outline(table, 0, 0, WIDTH, window.height, 1, graphics.Color(0x285577))
 	// What the window asks for: the passphrase of a named principal, the
 	// machine passphrase or the recovery key of principal 0, or what it
 	// shows: a new recovery key.
@@ -3108,8 +3117,11 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 			interface.draw_outline(table, box.x, box.y, box.width, box.height, 1, graphics.Color(0x4C7899))
 		}
 		at := interface.draw_text(table, wifi_layout_box.x + 10, wifi_layout_box.y + 6, "F2  ", graphics.colors.dim)
+		interface.element_name(&frame, {wifi_layout_box.x, wifi_layout_box.y, wifi_layout_box.width, wifi_layout_box.height}, keyboard_layout.info_of(unlock_hints.keyboard_layout).label)
 		interface.draw_text(table, at, wifi_layout_box.y + 6, keyboard_layout.info_of(unlock_hints.keyboard_layout).label, graphics.colors.text)
+		interface.draw_text(table, wifi_layout_box.x + wifi_layout_box.width - 22, wifi_layout_box.y + 6, wifi_layout_menu.open ? "^" : "v", graphics.colors.text)
 		preview := wifi_visible ? "F3  Hide password" : "F3  Show password"
+		interface.element_name(&frame, {wifi_preview_box.x, wifi_preview_box.y, wifi_preview_box.width, wifi_preview_box.height}, preview)
 		interface.draw_text(table, wifi_preview_box.x + 10, wifi_preview_box.y + 6, preview, graphics.colors.text)
 	}
 	// Primary Sign In / submit button (y = 182..210).
@@ -3128,7 +3140,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	if message != "" {
 		interface.draw_text(table, 16, 224, message, message_failed ? graphics.colors.failed : graphics.colors.process)
 	}
-	bar_y := HEIGHT - interface.ACTION_BAR_ROW_HEIGHT
+	bar_y := window.height - interface.ACTION_BAR_ROW_HEIGHT
 	// Render the open Session dropdown list on top of the Sign In button and message.
 	if session_picker_visible() && session_ui.state == .Open && sessions.count > 0 {
 		item_h := session_ui.select_box.height
@@ -3174,6 +3186,13 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	// The items stand from the right edge: the fact at the left changes
 	// with the mode, and the items keep their places.
 	bar_result := interface.action_bar(&frame, {bar_left, bar_y, WIDTH - bar_left, interface.ACTION_BAR_ROW_HEIGHT}, items[:item_count], &bar, {alignment = .Right})
+	if wifi_layout_menu.open {
+		selected := int(unlock_hints.keyboard_layout)
+		if interface.dropdown_overlay(&frame, interface.identity("Wi-Fi keyboard"), wifi_layout_labels[:], &selected, &wifi_layout_menu, WIDTH, WIFI_HEIGHT) {
+			wifi_layout_choose(selected)
+		}
+		bar_result = {}
+	}
 	interface.window_frame_end(&drawing, &frame, window)
 	if mode == .Wifi && wifi_visible {
 		// The drawing cache retains text beyond the next frame's shorter prefix.
@@ -3906,7 +3925,8 @@ machine_session_begin :: proc "contextless" (window: ^display.Window) {
 
 unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 	title := "wifi" if mode == .Wifi else "unlock"
-	window, opened := display.open(ctx, WIDTH, HEIGHT, title)
+	height := mode == .Wifi ? WIFI_HEIGHT : HEIGHT
+	window, opened := display.open(ctx, WIDTH, height, title)
 	if !opened {
 		system.stop(.Failed)
 	}
@@ -3945,6 +3965,10 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 				}
 				// The open list of the action bar takes its keys first.
 				press := interface.Key_Press{code = event.code, character = event.character, modifiers = event.modifiers}
+				if wifi_layout_menu.open {
+					wifi_layout_key(press)
+					continue
+				}
 				accent_alone: rune
 				// When the principal's saved unlock keyboard layout differs from
 				// the machine's active layout, translate local scan codes through
@@ -3984,10 +4008,14 @@ unlock_window :: proc "contextless" (ctx: ^system.Context) -> ! {
 // key_run runs one key: a typed key, or the key of an item of the action
 // bar that a press ran.
 key_run :: proc "contextless" (window: ^display.Window, press: interface.Key_Press) {
+	if wifi_layout_menu.open {
+		wifi_layout_key(press)
+		return
+	}
 	if mode == .Wifi {
 		switch {
 		case press.code == KEY_F2:
-			wifi_layout_next()
+			wifi_layout_toggle()
 			return
 		case press.code == KEY_F3:
 			wifi_visible = !wifi_visible

@@ -535,6 +535,14 @@ protected_wifi_card_follows_primary_screen :: proc(t: ^testing.T) {
 	testing.expect(t, !is_unlock_client(card))
 	card.exclude_from_capture = true
 	card.tiling_rect = {1440, 0, 480, 540}
+	card.window_serial = 103
+	card.x, card.y = 90, 110
+	requests := [?]wmp.Layout_Tx_Command{
+		{op = .Set_Geometry, surface_id = card.window_serial, x = 771, y = 6, width = 750, height = 800},
+		{op = .Set_Visibility, surface_id = card.window_serial, visible = false},
+	}
+	ipc_planes_apply_wm_commands(requests[:])
+	testing.expect(t, !card.tiling_hidden && card.x == 90 && card.y == 110)
 	tiling_notify_window_opened(0)
 	testing.expect(t, !manager.window_present[0])
 

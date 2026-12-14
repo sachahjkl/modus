@@ -341,8 +341,9 @@ images. It gives no block device to the system. The virtual machine uses
 a public test passphrase and checks that the console receives no text.
 
 On the laptop, check the network name in the Wi-Fi window.
-Click the keyboard layout or press F2 to change it for this field.
-Press F3 to show or hide the password. Escape clears the field.
+Click the keyboard layout or press F2. Select a layout from the list.
+Click **Show password** or press F3 to reveal the password.
+Escape closes the list. With the list closed, Escape clears the field.
 After submission, the window shows the connection stage or the reason the adapter stopped.
 An IPv4 address confirms local configuration. It does not confirm Internet access.
 Enter the passphrase on a local keyboard. Use 8 to 63 printable ASCII

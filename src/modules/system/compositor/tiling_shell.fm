@@ -2155,7 +2155,7 @@ ipc_planes_find_client_by_surface :: proc "contextless" (surface_id: u64) -> int
 		return -1
 	}
 	for &c, idx in clients {
-		if c.created && c.window_serial == surface_id {
+		if c.created && c.window_serial == surface_id && !is_unlock_client(&c) {
 			return idx
 		}
 	}
@@ -2198,7 +2198,7 @@ ipc_planes_publish_current_wm_state :: proc "contextless" () {
 }
 
 ipc_planes_notify_surface_mapped :: proc "contextless" (index: int) {
-	if index < 0 || index >= CLIENT_CAPACITY || !clients[index].created {
+	if index < 0 || index >= CLIENT_CAPACITY || !clients[index].created || is_unlock_client(&clients[index]) {
 		return
 	}
 	if ipc_planes_wm_connected() {
@@ -2230,7 +2230,7 @@ ipc_planes_notify_surface_unmapped :: proc "contextless" (surface_id: u64) {
 }
 
 ipc_planes_notify_focus_changed :: proc "contextless" (index: int) {
-	if layout_applying || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created {
+	if layout_applying || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created || is_unlock_client(&clients[index]) {
 		return
 	}
 	if ipc_planes_wm_connected() {

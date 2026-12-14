@@ -502,6 +502,9 @@ from the typed WPA2 passphrase and signed SSID. Do not send the
 passphrase to root or store either secret in the image. An empty entry
 leaves networking off. Keep the PMK only for this boot.
 
+Open the layout list with the pointer or F2. Use the same labels as
+Settings. The open list owns pointer and keyboard input so choosing
+a row cannot submit or clear the passphrase underneath it.
 Start with the active layout. A local layout change affects subsequent
 scan codes only and clears the pending accent. Keep the passphrase
 masked until the person at the keyboard requests a preview. Mask it

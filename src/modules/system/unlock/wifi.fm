@@ -19,13 +19,46 @@ wifi_target: wifi_profile.Selector
 
 KEY_F3 :: 0x3D // PS/2 set-1 scan code.
 wifi_visible: bool
-wifi_layout_box := Login_Rect{16, 138, 350, 30}
-wifi_preview_box := Login_Rect{376, 138, WIDTH - 392, 30}
+wifi_layout_box := Login_Rect{16, WIFI_LAYOUT_Y, 350, WIFI_LAYOUT_HEIGHT}
+wifi_preview_box := Login_Rect{376, WIFI_LAYOUT_Y, WIDTH - 392, WIFI_LAYOUT_HEIGHT}
 
-wifi_layout_next :: proc "contextless" () {
-	next := (int(unlock_hints.keyboard_layout) + 1) % len(keyboard_layout.layout_info)
-	unlock_hints.keyboard_layout = settings.Keyboard_Layout(next)
+wifi_layout_menu: interface.Dropdown_State
+wifi_layout_labels: [len(keyboard_layout.layout_info)]string
+
+wifi_layout_toggle :: proc "contextless" () {
+	if wifi_layout_menu.open {
+		wifi_layout_menu.open = false
+		return
+	}
+	for layout in settings.Keyboard_Layout {
+		wifi_layout_labels[int(layout)] = keyboard_layout.info_of(layout).label
+	}
+	box := wifi_layout_box
+	wifi_layout_menu = {
+		open = true,
+		highlighted = int(unlock_hints.keyboard_layout),
+		trigger = {box.x, box.y, box.width, box.height},
+	}
+}
+
+wifi_layout_choose :: proc "contextless" (index: int) {
+	unlock_hints.keyboard_layout = settings.Keyboard_Layout(index)
 	unlock_dead_key = {}
+	wifi_layout_menu.open = false
+}
+
+wifi_layout_key :: proc "contextless" (press: interface.Key_Press) {
+	count := len(wifi_layout_labels)
+	switch {
+	case press.code == display.KEY_ESCAPE || press.code == KEY_F2:
+		wifi_layout_menu.open = false
+	case press.code == display.KEY_DOWN:
+		wifi_layout_menu.highlighted = (wifi_layout_menu.highlighted + 1) % count
+	case press.code == display.KEY_UP:
+		wifi_layout_menu.highlighted = (wifi_layout_menu.highlighted + count - 1) % count
+	case press.code == display.KEY_ENTER || press.character == '\n':
+		wifi_layout_choose(wifi_layout_menu.highlighted)
+	}
 }
 
 @(log_fact = "unlock: the local Wi-Fi passphrase window is open")
@@ -118,11 +151,11 @@ wifi_progress_window :: proc "contextless" (window: ^display.Window) {
 		progress := wifi_profile.Status(word)
 		frame := interface.window_frame_begin(&drawing, window)
 		table := frame.table
-		interface.draw_rectangle(table, 0, 0, WIDTH, HEIGHT, graphics.Color(0x11161F))
-		interface.draw_outline(table, 0, 0, WIDTH, HEIGHT, 1, graphics.Color(0x285577))
+		interface.draw_rectangle(table, 0, 0, WIDTH, window.height, graphics.Color(0x11161F))
+		interface.draw_outline(table, 0, 0, WIDTH, window.height, 1, graphics.Color(0x285577))
 		interface.draw_text(table, 20, 32, string(wifi_target.ssid[:wifi_target.length]), graphics.colors.text)
 		interface.draw_text(table, 20, 104, wifi_messages[progress], graphics.colors.text)
-		box := Login_Rect{WIDTH - 224, HEIGHT - 60, 204, 34}
+		box := Login_Rect{WIDTH - 224, window.height - 60, 204, 34}
 		// The worker borrows the selector until root acknowledges the key.
 		if progress != .Preparing {
 			interface.draw_rectangle(table, box.x, box.y, box.width, box.height, graphics.Color(0x285577))

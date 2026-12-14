@@ -3239,7 +3239,16 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			// Use only a public fixture. A console that took the keys must fail the test.
 			skip := disks == .Usb_With_Test_Disk
 			if !skip {
-				if !qmp_tap_keys(arena, &sess, []string{"f2", "f3", "a", "ret", "f3"}) do return false
+				if disks == .Usb_Only {
+					// From the center, click the layout trigger, then the second row. Restore the pointer.
+					if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"y","value":-24}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
+					if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}}`) do return false
+					if !qmp_input(arena, &sess, `{"type":"rel","data":{"axis":"y","value":60}},{"type":"btn","data":{"button":"left","down":true}}`) do return false
+					if !qmp_input(arena, &sess, `{"type":"btn","data":{"button":"left","down":false}},{"type":"rel","data":{"axis":"y","value":-36}}`) do return false
+				} else if !qmp_tap_keys(arena, &sess, []string{"f2", "down", "ret"}) do return false
+				// French (AZERTY) is the selected button's accessible name.
+				cursor = qemu_session_wait_for(arena, &sess, "4672656e63682028415a4552545929", cursor, timeout_ms) or { print_session_failure(arena, "Wi-Fi layout", &sess); return false }
+				if !qmp_tap_keys(arena, &sess, []string{"f3", "a", "ret", "f3"}) do return false
 			}
 			if !qmp_type_ascii_line(arena, &sess, "" if skip else "estwifi") do return false
 			if !skip {
