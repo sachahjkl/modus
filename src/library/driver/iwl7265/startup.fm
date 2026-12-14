@@ -42,6 +42,11 @@ Init_Refusal :: enum u32 {
 	Stop = 19,
 	Transfer_Timeout = 20,
 	Device_Error = 21,
+	Init_Hardware_Nvm_Timeout = 22,
+	Init_Software_Nvm_Timeout = 23,
+	Init_Antennas_Timeout = 24,
+	Init_Phy_Reply_Timeout = 25,
+	Init_Calibration_Timeout = 26,
 }
 
 @(private)

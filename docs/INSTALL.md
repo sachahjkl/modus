@@ -357,6 +357,12 @@ Escape closes the list. With the list closed, Escape clears the field.
 After submission, the window shows the connection stage or the reason the adapter stopped.
 If the firmware stops, note the stage (INIT or runtime) and the message.
 The Wi-Fi line distinguishes a command timeout from a queue or configuration problem.
+During INIT, a timeout can identify a missing reply to a hardware or software
+nonvolatile memory (NVM) read, antenna selection, or PHY configuration.
+If the PHY reply arrived but the calibration completion did not, the window
+reports that calibration did not finish. Copy the full message.
+After an INIT command timeout, look below the USB line for the adapter error or command queue state.
+The queue state shows the indices observed at the deadline. It does not identify the cause of the timeout.
 The shared DMA group message on the USB line applies to the USB controller.
 The USB line reports the controller and input services. It does not confirm
 that a particular mouse is connected.

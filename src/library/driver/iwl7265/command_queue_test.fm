@@ -5,6 +5,7 @@ _ft :: #import "std:testing"
 _rt :: #import "base:runtime"
 
 #import "driver:driver_harness"
+#import "modus:contract/wifi_startup"
 #import "std:testing"
 
 @(private = "file")
@@ -162,9 +163,62 @@ command_publishes_high_addresses_and_wraps_queue_zero :: proc(t: ^testing.T) {
 	testing.expect(t, ok && sequence == 0 && body[0] == 0x88 && body[4091] == 0)
 }
 
+@(test)
+command_timeout_samples_only_the_live_queue :: proc(t: ^testing.T) {
+	registers: Command_Registers
+	queue := Command_Queue{
+		io = {user = &registers, read_32 = command_test_read, write_32 = command_test_write},
+		index = 255,
+	}
+	for state in ([?]Command_State{.Empty, .Prepared, .Stopping}) {
+		queue.state = state
+		testing.expect(t, command_timeout_snapshot(&queue) == .Unavailable)
+	}
+	testing.expect(t, registers.writes == 0)
+	queue.state = .Outstanding
+
+	Case :: struct {
+		interrupt, write_index, read_index: u32,
+		expected: wifi_startup.Init_Timeout_Snapshot,
+		address_writes: int,
+	}
+	cases := [?]Case{
+		{max(u32), 0, 0, .Unavailable, 0},
+		{0xa5a5_a5a5, 0, 0, .Unavailable, 0},
+		{0, max(u32), 0, .Unavailable, 1},
+		{0, 0, 0x5a5a_5a5a, .Unavailable, 2},
+		{1 << 29, max(u32), max(u32), .Hardware_Error, 0},
+		{1 << 25, max(u32), max(u32), .Firmware_Error, 0},
+		{(1 << 29) | (1 << 25), 0, 0, .Hardware_Error, 0},
+		{0, 255, 255, .Write_Index_Not_Advanced, 2},
+		{0, 0, 255, .Read_Index_Pending, 2},
+		{1 << 31, 0x1234_5600, 0x6543_2100, .Read_Index_Advanced, 2},
+	}
+	for item in cases {
+		registers.registers[0x08/4] = item.interrupt
+		registers.peripheral[0x2c18/4] = item.write_index
+		registers.peripheral[0x2c68/4] = item.read_index
+		registers.writes = 0
+		testing.expect(t, command_timeout_snapshot(&queue) == item.expected)
+		testing.expect(t, registers.writes == item.address_writes)
+		testing.expect(t, registers.registers[0x08/4] == item.interrupt)
+		testing.expect(t, queue.state == .Outstanding && queue.index == 255)
+	}
+	testing.expect(t, command_complete(&queue, 255))
+	testing.expect(t, queue.state == .Ready && queue.index == 0)
+	testing.expect(t, command_timeout_snapshot(&queue) == .Read_Index_Advanced)
+
+	queue.state, queue.index = .Outstanding, 0
+	registers.peripheral[0x2c18/4] = 1
+	testing.expect(t, command_timeout_snapshot(&queue) == .Read_Index_Pending)
+	registers.peripheral[0x2c68/4] = 1
+	testing.expect(t, command_timeout_snapshot(&queue) == .Read_Index_Advanced)
+}
+
 run_command_queue_test :: proc() -> int {
 	state: _ft.T
 	command_checks_memory_and_scheduler_before_start(&state)
 	command_publishes_high_addresses_and_wraps_queue_zero(&state)
+	command_timeout_samples_only_the_live_queue(&state)
 	return state.failed
 }

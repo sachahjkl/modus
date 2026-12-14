@@ -378,14 +378,30 @@ An unsolicited MFUART version report can share the ALIVE buffer. Check
 its format without completing the pending command or renewing its deadline.
 Do not treat simulated responses as measurements from a radio.
 
+At an INIT command deadline, sample the interrupt cause and command queue
+indices before stopping the scheduler. Read the interrupt cause first so
+an indicated device error takes precedence over queue progress. Use the
+next index modulo the queue length; a completed command already advanced
+the software index. The sample reports observed progress, not the cause
+of the timeout. Pass one checked state through root to the unlock window.
+Do not wait for a register change or extend the command deadline.
+
 Read the hardware address and radio capabilities from NVM after INIT ALIVE.
 The legacy 7000 NVM has no antenna masks. Take them from the PHY SKU.
 Use the firmware PHY SKU and the calibration triggers of the current
 stage. Keep a private copy of each calibration result before returning
 its receive buffer. Require configuration, non-channel calibration and
 both channel group families before accepting INIT_COMPLETE. Cover every
-advertised band through its last legacy channel index. Reuse no
-result across attempts. Stop INIT before loading runtime from the same
+advertised band through its last legacy channel index.
+On an INIT timeout, report the NVM section or the antenna command if
+its reply is missing. For PHY configuration, require both the reply
+and INIT_COMPLETE in either order. Report a missing reply first, even
+if INIT_COMPLETE arrived. Report a calibration timeout only after a
+valid PHY reply. Keep the same deadline for both events. Use the
+stage-specific generic response timeout when the wait has no more
+precise diagnosis.
+
+Reuse no result across attempts. Stop INIT before loading runtime from the same
 verified image. Clear the receive ring and require a new full-feature
 ALIVE. Restore antenna selection and the calibration records in firmware
 order before sending the runtime PHY configuration. Bound each exchange

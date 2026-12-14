@@ -110,15 +110,22 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 		if m.fault == .Short_Nvm do return p[:17], true
 		return p[:18], true
 	case 2:
+		if m.fault == .Software_Nvm_No_Reply do return nil, true
 		copy(p[4:], []u8{0,0,8,0,1,0,0,0, 0x11,0x0c,0x18,0,15,0,1,0})
 		if m.fault == .No_Band do p[16] = 0
 		return p[:20], true
+	case 3:
+		if m.fault == .Init_Antennas_No_Reply do return nil, true
 	case 4:
 		// A notification precedes the synchronous command response.
 		step := m.notification
-		if step == 8 && m.fault == .No_Complete || step == 1 && m.fault == .No_Response do return nil, true
+		if step == 8 && m.fault == .No_Complete do return nil, true
 		m.notification += 1
-		if step == 1 do return p[:4], true
+		if step == 1 {
+			// Calibration can finish even if the command reply is lost.
+			if m.fault == .No_Response do return nil, true
+			return p[:4], true
+		}
 		p[0], p[2], p[3] = 0x6b, 0, 0x80
 		switch step {
 		case 0:
@@ -144,6 +151,8 @@ response :: proc "contextless" (m: ^Adapter) -> (packet: []u8, ok: bool) {
 		case:
 			return nil, false
 		}
+	case 5:
+		if m.fault == .Runtime_Antennas_No_Reply do return nil, true
 	}
 	return p[:4], true
 }

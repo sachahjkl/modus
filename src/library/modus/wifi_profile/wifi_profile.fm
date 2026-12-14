@@ -23,6 +23,14 @@ Status :: enum u32 {
 	Init_Command = 33, Runtime_Command = 34,
 	Init_Command_Timeout = 35, Runtime_Command_Timeout = 36,
 	Init_Transmit = 37, Runtime_Transmit = 38,
+	Init_Hardware_Nvm_Timeout = 39, Init_Software_Nvm_Timeout = 40,
+	Init_Antennas_Timeout = 41, Init_Phy_Reply_Timeout = 42, Init_Calibration_Timeout = 43,
+}
+
+init_timeout :: proc "contextless" (status: Status) -> bool {
+	return status == .Init_Command_Timeout || status == .Init_Hardware_Nvm_Timeout ||
+	       status == .Init_Software_Nvm_Timeout || status == .Init_Antennas_Timeout ||
+	       status == .Init_Phy_Reply_Timeout || status == .Init_Calibration_Timeout
 }
 
 STATUS_QUERY :: [7]u64{4 = 2}

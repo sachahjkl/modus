@@ -13,6 +13,7 @@ Fault :: enum {
 	Bad_Nvm, Short_Nvm, No_Band, Radio_Disabled, Missing_Group, Short_Coverage, Duplicate,
 	No_Complete, No_Response, Replay, Silent_Runtime, Stale_Init, Runtime_Phy,
 	Bad_Scheduler, Short_Frame, Wrong_Command, Bad_Completion, Lost_Tx,
+	Software_Nvm_No_Reply, Init_Antennas_No_Reply, Runtime_Antennas_No_Reply,
 	Short_Uart,
 	Pairwise_Refused, Group_Refused, Short_Key_Status, Data_Refused, Data_Silent,
 	Interleaved_Data,

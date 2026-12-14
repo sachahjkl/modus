@@ -4,6 +4,7 @@
 #import "modus:contract/root_ring"
 #import "modus:system"
 #import "modus:wifi_profile"
+#import "modus:contract/wifi_startup"
 #import "modus:wpa2"
 
 #import "driver:keyboard_layout"
@@ -124,6 +125,11 @@ wifi_messages := [wifi_profile.Status]string{
 	.Runtime_Command = "Wi-Fi runtime: command processing failed.",
 	.Init_Command_Timeout = "Wi-Fi INIT: the response timed out.",
 	.Runtime_Command_Timeout = "Wi-Fi runtime: the response timed out.",
+	.Init_Hardware_Nvm_Timeout = "Wi-Fi INIT: no reply to the hardware NVM read.",
+	.Init_Software_Nvm_Timeout = "Wi-Fi INIT: no reply to the software NVM read.",
+	.Init_Antennas_Timeout = "Wi-Fi INIT: no reply to antenna selection.",
+	.Init_Phy_Reply_Timeout = "Wi-Fi INIT: no reply to PHY configuration.",
+	.Init_Calibration_Timeout = "Wi-Fi INIT: calibration did not finish.",
 	.Init_Transmit = "Wi-Fi INIT: the transmit queue stopped.",
 	.Runtime_Transmit = "Wi-Fi runtime: the transmit queue stopped.",
 	.Radio_Off = "The radio is off. Enable wireless on this computer.",
@@ -147,18 +153,29 @@ wifi_messages := [wifi_profile.Status]string{
 	.Calibration = "The Wi-Fi adapter could not calibrate.",
 }
 
-wifi_report :: proc "contextless" (progress: wifi_profile.Status) {
+@(rodata)
+wifi_snapshot_messages := [wifi_startup.Init_Timeout_Snapshot]string{
+	.Hardware_Error = "The adapter reported a hardware error.",
+	.Firmware_Error = "The adapter reported a firmware error.",
+	.Write_Index_Not_Advanced = "The command queue write index did not advance.",
+	.Read_Index_Pending = "The command queue read index was still pending.",
+	.Read_Index_Advanced = "The command queue read index advanced.",
+	.Unavailable = "The command queue state was unavailable.",
+}
+
+// Publish the status and the sample in one word so a frame sees one reply.
+wifi_report :: proc "contextless" (progress: wifi_profile.Status, snapshot: wifi_startup.Init_Timeout_Snapshot = .None) {
 	system.log_fact(.Info, Wifi_Progress{state = u32(progress)})
-	intrinsics.atomic_store_explicit(&wifi_progress_word, u32(progress), .Release)
+	intrinsics.atomic_store_explicit(&wifi_progress_word, u32(progress) | (u32(snapshot) << 16), .Release)
 	system.word_wake(&wifi_progress_word)
 }
 
 wifi_worker :: proc "c" (_: rawptr) -> ! {
-	progress := wifi_submit()
+	progress, snapshot := wifi_submit()
 	previous := wifi_profile.Status.Preparing
 	for {
 		if previous != progress {
-			wifi_report(progress)
+			wifi_report(progress, snapshot)
 			previous = progress
 		}
 		if progress != .Starting && progress != .Associating && progress != .Address do system.thread_stop()
@@ -167,17 +184,19 @@ wifi_worker :: proc "c" (_: rawptr) -> ! {
 		system.wait_end(&wait, system.time() + 250)
 		query := wifi_profile.STATUS_QUERY
 		answer, received := root_command(.Wifi_Profile, &query)
-		progress = wifi_reply(&answer, received)
+		progress, snapshot = wifi_reply(&answer, received)
 	}
 }
 
-wifi_reply :: proc "contextless" (answer: ^ring.Record, received: bool) -> wifi_profile.Status {
-	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Unavailable
-	progress := enum_word.member_of_word(wifi_profile.Status, answer.values[0]) or { return .Unavailable }
-	if progress == .Preparing do return .Unavailable
-	state := enum_word.member_of_word(usb.Startup, answer.values[1]) or { return .Unavailable }
+wifi_reply :: proc "contextless" (answer: ^ring.Record, received: bool) -> (wifi_profile.Status, wifi_startup.Init_Timeout_Snapshot) {
+	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Unavailable, .None
+	progress := enum_word.member_of_word(wifi_profile.Status, answer.values[0]) or { return .Unavailable, .None }
+	if progress == .Preparing do return .Unavailable, .None
+	state := enum_word.member_of_word(usb.Startup, answer.values[1]) or { return .Unavailable, .None }
+	snapshot := enum_word.member_of_word(wifi_startup.Init_Timeout_Snapshot, answer.values[2]) or { return .Unavailable, .None }
+	if !wifi_profile.init_timeout(progress) && snapshot != .None do return .Unavailable, .None
 	intrinsics.atomic_store_explicit(&usb_progress_word, u32(state), .Release)
-	return progress
+	return progress, snapshot
 }
 
 wifi_progress_window :: proc "contextless" (window: ^display.Window) {
@@ -191,7 +210,8 @@ wifi_progress_window :: proc "contextless" (window: ^display.Window) {
 	}
 	for {
 		word := intrinsics.atomic_load_explicit(&wifi_progress_word, .Acquire)
-		progress := wifi_profile.Status(word)
+		progress := wifi_profile.Status(word & 0xffff)
+		snapshot := wifi_startup.Init_Timeout_Snapshot(word >> 16)
 		frame := interface.window_frame_begin(&drawing, window)
 		table := frame.table
 		interface.draw_rectangle(table, 0, 0, WIDTH, window.height, graphics.Color(0x11161F))
@@ -200,6 +220,9 @@ wifi_progress_window :: proc "contextless" (window: ^display.Window) {
 		interface.draw_text(table, 20, 104, wifi_messages[progress], graphics.colors.text)
 		if progress != .Preparing && progress != .Unavailable {
 			interface.draw_text(table, 20, 152, usb_status_text(), graphics.colors.text)
+		}
+		if snapshot != .None {
+			interface.draw_text(table, 20, 184, wifi_snapshot_messages[snapshot], graphics.colors.text)
 		}
 		box := Login_Rect{WIDTH - 224, window.height - 60, 204, 34}
 		// The worker borrows the selector until root acknowledges the key.
@@ -220,17 +243,17 @@ wifi_progress_window :: proc "contextless" (window: ^display.Window) {
 	}
 }
 
-wifi_submit :: proc "contextless" () -> wifi_profile.Status {
+wifi_submit :: proc "contextless" () -> (wifi_profile.Status, wifi_startup.Init_Timeout_Snapshot) {
 	pmk: [32]u8
 	ok := wpa2.derive_pmk(wifi_secret[:wifi_length], wifi_target.ssid[:wifi_target.length], &pmk)
 	erase(wifi_secret[:])
-	if !ok do return .Unavailable
+	if !ok do return .Unavailable, .None
 	values := [7]u64{4 = 1}
 	copy(([^]u8)(&values)[:len(pmk)], pmk[:])
 	erase(pmk[:])
 	answer, received := root_command(.Wifi_Profile, &values)
 	erase(([^]u8)(&values)[:size_of(values)])
-	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Unavailable
+	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Unavailable, .None
 	system.log_fact(.Info, Wifi_Ready{})
 	return wifi_reply(&answer, received)
 }

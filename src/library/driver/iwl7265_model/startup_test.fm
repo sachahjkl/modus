@@ -98,7 +98,6 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		{.Stop, .Stop, 1}, {.Wrong_Sequence, .Command, 1},
 		{.Bad_Scheduler, .Command, 1}, {.Short_Frame, .Command, 1},
 		{.Bad_Completion, .Command, 1}, {.Wrong_Command, .Command, 1},
-		{.Lost_Tx, .Command_Timeout, 1},
 		{.Short_Uart, .Command, 1},
 		{.Scan_Aborted, .Scan, 2}, {.Scan_Timeout, .Command_Timeout, 2},
 		{.Scan_Bad_Tag, .Command, 2}, {.Scan_Orphan, .Scan, 2},
@@ -117,9 +116,8 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		{.Bad_Address, .Configuration, 1}, {.Bad_Nvm, .Configuration, 1},
 		{.Short_Nvm, .Configuration, 1}, {.No_Band, .Configuration, 1},
 		{.Radio_Disabled, .Radio_Disabled, 1}, {.Duplicate, .Calibration, 1},
-		{.Missing_Group, .Calibration, 1}, {.No_Complete, .Command_Timeout, 1},
-		{.Short_Coverage, .Calibration, 1},
-		{.No_Response, .Command_Timeout, 1}, {.Silent_Runtime, .Alive_Timeout, 2},
+		{.Missing_Group, .Calibration, 1}, {.Short_Coverage, .Calibration, 1},
+		{.Silent_Runtime, .Alive_Timeout, 2},
 		{.Stale_Init, .Alive_Refused, 2}, {.Replay, .Command, 2}, {.Runtime_Phy, .Command, 2},
 	}
 	for item in cases {
@@ -136,6 +134,7 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 		if item.fault == .Send_Refused do testing.expect(t, result.management_frames == 0)
 		if item.fault == .Tx_Missing do testing.expect(t, result.management_frames == 2 && result.tx_completions == 1)
 	}
+	check_startup_timeouts(t, &image, dma, storage[:])
 	short := simulate(&image, dma, storage[:STORAGE_BYTES-1])
 	testing.expect(t, short.refusal == .Calibration && short.starts == 1 && short.stops == 1)
 	result := simulate(&image, dma, storage[:])
@@ -155,11 +154,33 @@ startup_requires_both_replies :: proc(t: ^testing.T) {
 	image.init.sections[2] = {0x40000, runtime[:]}
 	image.runtime.sections[2] = {0x40000, data[:]}
 	image.radio.runtime = {0x8c15fb, 0x9133}
+	check_startup_timeouts(t, &image, dma, storage[:])
 	revision := simulate(&image, dma, storage[:])
 	test_protected(t, &image, dma, storage[:])
 	testing.expect_value(t, revision.refusal, iwl7265.Init_Refusal.None)
 	testing.expect(t, !revision.bad_transfer && revision.transfers == 8 && revision.bytes == 8216)
 	testing.expect(t, revision.commands == 22 && revision.replayed == 7 && revision.stops == 2)
+}
+
+check_startup_timeouts :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {
+	Case :: struct {fault: Fault, refusal: iwl7265.Init_Refusal, starts, commands, responses: int}
+	for item in ([?]Case{
+		{.Lost_Tx, .Init_Hardware_Nvm_Timeout, 1, 1, 0},
+		{.Software_Nvm_No_Reply, .Init_Software_Nvm_Timeout, 1, 2, 1},
+		{.Init_Antennas_No_Reply, .Init_Antennas_Timeout, 1, 3, 2},
+		{.No_Response, .Init_Phy_Reply_Timeout, 1, 4, 11},
+		{.No_Complete, .Init_Calibration_Timeout, 1, 4, 11},
+		{.Runtime_Antennas_No_Reply, .Command_Timeout, 2, 5, 12},
+	}) {
+		result := simulate(image, dma, storage, item.fault)
+		testing.expect_value(t, result.refusal, item.refusal)
+		testing.expect_value(t, result.starts, item.starts)
+		testing.expect_value(t, result.stops, item.starts)
+		testing.expect_value(t, result.commands, item.commands)
+		testing.expect_value(t, result.responses, item.responses)
+		testing.expect(t, !result.bad_transfer && result.radio.version == 0 && result.radio.records == 0)
+		testing.expect(t, !result.active_association && result.association_id == 0)
+	}
 }
 
 test_protected :: proc(t: ^testing.T, image: ^iwl_firmware.Image, dma: driver_harness.Dma_Memory, storage: []u8) {

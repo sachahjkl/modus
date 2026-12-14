@@ -25,6 +25,12 @@ nvm_read :: proc "contextless" (s: ^Radio_Session, section: Nvm_Section, offset,
 	byte_order.write_u16_little_endian(request[:], 4, offset)
 	byte_order.write_u16_little_endian(request[:], 6, length)
 	reply, issue := exchange(s, .Nvm, request[:])
+	if issue == .Command_Timeout {
+		switch section {
+		case .Hardware: return nil, .Init_Hardware_Nvm_Timeout
+		case .Software: return nil, .Init_Software_Nvm_Timeout
+		}
+	}
 	if issue != .None do return nil, issue
 	if len(reply) != 8 + int(length) ||
 	   byte_order.read_u16_little_endian(reply, 0) != offset ||
@@ -60,7 +66,10 @@ configure_stage :: proc "contextless" (s: ^Radio_Session, stage: Firmware_Stage)
 	}
 	antennas: [4]u8
 	byte_order.write_u32_little_endian(antennas[:], 0, (s.config.phy >> 16) & 15)
-	if _, issue := exchange(s, .Antennas, antennas[:]); issue != .None do return issue
+	if _, issue := exchange(s, .Antennas, antennas[:]); issue != .None {
+		if stage == .Init && issue == .Command_Timeout do return .Init_Antennas_Timeout
+		return issue
+	}
 	triggers := s.config.init
 	if stage == .Runtime {
 		triggers = s.config.runtime

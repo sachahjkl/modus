@@ -2,6 +2,7 @@
 
 #import "base:intrinsics"
 #import "driver:driver_harness"
+#import "modus:contract/wifi_startup"
 
 // Linux v6.12 iwl-fh.h: 256 legacy TFDs of 128 bytes, one command
 // buffer, 31 scheduler tables of 320 words and a 4 KiB keep-warm page.
@@ -50,6 +51,34 @@ command_read :: proc "contextless" (io: driver_harness.Register_IO, offset: u64)
 command_peripheral_read :: proc "contextless" (io: driver_harness.Register_IO, address: u32) -> (u32, bool) {
 	io.write_32(io.user, 0x448, 0x0300_0000 | address)
 	return command_read(io, 0x450)
+}
+
+@(private)
+command_timeout_snapshot :: proc "contextless" (queue: ^Command_Queue) -> wifi_startup.Init_Timeout_Snapshot {
+	// Ready can still time out while waiting for INIT_COMPLETE.
+	expected := queue.index
+	switch queue.state {
+	case .Ready:
+	case .Outstanding:
+		expected = u8((u32(expected) + 1) & 0xff)
+	case .Empty, .Prepared, .Stopping:
+		return .Unavailable
+	}
+
+	// Linux v6.12 iwl-csr.h: CSR_INT, hardware error and software error.
+	interrupt, interrupt_read := command_read(queue.io, 0x08)
+	if !interrupt_read do return .Unavailable
+	if interrupt & (1 << 29) != 0 do return .Hardware_Error
+	if interrupt & (1 << 25) != 0 do return .Firmware_Error
+
+	// Linux v6.12 iwl-scd.h: SCD_QUEUE_WRPTR(0) and SCD_QUEUE_RDPTR(0).
+	write_index, write_read := command_peripheral_read(queue.io, 0x2c18)
+	if !write_read do return .Unavailable
+	read_index, read_read := command_peripheral_read(queue.io, 0x2c68)
+	if !read_read do return .Unavailable
+	if u8(write_index & 0xff) != expected do return .Write_Index_Not_Advanced
+	if u8(read_index & 0xff) != expected do return .Read_Index_Pending
+	return .Read_Index_Advanced
 }
 
 command_prepare :: proc "contextless" (q: ^Command_Queue, io: driver_harness.Register_IO, dma: driver_harness.Dma_Memory) -> bool {
