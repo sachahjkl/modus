@@ -75,6 +75,15 @@ gpu_device_started: ^Started
 usb_xhci_client_ring_memory: system.Handle
 usb_xhci_device_started: ^Started
 usb_hid_service_started: ^Started
+
+usb_startup: usb.Startup
+
+usb_progress :: proc "contextless" () -> usb.Startup {
+	if usb_startup != .Running do return usb_startup
+	if usb_xhci_device_started == nil do return .Host_Stopped
+	if usb_hid_service_started == nil do return .Input_Stopped
+	return .Running
+}
 usb_keyboard_memory: system.Handle
 // The sound service receives its Serve ring in pci.GRANT_FIRMWARE (slot 13)
 // because pci.GRANT_BAR occupies slots 5..10 and collides with system.GRANT_SERVICE (5).
@@ -158,19 +167,23 @@ usb_xhci_driver_start :: proc "contextless" () -> bool {
 	if usb_xhci_client_ring_memory != 0 {
 		return true
 	}
+	usb_startup = .Absent
 	if len(image_file_checked("usb_xhci")) == 0 {
 		return false
 	}
 	place := usb_xhci_device_place() or {
 		return false
 	}
+	usb_startup = .Unavailable
 	driver, ring_mem, status := driver_start(place, DRIVER_USB_XHCI)
+
 	if status != .Succeeded {
 		system.log_fact(.Warning, Usb_Xhci_Driver_Failed{status = status, bus = u64(place.bus), device = u64(place.device), function = u64(place.function)})
 		return false
 	}
 	system.log_fact(.Info, Usb_Xhci_Driver_Started{bus = u64(place.bus), device = u64(place.device), function = u64(place.function)})
 	usb_xhci_device_started = driver
+	usb_startup = .Running
 	usb_xhci_client_ring_memory = ring_mem
 	return true
 }
@@ -1001,6 +1014,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	if single_message {
 		if !armed.iommu_covered || armed.iommu_group_id == 0 || armed.shared_iommu_group {
 			if intel_wifi do wifi_status = .Isolation
+			if intel_xhci do usb_startup = armed.shared_iommu_group ? .Shared : .No_Domain
 			return armed, .Wrong_State
 		}
 	}
@@ -1011,6 +1025,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		address := system.memory_map(armed.made[2], {.Write}) or_return
 		defer system.memory_unmap(address)
 		if xhci.take_ownership_and_halt(driver_harness.mmio_register_io(address), armed.bars[0].size, queue_pages = &queue_pages) != .None {
+			usb_startup = .Handoff
 			return armed, .Wrong_State
 		}
 		command = pci.read_16(place, pci.OFFSET_COMMAND)

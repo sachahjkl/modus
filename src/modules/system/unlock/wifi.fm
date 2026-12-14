@@ -11,6 +11,7 @@
 #import "base:intrinsics"
 #import "modus:contract/enum_word"
 #import "modus:contract/ring"
+#import "modus:contract/usb"
 #import "modus:graphics"
 #import "modus:interface"
 #import "modus:display"
@@ -71,12 +72,31 @@ wifi_requested :: proc "contextless" () -> bool {
 	query: [7]u64
 	answer, received := root_command(.Wifi_Profile, &query)
 	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return false
+	state := enum_word.member_of_word(usb.Startup, answer.values[6]) or { return false }
+	intrinsics.atomic_store_explicit(&usb_progress_word, u32(state), .Release)
 	return wifi_profile.selector_decode(([^]u8)(&answer.values)[:wifi_profile.SELECTOR_BYTES], &wifi_target)
 }
 
 
 
 wifi_progress_word: u32
+usb_progress_word: u32
+
+usb_status_text :: proc "contextless" () -> string {
+	return usb_messages[usb.Startup(intrinsics.atomic_load_explicit(&usb_progress_word, .Acquire))]
+}
+
+usb_messages := [usb.Startup]string{
+	.Running = "USB controller and input services are running.",
+	.Absent = "No USB controller was selected.",
+	.Unavailable = "The USB controller could not start.",
+	.No_Domain = "USB needs an isolated DMA domain.",
+	.Shared = "USB shares a DMA group with another device.",
+	.Handoff = "USB firmware handoff or controller halt failed.",
+	.Host_Stopped = "The USB controller service stopped.",
+	.Input_Stopped = "The USB input service is not running.",
+}
+
 
 @(log_fact = "unlock: Wi-Fi connection state {state}")
 Wifi_Progress :: struct {state: u32}
@@ -102,7 +122,16 @@ wifi_messages := [wifi_profile.Status]string{
 	.Stopped = "The Wi-Fi adapter stopped.",
 	.Unavailable = "The Wi-Fi service did not answer.",
 	.Mapping = "The driver could not map Wi-Fi memory.",
-	.Firmware = "The Wi-Fi firmware did not start.",
+	.Init_Transfer = "Wi-Fi INIT: transfer failed.",
+	.Runtime_Transfer = "Wi-Fi runtime: transfer failed.",
+	.Init_Transfer_Timeout = "Wi-Fi INIT: transfer timed out.",
+	.Runtime_Transfer_Timeout = "Wi-Fi runtime: transfer timed out.",
+	.Init_Device_Error = "Wi-Fi INIT: DMA error during transfer.",
+	.Runtime_Device_Error = "Wi-Fi runtime: DMA error during transfer.",
+	.Init_Alive_Timeout = "Wi-Fi INIT: no ALIVE response.",
+	.Runtime_Alive_Timeout = "Wi-Fi runtime: no ALIVE response.",
+	.Init_Alive_Refused = "Wi-Fi INIT: ALIVE response rejected.",
+	.Runtime_Alive_Refused = "Wi-Fi runtime: ALIVE response rejected.",
 	.Calibration = "The Wi-Fi adapter could not calibrate.",
 }
 
@@ -134,6 +163,8 @@ wifi_reply :: proc "contextless" (answer: ^ring.Record, received: bool) -> wifi_
 	if !received || answer.kind != u32(call_outcome.Call_Outcome.Succeeded) do return .Unavailable
 	progress := enum_word.member_of_word(wifi_profile.Status, answer.values[0]) or { return .Unavailable }
 	if progress == .Preparing do return .Unavailable
+	state := enum_word.member_of_word(usb.Startup, answer.values[1]) or { return .Unavailable }
+	intrinsics.atomic_store_explicit(&usb_progress_word, u32(state), .Release)
 	return progress
 }
 
@@ -155,6 +186,9 @@ wifi_progress_window :: proc "contextless" (window: ^display.Window) {
 		interface.draw_outline(table, 0, 0, WIDTH, window.height, 1, graphics.Color(0x285577))
 		interface.draw_text(table, 20, 32, string(wifi_target.ssid[:wifi_target.length]), graphics.colors.text)
 		interface.draw_text(table, 20, 104, wifi_messages[progress], graphics.colors.text)
+		if progress != .Preparing && progress != .Unavailable {
+			interface.draw_text(table, 20, 152, usb_status_text(), graphics.colors.text)
+		}
 		box := Login_Rect{WIDTH - 224, window.height - 60, 204, 34}
 		// The worker borrows the selector until root acknowledges the key.
 		if progress != .Preparing {

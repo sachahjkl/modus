@@ -23,6 +23,7 @@ Power_Model :: struct {
 	no_clock: bool,
 	block_stop: bool,
 	interrupt: u32,
+	flow_interrupt: u32,
 	peripheral: u32,
 	bank: u32,
 	bad_transfer: bool,
@@ -93,7 +94,7 @@ model_power_write :: proc "contextless" (user: rawptr, offset: u64, value: u32) 
 			copy(target, m.page[:len(target)])
 		}
 		m.registers[8/4] |= m.interrupt
-		m.registers[0x10/4] |= 1
+		m.registers[0x10/4] |= m.flow_interrupt
 	}
 	m.registers[offset/4] = word
 }
@@ -176,24 +177,38 @@ power_upload_checks_all_inputs_before_dma :: proc(t: ^testing.T) {
 
 @(test)
 power_transfer_requires_fresh_completion :: proc(t: ^testing.T) {
-	cases := [?]struct {interrupt: u32, refusal: Power_Refusal}{
-		{0, .Transfer_Timeout},
-		{0x2800_0000, .Device_Error},
-		{0x0200_0000, .Device_Error},
-		{0xffff_ffff, .Device_Removed},
+	cases := [?]struct {interrupt: u32, flow: u32, refusal: Power_Refusal}{
+		{0, 0, .Transfer_Timeout},
+		{0, 0x0001_0000, .Transfer_Timeout},
+		{0x2800_0000, 0, .Device_Error},
+		{0x0200_0000, 1, .Device_Error},
+		{0, 0x8000_0002, .Device_Error},
+		{0x0800_0000, 0x8000_0000, .Device_Error},
+		{0xffff_ffff, 1, .Device_Removed},
+		{0, 1, .None},
+		{0, 2, .None},
+		{0x0800_0000, 3, .None},
 	}
 	for item in cases {
 		m: Power_Model
 		io, clock, page := model_power_setup(&m)
 		testing.expect(t, power_on(io, clock) == .None)
 		m.interrupt = item.interrupt
+		m.flow_interrupt = item.flow
 		m.registers[8/4] = 0x0800_0000
+		m.registers[0x10/4] = 3
 		sections: iwl_firmware.Sections
 		sections.count = 2
 		sections.sections[0] = {0, m.code[:]}
 		sections.sections[1] = {0x800000, m.data[:]}
 		testing.expect(t, upload_firmware(io, clock, page, &sections) == item.refusal)
-		testing.expect(t, !m.started && m.transfers == 1 && !m.bad_transfer)
+		testing.expect(t, !m.bad_transfer)
+		if item.refusal == .None {
+			testing.expect(t, m.started && m.transfers == 3)
+			testing.expect(t, m.registers[8/4] & 0x0800_0000 == 0 && m.registers[0x10/4] & 3 == 0)
+		} else {
+			testing.expect(t, !m.started && m.transfers == 1)
+		}
 	}
 }
 

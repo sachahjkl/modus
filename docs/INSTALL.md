@@ -345,6 +345,9 @@ Click the keyboard layout or press F2. Select a layout from the list.
 Click **Show password** or press F3 to reveal the password.
 Escape closes the list. With the list closed, Escape clears the field.
 After submission, the window shows the connection stage or the reason the adapter stopped.
+If the firmware stops, note the stage (INIT or runtime) and the message.
+The USB line reports the controller and input services. It does not confirm
+that a particular mouse is connected.
 An IPv4 address confirms local configuration. It does not confirm Internet access.
 Enter the passphrase on a local keyboard. Use 8 to 63 printable ASCII
 characters. To skip Wi-Fi, leave the field empty and press Enter.
@@ -396,6 +399,8 @@ Record the current Secure Boot setting. Disable Secure Boot for the test.
 Select the USB key in the one-time boot menu.
 Record the last visible boot step, then check whether the console appears.
 If the console appears, move a USB mouse in both directions. Click inside the console twice.
+If a transfer stops, unplug the mouse. Plug it in again.
+A composite mouse can use a boot interface after its vendor interface.
 Type `shutdown()`. Record the results for the pointer and keyboard separately.
 Check that the power indicator goes out. A motionless screen alone does not confirm power loss.
 If the firmware supplies no supported fixed ACPI S5 control, the kernel logs the reason and halts the processors on shutdown.

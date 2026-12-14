@@ -118,7 +118,7 @@ deliver_report :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, raw: []u8) 
 }
 
 // Finish each hold even when the device can no longer report its release.
-release_device :: proc "contextless" (bindings: ^Bindings, kind: usb_hid.Hid_Device_Kind) {
+release_input :: proc "contextless" (kind: usb_hid.Hid_Device_Kind) {
 	switch kind {
 	case .None:
 	case .Boot_Keyboard:
@@ -128,6 +128,10 @@ release_device :: proc "contextless" (bindings: ^Bindings, kind: usb_hid.Hid_Dev
 		empty: [usb_hid.BOOT_MOUSE_REPORT_MIN_BYTES]u8
 		deliver_report(kind, empty[:])
 	}
+}
+
+release_device :: proc "contextless" (bindings: ^Bindings, kind: usb_hid.Hid_Device_Kind) {
+	if !bindings.endpoints[kind].halted do release_input(kind)
 	bindings.endpoints[kind] = {}
 	// A scan for the other kind can already have seen the replacement.
 	bindings.scanned_generation = 0
@@ -137,6 +141,7 @@ Endpoint :: struct {
 	token: u64,
 	slot: u8,
 	dci: u8,
+	halted: bool,
 }
 
 bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.Record) -> (endpoint: Endpoint, bound: bool) {
@@ -184,7 +189,7 @@ bind_device :: proc "contextless" (kind: usb_hid.Hid_Device_Kind, device: ring.R
 	}
 	bound = true
 	system.log_fact(.Info, Binding_Changed{state = kind_field(kind)})
-	return {token, slot, dci}, bound
+	return {token, slot, dci, false}, bound
 }
 
 Bindings :: struct {
@@ -272,6 +277,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				// A timeout says nothing about which keys are still down.
 				if reply.kind == u32(call_outcome.Call_Outcome.Grant_Or_Right_Missing) {
 					forget_device(&bindings, kind)
+				} else if reply.kind == u32(call_outcome.Call_Outcome.Wrong_State) && !endpoint.halted {
+					// Keep the token until unplug. A halted endpoint cannot report releases.
+					bindings.endpoints[kind].halted = true
+					release_input(kind)
 				}
 				continue
 			}

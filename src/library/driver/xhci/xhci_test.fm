@@ -503,6 +503,46 @@ fake_io :: proc(dev: ^Fake_Xhci_Device) -> driver_harness.Register_IO {
 	}
 }
 
+@(private = "file")
+check_interrupt_refusal :: proc(t: ^testing.T, status: u32, expected: Xhci_Refusal) {
+	buffer := _rt.heap_alloc(int(MIN_DMA_PAGES * PAGE_SIZE))
+	defer _rt.heap_free(buffer)
+	fake: Fake_Xhci_Device
+	fake_xhci_init(&fake, {virt = uintptr(buffer), phys = 0x0010_0000, size = MIN_DMA_PAGES * PAGE_SIZE})
+	ctrl: Controller
+	testing.expect_value(t, controller_start(&ctrl, fake_io(&fake), 0x3000, fake.dma, {}, 64), Xhci_Refusal.None)
+	defer controller_stop(&ctrl)
+	count, refusal := enumerate_ports(&ctrl)
+	testing.expect(t, count == 1 && refusal == .None)
+	grant, mint := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[0])
+	testing.expect_value(t, mint, usb.Usb_Refusal.None)
+	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 1, 3, 4, 10), Xhci_Refusal.None)
+	ring := &ctrl.slot_rings[0]
+	fake_push_event(&fake, Trb{
+		parameter = ring.intr_phys,
+		status    = status,
+		control   = (u32(Trb_Type.Transfer_Event) << 10) | (1 << 24) | (3 << 16),
+	})
+	// A background drain must leave the refusal for the endpoint owner.
+	testing.expect_value(t, drain_events(&ctrl), Xhci_Refusal.None)
+	fake.intr_report_armed = true
+	report := [4]u8{255, 255, 255, 255}
+	for _ in 0 ..< 2 {
+		n, ready, result := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report[:])
+		testing.expect_value(t, result, expected)
+		testing.expect(t, !ready && n == 0 && report[0] == 255)
+		testing.expect(t, ring.intr_enqueue == 1 && fake.intr_report_armed)
+	}
+}
+
+@(test)
+interrupt_transfer_refusals :: proc(t: ^testing.T) {
+	check_interrupt_refusal(t, 0xFF00_0000, .Malformed_Event_Trb)
+	check_interrupt_refusal(t, (u32(Completion_Code.Short_Packet) << 24) | 5, .Malformed_Event_Trb)
+	check_interrupt_refusal(t, u32(Completion_Code.Stall_Error) << 24, .Transfer_Failed)
+	check_interrupt_refusal(t, u32(Completion_Code.Usb_Transaction) << 24, .Transfer_Failed)
+}
+
 @(test)
 xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	dma_len := int(MIN_DMA_PAGES * PAGE_SIZE)
@@ -865,6 +905,7 @@ run_xhci_test :: proc() -> int {
 	full_speed_packet_size(&state)
 	mouse_beyond_fourth_slot(&state)
 	firmware_handoff(&state)
+	interrupt_transfer_refusals(&state)
 	xhci_bringup_enumeration_and_endpoint_isolation(&state)
 	xhci_adversarial_fault_injection_and_reset_replay(&state)
 	return state.failed

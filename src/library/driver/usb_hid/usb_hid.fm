@@ -218,6 +218,15 @@ classify_interface_codes :: proc "contextless" (
 	return .None, false
 }
 
+boot_input :: proc "contextless" (iface: usb.Interface_Descriptor, endpoints: []usb.Endpoint_Descriptor) -> bool {
+	_, recognized := classify_interface(iface)
+	if !recognized do return false
+	for ep in endpoints {
+		if ep.direction == .In && ep.transfer_type == .Interrupt do return true
+	}
+	return false
+}
+
 // classify_interface classifies a parsed USB Interface Descriptor.
 @(require_results)
 classify_interface :: proc "contextless" (iface: usb.Interface_Descriptor) -> (kind: Hid_Device_Kind, ok: bool) {

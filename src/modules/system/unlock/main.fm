@@ -3140,6 +3140,9 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	if message != "" {
 		interface.draw_text(table, 16, 224, message, message_failed ? graphics.colors.failed : graphics.colors.process)
 	}
+	if mode == .Wifi {
+		interface.draw_text(table, 16, 260, usb_status_text(), graphics.colors.dim)
+	}
 	bar_y := window.height - interface.ACTION_BAR_ROW_HEIGHT
 	// Render the open Session dropdown list on top of the Sign In button and message.
 	if session_picker_visible() && session_ui.state == .Open && sessions.count > 0 {

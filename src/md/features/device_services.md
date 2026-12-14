@@ -122,6 +122,17 @@ devices again, including when none existed at startup.
 
 ## USB keyboard and mouse input
 
+A composite device can put vendor controls before its boot mouse.
+Select the first active boot interface with an interrupt IN endpoint.
+Keep only endpoints from that interface. Mixing endpoints across
+interfaces can send the boot driver reports from the wrong function.
+
+A failed interrupt transfer must reach the class driver. A halted
+endpoint cannot accept another transfer until the controller releases
+the halt. Report controller isolation and firmware handoff separately
+from a stopped input service. The local boot card can report these
+failures without granting hardware access or exposing input reports.
+
 Bind one boot keyboard and one boot mouse on separate USB devices.
 The host advertises one interface per device. Keep a separate grant and
 interrupt endpoint for each. Poll both before deciding to sleep so a
@@ -313,6 +324,12 @@ an ALIVE notification. Check the receive descriptor, packet and status
 before reporting startup. Do not send commands or packets until the
 corresponding firmware state has been established. A refused start must
 stop the device before its DMA mappings are released.
+
+The loader polls with interrupts masked. Clear stale TX causes before
+each transfer. Either a fresh flow-handler TX cause or its summary
+confirms the transfer. Device errors take priority over completion.
+Keep INIT and runtime distinct when reporting transfer errors, a missing
+ALIVE or a rejected ALIVE. A password change cannot fix these failures.
 
 ## Intel 7265 calibration and runtime
 

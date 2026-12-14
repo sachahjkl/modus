@@ -78,7 +78,7 @@ start :: proc "contextless" (ctx: ^system.Context, firmware: ^iwl7265.Firmware) 
 	}
 	// Even a stop timeout must keep both DMA views and the domain alive.
 	// Root clears bus master and stops this process in that order.
-	_ = system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Stop), values = {0 = u64(refusal)}})
+	_ = system.send(&control.commands, ring.Record{kind = u32(iwl7265.Request.Stop), values = {0 = u64(refusal), 1 = u64(session.firmware_stage)}})
 	for {
 		wait := system.wait_begin()
 		system.wait_end(&wait)

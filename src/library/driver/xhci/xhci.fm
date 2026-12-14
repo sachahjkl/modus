@@ -8,6 +8,7 @@
 
 #import "base:intrinsics"
 #import "driver:driver_harness"
+#import "driver:usb_hid"
 #import "modus:contract/enum_word"
 #import "modus:contract/usb"
 
@@ -260,6 +261,7 @@ Device_Ring_State :: struct {
 	intr_cycle:        bool,
 	intr_buf:          [^]u8,
 	intr_buf_phys:     u64,
+	intr_refusal:      Xhci_Refusal,
 	intr_report_ready: bool,
 	intr_report_len:   u32,
 	intr_report_data:  [usb.INLINE_TRANSFER_BYTES]u8,
@@ -1065,23 +1067,28 @@ capture_interrupt_transfer_event :: proc "contextless" (ctrl: ^Controller, ev: T
 		return false
 	}
 	// Disable Slot can complete a pending transfer before its own event.
-	if !sr.intr_active do return true
+	if !sr.intr_active || sr.intr_refusal != .None do return true
+	// Any event consumer can reach this completion before the endpoint owner polls.
 	code, code_ok := completion_code_of(ev)
-	if code_ok && (code == .Success || code == .Short_Packet) {
-		residual := ev.status & 0x00FF_FFFF
-		actual := u32(sr.intr_mps)
-		if residual <= actual {
-			actual -= residual
-		} else {
-			actual = 0
-		}
-		capped := min(actual, u32(usb.INLINE_TRANSFER_BYTES))
-		if capped > 0 {
-			copy(sr.intr_report_data[:capped], sr.intr_buf[:capped])
-		}
-		sr.intr_report_len = capped
-		sr.intr_report_ready = true
+	if !code_ok {
+		sr.intr_refusal = .Malformed_Event_Trb
+		return true
 	}
+	if code != .Success && code != .Short_Packet {
+		sr.intr_refusal = .Transfer_Failed
+		return true
+	}
+	residual := ev.status & 0x00FF_FFFF
+	if residual > u32(sr.intr_mps) {
+		sr.intr_refusal = .Malformed_Event_Trb
+		return true
+	}
+	capped := min(u32(sr.intr_mps) - residual, u32(usb.INLINE_TRANSFER_BYTES))
+	if capped > 0 {
+		copy(sr.intr_report_data[:capped], sr.intr_buf[:capped])
+	}
+	sr.intr_report_len = capped
+	sr.intr_report_ready = true
 	return true
 }
 
@@ -1383,6 +1390,7 @@ configure_interrupt_in_granted :: proc "contextless" (
 	sr.intr_mps = max_packet_size
 	sr.intr_enqueue = 0
 	sr.intr_cycle = true
+	sr.intr_refusal = .None
 	sr.intr_report_ready = false
 	sr.intr_report_len = 0
 	intr_enqueue_normal_trb(ctrl, sr)
@@ -1425,6 +1433,8 @@ poll_interrupt_in_granted :: proc "contextless" (
 		ctrl.ports_changed = true
 		return 0, false, .Surprise_Unplug
 	}
+	// A transfer error can halt the endpoint. Polling cannot restart it.
+	if sr.intr_refusal != .None do return 0, false, sr.intr_refusal
 	if !sr.intr_report_ready {
 		return 0, false, .None
 	}
@@ -1694,7 +1704,7 @@ enumerate_ready :: proc "contextless" (ctrl: ^Controller, now: u64) -> (enumerat
 					return ctrl.device_count, cfg_full_ref
 				}
 				if cfg_full_ref == .None && cfg_full_got >= usb.CONFIGURATION_DESCRIPTOR_BYTES {
-					parsed_cfg, parsed_iface, has_iface, parsed_ep_cnt, tree_ref := usb.parse_configuration_tree(cfg_full_buf[:cfg_full_got], &endpoints)
+					parsed_cfg, parsed_iface, has_iface, parsed_ep_cnt, tree_ref := usb.parse_configuration_tree(cfg_full_buf[:cfg_full_got], &endpoints, usb_hid.boot_input)
 					if tree_ref == .None {
 						cfg_val = parsed_cfg.configuration_value
 						if has_iface {

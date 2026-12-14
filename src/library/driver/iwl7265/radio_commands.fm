@@ -27,6 +27,7 @@ Radio_Command :: enum u8 {
 Radio_State :: enum { Idle, Starting, Ready, Scanning, Authenticating, Associating, Keying, Associated, Transmitting, Receiving, Blocked }
 
 Radio_Session :: struct {
+	firmware_stage: Firmware_Stage,
 	state: Radio_State,
 	selected: Network,
 	association_id: u16,

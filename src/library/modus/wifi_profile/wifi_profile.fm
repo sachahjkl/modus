@@ -10,7 +10,13 @@ Status :: enum u32 {
 	Preparing = 0, Starting = 1, Associating = 2, Address = 3, Connected = 4,
 	No_Adapter = 5, Isolation = 6, Startup = 7, Radio_Off = 8, Scan = 9,
 	Association = 10, Exchange = 11, Install = 12, Stopped = 13, Unavailable = 14,
-	Mapping = 15, Firmware = 16, Calibration = 17,
+	Mapping = 15,
+	Init_Transfer = 16, Runtime_Transfer = 17,
+	Init_Transfer_Timeout = 18, Runtime_Transfer_Timeout = 19,
+	Init_Device_Error = 20, Runtime_Device_Error = 21,
+	Init_Alive_Timeout = 22, Runtime_Alive_Timeout = 23,
+	Init_Alive_Refused = 24, Runtime_Alive_Refused = 25,
+	Calibration = 26,
 }
 
 STATUS_QUERY :: [7]u64{4 = 2}

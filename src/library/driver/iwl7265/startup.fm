@@ -19,27 +19,29 @@ dma_valid :: proc "contextless" (dma: driver_harness.Dma_Memory) -> bool {
 }
 BAR_BYTES :: 8192 // The 7265 exposes one 8 KiB register aperture.
 
-Init_Refusal :: enum {
-	None,
-	Bad_Mapping,
-	Power,
-	Receive,
-	Transfer,
-	Alive_Timeout,
-	Alive_Refused,
-	Configuration,
-	Command,
-	Command_Timeout,
-	Calibration,
-	Radio_Disabled,
-	Scan,
-	Results_Full,
-	Authentication,
-	Transmit,
-	Association,
-	Key_Exchange,
-	Key_Installation,
-	Stop,
+Init_Refusal :: enum u32 {
+	None = 0,
+	Bad_Mapping = 1,
+	Power = 2,
+	Receive = 3,
+	Transfer = 4,
+	Alive_Timeout = 5,
+	Alive_Refused = 6,
+	Configuration = 7,
+	Command = 8,
+	Command_Timeout = 9,
+	Calibration = 10,
+	Radio_Disabled = 11,
+	Scan = 12,
+	Results_Full = 13,
+	Authentication = 14,
+	Transmit = 15,
+	Association = 16,
+	Key_Exchange = 17,
+	Key_Installation = 18,
+	Stop = 19,
+	Transfer_Timeout = 20,
+	Device_Error = 21,
 }
 
 @(private)
@@ -52,6 +54,7 @@ run_stage :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Cl
 	tx := driver_harness.Dma_Memory{virt = dma.virt + rx_bytes, phys = dma.phys + rx_bytes, size = tx_bytes}
 	management_bytes :: MANAGEMENT_PAGES * system.PAGE_SIZE
 	session.management = Management_Queue{dma = {virt = tx.virt + tx_bytes, phys = tx.phys + tx_bytes, size = management_bytes}}
+	session.firmware_stage = stage
 	staging := driver_harness.Dma_Memory{virt = tx.virt + tx_bytes + management_bytes, phys = tx.phys + tx_bytes + management_bytes, size = system.PAGE_SIZE}
 	power := power_on(io, clock)
 	if power == .Ownership_Timeout || power == .Device_Removed do return .Power
@@ -83,7 +86,14 @@ run_stage :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Cl
 @(private = "file")
 transfer_and_wait :: proc "contextless" (io: driver_harness.Register_IO, clock: Power_Clock, rx, staging: driver_harness.Dma_Memory, sections: ^iwl_firmware.Sections, stage: Firmware_Stage) -> Init_Refusal {
 	if receive_start(io, rx) != .None do return .Receive
-	if upload_firmware(io, clock, staging, sections) != .None do return .Transfer
+	switch upload_firmware(io, clock, staging, sections) {
+	case .None:
+	case .Transfer_Timeout: return .Transfer_Timeout
+	case .Device_Error: return .Device_Error
+	case .Radio_Disabled: return .Radio_Disabled
+	case .Missing_Interface, .Device_Removed, .Ownership_Timeout, .Clock_Timeout, .Bad_Staging, .Bad_Sections, .Stop_Timeout:
+		return .Transfer
+	}
 
 	// Use the two-second MVM firmware startup bound (iwlwifi/mvm/fw.c).
 	start := clock.now(clock.user)

@@ -8,6 +8,34 @@ _ft :: #import "std:testing"
 #import "modus:contract/usb"
 
 @(test)
+composite_mouse_selects_its_own_endpoint :: proc(t: ^testing.T) {
+	// SteelSeries Kinzu V3: vendor HID on EP1, boot mouse on EP2.
+	raw := [?]u8{
+		9, 2, 59, 0, 2, 1, 0, 0xa0, 50,
+		9, 4, 0, 0, 1, 3, 0, 0, 0,
+		9, 0x21, 0x11, 1, 0, 1, 0x22, 37, 0,
+		7, 5, 0x81, 3, 32, 0, 1,
+		9, 4, 1, 0, 1, 3, 1, 2, 0,
+		9, 0x21, 0x11, 1, 0, 1, 0x22, 58, 0,
+		7, 5, 0x82, 3, 6, 0, 1,
+	}
+	endpoints: [usb.MAX_ENDPOINTS_PER_DEVICE]usb.Endpoint_Descriptor
+	_, _, _, _, truncated := usb.parse_configuration_tree(raw[:52], &endpoints, boot_input)
+	testing.expect(t, truncated == .Bad_Descriptor)
+	raw[38] = 2
+	_, _, _, _, missing := usb.parse_configuration_tree(raw[:], &endpoints, boot_input)
+	testing.expect(t, missing == .Bad_Descriptor)
+	raw[38] = 1
+	raw[37] = 1
+	_, inactive, _, _, skipped := usb.parse_configuration_tree(raw[:], &endpoints, boot_input)
+	testing.expect(t, skipped == .None && inactive.interface_number == 0 && endpoints[0].dci == 3)
+	raw[37] = 0
+	_, iface, found, count, issue := usb.parse_configuration_tree(raw[:], &endpoints, boot_input)
+	testing.expect(t, issue == .None && found && iface.interface_number == 1)
+	testing.expect(t, count == 1 && endpoints[0].dci == 5 && endpoints[0].max_packet_size == 6)
+}
+
+@(test)
 hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {
 	// Refusal cases first: wrong class, wrong subclass, unknown or none protocol.
 	for bad in ([?][3]u8{
@@ -301,6 +329,7 @@ keyboard_positions :: proc(t: ^testing.T) {
 run_usb_hid_test :: proc() -> int {
 	state: _ft.T
 	hid_descriptor_classification_and_config_tree_matching(&state)
+	composite_mouse_selects_its_own_endpoint(&state)
 	keyboard_positions(&state)
 	boot_keyboard_parser_edges_rollover_and_diffing(&state)
 	boot_mouse_parser_edges_buttons_motion_and_wheel(&state)

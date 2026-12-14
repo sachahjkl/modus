@@ -38,13 +38,18 @@ wifi_progress :: proc "contextless" () -> wifi_profile.Status {
 	return wifi_status
 }
 
-wifi_failure :: proc "contextless" (word: u64) -> wifi_profile.Status {
+wifi_failure :: proc "contextless" (word, stage_word: u64) -> wifi_profile.Status {
+	stage := enum_word.member_of_word(iwl7265.Firmware_Stage, stage_word) or { return .Stopped }
 	issue := enum_word.member_of_word(iwl7265.Init_Refusal, word) or { return .Stopped }
 	switch issue {
 	case .None, .Stop: return .Stopped
 	case .Bad_Mapping: return .Mapping
 	case .Power, .Receive, .Configuration, .Command, .Command_Timeout, .Transmit: return .Startup
-	case .Transfer, .Alive_Timeout, .Alive_Refused: return .Firmware
+	case .Transfer: return .Init_Transfer if stage == .Init else .Runtime_Transfer
+	case .Transfer_Timeout: return .Init_Transfer_Timeout if stage == .Init else .Runtime_Transfer_Timeout
+	case .Device_Error: return .Init_Device_Error if stage == .Init else .Runtime_Device_Error
+	case .Alive_Timeout: return .Init_Alive_Timeout if stage == .Init else .Runtime_Alive_Timeout
+	case .Alive_Refused: return .Init_Alive_Refused if stage == .Init else .Runtime_Alive_Refused
 	case .Calibration: return .Calibration
 	case .Radio_Disabled: return .Radio_Off
 	case .Scan, .Results_Full: return .Scan
@@ -111,6 +116,7 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 	if wifi_profile_memory != 0 {
 		if values^ != wifi_profile.STATUS_QUERY do return root_ring.refuse(answer, .Wrong_State, kind, .State, .Principals)
 		answer[0] = u64(wifi_progress())
+		answer[1] = u64(usb_progress())
 		return .Succeeded
 	}
 	resource := system.image_resource_find(image, "wifi_selector")
@@ -120,7 +126,8 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 		return root_ring.refuse(answer, .Data_Damaged, kind, .Damaged, .Records)
 	}
 	if values^ == {} {
-		#assert(wifi_profile.SELECTOR_BYTES <= size_of([7]u64))
+		#assert(wifi_profile.SELECTOR_BYTES <= size_of([6]u64))
+		answer[6] = u64(usb_progress())
 		copy(([^]u8)(answer)[:wifi_profile.SELECTOR_BYTES], image[resource.offset:][:resource.size])
 		return .Succeeded
 	}
@@ -140,6 +147,7 @@ wifi_provision :: proc "contextless" (item: ^Started, values, answer: ^[7]u64) -
 		if _, status := network_service(&refusal); status != .Succeeded && wifi_status == .Starting do wifi_status = .Startup
 	}
 	answer[0] = u64(wifi_status)
+	answer[1] = u64(usb_progress())
 	return .Succeeded
 }
 
@@ -171,7 +179,7 @@ wifi_requests :: proc "contextless" (wait: ^system.Wait) {
 	if request, found := root_receive(&wifi_ring.commands, "the Intel wireless service"); found {
 		switch iwl7265.service_request(&wifi_control, request.kind, now) {
 		case .Revoke:
-			if request.kind == u32(iwl7265.Request.Stop) do wifi_status = wifi_failure(request.values[0])
+			if request.kind == u32(iwl7265.Request.Stop) do wifi_status = wifi_failure(request.values[0], request.values[1])
 			started_process_stop(wifi_process)
 			return
 		case .Keep:

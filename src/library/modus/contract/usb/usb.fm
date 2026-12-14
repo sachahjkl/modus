@@ -13,6 +13,12 @@
 #import "modus:contract/byte_order"
 #import "modus:contract/enum_word"
 
+// The boot card receives no device handle or input records.
+Startup :: enum u32 {
+	Running = 0, Absent = 1, Unavailable = 2, No_Domain = 3,
+	Shared = 4, Handoff = 5, Host_Stopped = 6, Input_Stopped = 7,
+}
+
 // Plan value: ring capacity and context slots matching other device services.
 RING_CAPACITY :: 32
 SERVICE_RING :: 0
@@ -34,7 +40,8 @@ EP0_DCI :: u8(1)
 
 // Plan value: maximum simultaneously tracked USB devices and per-device grants.
 MAX_DEVICES :: 16
-MAX_ENDPOINTS_PER_DEVICE :: 16
+// USB provides endpoint numbers 1 through 15 in both directions.
+MAX_ENDPOINTS_PER_DEVICE :: 2 * 15
 
 // Plan value: maximum single control transfer payload fitting in one 4 KiB page.
 MAX_CONTROL_TRANSFER_BYTES :: u32(4096)
@@ -445,14 +452,15 @@ parse_endpoint_descriptor :: proc "contextless" (raw: []u8) -> (ep: Endpoint_Des
 	}, .None
 }
 
-// parse_configuration_tree walks a USB Configuration Descriptor buffer,
-// extracting the Configuration header, its first Interface Descriptor, and up
-// to MAX_ENDPOINTS_PER_DEVICE Endpoint Descriptors while safely skipping class
-// descriptors (such as HID 0x21).
+// A configuration activates alternate setting zero. Keep the first such
+// interface unless a class driver recognizes a more useful one.
+Interface_Match :: #type proc "contextless" (iface: Interface_Descriptor, endpoints: []Endpoint_Descriptor) -> bool
+
 @(require_results)
 parse_configuration_tree :: proc "contextless" (
 	raw: []u8,
 	endpoints: ^[MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor,
+	prefer: Interface_Match = nil,
 ) -> (
 	cfg: Configuration_Descriptor,
 	primary_iface: Interface_Descriptor,
@@ -461,42 +469,41 @@ parse_configuration_tree :: proc "contextless" (
 	refusal: Usb_Refusal,
 ) {
 	cfg, refusal = parse_configuration_descriptor(raw)
-	if refusal != .None {
-		return {}, {}, false, 0, refusal
-	}
-	limit := min(len(raw), int(cfg.total_length))
+	if refusal != .None do return {}, {}, false, 0, refusal
+	limit := int(cfg.total_length)
 	offset := int(raw[0])
-	if offset > limit {
-		return {}, {}, false, 0, .Bad_Descriptor
-	}
-	for offset < limit {
-		if offset + 2 > limit {
-			return {}, {}, false, 0, .Bad_Descriptor
+	if limit > len(raw) || offset > limit do return {}, {}, false, 0, .Bad_Descriptor
+	current: Interface_Descriptor
+	group: [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor
+	count := 0
+	active, matched := false, false
+	for {
+		if offset < limit && offset + 2 > limit do return {}, {}, false, 0, .Bad_Descriptor
+		if offset == limit || raw[offset + 1] == u8(Descriptor_Type.Interface) {
+			if active {
+				if count != int(current.num_endpoints) do return {}, {}, false, 0, .Bad_Descriptor
+				if current.alternate_setting == 0 && !matched {
+					matched = prefer != nil && prefer(current, group[:count])
+					if !has_iface || matched {
+						primary_iface, has_iface, endpoint_cnt = current, true, u8(count)
+						if endpoints != nil do copy(endpoints[:count], group[:count])
+					}
+				}
+			}
+			if offset == limit do break
 		}
-		desc_len := int(raw[offset])
-		desc_type := raw[offset + 1]
-		if desc_len < 2 || offset + desc_len > limit {
-			return {}, {}, false, 0, .Bad_Descriptor
+		size := int(raw[offset])
+		if size < 2 || offset + size > limit do return {}, {}, false, 0, .Bad_Descriptor
+		sub := raw[offset:offset + size]
+		if sub[1] == u8(Descriptor_Type.Interface) {
+			current = parse_interface_descriptor(sub) or issue { return {}, {}, false, 0, issue }
+			active, count = true, 0
+		} else if sub[1] == u8(Descriptor_Type.Endpoint) {
+			if !active || count >= len(group) do return {}, {}, false, 0, .Bad_Descriptor
+			group[count] = parse_endpoint_descriptor(sub) or issue { return {}, {}, false, 0, issue }
+			count += 1
 		}
-		sub := raw[offset : offset + desc_len]
-		if desc_type == u8(Descriptor_Type.Interface) {
-			iface := parse_interface_descriptor(sub) or iface_ref {
-				return {}, {}, false, 0, iface_ref
-			}
-			if !has_iface {
-				primary_iface = iface
-				has_iface = true
-			}
-		} else if desc_type == u8(Descriptor_Type.Endpoint) {
-			ep := parse_endpoint_descriptor(sub) or ep_ref {
-				return {}, {}, false, 0, ep_ref
-			}
-			if endpoints != nil && int(endpoint_cnt) < MAX_ENDPOINTS_PER_DEVICE {
-				endpoints[endpoint_cnt] = ep
-				endpoint_cnt += 1
-			}
-		}
-		offset += desc_len
+		offset += size
 	}
 	return cfg, primary_iface, has_iface, endpoint_cnt, .None
 }
