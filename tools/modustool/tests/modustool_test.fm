@@ -14,6 +14,7 @@
 
 #import "../commands"
 #import "../commands/boot_image"
+#import "../commands/c_units"
 #import "modus:contract/gpt_disk"
 #import "modus:contract/block"
 #import "std:crypto"
@@ -496,6 +497,47 @@ test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Aren
 	// Payload lives in cluster 5 (cluster 2=root, 3=EFI, 4=BOOT, 5=BOOTX64.EFI).
 	p_off := commands.volume_cluster_offset(layout, 5)
 	testing.expect(t, memory.bytes_equal(img[p_off : p_off + len(payload)], payload))
+}
+
+test_c_manifests :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	header :: "module: sample\nabout: Test.\nlibrary: no\n"
+	entry :: "export encode\n  about: Encode.\n"
+	result :: "  result: integer\n"
+	for body in ([?]string{
+		"record Row size=7\n  field value offset=0 type=i64\n" + entry + result,
+		"record Row size=8\n  field value offset=0 type=i64\n  field tail offset=7 type=u8\n" + entry + result,
+		"enum Format u8\n  member png = 256\n" + entry + result,
+		"enum Format u8\n  member png = 1\n  member bmp = 1\n" + entry + result,
+		entry + "  param format: enum(Missing)\n" + result,
+		entry + "  param output: bytes(write)\n" + result,
+		entry + result + "  error_record: Missing\n",
+		entry + result + entry + result,
+	}) {
+		text := commands.fmt_arena(arena, "{}{}", header, body) or { testing.expect(t, false); return }
+		_, accepted := c_units.manifest_parts(arena, "sample", text)
+		testing.expect(t, !accepted)
+	}
+	catalog, found := os.lookup_env("LEXPKGS_SOURCE", memory.arena_allocator(arena))
+	testing.expect(t, found)
+	if !found do return
+	for name in ([?]string{"lua", "miniaudio", "sqlite", "stb_dxt", "stb_image", "stb_image_write", "stb_truetype", "stb_vorbis", "zstd"}) {
+		path := commands.fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, name, name) or { testing.expect(t, false); return }
+		file := commands.read_file_bytes(arena, path) or { testing.expect(t, false); return }
+		text := transmute(string)file
+		_, wrong_name := c_units.manifest_parts(arena, "another_package", text)
+		testing.expect(t, !wrong_name)
+		parts, ok := c_units.manifest_parts(arena, name, text)
+		testing.expect(t, ok && len(parts.exports) > 0)
+		if !ok || name != "stb_image_write" do continue
+		testing.expect(t, len(parts.enums) == 1 && len(parts.enums[0].members) == 3 && parts.enums[0].members[2].value == 3)
+		testing.expect(t, len(parts.records) == 1 && parts.records[0].size == 56 && len(parts.records[0].fields) == 7)
+		testing.expect(t, len(parts.exports) == 1)
+		if len(parts.exports) != 1 do continue
+		item := parts.exports[0]
+		testing.expect(t, item.name == "stb_image_write_encode" && item.error_record == 1)
+		testing.expect(t, len(item.parameters) == 6 && item.parameters[3] == .Enum && item.parameter_details[3] == 1 &&
+		               item.parameter_directions[4] == .Append && item.parameter_directions[5] == .Change)
+	}
 }
 
 test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^memory.Arena) {
@@ -993,6 +1035,7 @@ run_all :: proc() -> int {
 	run_one(&t, &arena, test_roadmap_validation)
 	run_one(&t, &arena, test_source_paths_checker)
 	run_one(&t, &arena, test_v9_module_validation)
+	run_one(&t, &arena, test_c_manifests)
 	run_one(&t, &arena, test_simd_vector_verifier)
 	run_one(&t, &arena, test_parallel_worker_pool)
 	run_one(&t, &arena, test_formula_stamp_roundtrip_and_refusals)

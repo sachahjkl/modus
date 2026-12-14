@@ -54,9 +54,17 @@ check_blocks :: proc(encode: Encode_Block) {
 native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> ! {
 	// The compiler and assembler use the same scratch reservation as the desktop C build.
 	work := os.arena_reserve(1 << 30) or { fail("C workspace") }
-	files: [len(c_units.STB_DXT_FILES)]c_units.File
+	name := recipe_modules[0]
+	library := c_units.library_of(name) or { fail("unknown C library") }
+	manifest := system.image_resource_find(image, "library_manifest")
+	if manifest == nil do fail("missing C manifest")
+	parts := c_units.manifest_parts(&work, name, string(image[manifest.offset:][:manifest.size])) or { fail("C manifest") }
+	entries := memory.arena_allocate_slice(&work, string, len(parts.exports)) or { fail("C export names") }
+	for item, index in parts.exports do entries[index] = item.name
+	names := c_units.library_files(&work, library) or { fail("C file names") }
+	files := memory.arena_allocate_slice(&work, c_units.File, len(names)) or { fail("C files") }
 	for &file, index in files {
-		file.name = c_units.STB_DXT_FILES[index]
+		file.name = names[index]
 		entry := system.image_resource_find(image, file.name)
 		if entry == nil do fail(file.name)
 		file.data = image[entry.offset:][:entry.size]
@@ -71,24 +79,15 @@ native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> ! {
 	}
 	space := system.Module_Space{next = op.MODULE_BASE}
 	compiler := c_units.C_Compiler{&space, seed}
-	system.log_text("compiling stb_dxt_entry.c")
-	result, place, problem := c_units.build(&work, files[:], {"stb_dxt_encode"}, c_units.invoke_unit, &compiler)
+	system.log(.Info, "compiling ", name)
+	result, place, problem := c_units.build(&work, files, entries, c_units.invoke_unit, &compiler)
 	if len(problem) > 0 {
 		system.log_text(place)
 		fail(problem)
 	}
-	fields: [7]writer.Field_Description
-	for name, index in ([?]string{"kind", "unit", "operation", "argument", "value", "limit", "found"}) {
-		fields[index] = {name = name, offset = u32(8*index), type = .Integer, detail = 8}
-	}
-	records := [?]writer.Record_Description{{name = "Error_Record", size = size_of(errors.Error_Record), fields = fields[:]}}
-	exports := [?]writer.Export_Part{{
-		name = "stb_dxt_encode", code_offset = result.offsets[0],
-		about = "Append a BC4 block for 16 R8 bytes or a BC5 block for 32 interleaved RG8 bytes. Return the number of bytes appended.",
-		parameters = {.Bytes, .Bytes}, parameter_names = {"pixels", "encoded"},
-		parameter_directions = {.Read, .Append}, result = .Integer, error_record = 1,
-	}}
-	parts := writer.Module_Parts{about = "Compress a 4 by 4 texture block as BC4 or BC5.", segments = result.segments, rebases = result.rebases, records = records[:], exports = exports[:]}
+	parts.segments = result.segments
+	parts.rebases = result.rebases
+	for &item, index in parts.exports do item.code_offset = result.offsets[index]
 	size, issue := writer.file_size_needed(parts)
 	if issue.refusal != .None do fail("library layout", u64(issue.refusal))
 	file := memory.arena_allocate_bytes(&work, int(size)) or { fail("library bytes") }
@@ -96,10 +95,18 @@ native_library :: proc(ctx: ^system.Context, image, seed: []u8) -> ! {
 	if issue.refusal != .None || module.validate(file) != .None do fail("library format", u64(issue.refusal))
 	load: module.Load_Error
 	index := system.module_space_load(&space, file, &load) or { fail("library load", u64(load.stage)) }
-	address := module.export_address(file, uintptr(space.modules[index].base), module.export_find(file, "stb_dxt_encode")) or { fail("library export") }
-	check_blocks(transmute(Encode_Block)address)
+	export_name := ""
+	switch library {
+	case .Stb_Dxt: export_name = "stb_dxt_encode"
+	case .Stb_Image_Write: export_name = "stb_image_write_encode"
+	}
+	address := module.export_address(file, uintptr(space.modules[index].base), module.export_find(file, export_name)) or { fail("library export") }
+	switch library {
+	case .Stb_Dxt: check_blocks(transmute(Encode_Block)address)
+	case .Stb_Image_Write: check_images(address)
+	}
 	_ = system.module_space_release(&space, index, &load)
-	system.log_text("native BC4 and BC5 verified")
+	system.log_text("native exports verified")
 	put_library(file)
 	digest := blake3.hash(file)
 	receipt: [block.BLOCK_SIZE]u8

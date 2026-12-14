@@ -1,0 +1,43 @@
+#module c_units
+
+#import "std:memory"
+
+Library :: enum { Stb_Dxt, Stb_Image_Write }
+
+library_of :: proc(name: string) -> (Library, bool) {
+	switch name {
+	case "stb_dxt": return .Stb_Dxt, true
+	case "stb_image_write": return .Stb_Image_Write, true
+	}
+	return {}, false
+}
+
+// Both machines give each source the same logical path and translation order.
+common_headers :: [?]string{
+	"lexpkgs_glue.h", "modus_types.h", "modus_errors.h", "modus_module.h", "modus_call_outcome.h",
+	"modus_thin_libc.h", "libc/include/limits.h", "libc/include/stdarg.h",
+	"libc/include/stddef.h", "libc/include/stdint.h", "libc/include/stdbool.h",
+	"libc/include/string.h", "libc/include/stdlib.h",
+}
+
+library_files :: proc(arena: ^memory.Arena, library: Library) -> ([]string, bool) {
+	sources := library_sources(library)
+	names := memory.arena_allocate_slice(arena, string, len(sources) + len(common_headers)) or { return nil, false }
+	copy(names, sources)
+	copy(names[len(sources):], common_headers[:])
+	return names, true
+}
+
+library_sources :: proc(library: Library) -> []string {
+	switch library {
+	case .Stb_Dxt: return dxt_files[:]
+	case .Stb_Image_Write: return image_write_files[:]
+	}
+}
+
+dxt_files :: [?]string{"bytes.c", "stb_dxt_entry.c", "stb_dxt.h"}
+
+image_write_files :: [?]string{
+	"modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s",
+	"include/math.h", "stb_image_write_conf.h", "stb_image_write_entry.c", "stb_image_write.h",
+}

@@ -961,7 +961,7 @@ build_console_scenario_volume :: proc(
 			if collections.append(&bmods, compiler) != .None do return "", 0, false
 		} else if native_library {
 			targets = libraries[1:]
-			if !native_library_inputs(arena, tc, libraries[0], &extra) do return "", 0, false
+			if !native_library_inputs(arena, tc, libraries[0], libraries[1], &extra) do return "", 0, false
 		} else {
 			targets = libraries[1:]
 			project := join_path(arena, libraries[0], "project.lex") or { return "", 0, false }
@@ -1408,7 +1408,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		if opts.command == .Cache_Libraries do targets = opts.positional[2:]
 		for name in targets {
 			marker := fmt_arena(arena, "[recipe_probe] cache-only hit {}", name) or { return false }
-			if opts.command == .Cache_Libraries && opts.subcommand == "native" do marker = "[recipe_probe] native BC4 and BC5 verified"
+			if opts.command == .Cache_Libraries && opts.subcommand == "native" do marker = "[recipe_probe] native exports verified"
 			cursor = qemu_session_wait_for(arena, &sess, marker, cursor, timeout_ms) or {
 				print_session_failure(arena, "recipes", &sess)
 				return false
@@ -1419,7 +1419,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			return false
 		}
 		if opts.command == .Cache_Libraries && opts.subcommand == "native" {
-			out_str("modustool: [PASS] native BC4 and BC5 encoding and refusals\n")
+			out_fmt(arena, "modustool: [PASS] native {} encoding and refusals\n", opts.positional[2])
 		} else if opts.command == .Cache_Libraries {
 			out_str("modustool: [PASS] library recipes built, compared with inputs and read from the guest cache\n")
 		} else {

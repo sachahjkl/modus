@@ -8,30 +8,29 @@
 #import "modus:contract/blake3"
 #import "sysmod:library_builder"
 
-native_library_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, folder: string, extra: ^collections.Array(Boot_Image_File)) -> bool {
+native_library_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, folder, package_name: string, extra: ^collections.Array(Boot_Image_File)) -> bool {
 	catalog := os.lookup_env("LEXPKGS_SOURCE", memory.arena_allocator(arena)) or { return false }
 	seed := c_compiler_module(arena, tc) or { return false }
 	if collections.append(extra, Boot_Image_File{name = "compiler_seed", data = seed}) != .None do return false
-	// Bind the extracted file and the typed ABI to the same pinned package.
-	manifest := join_path(arena, catalog, "pkgs/stb_dxt/stb_dxt.manifest") or { return false }
+	library := c_units.library_of(package_name) or { return false }
+	manifest := fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, package_name, package_name) or { return false }
 	description := read_file_bytes(arena, manifest) or { return false }
-	identity := blake3_hex(arena, blake3.hash(description)) or { return false }
-	if identity != "e405b28aeec9f07330595feae1deadaefff9b4b8d934566363c67f0704ec09bf" {
-		err_str("modustool: the stb_dxt export description differs from the native contract\n")
-		return false
-	}
-	for name in c_units.STB_DXT_FILES {
+	if collections.append(extra, Boot_Image_File{name = "library_manifest", data = description}) != .None do return false
+	files := c_units.library_files(arena, library) or { return false }
+	for name in files {
 		root, relative := folder, name
 		pin := ""
 		switch name {
 		case "stb_dxt.h": pin = "700382fa498b35ff270f67dadd4e3a38b1a8278e61851724080038e284f33c00"
+		case "stb_image_write.h": pin = "b86f4a57d2aaae0904d57ca13b50e65ada2ca3f9e8e0cef993eb1ec2fc9827b9"
 		case "modus_types.h": pin = "5ad7361119551ace27ba9c3e49b75468e66f8ab82f3c061b6bbd3a0f8b4b8bd2"
 		case "modus_module.h": pin = "a749e7e6cf5b52535b613ccfad7807f84abb7f7ba50ec7fcbda8df10683b72cc"
 		case "modus_errors.h": pin = "fc1b45301b1445c7aafcf03bc2d6123a663a4dbe03dc9c9dd24880d81d7a0ce6"
 		case "modus_call_outcome.h": pin = "502cc3833e50d4654b96eaabc039d69854417690670653f4aab7424f2adea311"
-		case "stb_dxt_entry.c": root, relative = catalog, "pkgs/stb_dxt/stb_dxt_entry.c"
+		case "stb_dxt_entry.c", "stb_image_write_entry.c", "stb_image_write_conf.h":
+			root = fmt_arena(arena, "{}/pkgs/{}", catalog, package_name) or { return false }
 		case "lexpkgs_glue.h": root, relative = catalog, "glue/lexpkgs_glue.h"
-		case "modus_thin_libc.h": root = "src/outside/c_programs/thin_libc"
+		case "modus_thin_libc.h", "modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "include/math.h": root = "src/outside/c_programs/thin_libc"
 		case "libc/include/limits.h": root, relative = "src/outside/c_programs/thin_libc", "include/limits.h"
 		case "bytes.c": root = "src/outside/chibicc/self_host"
 		case: root = "src/outside/chibicc"
@@ -51,7 +50,12 @@ native_library_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, folder: strin
 }
 
 native_library_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
-	if len(opts.positional) != 3 || opts.positional[2] != "stb_dxt" || !opts.release || len(opts.signer_keys) != 0 do return EXIT_USAGE
+	if len(opts.positional) != 3 || !opts.release || len(opts.signer_keys) != 0 do return EXIT_USAGE
+	package_name := opts.positional[2]
+	if _, known := c_units.library_of(package_name); !known {
+		err_str("modustool: select stb_dxt or stb_image_write for native compilation\n")
+		return EXIT_USAGE
+	}
 	tc := discover_toolchain(arena)
 	first: []u8
 	for pass in 0 ..< 2 {
@@ -65,18 +69,18 @@ native_library_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		copy(hash[:], bytes[:len(hash)])
 		name := blake3_hex(arena, hash) or { return EXIT_FAILURE }
 		disk := join_path(arena, folder, "data_disk.img") or { return EXIT_FAILURE }
-		path := join_path(arena, folder, "stb_dxt.module") or { return EXIT_FAILURE }
+		path := fmt_arena(arena, "{}/{}.module", folder, package_name) or { return EXIT_FAILURE }
 		if command_store_export(disk, "recipes", name, path) != EXIT_OK do return EXIT_FAILURE
 		file := read_file_bytes(arena, path) or { return EXIT_FAILURE }
 		if !library_builder.library_valid(file, hash) do return EXIT_FAILURE
 		if pass == 0 {
 			first = file
 		} else if !memory.bytes_equal(first, file) {
-			err_str("modustool: the native stb_dxt builds differ\n")
+			err_fmt(arena, "modustool: the native {} builds differ\n", package_name)
 			return EXIT_FAILURE
 		}
-		out_fmt(arena, "modustool: native stb_dxt build {}: {} bytes, BLAKE3 {}\n", pass+1, len(file), name)
+		out_fmt(arena, "modustool: native {} build {}: {} bytes, BLAKE3 {}\n", package_name, pass+1, len(file), name)
 	}
-	out_str("modustool: [PASS] two fresh machines produced identical stb_dxt modules\n")
+	out_fmt(arena, "modustool: [PASS] two fresh machines produced identical {} modules\n", package_name)
 	return EXIT_OK
 }

@@ -1,0 +1,83 @@
+#module recipe_probe
+
+#import "modus:system"
+#import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+module :: #import "modus:contract/module"
+
+Image_Format :: enum i64 { Png = 1, Bmp = 2, Tga = 3 }
+Image_Answer :: struct { outcome: call_outcome.Call_Outcome, value: i64 }
+Encode_Image :: #type proc "c" (pixels: ^module.Table_Place, width, height, format_word: i64, encoded, arena: ^module.Table_Place, error: ^errors.Error_Record) -> Image_Answer
+
+check_images :: proc(address: uintptr) {
+	encode := transmute(Encode_Image)address
+	// Distinct components expose a red-blue swap or a lost alpha channel.
+	pixel := [?]u8{0x12, 0x34, 0x56, 0x78}
+	// The single PNG row has filter zero and a fixed Huffman block.
+	png := [?]u8{
+		0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10,
+		0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1,
+		8, 6, 0, 0, 0, 0x1f, 0x15, 0xc4, 0x89,
+		0, 0, 0, 13, 0x49, 0x44, 0x41, 0x54, 0x78, 0x5e, 0x63, 0x10,
+		0x32, 0x09, 0xab, 0, 0, 2, 13, 1, 0x15, 0x15, 0xe1, 0xe3, 0x49,
+		0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+	}
+	// BMP uses a 14-byte file header and a 108-byte V4 header with BGRA masks.
+	bmp: [14+108+4]u8
+	bmp[0], bmp[1], bmp[2], bmp[10], bmp[14] = 0x42, 0x4d, len(bmp), 122, 108
+	bmp[18], bmp[22], bmp[26], bmp[28], bmp[30] = 1, 1, 1, 32, 3
+	bmp[56], bmp[59], bmp[62], bmp[69] = 255, 255, 255, 255
+	bmp[122], bmp[123], bmp[124], bmp[125] = 0x56, 0x34, 0x12, 0x78
+	// TGA has one raw packet in a run-length encoded true-colour image.
+	tga := [?]u8{0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 8, 0, 0x56, 0x34, 0x12, 0x78}
+
+	output: [len(bmp)+1]u8
+	for &byte in output do byte = 0xa5
+	before := output
+	input := module.Table_Place{address = u64(uintptr(&pixel[0])), count = len(pixel), capacity = len(pixel)}
+	dst := module.Table_Place{address = u64(uintptr(&output[0])), count = 1, capacity = len(output)}
+	arena: module.Table_Place
+	error: errors.Error_Record
+	answer := encode(&input, 1, 1, 4, &dst, &arena, &error)
+	expected := errors.Error_Record{kind = i64(errors.Kind.Bad_Value), operation = 1, argument = 4, value = 4, limit = i64(Image_Format.Tga)}
+	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("unknown image format")
+	input.count -= 1
+	answer = encode(&input, 1, 1, i64(Image_Format.Png), &dst, &arena, &error)
+	expected = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 1, argument = 1, value = 3, limit = 4}
+	if answer.outcome != .Argument_Refused || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("partial RGBA pixel")
+	input.count += 1
+	answer = encode(&input, 1, 1, i64(Image_Format.Png), &dst, &arena, &error)
+	expected = {kind = i64(errors.Kind.Full), unit = i64(errors.Unit.Bytes), operation = 1, argument = 6}
+	if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("empty PNG arena")
+
+	// Use the package test budget for the PNG compressor and its hash table.
+	arena_bytes :: 8 << 20
+	handle := system.memory_create(arena_bytes / system.PAGE_SIZE) or { fail("create PNG arena") }
+	defer system.close(handle)
+	base := system.memory_map(handle) or { fail("map PNG arena") }
+	defer system.memory_unmap(base)
+	for format in Image_Format {
+		file: []u8
+		arena = {}
+		switch format {
+		case .Png:
+			file = png[:]
+			arena = {address = u64(uintptr(base)), count = arena_bytes, capacity = arena_bytes}
+		case .Bmp:
+			file = bmp[:]
+		case .Tga:
+			file = tga[:]
+		}
+		output = before
+		dst.count, dst.capacity = 1, u64(len(file))
+		answer = encode(&input, 1, 1, i64(format), &dst, &arena, &error)
+		expected = {kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), operation = 1, argument = 5, value = i64(len(file)-1), limit = i64(len(file))}
+		if answer.outcome != .Budget_Or_Capacity_Exhausted || answer.value != 0 || error != expected || dst.count != 1 || output != before do fail("short image output", u64(format))
+		dst.capacity += 1
+		answer = encode(&input, 1, 1, i64(format), &dst, &arena, &error)
+		if answer.outcome != .Succeeded || answer.value != i64(len(file)) || dst.count != dst.capacity || output[0] != before[0] do fail("append image", u64(format))
+		for byte, index in file {
+			if output[index+1] != byte do fail("encoded image byte", u64(index))
+		}
+	}
+}

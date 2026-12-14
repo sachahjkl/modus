@@ -2,13 +2,19 @@
 
 ## Native library proof
 
-Two fresh machines compile the same pinned stb_dxt sources. The host supplies the
+Two fresh machines compile the same pinned C sources. The host supplies the
 compiler seed and closed source table, never an object file for the library.
 The header digest binds the extracted file to the archive selected by lexpkgs.
-The adapter and glue come from the pinned catalog. The manifest digest guards
-the typed export description: chibicc cannot infer buffer directions from C pointers.
-The assembler resolves the entry label. The guest writes a callable module,
-loads it and checks BC4 and BC5 before depositing its bytes in Recipes.
+The adapter, glue and manifest come from the same pinned catalog.
+The guest reads the manifest before compilation. C pointers alone cannot
+describe buffer directions, record layouts, enum members or an error result.
+Each declared export must resolve to a global code label. Only these labels
+become exports. The guest binds their offsets in manifest order.
+
+The texture encoder needs byte copies. The image writer also needs a heap
+for PNG compression. Its heap lives in caller memory. Build the thin libc
+from source and supply its assembly procedures for chibicc.
+Load each module and test its exports before depositing the bytes in Recipes.
 The host extracts both modules from separate stores and compares every byte.
 This proof does not publish a packaging receipt as evidence of compilation.
 
