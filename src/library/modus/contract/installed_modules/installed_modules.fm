@@ -1,0 +1,63 @@
+#module installed_modules
+
+#import "modus:contract/blake3"
+#import "modus:contract/debug_object"
+#import "modus:contract/modus_source"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+
+// The caller validates the pack at mount and checks the installed module
+// bytes against module_hash. The returned tree borrows the pack.
+lookup :: proc "contextless" (
+	pack: []u8,
+	recipe, public: blake3.Hash,
+	verify: object_cache.Signature_Verify_Proc,
+	data: rawptr = nil,
+) -> (record: object_cache.Realisation_Record, tree: []u8, module_hash: blake3.Hash, refusal: pr.Recipe_Refusal) {
+	record_hash := modus_source.find_realisation(pack, recipe) or {
+		return {}, nil, {}, .None
+	}
+	wire := modus_source.find_object(pack, .Blob, record_hash) or {
+		return {}, nil, {}, .Store_Damaged
+	}
+	record, wire_refusal := object_cache.decode_realisation_record(wire)
+	if wire_refusal != .None || record.recipe_hash != recipe || record.output_kind != .Tree {
+		return {}, nil, {}, .Store_Damaged
+	}
+	zero: blake3.Hash
+	if public == zero || record.signer_public_key != public {
+		return {}, nil, {}, .Untrusted_Realisation
+	}
+	signing_bytes := object_cache.realisation_signing_bytes(&record) or {
+		return {}, nil, {}, .Store_Damaged
+	}
+	if verify == nil || !verify(public, signing_bytes[:], record.signature, data) {
+		return {}, nil, {}, .Untrusted_Realisation
+	}
+	if blake3.hash(wire) != record_hash {
+		return {}, nil, {}, .Store_Damaged
+	}
+	tree, found := modus_source.find_object(pack, .Tree_Node, record.output_hash)
+	if !found || tree_hash.tree_entry_count(tree) != 2 {
+		return {}, nil, {}, .Store_Damaged
+	}
+	output_hash, tree_refusal := tree_hash.tree_hash(tree)
+	if tree_refusal != .None || output_hash != record.output_hash {
+		return {}, nil, {}, .Store_Damaged
+	}
+	debug, debug_found := tree_hash.tree_entry_at(tree, 0)
+	module, module_found := tree_hash.tree_entry_at(tree, 1)
+	if !debug_found || debug.kind != .Object || tree_hash.tree_entry_name(&debug) != "debug" ||
+	   !module_found || module.kind != .Object || module.hash == zero || tree_hash.tree_entry_name(&module) != "module" {
+		return {}, nil, {}, .Store_Damaged
+	}
+	object := modus_source.find_object(pack, .Blob, debug.hash) or {
+		return {}, nil, {}, .Store_Damaged
+	}
+	if blake3.hash(object) != debug.hash || debug_object.check(object) != .None ||
+	   !debug_object.describes_module(object, module.hash) {
+		return {}, nil, {}, .Store_Damaged
+	}
+	return record, tree, module.hash, .None
+}

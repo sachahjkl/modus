@@ -10,9 +10,7 @@ module :: #import "modus:contract/module"
 cache :: #import "modus:contract/object_cache"
 pr :: #import "modus:contract/plans_recipes"
 
-verify_cached_module :: proc(arena: ^memory.Arena, address: net.Socket_Address, public, digest: [32]u8, recipe: Cache_File, expected_module: [32]u8 = {}) -> string {
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
+verify_cached_module :: proc(arena: ^memory.Arena, address: net.Socket_Address, public, digest: [32]u8, recipe: Cache_File, pack: ^Installed_Pack = nil) -> string {
 
 	// The realisation names the recipe, while the frame proofs name its encoded bytes.
 	if recipe.kind != .Blob || len(recipe.bytes) == 0 do return "expected a module recipe"
@@ -42,7 +40,7 @@ verify_cached_module :: proc(arena: ^memory.Arena, address: net.Socket_Address, 
 	if hash != record.output_hash || tree_hash.tree_entry_count(tree) != 2 do return "unexpected module tree"
 	output, found, refusal := tree_hash.tree_lookup(tree, "module")
 	if refusal != .None || !found || output.kind != .Object do return "the tree has no module object"
-	if expected_module != {} && output.hash != expected_module do return "the module hash does not match the expected hash"
+
 	debug, has_debug, problem := tree_hash.tree_lookup(tree, "debug")
 	if problem != .None || !has_debug || debug.kind != .Object do return "the tree has no debug object"
 
@@ -51,5 +49,12 @@ verify_cached_module :: proc(arena: ^memory.Arena, address: net.Socket_Address, 
 	if module.validate(code) != .None do return "damaged module"
 	if !cache_check_object(&client, {.Blob, debug.hash, nil}, arena, &symbols) do return "cannot verify the debug object"
 	if debug_object.check(symbols) != .None || !debug_object.describes_module(symbols, output.hash) do return "debug object does not describe the module"
+	if pack != nil {
+		output_tree := memory.arena_allocate_bytes(pack.source.arena, len(tree)) or { return "cannot retain module tree" }
+		debug_bytes := memory.arena_allocate_bytes(pack.source.arena, len(symbols)) or { return "cannot retain module symbols" }
+		copy(output_tree, tree)
+		copy(debug_bytes, symbols)
+		if !installed_add(pack, record, output_tree, debug_bytes) do return "cannot retain signed module"
+	}
 	return ""
 }

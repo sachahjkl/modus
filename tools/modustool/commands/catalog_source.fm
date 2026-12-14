@@ -156,7 +156,7 @@ catalog_realisations :: proc(arena: ^memory.Arena, tree: ^Search_Tree, modules: 
 	return true
 }
 
-catalog_encode :: proc(source: ^Catalog_Source, root: [32]u8, modules: []Boot_Image_File = nil, release: bool = false) -> (Boot_Image_File, bool) {
+catalog_encode :: proc(source: ^Catalog_Source, root: [32]u8, modules: []Boot_Image_File = nil, release: bool = false, signed_rows: []modus_source.Realisation_Entry = nil) -> (Boot_Image_File, bool) {
 	arena := source.arena
 	objects := collections.to_slice(&source.objects)
 	less :: proc(a, b: modus_source.Object_Entry) -> bool {
@@ -170,7 +170,11 @@ catalog_encode :: proc(source: ^Catalog_Source, root: [32]u8, modules: []Boot_Im
 		objects[count] = item
 		count += 1
 	}
-	rows := memory.arena_allocate_slice(arena, modus_source.Realisation_Entry, len(modules)) or { return {}, false }
+	rows := signed_rows
+	if len(modules) != 0 {
+		if signed_rows != nil do return {}, false
+		rows = memory.arena_allocate_slice(arena, modus_source.Realisation_Entry, len(modules)) or { return {}, false }
+	}
 	size := modus_source.encoded_size(rows, objects[:count]) or { return {}, false }
 	data := memory.arena_allocate_bytes(arena, size) or { return {}, false }
 	if len(modules) != 0 {

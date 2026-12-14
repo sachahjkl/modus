@@ -172,12 +172,15 @@ Recipes_State :: struct {
 	// always supplied per-call in Substitution_Policy, never globally.
 	remote_cache_fetch: Cache_Fetch_Proc,
 	remote_cache_user:  rawptr,
-	// Boot-image module recipe realisation provider backed by the verified
-	// `modus_source` resource of the running boot image (zero network, no
-	// signer, skipped by top-level Build_Only).
+	// Both offline providers share the boot image context. Only an absent
+	// installed recipe can use the unsigned development provider.
+	installed_realise:  Installed_Realise_Proc,
 	boot_image_realise: Boot_Image_Realise_Proc,
 	boot_image_user:    rawptr,
 }
+
+// The provider verifies the signature. An empty tree with no refusal means absent.
+Installed_Realise_Proc :: proc "contextless" (recipe_hash: blake3.Hash, user_data: rawptr) -> (record: object_cache.Realisation_Record, tree: []u8, refusal: pr.Recipe_Refusal)
 
 // Callback that resolves a module recipe shipped in the verified boot image
 // (`modus_source`) to the BLAKE3 hash of its module file in that boot image.
@@ -615,12 +618,46 @@ retention_remove :: proc "contextless" (state: ^Recipes_State, candidate: ^Reten
 	return .None
 }
 
-// boot_image_materialise resolves a module recipe from the verified boot
-// image (`modus_source`), encodes its canonical single-entry `{ module }`
-// output tree into state.store, and indexes the unsigned Boot_Image
-// realisation in state.realisations.
+// The object index can forget a tree before the realisation index forgets
+// its record. Boot records belong to this image, so they have no stored head.
+@(private)
+local_realisation :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash, kind: object_cache.Cache_Object_Kind) -> (slot: ^Local_Realisation_Slot, recalled: bool, refusal: pr.Recipe_Refusal) {
+	known := find_local_realisation(state, recipe)
+	if known != nil {
+		if obj := find_local_object(state, known.record.output_hash); obj != nil {
+			if known.origin != .Boot_Image || stored_output_check(state, obj.hash, obj.kind, obj.length) == .Whole {
+				return known, false, .None
+			}
+			obj.active = false
+		}
+	}
+	found := realisation_recall(state, recipe, kind) or recall_refusal {
+		return nil, false, recall_refusal
+	}
+	if found do return find_local_realisation(state, recipe), true, .None
+	if kind != .Tree do return nil, false, .None
+	boot, boot_refusal := boot_image_materialise(state, recipe)
+	return boot, false, boot_refusal
+}
+
 @(private)
 boot_image_materialise :: proc "contextless" (state: ^Recipes_State, recipe_hash: blake3.Hash) -> (slot: ^Local_Realisation_Slot, refusal: pr.Recipe_Refusal) {
+	if state.installed_realise != nil {
+		record, tree := state.installed_realise(recipe_hash, state.boot_image_user) or installed_refusal {
+			return nil, installed_refusal
+		}
+		if len(tree) != 0 {
+			if record.recipe_hash != recipe_hash do return nil, .Hash_Mismatch
+			if record.output_kind != .Tree do return nil, .Malformed_Output
+			if (record.signer_public_key == [object_cache.PUBLIC_KEY_SIZE]u8{}) do return nil, .Untrusted_Realisation
+			if (record.signature == [object_cache.SIGNATURE_SIZE]u8{}) do return nil, .Bad_Signature
+			hash := tree_hash.tree_hash(tree) or {
+				return nil, .Malformed_Output
+			}
+			if hash != record.output_hash do return nil, .Hash_Mismatch
+			return boot_tree_store(state, record, tree)
+		}
+	}
 	if state.boot_image_realise == nil {
 		return nil, .None
 	}
@@ -637,23 +674,26 @@ boot_image_materialise :: proc "contextless" (state: ^Recipes_State, recipe_hash
 	output_hash := tree_hash.tree_hash(node_buf[:written]) or {
 		return nil, .Malformed_Output
 	}
-	if state.store.write != nil {
-		retention_make_room(state, u64(written)) or room_refusal {
-			return nil, room_refusal
-		}
-		obj_name := pr.blob_object_name(output_hash)
-		if pr.private_store_write(&state.store, pr.private_object_name_text(&obj_name), node_buf[:written]) != .Ok {
-			return nil, .Store_Failed
-		}
-	}
-	store_local_object(state, output_hash, .Tree, u64(written))
 	record := object_cache.Realisation_Record {
 		recipe_hash = recipe_hash,
 		output_hash = output_hash,
 		output_kind = .Tree,
 	}
+	return boot_tree_store(state, record, node_buf[:written])
+}
+
+@(private)
+boot_tree_store :: proc "contextless" (state: ^Recipes_State, record: object_cache.Realisation_Record, tree: []u8) -> (^Local_Realisation_Slot, pr.Recipe_Refusal) {
+	retention_make_room(state, u64(len(tree))) or room_refusal {
+		return nil, room_refusal
+	}
+	obj_name := pr.blob_object_name(record.output_hash)
+	if pr.private_store_write(&state.store, pr.private_object_name_text(&obj_name), tree) != .Ok {
+		return nil, .Store_Failed
+	}
+	store_local_object(state, record.output_hash, .Tree, u64(len(tree)))
 	store_local_realisation(state, record, .Boot_Image, false)
-	return find_local_realisation(state, recipe_hash), .None
+	return find_local_realisation(state, record.recipe_hash), .None
 }
 
 // build_recipe executes the full recipes.build pipeline:
@@ -701,25 +741,11 @@ build_recipe :: proc "contextless" (
 	// Step 1: check local store for Prefer_Cache and Cache_Only: the memory,
 	// then the private store.
 	if checked_mode == .Prefer_Cache || checked_mode == .Cache_Only {
-		recalled := false
-		// The index can hold the realisation and have forgotten its output:
-		// the store answers then, as for a realisation that it forgot.
-		known := find_local_realisation(state, rhash)
-		if known == nil || find_local_object(state, known.record.output_hash) == nil {
-			found := realisation_recall(state, rhash, expected_kind) or recall_refusal {
-				state.counters.total_refusals += 1
-				return {outcome = .Refused, refusal = recall_refusal, recipe_hash = rhash, output_kind = expected_kind}
-			}
-			recalled = found
+		existing_real, recalled := local_realisation(state, rhash, expected_kind) or recall_refusal {
+			state.counters.total_refusals += 1
+			return {outcome = .Refused, refusal = recall_refusal, recipe_hash = rhash, output_kind = expected_kind}
 		}
-		if find_local_realisation(state, rhash) == nil && expected_kind == .Tree && state.boot_image_realise != nil {
-			_, boot_refusal := boot_image_materialise(state, rhash)
-			if boot_refusal != .None {
-				state.counters.total_refusals += 1
-				return {outcome = .Refused, refusal = boot_refusal, recipe_hash = rhash, output_kind = expected_kind}
-			}
-		}
-		if existing_real := find_local_realisation(state, rhash); existing_real != nil {
+		if existing_real != nil {
 			if obj := find_local_object(state, existing_real.record.output_hash); obj != nil && obj.kind == expected_kind {
 				// The bytes of the store are checked against the hash before
 				// a hit. An output that is absent or damaged is a miss: the

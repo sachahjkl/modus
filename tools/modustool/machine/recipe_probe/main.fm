@@ -160,7 +160,7 @@ register_source :: proc(source, path: string, config: lex_evaluator.Declaration_
 	system.log_text(path)
 	return reference
 }
-lookup :: proc(reference: ^pr.Recipe_Reference, expected: blake3.Hash = {}) {
+lookup :: proc(reference: ^pr.Recipe_Reference, expected: blake3.Hash = {}, signer: []u8 = nil) {
 	args := [1]isolated.Argument{{record = ([^]u8)(reference)[:size_of(pr.Recipe_Reference)]}}
 	row: pr.Realisation_Row
 	count := call("cache_lookup", args[:], ([^]u8)(&row)[:size_of(row)])
@@ -168,6 +168,8 @@ lookup :: proc(reference: ^pr.Recipe_Reference, expected: blake3.Hash = {}) {
 		if count != 0 do fail("unexpected realisation")
 	} else if count != 1 || row.recipe_hash != reference.recipe_hash || blake3.Hash(row.output_hash) != expected {
 		fail("wrong realisation")
+	} else if signer != nil {
+		if row.origin != pr.Provenance_Origin_Word(pr.Provenance_Origin.Boot_Image) || !memory.bytes_equal(row.signer_public_key[:], signer) do fail("installed provenance")
 	}
 }
 
@@ -255,6 +257,46 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.call_connection_end(&connection)
 	connection = system.service_connection(&ring, 2, "recipes") or status { fail("connect recipes", u64(status)) }
 	service = system.image_find(image, "recipes")
+	if key := system.image_resource_find(image, "installed_signer"); key != nil {
+		if !build_release || len(system.image_find(image, "formula_builder")) != 0 do fail("offline image")
+		signer := image[key.offset:][:key.size]
+		if len(signer) != 32 do fail("signer size")
+		resource := system.image_resource_find(image, "installed_modules")
+		if resource == nil do fail("missing signed records")
+		pack := image[resource.offset:][:resource.size]
+		paths := os.arena_reserve(system.PAGE_SIZE) or { fail("recipe path") }
+		for name in recipe_modules {
+			mark := memory.arena_mark(&paths)
+			defer memory.arena_reset(&paths, mark)
+			path := strings.concatenate({"outputs.catalog.release_modules.", name}, memory.arena_allocator(&paths)) or { fail("installed path") }
+			recipe := catalog_recipe(path)
+			reference := system.image_find(image, name)
+			if name == "kernel" {
+				entry := system.image_resource_find(image, "kernel.module")
+				if entry == nil do fail("installed kernel")
+				reference = image[entry.offset:][:entry.size]
+			}
+			if len(reference) == 0 do fail("missing installed file")
+			first := build(&recipe, .Cache_Only, .None)
+			digest := modus_source.find_realisation(pack, blake3.Hash(recipe.recipe_hash)) or { fail("missing signed recipe") }
+			wire := modus_source.find_object(pack, .Blob, digest) or { fail("missing signed record") }
+			record := object_cache.decode_realisation_record(wire) or { fail("signed record") }
+			root := record.output_hash
+			if root != blake3.Hash(first.output_hash) do fail("wrong signed tree")
+			if first.outcome != pr.Recipe_Build_Outcome_Word(pr.Recipe_Build_Outcome.From_Cache) do fail("installed cache miss")
+			lookup(&recipe, root, signer)
+			check_output(root, "module", reference)
+			check_output(root, "debug", reference)
+			again := build(&recipe, .Prefer_Cache, .None)
+			if again.output_hash != first.output_hash || again.outcome != first.outcome do fail("different installed tree")
+			system.log(.Info, "signed hit ", name)
+		}
+		other := catalog_recipe("outputs.catalog.modules.agenda")
+		_ = build(&other, .Cache_Only, .Cache_Miss)
+		lookup(&other)
+		system.log_text("verified catalog")
+		system.stop(.Done)
+	}
 	nss := catalog_recipe("outputs.catalog.release_modules.nss_builder" if build_release else "outputs.catalog.modules.nss_builder")
 	roots := catalog_recipe("outputs.catalog.release_trust_store" if build_release else "outputs.catalog.trust_store")
 	empty := [1 + size_of(u32)]u8{u8(lex.Value_Tag.Record)}

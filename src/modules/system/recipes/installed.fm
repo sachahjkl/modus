@@ -1,0 +1,63 @@
+#module recipes_service
+
+#import "modus:contract/blake3"
+#import "modus:contract/installed_modules"
+#import "modus:contract/modus_source"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:system"
+
+installed_pack: []u8
+installed_key: blake3.Hash
+
+installed_resource :: proc "contextless" (name: string) -> []u8 {
+	entry := system.image_resource_find(builder_image, name)
+	if entry == nil || entry.offset > u64(len(builder_image)) || entry.size > u64(len(builder_image))-entry.offset do return nil
+	bytes := builder_image[entry.offset:][:entry.size]
+	if blake3.hash(bytes) != entry.hash do return nil
+	return bytes
+}
+
+installed_mount :: proc "contextless" () {
+	if system.image_resource_find(builder_image, "installed_modules") == nil && system.image_resource_find(builder_image, "installed_signer") == nil do return
+	// A damaged release must not fall through to an unsigned mapping.
+	service_state.installed_realise = installed_realise
+	key := installed_resource("installed_signer")
+	pack := installed_resource("installed_modules")
+	if len(key) != len(installed_key) do return
+	_ = modus_source.validate(pack) or { return }
+	copy(installed_key[:], key)
+	installed_pack = pack
+}
+
+installed_realise :: proc "contextless" (recipe: blake3.Hash, _: rawptr) -> (object_cache.Realisation_Record, []u8, pr.Recipe_Refusal) {
+	if len(installed_pack) == 0 do return {}, nil, .Store_Damaged
+	record, tree, hash := installed_modules.lookup(installed_pack, recipe, installed_key, remote_cache_ed25519_verify) or issue {
+		return {}, nil, issue
+	}
+	if len(tree) == 0 do return {}, nil, .None
+	_, present := boot_image_module_of_hash(hash)
+	if !present {
+		kernel := installed_resource("kernel.module")
+		if len(kernel) == 0 || blake3.hash(kernel) != hash do return {}, nil, .Store_Damaged
+	}
+	return record, tree, .None
+}
+
+installed_blob :: proc "contextless" (hash: blake3.Hash) -> ([]u8, bool) {
+	if len(installed_pack) == 0 do return nil, false
+	bytes := modus_source.find_object(installed_pack, .Blob, hash) or { return nil, false }
+	if blake3.hash(bytes) != hash do return nil, false
+	return bytes, true
+}
+
+installed_output :: proc "contextless" (hash: blake3.Hash) -> ([]u8, bool) {
+	if len(installed_pack) != 0 {
+		if bytes, ok := installed_blob(hash); ok do return bytes, true
+		if entry := system.image_resource_find(builder_image, "kernel.module"); entry != nil && entry.hash == hash {
+			bytes := installed_resource("kernel.module")
+			return bytes, len(bytes) != 0
+		}
+	}
+	return boot_image_module_of_hash(hash)
+}

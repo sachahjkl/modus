@@ -1904,7 +1904,7 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 			err_str("modustool: use build desktop --release without a module filter\n")
 			return EXIT_FAILURE
 		}
-		_, count, ok := build_desktop_scenario_volume(arena, tc, "build/desktop-release", opts.release, opts.jobs, opts.clean)
+		_, count, ok := build_desktop_scenario_volume(arena, tc, "build/desktop-release", opts.release, opts.jobs, opts.clean, installed_path = opts.installed_path)
 		if !ok do return EXIT_FAILURE
 		out_fmt(arena, "modustool: build/desktop-release/boot_desktop.image: {} modules\n", count)
 		return EXIT_OK

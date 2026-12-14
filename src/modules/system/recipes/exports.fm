@@ -604,7 +604,7 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 	target_text := pr.private_object_name_text(&target_name)
 	target_size, sz_status := pr.private_store_size(&service_state.store, target_text)
 	if sz_status == .Absent {
-		if image_bytes, has_image := boot_image_module_of_hash(target_hash); has_image {
+		if image_bytes, has_image := installed_output(target_hash); has_image {
 			img_size := u64(len(image_bytes))
 			if img_size > recipes_core.PUT_MEMORY_BYTES_MOST {
 				return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, 1, i64(img_size), i64(recipes_core.PUT_MEMORY_BYTES_MOST))

@@ -77,6 +77,23 @@ Run `nix develop -c modustool build desktop --release`.
 The output directory is `build/desktop-release`.
 It contains `boot_desktop.image`, `BOOTX64.EFI` and `boot_desktop_volume.img`.
 
+To include signed module trees, use the checkout that produced the cache entries.
+Replace `IP:PORT` with the cache address.
+Only the first command needs the cache.
+
+```sh
+nix develop -c modustool cache-modules verify --release --endpoint=IP:PORT --out build/installed.pack
+nix develop -c modustool build desktop --release --installed build/installed.pack
+nix develop -c modustool machine recipes --release --installed build/installed.pack
+nix develop -c modustool machine install --release --installed build/installed.pack
+```
+
+The desktop keeps the records, trees and debug objects for its own modules and kernel.
+If any selected recipe, signature or module differs, the build stops.
+The Recipes test boots a separate console without a network adapter or Formula builder.
+It checks both output entries, the signer and the origin of each hit.
+The installation test writes the desktop to a test disk and boots it twice.
+
 The desktop list in `images.lex` starts with `root` and includes imported modules.
 The tool adds `formula_builder` last, with the compiler pins of this checkout.
 The resource selection includes the owner pointer theme, the game files and the recorder only when their sources are available.

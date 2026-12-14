@@ -295,8 +295,120 @@ boot_image_realisations_skip_top_level_build_only_and_serve_output_entries :: pr
 	testing.expect_value(t, harness.fetches, 0)
 }
 
+@(test)
+installed_tree_requires_a_signed_record_and_recovers_offline :: proc(t: ^testing.T) {
+	Provider :: struct {
+		record: object_cache.Realisation_Record,
+		tree: []u8,
+		refusal: pr.Recipe_Refusal,
+		unsigned_calls: int,
+	}
+	installed :: proc "contextless" (recipe: blake3.Hash, user: rawptr) -> (object_cache.Realisation_Record, []u8, pr.Recipe_Refusal) {
+		provider := (^Provider)(user)
+		return provider.record, provider.tree, provider.refusal
+	}
+	unsigned :: proc "contextless" (recipe: blake3.Hash, user: rawptr) -> (blake3.Hash, bool) {
+		provider := (^Provider)(user)
+		provider.unsigned_calls += 1
+		return recipe, true
+	}
+
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	store := (^pr.Memory_Private_Store)(_rt.heap_alloc(size_of(pr.Memory_Private_Store)))
+	defer _rt.heap_free(store)
+	state_init(state, pr.memory_private_store_port(store))
+	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(spec)
+	spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
+	recipe, _ := pr.recipe_hash(spec)
+	harness: Entry_Harness
+	file := entry_test_hash("installed file")
+	output := entry_module_tree(&harness, "tool", .Object, file)
+	tree := harness.payload[:harness.payload_length]
+	record := object_cache.Realisation_Record{recipe_hash = recipe, output_kind = .Tree, output_hash = output}
+	record.signer_public_key[0] = 1
+	record.signature[0] = 2
+	provider: Provider
+	state.installed_realise = installed
+	state.boot_image_realise = unsigned
+	state.boot_image_user = &provider
+	state.remote_cache_fetch = entry_harness_fetch
+	state.remote_cache_user = &harness
+
+	refused :: proc(t: ^testing.T, state: ^Recipes_State, spec: ^pr.Recipe_Spec, harness: ^Entry_Harness, expected: pr.Recipe_Refusal) {
+		result := build_recipe(state, spec, .Prefer_Cache, {}, nil, entry_harness_invoke, nil, nil, harness)
+		testing.expect_value(t, result.outcome, pr.Recipe_Build_Outcome.Refused)
+		testing.expect_value(t, result.refusal, expected)
+		testing.expect(t, find_local_realisation(state, result.recipe_hash) == nil)
+	}
+	provider.refusal = .Bad_Signature
+	refused(t, state, spec, &harness, .Bad_Signature)
+	_, _, denied := entry_realise(state, recipe, "tool", {mode = .Prefer_Cache})
+	testing.expect_value(t, denied, pr.Recipe_Refusal.Bad_Signature)
+	testing.expect_value(t, provider.unsigned_calls, 0)
+	provider.refusal = .None
+	provider.record = record
+	provider.tree = tree
+	provider.record.recipe_hash = file
+	refused(t, state, spec, &harness, .Hash_Mismatch)
+	provider.record = record
+	provider.record.output_kind = .Blob
+	refused(t, state, spec, &harness, .Malformed_Output)
+	provider.record = record
+	provider.record.output_hash = file
+	refused(t, state, spec, &harness, .Hash_Mismatch)
+	provider.record = record
+	provider.record.signer_public_key = {}
+	refused(t, state, spec, &harness, .Untrusted_Realisation)
+	provider.record = record
+	provider.record.signature = {}
+	refused(t, state, spec, &harness, .Bad_Signature)
+	provider.record = record
+	provider.tree = tree[:1]
+	refused(t, state, spec, &harness, .Malformed_Output)
+	testing.expect(t, find_local_object(state, output) == nil)
+
+	provider.tree = tree
+	name := pr.blob_object_name(output)
+	path := pr.private_object_name_text(&name)
+	for pass in 0 ..< 4 {
+		hit := build_recipe(state, spec, .Cache_Only, {}, nil, entry_harness_invoke, nil, nil, &harness)
+		testing.expect_value(t, hit.outcome, pr.Recipe_Build_Outcome.From_Cache)
+		testing.expect_value(t, hit.output_hash, output)
+		testing.expect_value(t, hit.signer_public_key, record.signer_public_key)
+		slot := find_local_realisation(state, recipe)
+		testing.expect(t, slot != nil && slot.origin == .Boot_Image && slot.record.signature == record.signature)
+		obj := find_local_object(state, output)
+		testing.expect(t, obj != nil)
+		if pass == 0 {
+			testing.expect(t, pr.private_store_remove(&state.store, path) == .Ok)
+		} else if pass == 1 {
+			testing.expect(t, pr.private_store_write(&state.store, path, tree[:1]) == .Ok)
+		} else if obj != nil {
+			obj.active = false
+		}
+	}
+	object, entry_refusal := development_blob(state, recipe, "tool")
+	testing.expect_value(t, entry_refusal, pr.Recipe_Refusal.None)
+	testing.expect_value(t, object, file)
+	testing.expect_value(t, provider.unsigned_calls, 0)
+	state_init(state, pr.memory_private_store_port(store))
+	state.installed_realise = installed
+	state.boot_image_realise = unsigned
+	state.boot_image_user = &provider
+	provider.tree = nil
+	fallback, fallback_refusal := development_blob(state, recipe, "module")
+	testing.expect_value(t, fallback_refusal, pr.Recipe_Refusal.None)
+	testing.expect_value(t, fallback, recipe)
+	testing.expect_value(t, provider.unsigned_calls, 1)
+	testing.expect_value(t, harness.fetches, 0)
+	testing.expect_value(t, harness.builder_calls, 0)
+}
+
 run_output_entries_test :: proc() -> int {
 	state: testing.T
+	installed_tree_requires_a_signed_record_and_recovers_offline(&state)
 	an_output_entry_is_realised_before_the_builder_runs(&state)
 	boot_image_realisations_skip_top_level_build_only_and_serve_output_entries(&state)
 	return state.failed

@@ -1,0 +1,126 @@
+#+build !freestanding
+#+build !modus
+#module installed_modules
+
+_rt :: #import "base:runtime"
+#import "std:crypto/ed25519"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/debug_object"
+#import "modus:contract/modus_source"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+
+@(private = "file")
+verify_signature :: proc "contextless" (key: blake3.Hash, message: []u8, signature: [object_cache.SIGNATURE_SIZE]u8, data: rawptr) -> bool {
+	return data != nil && ed25519.verify(key, message, signature)
+}
+
+@(private = "file")
+Case :: enum {
+	Absent,
+	Missing_Record,
+	Missing_Tree,
+	Missing_Debug,
+	Wrong_Recipe,
+	Wrong_Kind,
+	Wrong_Signer,
+	Bad_Signature,
+	Wrong_Name,
+	Wrong_Module,
+	Damaged_Debug,
+	Success,
+}
+
+@(test)
+lookup_checks_each_object :: proc(t: ^testing.T) {
+	recipe := blake3.Hash{0 = 1}
+	module_hash := blake3.Hash{0 = 2}
+	seed := ed25519.Seed{0 = 3}
+	public := ed25519.public_key(seed)
+	for scenario in Case {
+		expected := pr.Recipe_Refusal.Store_Damaged
+		types: [1]debug_object.Type
+		files: [1]debug_object.File
+		parts := debug_object.Encode_Parts{module_hash = module_hash, types = types[:], files = files[:]}
+		debug: [size_of(debug_object.Header) + size_of(debug_object.Type) + size_of(debug_object.File)]u8
+		testing.expect(t, debug_object.encode(parts, debug[:]))
+		if scenario == .Damaged_Debug do debug[0] ~= 1
+		debug_hash := blake3.hash(debug[:])
+		debug_entry, _ := tree_hash.tree_entry_make(.Object, "debug", debug_hash)
+		name := scenario == .Wrong_Name ? "other" : "module"
+		module_entry, _ := tree_hash.tree_entry_make(.Object, name, module_hash)
+		if scenario == .Wrong_Module do module_entry.hash[0] ~= 1
+		tree: [tree_hash.HEADER_SIZE + 2 * tree_hash.ENTRY_SIZE_MOST]u8
+		length, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry{debug_entry, module_entry}, tree[:])
+		output_hash, _ := tree_hash.tree_hash(tree[:length])
+		record := object_cache.Realisation_Record{
+			recipe_hash = recipe, output_kind = .Tree, output_hash = output_hash, signer_public_key = public,
+		}
+		if scenario == .Wrong_Recipe do record.recipe_hash[0] = 4
+		if scenario == .Wrong_Kind do record.output_kind = .Blob
+		message, _ := object_cache.realisation_signing_bytes(&record)
+		record.signature = ed25519.sign(seed, message[:])
+		if scenario == .Bad_Signature do record.signature[0] ~= 1
+		wire: [object_cache.REALISATION_WIRE_SIZE]u8
+		_, wire_refusal := object_cache.encode_realisation_record(&record, wire[:])
+		testing.expect(t, wire_refusal == .None)
+		record_hash := blake3.hash(wire[:])
+		index := [?]modus_source.Realisation_Entry{{recipe_hash = recipe, module_hash = record_hash}}
+		objects: [3]modus_source.Object_Entry
+		count := 0
+		if scenario != .Missing_Tree {
+			objects[count] = {kind = .Tree_Node, hash = output_hash, bytes = tree[:length]}
+			count += 1
+		}
+		if scenario != .Missing_Record {
+			objects[count] = {kind = .Blob, hash = record_hash, bytes = wire[:]}
+			count += 1
+		}
+		if scenario != .Missing_Debug {
+			objects[count] = {kind = .Blob, hash = debug_hash, bytes = debug[:]}
+			if scenario != .Missing_Record && string(debug_hash[:]) < string(record_hash[:]) {
+				objects[count - 1], objects[count] = objects[count], objects[count - 1]
+			}
+			count += 1
+		}
+		size, _ := modus_source.encoded_size(index[:], objects[:count])
+		pack := ([^]u8)(_rt.heap_alloc(size))[:size]
+		defer _rt.heap_free(raw_data(pack))
+		_, encode_refusal := modus_source.encode(pack, output_hash, index[:], objects[:count])
+		testing.expect(t, encode_refusal == .None)
+		_, validation := modus_source.validate(pack)
+		testing.expect(t, validation == .None)
+		request := recipe
+		key := public
+		switch scenario {
+		case .Absent:
+			request[0] = 5
+			expected = .None
+		case .Wrong_Signer:
+			key[0] ~= 1
+			expected = .Untrusted_Realisation
+		case .Bad_Signature:
+			expected = .Untrusted_Realisation
+		case .Missing_Record, .Missing_Tree, .Missing_Debug, .Wrong_Recipe, .Wrong_Kind, .Wrong_Name, .Wrong_Module, .Damaged_Debug:
+		case .Success:
+			expected = .None
+		}
+		got, bytes, hash, refusal := lookup(pack, request, key, verify_signature, &seed)
+		testing.expect_value(t, refusal, expected)
+		if scenario == .Success {
+			testing.expect(t, got == record && string(bytes) == string(tree[:length]) && hash == module_hash)
+		} else {
+			empty: object_cache.Realisation_Record
+			zero: blake3.Hash
+			testing.expect(t, got == empty && len(bytes) == 0 && hash == zero)
+		}
+	}
+}
+
+run_installed_modules_test :: proc() -> int {
+	state: testing.T
+	lookup_checks_each_object(&state)
+	return state.failed
+}

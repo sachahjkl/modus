@@ -86,4 +86,8 @@ jobs:
           unset CACHE_SIGNING_KEY
           nix develop .#release -c modustool cache-modules publish --release --endpoint="$CACHE_ENDPOINT" --signer-key "$key"
       - name: Verify the signed module catalog
-        run: nix develop .#release -c modustool cache-modules verify --release --endpoint="$CACHE_ENDPOINT"
+        run: nix develop .#release -c modustool cache-modules verify --release --endpoint="$CACHE_ENDPOINT" --out build/installed.pack
+      - name: Check signed substitutions without a guest network
+        run: nix develop .#release -c modustool machine recipes --release --installed build/installed.pack
+      - name: Build the desktop with its signed module trees
+        run: nix develop .#release -c modustool build desktop --release --installed build/installed.pack

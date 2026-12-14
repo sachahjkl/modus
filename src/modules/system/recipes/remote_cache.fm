@@ -297,7 +297,6 @@ remote_cache_verify_realisation_hardware_key :: proc "contextless" (
 	)
 }
 
-@(private = "file")
 remote_cache_ed25519_verify :: proc "contextless" (
 	public_key: [object_cache.PUBLIC_KEY_SIZE]u8,
 	message: []u8,

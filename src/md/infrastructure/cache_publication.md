@@ -48,6 +48,15 @@ source trees and from the pins embedded in the Formula builder. Otherwise
 a checkout that once held a deleted file can sign a different recipe from
 a fresh checkout of the same commit.
 
+The offline pack reuses the sorted index and object table of `modus_source`.
+Its rows map recipe hashes to signed record hashes. Each record names the
+tree containing `debug` and `module`. Only the record, tree and debug object
+travel in the pack. The module bytes already belong to the image. Select
+each by the recipe of the actual release checkout and compare its module
+hash before signing the image. Test probes and extra scenario modules are
+outside the release selection. The trusted key comes from the checkout,
+never from the pack. A consumer needs no cache endpoint.
+
 The publisher uses the release build programs and collects procedure ranges
 from the same compiler workspace. It validates every module and debug object
 before signing the first tree. This attests to the host release build. The

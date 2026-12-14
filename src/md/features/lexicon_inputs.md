@@ -146,7 +146,7 @@ For `modus.catalog.modules.console` or `modus.catalog.c.module(here(), "tool.c")
 #### The running system
 
 - **The boot image names its source.** The build writes the resource `modus_source` into the boot image: the tree hash of the source of modus, the realisation of each module recipe of the boot image with no signature, and the objects of the source that the evaluation of `catalog` reaches (`lexicon.lex`, `images.lex`, each `module.lex` and the tree nodes above them). Each is a function of the source tree and of the toolchain seed, so the boot image stays reproducible.
-- **Its realisation needs no key of the cache.** The system description covers the resource, and the boot program checks it at the start. So `recipes` keeps these realisations in its local store with the origin `Boot_Image` and no signer: its trust is the signing key of the system that the machine started. The mode `Build_Only` does not use it.
+- **The image authenticates its resources.** Development mappings in `modus_source` use the image signature alone. A release carrying signed module trees also checks the publisher key from the signed image. The cache signer and both files of the output survive local substitution. A top-level `Build_Only` skips the boot realisation.
 - **A release volume adds the identity of the tag.** The release command writes the resource `release_source` into the release volume: the commit, the version, the hash of the signed tag object and the public key that signed the tag. The boot image of the build stays a function of the tree, and a test volume has no such resource.
 - **The transient catalog** of the console is `catalog` of the declaration whose tree `modus_source` names.
 

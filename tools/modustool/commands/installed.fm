@@ -1,0 +1,92 @@
+#module commands
+
+#import "std:collections"
+#import "std:crypto/ed25519"
+#import "std:hash/blake3"
+#import "std:memory"
+#import "std:sort"
+#import "modus:contract/installed_modules"
+#import "modus:contract/modus_source"
+#import "modus:contract/object_cache"
+#import "modus:contract/tree_hash"
+
+Installed_Pack :: struct {
+	source: Catalog_Source,
+	rows: collections.Array(modus_source.Realisation_Entry),
+}
+
+installed_pack :: proc(arena: ^memory.Arena) -> Installed_Pack {
+	alloc := memory.arena_allocator(arena)
+	return {
+		source = {arena = arena, objects = collections.array_make(modus_source.Object_Entry, 0, alloc)},
+		rows = collections.array_make(modus_source.Realisation_Entry, 0, alloc),
+	}
+}
+
+installed_add :: proc(pack: ^Installed_Pack, record: object_cache.Realisation_Record, tree, debug: []u8) -> bool {
+	bytes := memory.arena_allocate_bytes(pack.source.arena, object_cache.REALISATION_WIRE_SIZE) or { return false }
+	_ = object_cache.encode_realisation_record(&record, bytes) or { return false }
+	digest := blake3.hash(bytes)
+	if collections.append(&pack.rows, modus_source.Realisation_Entry{record.recipe_hash, digest}) != .None do return false
+	for entry in ([3]modus_source.Object_Entry{
+		{.Blob, digest, bytes}, {.Tree_Node, record.output_hash, tree}, {.Blob, blake3.hash(debug), debug},
+	}) {
+		if collections.append(&pack.source.objects, entry) != .None do return false
+	}
+	return true
+}
+
+installed_encode :: proc(pack: ^Installed_Pack, root: [32]u8) -> (Boot_Image_File, bool) {
+	rows := collections.to_slice(&pack.rows)
+	if len(rows) == 0 do return {}, false
+	less :: proc(a, b: modus_source.Realisation_Entry) -> bool {
+		return string(a.recipe_hash[:]) < string(b.recipe_hash[:])
+	}
+	sort.sort_slice(rows, less)
+	file := catalog_encode(&pack.source, root, signed_rows = rows) or { return {}, false }
+	file.name = "installed_modules"
+	return file, true
+}
+
+installed_verify :: proc "contextless" (key: [32]u8, message: []u8, signature: [64]u8, _: rawptr) -> bool {
+	return ed25519.verify(key, message, signature)
+}
+
+// The producer can cover multiple profiles. Admit only modules in this image.
+installed_select :: proc(arena: ^memory.Arena, path: string, catalog, kernel: []u8, modules: []Boot_Image_File, resources: ^collections.Array(Boot_Image_File)) -> bool {
+	bytes := read_file_bytes(arena, path) or { return false }
+	_ = modus_source.validate(bytes) or {
+		err_str("modustool: damaged installed module pack\n")
+		return false
+	}
+	public := cache_serve_read_public_key_file(arena, "resources/keys/cache_signing_key.public") or { return false }
+	header := modus_source.header_read(catalog) or { return false }
+	tree := Search_Tree{root = header.source_tree_root, bytes = catalog}
+	selected := installed_pack(arena)
+	for index in 0 ..= len(modules) {
+		file := Boot_Image_File{name = "kernel", data = kernel}
+		if index < len(modules) do file = modules[index]
+		item := Release_Module{name = file.name}
+		if !release_recipe(arena, &tree, &item) do return false
+		record, output, hash := installed_modules.lookup(bytes, item.digest, public, installed_verify) or {
+			err_fmt(arena, "modustool: cannot verify the signed realisation of {}\n", file.name)
+			return false
+		}
+		if len(output) == 0 || hash != blake3.hash(file.data) {
+			err_fmt(arena, "modustool: no matching signed realisation for {}\n", file.name)
+			return false
+		}
+		entry, found, refusal := tree_hash.tree_lookup(output, "debug")
+		if !found || refusal != .None do return false
+		debug := modus_source.find_object(bytes, .Blob, entry.hash) or { return false }
+		if !installed_add(&selected, record, output, debug) do return false
+	}
+	file := installed_encode(&selected, tree.root) or { return false }
+	key := memory.arena_allocate_bytes(arena, len(public)) or { return false }
+	copy(key, public[:])
+	for resource in ([3]Boot_Image_File{file, {name = "installed_signer", data = key}, {name = "kernel.module", data = kernel}}) {
+		if collections.append(resources, resource) != .None do return false
+	}
+	out_fmt(arena, "modustool: [PASS] {} installed modules match signed trees, {} bytes of records, trees and symbols\n", len(modules)+1, len(file.data))
+	return true
+}

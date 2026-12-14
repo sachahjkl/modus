@@ -57,22 +57,8 @@ development_blob :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Ha
 // cache, and the entry of that tree. A recipe with no realisation is
 // Input_Absent; an output with no entry of that name is Entry_Absent.
 entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash, name: string, policy: object_cache.Substitution_Policy) -> (object: blake3.Hash, kind: object_cache.Cache_Object_Kind, refusal: pr.Recipe_Refusal) {
-	known := find_local_realisation(state, recipe)
-	if known == nil || find_local_object(state, known.record.output_hash) == nil {
-		found, recall_refusal := realisation_recall(state, recipe, .Tree)
-		if recall_refusal != .None {
-			return {}, {}, recall_refusal
-		}
-		// A boot realisation can outlive its object index entry. Only a
-		// successful recall restores both entries.
-		known = nil
-		if found do known = find_local_realisation(state, recipe)
-	}
-	if known == nil && state.boot_image_realise != nil {
-		boot_slot := boot_image_materialise(state, recipe) or boot_refusal {
-			return {}, {}, boot_refusal
-		}
-		known = boot_slot
+	known, _ := local_realisation(state, recipe, .Tree) or recall_refusal {
+		return {}, {}, recall_refusal
 	}
 	if known == nil && state.remote_cache_fetch != nil && policy.mode != .Build_Only {
 		fetched: object_cache.Realisation_Record

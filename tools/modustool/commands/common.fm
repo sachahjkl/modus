@@ -91,6 +91,7 @@ Cli_Options :: struct {
 	listen_addr:        string,
 	status_listen_addr: string,
 	cache_endpoint:     string,
+	installed_path:     string,
 	cache_site:         string,
 	quic_key_path:      string,
 	quic_connections:   int,
@@ -649,6 +650,13 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			opts.clean = true
 		} else if arg == "--check" {
 			opts.check_only = true
+		} else if arg == "--installed" {
+			if i + 1 >= len(args) || len(args[i+1]) == 0 || opts.installed_path != "" {
+				opts.error_message = "give one signed module pack after --installed"
+				return opts
+			}
+			i += 1
+			opts.installed_path = args[i]
 		} else if arg == "--out" || arg == "-o" {
 			if i + 1 >= len(args) {
 				opts.error_message = "`--out` requires a path argument"
@@ -937,6 +945,14 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 	opts.positional = collections.to_slice(&pos)
 	opts.authorized_keys = collections.to_slice(&auth_keys)
 	opts.signer_keys = collections.to_slice(&sign_keys)
+	if opts.command == .Cache_Modules && opts.out_path != "" && (!opts.release || opts.subcommand != "verify") {
+		opts.error_message = "use --out with cache-modules verify --release"
+	}
+	if opts.installed_path != "" && (!opts.release ||
+	   !(opts.command == .Build && opts.subcommand == "desktop" ||
+	     opts.command == .Machine && (opts.subcommand == "recipes" || opts.subcommand == "desktop" || opts.subcommand == "install"))) {
+		opts.error_message = "--installed needs a release desktop, installer or recipes test"
+	}
 	return opts
 }
 

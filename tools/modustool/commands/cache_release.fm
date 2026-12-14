@@ -1,6 +1,7 @@
 #module commands
 
 #import "std:memory"
+#import "std:os"
 #import "std:strings"
 #import "std:hash/blake3"
 #import "std:crypto/ed25519"
@@ -98,6 +99,15 @@ release_output :: proc(arena: ^memory.Arena, item: ^Release_Module, kernel: stri
 }
 
 cache_release_modules :: proc(arena: ^memory.Arena, opts: Cli_Options, address: net.Socket_Address, public: [32]u8, key: ^ed25519.Seed) -> string {
+	save := opts.out_path != ""
+
+	retained: memory.Arena
+	pack: Installed_Pack
+	if save {
+		retained = os.arena_reserve(memory.arena_remaining(arena)) or { return "cannot reserve the installed module pack" }
+		pack = installed_pack(&retained)
+	}
+	defer if save do os.arena_release(retained)
 	tc := discover_toolchain(arena)
 	if !prepare_source_view(arena, opts.clean) do return "cannot prepare sources"
 	names := cache_module_names(arena, true) or { return "cannot select the release modules" }
@@ -140,9 +150,13 @@ cache_release_modules :: proc(arena: ^memory.Arena, opts: Cli_Options, address: 
 		if key != nil {
 			if reason := cache_exchange_output(arena, address, public, key, item.digest, item.files[:]); reason != "" do return reason
 		} else {
-			if reason := verify_cached_module(arena, address, public, item.digest, item.files[0]); reason != "" do return reason
+			if reason := verify_cached_module(arena, address, public, item.digest, item.files[0], &pack if save else nil); reason != "" do return reason
 		}
 		memory.arena_reset(arena, mark)
+	}
+	if save {
+		file := installed_encode(&pack, tree.root) or { return "cannot encode installed modules" }
+		if os.write_entire_file(opts.out_path, file.data) != .None do return "cannot write installed modules"
 	}
 	out_fmt(arena, "modustool: [PASS] {} signed release recipes, {} objects verified\n", len(items), 4*len(items))
 	return ""

@@ -115,7 +115,7 @@ A realisation is a signed record:
 A machine signs the realisations of its own builds with the key of the principal that asked, and keeps them in `module_files`. A realisation is trusted when the key of a publisher that the substitution policy names signed it.
 
 - **The builder of a realisation** is the hash of the module that ran. When the recipe names its builder as an output entry, that is the module that the entry gave.
-- **The realisation of a boot image.** The boot image holds the realisation of each module recipe that built it, with no signature, in the resource `modus_source`. The system description covers the resource and the boot program checks it, so `recipes` keeps them with the origin `Boot_Image`: its trust is the signing key of the system that the machine started. The mode `Build_Only` does not use it ([lexicon_inputs.md](lexicon_inputs.md), "The running system").
+- **The realisation of a boot image.** A release can carry `installed_modules` and the trusted cache public key in its signed resources. Recipes verifies the publisher signature, output tree, debug object and installed module before substitution. It records the original signed tree with origin `Boot_Image`. A damaged record never becomes an unsigned hit. Development images can also carry unsigned source mappings in `modus_source`. A top-level `Build_Only` skips both kinds.
 
 ### The three kinds of builder
 

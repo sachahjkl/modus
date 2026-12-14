@@ -351,6 +351,7 @@ modustool run
 | `machine stages --debug` | Build and run `bootstrap` from `hex0` on modus. Verify the Formula driver and eighteen cache hits. |
 | `cache-formula verify --endpoint=IP:PORT` | Check the signed compiler realisation against the last machine run. |
 | `cache-modules verify --release --endpoint=IP:PORT` | Resolve every release image module from Lex and check its signed tree without a local build disk. |
+| `build desktop --release --installed PATH` | Include signed module trees for offline use. Create the file with `cache-modules verify --release --endpoint=IP:PORT --out PATH`. |
 | `cache-libraries build DIR NAME... --release` | Compile pinned C sources in isolated Lex recipes. Use `publish` to sign the trees and `verify` to read them back. |
 | `cache-libraries native DIR NAME --release` | Compile any of the nine C libraries in lexpkgs from pinned sources in two fresh machines. Test the exports and compare the modules. |
 | `bootstrap-verify` | Check `hex0` through `cc_amd64` on the host. Separately, rebuild Formula, compare the system files, check the Lex cache and boot the rebuilt image. |

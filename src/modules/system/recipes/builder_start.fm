@@ -81,6 +81,7 @@ builder_start_init :: proc "contextless" (ctx: ^system.Context) {
 		}
 	}
 	builder_start = {invoke = builder_invoke}
+	installed_mount()
 	if entry := system.image_resource_find(builder_image, modus_source.RESOURCE_NAME); entry != nil {
 		if entry.offset <= u64(len(builder_image)) && entry.size <= u64(len(builder_image)) - entry.offset {
 			candidate := builder_image[entry.offset:][:entry.size]
@@ -378,8 +379,9 @@ objects_take :: proc "contextless" (hash: blake3.Hash, data: rawptr) -> pr.Recip
 	arguments := [3]isolated.Argument{{integer = u64(places.objects)}, {text = name[:]}, {text = transmute([]u8)string(TAKING)}}
 	value, _, status, outcome := storage.call(places.client, "clone", arguments[:], &error)
 	if outcome == .Nothing_Has_That_Name {
-		if places.image_sources do return .Input_Absent
-		if image_bytes, has_image_module := boot_input_of_hash(hash); has_image_module {
+		image_bytes, present := boot_input_of_hash(hash)
+		if !present do image_bytes, present = installed_blob(hash)
+		if present {
 			generation, written := storage.write_whole(places.client, places.input, string(name[:]), image_bytes, &error)
 			if written != .Ok || generation < 0 {
 				_ = storage.drop_pending(places.client, places.input, string(name[:]), &error)
