@@ -1,0 +1,32 @@
+# Mes needs the preprocessor and the target macros from kaem.x86_64.
+:M2_data
+'488D35' %GLOBAL___fputc_buffer
+ret
+:M2_dispatch
+jmp %M2_io
+:M2_arguments
+# M2 replaces each '=' with NUL. Keep the two strings on the stack.
+'488D35' %M2_cpu
+'B9' %M2_after>M2_cpu
+'4829CC4889E7F3A4'
+'4889E6488D96' %M2_platform>M2_cpu
+'6A0052'
+'488D05' %M2_define
+'5056'
+'488D05' %M2_define
+'50'
+'488D05' %M2_arch
+'50'
+'488D05' %M2_select
+'50'
+'488D05' %M2_name
+'50'
+'4889E04889E56A07506A00' # argv, base, argc, argv, envp
+jmp %M2_main
+:M2_define
+"-D"
+:M2_cpu
+"__x86_64__=1"
+:M2_platform
+"__linux__=1"
+:M2_after

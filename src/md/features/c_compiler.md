@@ -1,5 +1,17 @@
 # The C compiler: `chibicc`, ported
 
+## The compiler seed
+
+The [native bootstrap](bootstrap.md) and the library proof have different
+roots until the native chain can compile the complete compiler.
+Accepting the name `long double` is insufficient. The AMD64 backend in
+GNU Mes 0.28 gives it eight bytes, but `mescc/compile.scm` passes a
+floating constant through `cstring->float` and the integer `value->r`.
+The port uses `strtold` in `tokenize.c` and `eval_double` in `parse.c`.
+A replacement seed must preserve the value through both operations.
+Two equal outputs of a compiler that truncates the value prove only
+repeatability.
+
 ## Native library proof
 
 Two fresh machines compile the same pinned C sources. The host supplies the

@@ -1,0 +1,76 @@
+# GNU Mes uses the same M2 calling convention and writable suffix.
+:M2_data
+'488D35' %GLOBAL_environ
+ret
+
+:M2_arguments
+# M2 emits absolute array initializers. Resolve both in the writable copy.
+lea_rax,[rip+DWORD] %GLOBAL_BUILTINS
+mov_rbx,rax
+lea_rax,[rip+DWORD] %GLOBAL_STORAGE_BUILTINS
+mov_[rbx],rax
+lea_rax,[rip+DWORD] %GLOBAL_template_name_buf
+mov_rbx,rax
+lea_rax,[rip+DWORD] %GLOBAL_STORAGE_template_name_buf
+mov_[rbx],rax
+
+# Read the stage archive header before the Scheme loader sees any text.
+'4C89D04C29C84883F810' '0F82' %M2_error
+'B9' %Mes_boot_end>Mes_boot
+'48FFC9' # archive names omit the NUL
+'493909' '0F85' %M2_error
+'4883E8104839C8' '0F82' %M2_error
+'4829C8498B51084839D0' '0F82' %M2_error
+'498D7910'
+'488D35' %Mes_boot
+'F3A6' '0F85' %M2_error
+'4989F94C89D04989FA4901D2' # boot cursor, saved end, boot end
+'415250' # [r11-40] stdin cursor, [r11-48] stdin end
+
+'6A00'
+'488D05' %Mes_environment
+'50'
+'4889E2'
+'6A00'
+'488D05' %Mes_name
+'50'
+'4889E04889E56A015052' # argc, argv, envp
+call %FUNCTION___init_io
+jmp %M2_main
+
+:Mes_environment
+"MES_BOOT=boot.scm"
+:Mes_name
+"mes"
+:Mes_boot
+"mes/module/mes/boot.scm"
+:Mes_boot_end
+
+:M2_dispatch
+'4883F802' '0F84' %Mes_open
+'4885C0' '0F84' %Mes_read
+'483DE4000000' '0F84' %Mes_no_clock
+jmp %M2_io
+
+:Mes_open
+'4885F6' '0F85' %M2_error
+'488D35' %Mes_boot
+'B9' %Mes_boot_end>Mes_boot
+'F3A6' '0F85' %M2_error
+'B803000000C3' # first descriptor after the three standard streams
+
+:Mes_read
+'4885FF' '0F84' %Mes_stdin
+'4883FF03' '0F85' %M2_error
+'31FF'
+jmp %M2_read
+
+:Mes_stdin
+# Both streams use the bounded read operation with independent cursors.
+'4D874BD84D8753D0'
+call %M2_read
+'4D874BD84D8753D0'
+ret
+
+:Mes_no_clock
+'48C7C0DAFFFFFFC3' # -ENOSYS

@@ -1384,7 +1384,11 @@ The test checks the first assembly against the upstream reference.
 It runs two compiler generations, assembles their outputs and compares the complete module files.
 The log is `build/tool/work/machine/stages/com1.log`.
 
-M2-Planet compiles a subset of C. The separate `chibicc` build still starts with clang.
+M2-Planet compiles GNU Mes 0.28. The test checks the assembly against the upstream BLAKE3 digest.
+Mes reads its pinned `boot.scm` and evaluates `(core:display (+ 20 22))` on standard input.
+The test requires exactly the two bytes `42`. It also checks that the stage refuses an input without the boot record.
+
+The separate `chibicc` build still starts with clang.
 
 ## The self-hosting of the C compiler
 
@@ -1541,7 +1545,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `machine linux_chromium <desktop.img> <guest.img>` | Run `modus-browser` under Cage. Check focus, resize, typing, press, drag, release and scroll on a local page. Requires nested AMD SVM. |
 | `bootstrap-verify c-compiler` | On the host, compile the pinned C compiler twice. Compare the image, rebases, segments and entry offsets. |
 | `machine recipes --debug` | Build `calendar`, `agenda`, `math`, `drawing` and `c_compiler` on modus. Check the source trees, dependencies, module bytes, debug data and cache hits. |
-| `machine stages --debug` | Build Formula and M2-Planet from `hex0` on modus. Compare two M2-Planet modules byte for byte and verify the cached stages. |
+| `machine stages --debug` | Build Formula, M2-Planet and GNU Mes from `hex0` on modus. Compare two M2-Planet modules, run Scheme and verify the cached stages. |
 | `cache-formula publish --endpoint=IP:PORT --signer-key PATH` | Run the compiler fixed point. Publish the manifest, recipe, module and signed realisation over TCP. The key must match `resources/keys/cache_signing_key.public`. |
 | `cache-formula verify --endpoint=IP:PORT` | Run `machine formula` first. Fetch the signed realisation and verify each frame against the local files. No signing key is needed. |
 | `cache-modules build --release` | Resolve the union of the five image profiles. Build the kernel, ordinary modules and Formula builder. Check every module and its debug object. |

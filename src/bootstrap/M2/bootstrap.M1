@@ -1,0 +1,20 @@
+:M2_data
+'488D35' %GLOBAL___fputc_buffer
+ret
+:M2_dispatch
+jmp %M2_io
+:M2_arguments
+# argv is closed: read the joined text, write bootstrap M1 for AMD64.
+'6A00'
+'488D05' %M2_mode
+'50'
+'488D05' %M2_arch
+'50'
+'488D05' %M2_select
+'50'
+'488D05' %M2_name
+'50'
+'4889E04889E56A04506A00' # argv, base, argc, argv, envp
+jmp %M2_main
+:M2_mode
+"--bootstrap-mode"

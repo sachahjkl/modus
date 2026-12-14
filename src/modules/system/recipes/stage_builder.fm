@@ -25,10 +25,10 @@ pr :: #import "modus:contract/plans_recipes"
 // Plan value: accept as much text as a principal can supply in one object.
 STAGE_TEXT_BYTES_MOST :: recipes_core.PUT_MEMORY_BYTES_MOST
 
-// Plan value: bridge emits 1,657,463 bytes for 356,870 source bytes.
-// Round the ratio up to avoid compiling seed twice. Small inputs start
-// with 64 KiB for the executable preamble. A larger count requests a retry.
-STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE :: 5
+// Plan value: M2-Planet emits 2,152,753 bytes from 214,752 source bytes.
+// Round up to avoid repeating the whole compilation. A larger count
+// requests the exact size. Small inputs need space for the preamble.
+STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE :: 11
 STAGE_OUTPUT_FIRST_BYTES_LEAST :: 64 * 1024
 
 // Plan value: proto's fixed tables take 0xe0400 bytes even for an empty

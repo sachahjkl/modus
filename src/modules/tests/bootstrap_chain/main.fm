@@ -100,13 +100,13 @@ Input :: struct {
 	hash: blake3.Hash,
 }
 
-m2_link :: proc "contextless" (m0, hex2, header, end, definitions, text: blake3.Hash) -> blake3.Hash {
+m2_link :: proc "contextless" (m0, hex2, header, end, definitions, text: blake3.Hash, module_label: string = "M2-Planet module bytes ") -> blake3.Hash {
 	expand := register(.Blob, {{"00_definitions", .Blob, definitions}, {"01_text", .Blob, text}, {pr.STAGE_INPUT_NAME, .Blob, m0}})
 	body := built("M0 expands M2-Planet", expand, .Build_Only, .Built_Locally)
-	system.log(.Info, "M2-Planet hex2 bytes ", output_size(body))
+	system.log(.Info, "M0 output bytes ", output_size(body))
 	link := register(.Blob, {{"00_header", .Blob, header}, {"01_body", .Blob, body}, {"02_end", .Blob, end}, {pr.STAGE_INPUT_NAME, .Blob, hex2}})
 	file := built("hex2 links M2-Planet", link, .Build_Only, .Built_Locally)
-	system.log(.Info, "M2-Planet module bytes ", output_size(file))
+	system.log(.Info, module_label, output_size(file))
 	return file
 }
 
@@ -393,6 +393,24 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	system.log_text(string(digits[:]))
 
+	mes_defs, _ := put("mes_defs.M1")
+	mes_source, _ := put("mes.c")
+	mes_compiler := m2_link(m0_mod, hex2_mod, module_header, stage_end, mes_defs, generation_two)
+	mes_recipe := register(.Blob, {{"source", .Blob, mes_source}, {pr.STAGE_INPUT_NAME, .Blob, mes_compiler}})
+	mes_text := built("M2-Planet compiles GNU Mes", mes_recipe, .Build_Only, .Built_Locally)
+	mes_reference := blake3.Hash{0x29, 0x5c, 0x55, 0xf8, 0xb0, 0x65, 0xbc, 0xb1, 0x16, 0xa9, 0x15, 0x7d, 0x6e, 0xb4, 0x01, 0x00, 0xad, 0xc8, 0x8d, 0x84, 0xff, 0x4d, 0x5d, 0x11, 0x03, 0xa7, 0xee, 0xe4, 0x7a, 0xe0, 0xc3, 0xa6}
+	if mes_text != mes_reference do wrong("GNU Mes assembly differs from the pinned reference", 0)
+	system.log(.Info, "GNU Mes assembly bytes ", output_size(mes_text))
+	scheme_defs, _ := put("scheme_defs.M1")
+	scheme := m2_link(m0_mod, hex2_mod, module_header, stage_end, scheme_defs, mes_text, "GNU Mes module bytes ")
+	boot_program, _ := put("boot.scm")
+	expression, _ := put("expression.scm")
+	refused_as_asked("missing Mes boot record", register(.Blob, {{"source", .Blob, expression}, {pr.STAGE_INPUT_NAME, .Blob, scheme}}), .Builder_Failed)
+	scheme_recipe := register(.Blob, {{"00_boot", .Blob, boot_program}, {"01_stdin", .Blob, expression}, {pr.STAGE_INPUT_NAME, .Blob, scheme}})
+	answer := built("GNU Mes evaluates Scheme", scheme_recipe, .Build_Only, .Built_Locally)
+	if answer != blake3.hash(transmute([]u8)string("42")) do wrong("GNU Mes returned another result", 0)
+	system.log(.Info, "GNU Mes evaluated 20 + 22 = ", 42)
+
 	// The bridge source is data. No executable from the host enters this chain.
 	proto_source, _ := put("proto.M1")
 	bridge_os, _ := put("bridge_linux.fm")
@@ -478,6 +496,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{m2_recipe, m2_text},
 		{first_recipe, generation_one},
 		{second_recipe, generation_two},
+		{mes_recipe, mes_text},
+		{scheme_recipe, answer},
 		{proto_text_recipe, proto_text},
 		{proto_recipe, proto_module},
 		{bridge_recipe, bridge_text},
@@ -521,6 +541,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "m2_assembly", recipe_hash = m2_recipe, kind = .Equals_Hash, expected_hash = {0xa1, 0xbd, 0xe5, 0x6b, 0x2e, 0x2d, 0x52, 0xb4, 0x49, 0x14, 0x65, 0x3b, 0x93, 0xc7, 0x06, 0x8b, 0xa6, 0xd0, 0xb8, 0xef, 0x26, 0x97, 0x88, 0x84, 0x5c, 0x13, 0x6a, 0xeb, 0xb9, 0x0b, 0x0a, 0x93}},
 		{name = "m2_first", recipe_hash = first_recipe, kind = .Equals_Hash, expected_hash = {0x30, 0x3c, 0xa5, 0xa0, 0xe6, 0xce, 0xae, 0x39, 0xe6, 0x49, 0x58, 0x46, 0xae, 0x1b, 0x87, 0xdb, 0x0e, 0x49, 0xda, 0xff, 0xd4, 0x03, 0x96, 0x9e, 0x26, 0x53, 0x26, 0x75, 0x0d, 0x1c, 0xc1, 0x7c}},
 		{name = "m2_second", recipe_hash = second_recipe, kind = .Equals_Hash, expected_hash = generation_one},
+		{name = "mes_assembly", recipe_hash = mes_recipe, kind = .Equals_Hash, expected_hash = mes_reference},
+		{name = "mes_scheme", recipe_hash = scheme_recipe, kind = .Equals_Hash, expected_hash = blake3.hash(transmute([]u8)string("42"))},
 		{name = "proto_text", recipe_hash = proto_text_recipe, kind = .Present},
 		{name = "proto_module", recipe_hash = proto_recipe, kind = .Present},
 		{name = "bridge_text", recipe_hash = bridge_recipe, kind = .Equals_Hash, expected_hash = {0x68, 0xc4, 0x86, 0x6e, 0x00, 0xd7, 0x19, 0x1c, 0x0e, 0x11, 0xee, 0x64, 0x50, 0xf6, 0x80, 0xba, 0x90, 0x97, 0x7f, 0xab, 0x3d, 0x9a, 0xd9, 0xd3, 0xa8, 0x90, 0x4a, 0xe9, 0xa8, 0x7e, 0x7d, 0x8b}},

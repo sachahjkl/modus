@@ -4,30 +4,22 @@
 '55534154415541564157'
 '488B4608505652514989E3' # save initial count, output, work and error
 '4C8B0F4D89CA4C035708' # r9 = input cursor, r10 = end
-'4C8D05' %M2_io
+'4C8D05' %M2_dispatch
 '4C8D25' %M2_address
 
 # Only the data suffix needs to be writable. Function pointers stay in RX.
-'488D35' %GLOBAL___fputc_buffer
+call %M2_data
 '56' # [r11-8] = first data address
 '488B3A4889F84829F050' # [r11-16] = work - data
-'B9' %ELF_end>GLOBAL___fputc_buffer
+'488D0D' %ELF_end
+'4829F1' # data suffix length
 '488D040F50' # [r11-24] = initial break
 '4889F84803420850' # [r11-32] = work end
 '483B4A08' '0F87' %M2_short
 'F3A4'
 
-# argv is closed: read the joined text, write bootstrap M1 for AMD64.
-'6A00'
-'488D05' %M2_mode
-'50'
-'488D05' %M2_arch
-'50'
-'488D05' %M2_select
-'50'
-'488D05' %M2_name
-'50'
-'4889E04889E56A04506A00' # argv, base, argc, argv, envp
+jmp %M2_arguments
+:M2_main
 call %FUNCTION_main
 '4889C7'
 :M2_exit
@@ -41,8 +33,7 @@ jmp %M2_finish
 "--architecture"
 :M2_arch
 "amd64"
-:M2_mode
-"--bootstrap-mode"
+
 
 # The macro calls r12 instead of lea. Its return address names the
 # signed displacement. Preserve flags and skip that word on return.

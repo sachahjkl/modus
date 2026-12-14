@@ -42,6 +42,11 @@ The explicit `#stage` directive asks proto for a relocatable body instead of the
 
 A compiler can exhaust scratch space before it knows the final size. Each retry at least doubles the work buffer up to the memory object limit. All attempts share one deadline. The service retries once for the exact output size. Only a `Too_Small` record for the work argument can request more scratch memory. The bridge arena is 64 MiB. A smaller stage does not pay for it.
 
+The initial output estimate follows the largest measured expansion:
+M2-Planet emits 2,152,753 bytes from 214,752 bytes. Rounding up to
+eleven output bytes per input byte avoids compiling the entire unit
+twice. The output count still determines the retry size.
+
 The seed comparison orders the pinned files as in Formula's reference build. The output is the host-target hex2 text for seed. Running seed requires a separate target and adapter.
 
 ### Native seed
@@ -134,6 +139,38 @@ stack frame per instruction and exhausted the stack on M2-Planet.
 The next compiler needs floating-point types. M2-Planet cannot parse the
 `long double strtold` declaration of the thin libc. Changing that type to
 an integer changes the contract. Keep the Mes compiler stage instead.
+
+The Mes translation unit follows the file order of GNU Mes 0.28
+`kaem.run`. The configuration selects its own libc. A separate M2 entry
+selects preprocessing and the AMD64 Linux macros of the reference build.
+These macros select source code, not a Linux execution environment.
+Compare the assembly with the upstream M2 run on the same joined input
+before binding the runtime to native operations.
+
+M2 splits each macro argument at the equals sign. Copy these strings
+to the stack so the executable segment stays read-only. Mes reads
+the pinned `mes/module/mes/boot.scm` from the first stage archive record.
+The remaining bytes are standard input. The loader selects that input
+through `MES_BOOT=boot.scm`. The stage has no clock or host file access.
+
+M2 emits absolute pointers for two static arrays. An address inside the
+reference executable cannot name the writable copy in a stage. Bind
+both pointers to their storage labels after copying the data suffix.
+The assembly digest fixes the set of initializers for this port.
+
+The stage test rereads the earliest outputs after building the driver.
+Its store reserves one boot volume for inputs and one for intermediate
+outputs and metadata. The 64 MiB desktop test disk evicted six records
+during the driver build with Mes present.
+
+GNU Mes 0.28 can parse floating types but cannot preserve their values
+in the AMD64 code it emits. Compiling a function that returns `1.75`
+produces an integer move of `1`. The next candidate is the pinned TinyCC
+bootstrap, which enables floating support after the integer stages.
+Its AMD64 generator initializes `SValue tmp = vtop[0]`. For a 42-byte
+record this initializer stores only a pointer. Declaring the record and
+then assigning it emits five eight-byte copies and one two-byte copy.
+This distinction matters even when mescc exits successfully.
 
 ## Historical design of the C and Odin chain
 
