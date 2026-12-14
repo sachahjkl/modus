@@ -12,22 +12,38 @@ native_library_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, folder, packa
 	catalog := os.lookup_env("LEXPKGS_SOURCE", memory.arena_allocator(arena)) or { return false }
 	seed := c_compiler_module(arena, tc) or { return false }
 	if collections.append(extra, Boot_Image_File{name = "compiler_seed", data = seed}) != .None do return false
+	if !append_library_sources(arena, folder, catalog, package_name, extra) do return false
+	if package_name == "stb_image" do return append_library_sources(arena, folder, catalog, "stb_image_write", extra)
+	return true
+}
+
+append_library_sources :: proc(arena: ^memory.Arena, folder, catalog, package_name: string, extra: ^collections.Array(Boot_Image_File)) -> bool {
 	library := c_units.library_of(package_name) or { return false }
 	manifest := fmt_arena(arena, "{}/pkgs/{}/{}.manifest", catalog, package_name, package_name) or { return false }
 	description := read_file_bytes(arena, manifest) or { return false }
-	if collections.append(extra, Boot_Image_File{name = "library_manifest", data = description}) != .None do return false
+	if collections.append(extra, Boot_Image_File{name = package_name, data = description}) != .None do return false
 	files := c_units.library_files(arena, library) or { return false }
 	for name in files {
+		// The two image libraries use one copy of each runtime source.
+		shared := false
+		for file in collections.to_slice(extra) {
+			if file.name == name {
+				shared = true
+				break
+			}
+		}
+		if shared do continue
 		root, relative := folder, name
 		pin := ""
 		switch name {
 		case "stb_dxt.h": pin = "700382fa498b35ff270f67dadd4e3a38b1a8278e61851724080038e284f33c00"
+		case "stb_image.h": pin = "22504aa545d66f0663ed8e015e7fe4338b80467b0d38289c14739a33f3627055"
 		case "stb_image_write.h": pin = "b86f4a57d2aaae0904d57ca13b50e65ada2ca3f9e8e0cef993eb1ec2fc9827b9"
 		case "modus_types.h": pin = "5ad7361119551ace27ba9c3e49b75468e66f8ab82f3c061b6bbd3a0f8b4b8bd2"
 		case "modus_module.h": pin = "a749e7e6cf5b52535b613ccfad7807f84abb7f7ba50ec7fcbda8df10683b72cc"
 		case "modus_errors.h": pin = "fc1b45301b1445c7aafcf03bc2d6123a663a4dbe03dc9c9dd24880d81d7a0ce6"
 		case "modus_call_outcome.h": pin = "502cc3833e50d4654b96eaabc039d69854417690670653f4aab7424f2adea311"
-		case "stb_dxt_entry.c", "stb_image_write_entry.c", "stb_image_write_conf.h":
+		case "stb_dxt_entry.c", "stb_image_entry.c", "stb_image_conf.h", "stb_image_write_entry.c", "stb_image_write_conf.h":
 			root = fmt_arena(arena, "{}/pkgs/{}", catalog, package_name) or { return false }
 		case "lexpkgs_glue.h": root, relative = catalog, "glue/lexpkgs_glue.h"
 		case "modus_thin_libc.h", "modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "include/math.h": root = "src/outside/c_programs/thin_libc"
@@ -53,7 +69,7 @@ native_library_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if len(opts.positional) != 3 || !opts.release || len(opts.signer_keys) != 0 do return EXIT_USAGE
 	package_name := opts.positional[2]
 	if _, known := c_units.library_of(package_name); !known {
-		err_str("modustool: select stb_dxt or stb_image_write for native compilation\n")
+		err_str("modustool: select stb_dxt, stb_image or stb_image_write for native compilation\n")
 		return EXIT_USAGE
 	}
 	tc := discover_toolchain(arena)

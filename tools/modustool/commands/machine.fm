@@ -1419,7 +1419,7 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			return false
 		}
 		if opts.command == .Cache_Libraries && opts.subcommand == "native" {
-			out_fmt(arena, "modustool: [PASS] native {} encoding and refusals\n", opts.positional[2])
+			out_fmt(arena, "modustool: [PASS] native {} exports and refusals\n", opts.positional[2])
 		} else if opts.command == .Cache_Libraries {
 			out_str("modustool: [PASS] library recipes built, compared with inputs and read from the guest cache\n")
 		} else {

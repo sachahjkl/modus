@@ -15,6 +15,12 @@ The texture encoder needs byte copies. The image writer also needs a heap
 for PNG compression. Its heap lives in caller memory. Build the thin libc
 from source and supply its assembly procedures for chibicc.
 Load each module and test its exports before depositing the bytes in Recipes.
+
+For the decoder proof, each machine also compiles the writer. Both modules
+share the pinned source files of the runtime but have independent globals.
+Use the actual encoded lengths and a separate decode arena. Compare the
+dimensions, channels and every RGBA byte after a PNG, BMP and TGA round trip.
+A known file alone cannot check that the two native modules work together.
 The host extracts both modules from separate stores and compares every byte.
 This proof does not publish a packaging receipt as evidence of compilation.
 

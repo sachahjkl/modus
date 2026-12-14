@@ -2,11 +2,12 @@
 
 #import "std:memory"
 
-Library :: enum { Stb_Dxt, Stb_Image_Write }
+Library :: enum { Stb_Dxt, Stb_Image, Stb_Image_Write }
 
 library_of :: proc(name: string) -> (Library, bool) {
 	switch name {
 	case "stb_dxt": return .Stb_Dxt, true
+	case "stb_image": return .Stb_Image, true
 	case "stb_image_write": return .Stb_Image_Write, true
 	}
 	return {}, false
@@ -22,22 +23,31 @@ common_headers :: [?]string{
 
 library_files :: proc(arena: ^memory.Arena, library: Library) -> ([]string, bool) {
 	sources := library_sources(library)
-	names := memory.arena_allocate_slice(arena, string, len(sources) + len(common_headers)) or { return nil, false }
-	copy(names, sources)
-	copy(names[len(sources):], common_headers[:])
+	runtime: []string
+	switch library {
+	case .Stb_Dxt: runtime = byte_runtime[:]
+	case .Stb_Image, .Stb_Image_Write: runtime = image_runtime[:]
+	}
+	names := memory.arena_allocate_slice(arena, string, len(runtime) + len(sources) + len(common_headers)) or { return nil, false }
+	copy(names, runtime)
+	copy(names[len(runtime):], sources)
+	copy(names[len(runtime)+len(sources):], common_headers[:])
 	return names, true
 }
 
 library_sources :: proc(library: Library) -> []string {
 	switch library {
 	case .Stb_Dxt: return dxt_files[:]
+	case .Stb_Image: return image_files[:]
 	case .Stb_Image_Write: return image_write_files[:]
 	}
 }
 
-dxt_files :: [?]string{"bytes.c", "stb_dxt_entry.c", "stb_dxt.h"}
-
-image_write_files :: [?]string{
-	"modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s",
-	"include/math.h", "stb_image_write_conf.h", "stb_image_write_entry.c", "stb_image_write.h",
+byte_runtime :: [?]string{"bytes.c"}
+image_runtime :: [?]string{
+	"modus_thin_libc_memory.c", "modus_thin_libc.c", "modus_thin_libc_chibicc.s", "include/math.h",
 }
+
+dxt_files :: [?]string{"stb_dxt_entry.c", "stb_dxt.h"}
+image_files :: [?]string{"stb_image_conf.h", "stb_image_entry.c", "stb_image.h"}
+image_write_files :: [?]string{"stb_image_write_conf.h", "stb_image_write_entry.c", "stb_image_write.h"}
