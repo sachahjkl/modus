@@ -798,33 +798,10 @@ test_browser_machine :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	_, ufound := commands.browser_machine_trust_hash_hex(arena, unsigned)
 	testing.expect(t, !ufound)
 
-	// When compiled kernel + console modules exist on disk, test real console.image + .trust assembly.
-	kernel_mod :: "build/tool/work/kernel/kernel.module"
-	dom_term_mod :: "build/tool/work/modules/dom_terminal/dom_terminal.module"
-	if commands.is_regular_file(kernel_mod) && commands.is_regular_file(dom_term_mod) {
-		asm_slab, asm_alloc := os.memory_allocate(64 * 1024 * 1024)
-		testing.expect(t, asm_alloc)
-		if asm_alloc {
-			defer _ = os.memory_free(asm_slab)
-			asm_arena := memory.arena_make(asm_slab)
-			out_img :: "/tmp/modustool_test_console.image"
-			out_trust :: "/tmp/modustool_test_console.image.trust"
-			_ = os.remove(out_img)
-			_ = os.remove(out_trust)
-			defer _ = os.remove(out_img)
-			defer _ = os.remove(out_trust)
-
-			mcount, ibytes, aok := commands.browser_machine_assemble_image(&asm_arena, .Console, kernel_mod, "build/tool/work/modules", out_img)
-			testing.expect(t, aok)
-			testing.expect(t, mcount >= 14)
-			testing.expect(t, ibytes > 1024 * 1024)
-			testing.expect(t, commands.is_regular_file(out_img))
-			testing.expect(t, commands.is_regular_file(out_trust))
-			trust_txt, tok := commands.read_text_file(&asm_arena, out_trust)
-			testing.expect(t, tok)
-			testing.expect_value(t, len(trust_txt), 65) // 64 hex + '\n'
-		}
-	}
+	// The site workflow builds and boots both images from their Lex selections.
+	testing.expect(t, commands.signed_image_matches(ed25519.public_key(seed), signed, kdata[:], mods[:], nil))
+	mdata[0] += 1
+	testing.expect(t, !commands.signed_image_matches(ed25519.public_key(seed), signed, kdata[:], mods[:], nil))
 }
 
 test_install_command_and_disk_image :: proc(t: ^testing.T, arena: ^memory.Arena) {

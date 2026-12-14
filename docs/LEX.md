@@ -373,6 +373,8 @@ Use `modustool boot-run` to test the signed image.
 
 The serial console selections are `catalog.console` and `catalog.release_console`.
 The desktop selections are `catalog.desktop` and `catalog.release_desktop`.
+The browser uses `catalog.browser_desktop` and `catalog.browser_console`.
+For release builds, it uses `catalog.release_browser_desktop` and `catalog.release_browser_console`.
 Each selection resolves the kernel and the ordered module names to the
 `module` entries of the matching recipes. Its `resources` function takes
 the available file names. It returns the signing order from `images.lex`.

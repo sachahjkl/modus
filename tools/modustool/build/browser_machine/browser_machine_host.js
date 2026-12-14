@@ -590,8 +590,9 @@ export function physicalLayout({ kernelBytes, bootImageSize, framebufferWidth, f
     : alignUp(framebufferWidth * framebufferHeight * 4, PAGE_SIZE);
   const framebufferResizeControl = liveResize ? framebuffer + BROWSER_RESIZE_MAX_BYTES : 0;
   const free = framebuffer + framebufferBytes;
-  const total = alignUp(memoryBytes, WEBASSEMBLY_PAGE_SIZE);
-  if (free + 16 * PAGE_SIZE > total) throw new Error("a memory of " + total + " bytes holds no free range after " + free + " bytes");
+  // A larger signed image must not consume the pages promised to the guest.
+  const total = alignUp(free + memoryBytes, WEBASSEMBLY_PAGE_SIZE);
+  if (total > 2 ** 32) throw new RangeError("the machine exceeds the WebAssembly address space");
   return { kernelEnd, record, memoryMap, bootImage, bootEnd, framebuffer, framebufferBytes, framebufferResizeControl, free, total };
 }
 
@@ -625,7 +626,7 @@ function magicMatches(bytes, offset, magic) {
 // its BLAKE3 hash and metadata in system_description. Returns true only when
 // every check succeeds, allowing writeBootRecord to set FileCheck.Boot_Program
 // so root skips re-hashing 10+ MiB inside emulated x86-64.
-export function verifyBootImage(bootImage, trustDescriptionHash) {
+export function verifyBootImage(bootImage, trustDescriptionHash, plan = null) {
   if (!(bootImage instanceof Uint8Array) || bootImage.byteLength < 24) return false;
   if (!(trustDescriptionHash instanceof Uint8Array) || trustDescriptionHash.byteLength !== 32) return false;
   const view = new DataView(bootImage.buffer, bootImage.byteOffset, bootImage.byteLength);
@@ -665,6 +666,7 @@ export function verifyBootImage(bootImage, trustDescriptionHash) {
   if (descEntryCount < 1 || descEntryCount > 4096 || securityVersion < 1 || securityVersion > 64) return false;
   if (description.byteLength !== 24 + descEntryCount * 80) return false;
   const listedResources = resourceCount - 2;
+  let start = null;
   if (descEntryCount - 1 !== moduleCount + listedResources) return false;
 
   // Entry 0 of system_description is always the kernel.
@@ -682,6 +684,14 @@ export function verifyBootImage(bootImage, trustDescriptionHash) {
     if (!bytesEqual(bootImage, item.base + 32, description, descBase + 48, 32)) return false;
     const computed = blake3Hash(item.bytes);
     if (!bytesEqual(computed, 0, description, descBase + 48, 32)) return false;
+    if (expectedKind === 3 && asciiNameOf(bootImage, item.base, 32) === "browser_memory") {
+      if (item.size !== 16 || start !== null) return false;
+      start = new DataView(item.bytes.buffer, item.bytes.byteOffset, item.size);
+    }
+  }
+  if (plan && start) {
+    plan.pages = start.getBigUint64(0, true);
+    plan.pictures = start.getBigUint64(8, true);
   }
   return true;
 }
@@ -689,7 +699,11 @@ export function verifyBootImage(bootImage, trustDescriptionHash) {
 // writeBootRecord writes the boot record and its memory map: what the
 // boot program writes on a machine of x86-64. The memory of the kernel and
 // the framebuffer are in no range, as the firmware lists no device memory.
-export function writeBootRecord(memory, layout, { bootImage = null, bootImageSize, framebufferWidth, framebufferHeight, startNanoseconds, trustDescriptionHash = null, keyboardLayoutHint = BrowserKeyboardLayoutHint.None }) {
+export function writeBootRecord(memory, layout, options) {
+  return writeCheckedRecord(memory, layout, options, verifyBootImage(options.bootImage, options.trustDescriptionHash));
+}
+
+function writeCheckedRecord(memory, layout, { bootImageSize, framebufferWidth, framebufferHeight, startNanoseconds, trustDescriptionHash = null, keyboardLayoutHint = BrowserKeyboardLayoutHint.None }, verified) {
   const view = new DataView(memory.buffer);
   const u64 = (address, value) => view.setBigUint64(address, BigInt(value), true);
   const u32 = (address, value) => view.setUint32(address, value, true);
@@ -747,7 +761,7 @@ export function writeBootRecord(memory, layout, { bootImage = null, bootImageSiz
   if (trustDescriptionHash && trustDescriptionHash.length === 32) {
     const trust = field("trust");
     new Uint8Array(memory.buffer, trust + BOOT_TRUST_OFFSETS.description_hash, 32).set(trustDescriptionHash);
-    if (bootImage && verifyBootImage(bootImage, trustDescriptionHash)) {
+    if (verified) {
       u64(trust + BOOT_TRUST_OFFSETS.verifier, Verifier.Boot_Program);
       u64(trust + BOOT_TRUST_OFFSETS.key_kind, SigningKeyKind.Test);
       u64(trust + BOOT_TRUST_OFFSETS.file_check, FileCheck.Boot_Program);
@@ -1490,16 +1504,13 @@ export const BOOT_STAGE_SENTENCES = Object.freeze({
 });
 // The line of the kernel when it starts the root service.
 export const ROOT_SERVICE_STAGE_LINE = "kernel: boot: kernel: root service: ";
-// The key tags of the log facts that end a stage: the first 3 bytes of the
-// fact key, which the serial line of a fact writes after the module tag
-// (log_facts.md, "The serial port"). A host test of the tool computes each
-// one from its fact type.
+// The site boots both selections with the same tracker as the page.
 export const BOOT_STAGE_FACT_TAGS = {
-  "root::Boot_Image_Agrees": "9bf297",
+  "root::Boot_Image_Agrees": "25a624",
   "root::Image_Checked_At_Load": "671a58",
-  "root::Process_Started": "526e32",
-  "root::Process_Started_With_Terminal": "a29438",
-  "compositor::First_Frame": "cd3633",
+  "root::Process_Started": "c1ebf5",
+  "root::Process_Started_With_Terminal": "ca64f1",
+  "console::Ready": "8505be",
 };
 Object.freeze(BOOT_STAGE_FACT_TAGS);
 // The serial line of a fact: the process, the module tag, the key tag, and
@@ -1538,7 +1549,7 @@ export class BootStageTracker {
     if (named("root::Boot_Image_Agrees") || named("root::Image_Checked_At_Load")) this.enter(BootStage.Services);
     else if (this.desktop && named("root::Process_Started") && values === hexadecimalOf("compositor")) this.enter(BootStage.Desktop);
     else if (!this.desktop && named("root::Process_Started_With_Terminal") && values === hexadecimalOf("console")) this.enter(BootStage.Console);
-    else if (this.desktop && named("compositor::First_Frame")) this.enter(BootStage.Ready);
+    else if (this.desktop && named("console::Ready") && values === "") this.enter(BootStage.Ready);
   }
   // consoleLine reads a line of COM2: the first line of the prompt ends
   // the start of a console image.
@@ -1693,24 +1704,31 @@ export class BrowserMachine {
     this.memory = instance.exports.memory;
     // The top of the shadow stack, before the first call.
     this.stackTop = instance.exports.__stack_pointer.value;
+    const plan = {};
+    const verified = verifyBootImage(this.bootImage, this.trustDescriptionHash, plan);
+    if (this.framebufferWidth && this.framebufferHeight && plan.pages === undefined) {
+      throw new Error("the desktop needs a verified browser_memory resource");
+    }
+    const pictureBytes = alignUp(this.framebufferWidth * this.framebufferHeight * 4, PAGE_SIZE);
+    const startBytes = (plan.pages ?? 0n) * BigInt(PAGE_SIZE) + (plan.pictures ?? 0n) * BigInt(pictureBytes);
+    if (startBytes >= 1n << 32n) throw new Error("the start rows exceed the WebAssembly address space");
     this.layout = physicalLayout({
       kernelBytes: this.memory.buffer.byteLength,
       bootImageSize: this.bootImage.length,
       framebufferWidth: this.framebufferWidth,
       framebufferHeight: this.framebufferHeight,
-      memoryBytes: this.memoryMebibytes * 1048576,
+      memoryBytes: this.memoryMebibytes * 1048576 + Number(startBytes),
     });
     this.memory.grow((this.layout.total - this.memory.buffer.byteLength) / WEBASSEMBLY_PAGE_SIZE);
     new Uint8Array(this.memory.buffer, this.layout.bootImage, this.bootImage.length).set(this.bootImage);
-    const record = writeBootRecord(this.memory, this.layout, {
-      bootImage: this.bootImage,
+    const record = writeCheckedRecord(this.memory, this.layout, {
       bootImageSize: this.bootImage.length,
       framebufferWidth: this.framebufferWidth,
       framebufferHeight: this.framebufferHeight,
       startNanoseconds: this.clockNanoseconds(),
       trustDescriptionHash: this.trustDescriptionHash,
       keyboardLayoutHint: this.keyboardLayoutHint,
-    });
+    }, verified);
     this.state = MachineState.Running;
     this.call(() => this.instance.exports.entry(record));
   }

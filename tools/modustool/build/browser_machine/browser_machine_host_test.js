@@ -36,7 +36,7 @@ const tracker = (desktop) => {
 {
   const { value, seen } = tracker(true);
   value.serialLine("[compositor] #3d2ffd19:" + tag("root::Boot_Image_Agrees"));
-  value.serialLine("[root] #3d2ffd19:" + tag("compositor::First_Frame"));
+  value.serialLine("[root] #3d2ffd19:" + tag("console::Ready"));
   expect(seen.length === 1, "the tag of a fact of another process changed the stage: " + seen.join(","));
 }
 
@@ -63,8 +63,8 @@ const tracker = (desktop) => {
   value.serialLine("[root] #3d2ffd19:" + tag("root::Process_Started") + " " + hex("compositor"));
   value.serialLine(host.ROOT_SERVICE_STAGE_LINE + "1 us");
   value.serialLine("[root] #3d2ffd19:" + tag("root::Process_Started") + " " + hex("compositor"));
-  value.serialLine("[compositor] #22af003a:" + tag("compositor::First_Frame"));
-  value.serialLine("[compositor] #22af003a:" + tag("compositor::First_Frame"));
+  value.serialLine("[console] #22af003a:" + tag("console::Ready"));
+  value.serialLine("[console] #22af003a:" + tag("console::Ready"));
   expect(seen.join(",") === "kernel,image_check,services,desktop,ready", "the stages of a desktop: " + seen.join(","));
 }
 
@@ -73,7 +73,7 @@ const tracker = (desktop) => {
   const { value, seen } = tracker(false);
   value.serialLine(host.ROOT_SERVICE_STAGE_LINE + "1 us");
   value.serialLine("[root] #3d2ffd19:" + tag("root::Boot_Image_Agrees") + " 10");
-  value.serialLine("[compositor] #22af003a:" + tag("compositor::First_Frame"));
+  value.serialLine("[console] #22af003a:" + tag("console::Ready"));
   value.serialLine("[root] #3d2ffd19:" + tag("root::Process_Started") + " " + hex("console"));
   value.consoleLine('{"t":"clr"}');
   expect(seen.join(",") === "kernel,image_check,services", "the console before its start: " + seen.join(","));
@@ -94,7 +94,7 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
 // A line of a later stage moves past the stages before it, once.
 {
   const { value, seen } = tracker(true);
-  value.serialLine("[compositor] #22af003a:" + tag("compositor::First_Frame"));
+  value.serialLine("[console] #22af003a:" + tag("console::Ready"));
   value.serialLine("[root] #3d2ffd19:" + tag("root::Boot_Image_Agrees") + " 10");
   expect(seen.join(",") === "kernel,ready", "a later stage first: " + seen.join(","));
 }
@@ -380,6 +380,20 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
 
   const consoleLayout = host.physicalLayout({ kernelBytes: 65536, bootImageSize: 4096, framebufferWidth: 0, framebufferHeight: 0, memoryBytes: 128 * 1024 * 1024 });
   expect(consoleLayout.framebufferResizeControl === 0, "console layout with no framebuffer skips live resize control page");
+  let overflow = false;
+  try {
+    host.physicalLayout({ kernelBytes: 65536, bootImageSize: 4096, framebufferWidth: 0, framebufferHeight: 0, memoryBytes: 2 ** 32 - 65536 });
+  } catch (issue) {
+    overflow = issue instanceof RangeError;
+  }
+  expect(overflow, "the address space includes the kernel, records and image");
+
+  const guestBytes = 128 * 1024 * 1024;
+  for (const bootImageSize of [4095, 4096, 4097, guestBytes + 1]) {
+    const plan = host.physicalLayout({ kernelBytes: 65536, bootImageSize, framebufferWidth: 1280, framebufferHeight: 800, memoryBytes: guestBytes });
+    expect(plan.total % 65536 === 0, "linear memory uses whole WebAssembly pages");
+    expect(plan.total - plan.free >= guestBytes && plan.total - plan.free < guestBytes + 65536, "reserved ranges leave the full guest budget");
+  }
 
   const layout = host.physicalLayout({ kernelBytes: 65536, bootImageSize: 4096, framebufferWidth: 1000, framebufferHeight: 640, memoryBytes: 64 * 1024 * 1024 });
   expect(layout.framebufferResizeControl === layout.framebuffer + host.BROWSER_RESIZE_MAX_BYTES, "live resize control page sits at framebuffer + BROWSER_RESIZE_MAX_BYTES");
@@ -607,12 +621,16 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
   const sigPayload = new Uint8Array(64).fill(0x5a);
   const sigHash = host.blake3Hash(sigPayload);
 
-  // Build system_description: 24-byte header + 2 entries (kernel + root).
-  const desc = new Uint8Array(24 + 2 * 80);
+  const budget = new Uint8Array(16);
+  const counts = new DataView(budget.buffer);
+  counts.setBigUint64(0, 53196n, true);
+  counts.setBigUint64(8, 2n, true);
+  const budgetHash = host.blake3Hash(budget);
+  const desc = new Uint8Array(24 + 3 * 80);
   const descView = new DataView(desc.buffer);
   desc.set(enc.encode(host.SYSTEM_DESCRIPTION_FORMAT_MAGIC), 0);
   descView.setUint32(8, host.SYSTEM_DESCRIPTION_FORMAT_VERSION, true);
-  descView.setUint32(12, 2, true); // entry_count: kernel + root
+  descView.setUint32(12, 3, true); // kernel, root, browser_memory
   descView.setUint32(16, 1, true); // security_version
   descView.setUint32(20, 0, true);
   writeName(desc, 24, "kernel");
@@ -621,18 +639,23 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
   descView.setUint32(24 + 80 + 32, 2, true); // Module
   descView.setBigUint64(24 + 80 + 40, BigInt(modPayload.byteLength), true);
   desc.set(modHash, 24 + 80 + 48);
+  const resource = 24 + 2 * 80;
+  writeName(desc, resource, "browser_memory");
+  descView.setUint32(resource + 32, 3, true);
+  descView.setBigUint64(resource + 40, 16n, true);
+  desc.set(budgetHash, resource + 48);
   const descHash = host.blake3Hash(desc);
 
-  // Build boot_image: 24-byte header + 3 entries (root, description, signature) + payloads.
+  const budgetOff = 16384;
   const modOff = 4096;
   const descOff = 8192;
   const sigOff = 12288;
-  const bootImage = new Uint8Array(16384);
+  const bootImage = new Uint8Array(20480);
   const imgView = new DataView(bootImage.buffer);
   bootImage.set(enc.encode(host.BOOT_IMAGE_FORMAT_MAGIC), 0);
   imgView.setUint32(8, host.BOOT_IMAGE_FORMAT_VERSION, true);
   imgView.setUint32(12, 1, true); // 1 module
-  imgView.setUint32(16, 2, true); // 2 resources (description + signature)
+  imgView.setUint32(16, 3, true);
   imgView.setUint32(20, 0, true);
   const putImgEntry = (idx, name, hash, off, size) => {
     const base = 24 + idx * 80;
@@ -642,13 +665,19 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
     imgView.setBigUint64(base + 72, BigInt(size), true);
   };
   putImgEntry(0, "root", modHash, modOff, modPayload.byteLength);
-  putImgEntry(1, "system_description", descHash, descOff, desc.byteLength);
-  putImgEntry(2, "system_description_signature", sigHash, sigOff, sigPayload.byteLength);
+  putImgEntry(1, "browser_memory", budgetHash, budgetOff, budget.length);
+  bootImage.set(budget, budgetOff);
+  putImgEntry(2, "system_description", descHash, descOff, desc.byteLength);
+  putImgEntry(3, "system_description_signature", sigHash, sigOff, sigPayload.byteLength);
   bootImage.set(modPayload, modOff);
   bootImage.set(desc, descOff);
   bootImage.set(sigPayload, sigOff);
 
-  expect(host.verifyBootImage(bootImage, descHash), "valid synthetic boot image passes host BLAKE3 verification");
+  const plan = {};
+  bootImage[budgetOff] ^= 1;
+  expect(!host.verifyBootImage(bootImage, descHash, plan) && plan.pages === undefined, "a damaged plan cannot allocate memory");
+  bootImage[budgetOff] ^= 1;
+  expect(host.verifyBootImage(bootImage, descHash, plan) && plan.pages === 53196n && plan.pictures === 2n, "verified start budget");
 
   const layout = host.physicalLayout({ kernelBytes: 65536, bootImageSize: bootImage.byteLength, framebufferWidth: 0, framebufferHeight: 0, memoryBytes: 16 * 1024 * 1024 });
   const memory = { buffer: new ArrayBuffer(layout.total) };

@@ -469,7 +469,7 @@ append_required_desktop_resources :: proc(arena: ^memory.Arena, extra_res: ^coll
 }
 
 // Test grants are already in the output. Only base files come from the catalog.
-select_desktop_resources :: proc(arena: ^memory.Arena, names: []string, base: []Boot_Image_File, output: ^collections.Array(Boot_Image_File)) -> bool {
+select_image_resources :: proc(arena: ^memory.Arena, names: []string, base: []Boot_Image_File, output: ^collections.Array(Boot_Image_File)) -> bool {
 	selected := 0
 	for name in names {
 		if name == "image_tree" {
@@ -532,7 +532,7 @@ image_tree_is_reserved_boot_record :: proc(name: string) -> bool {
 	case "system_description", "system_description_signature",
 		"start_list", "rescue_list", "replacement_list",
 		"default_plan_values", "test_plan_values",
-		"measure_run", "modus_source", "image_tree", source_trust.RESOURCE:
+		"browser_memory", "measure_run", "modus_source", "image_tree", source_trust.RESOURCE:
 		return true
 	}
 	return false

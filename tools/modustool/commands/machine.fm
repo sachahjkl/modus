@@ -1216,7 +1216,7 @@ build_desktop_scenario_volume :: proc(
 		if no_block_devices || len(wifi_bundle) == 0 do return "", 0, false
 		if collections.append(&extra_res, Boot_Image_File{name = "intel_wifi_profile", data = wifi_record}) != .None do return "", 0, false
 	}
-	if !select_desktop_resources(arena, desktop.resources, collections.to_slice(&base), &extra_res) {
+	if !select_image_resources(arena, desktop.resources, collections.to_slice(&base), &extra_res) {
 		err_str("modustool: the desktop resources do not match images.lex\n")
 		return "", 0, false
 	}

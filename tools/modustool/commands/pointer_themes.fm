@@ -309,7 +309,7 @@ pointer_theme_build :: proc(arena: ^memory.Arena, path, source: string) -> ([]u8
 	return bytes, true
 }
 
-append_pointer_themes :: proc(arena: ^memory.Arena, files: ^collections.Array(Boot_Image_File)) -> bool {
+append_pointer_themes :: proc(arena: ^memory.Arena, files: ^collections.Array(Boot_Image_File), first_only := false) -> bool {
 	source, has_source := os.lookup_env("POINTER_THEME_SOURCE", memory.arena_allocator(arena))
 	for path, index in ([2]string{"resources/pointers/posy.manifest", "resources/pointers/system.manifest"}) {
 		// Public images omit the non-commercial owner theme.
@@ -320,6 +320,7 @@ append_pointer_themes :: proc(arena: ^memory.Arena, files: ^collections.Array(Bo
 		}
 		if collections.append(files, Boot_Image_File{name = pointer_pictures.RESOURCE_PREFERENCE[index], data = bytes}) != .None do return false
 		out_fmt(arena, "modustool: {}: {} bytes\n", path, len(bytes))
+		if first_only do return true
 	}
 	return true
 }

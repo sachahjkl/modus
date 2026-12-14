@@ -1873,7 +1873,8 @@ The site workflow (`glossary/project.md`), `.github/workflows/site.yml`, runs at
 | build | `nix develop -c modustool check` | Check the sources |
 | build | `nix develop -c modustool build --release` | Build all modules and the separate boot test image |
 | build | `nix develop -c modustool build desktop --release` | Build the normal desktop image for the site |
-| build | `nix develop -c modustool browser-machine console-boot --release` | Build the browser machine images and check the console |
+| build | `nix develop -c modustool browser-machine boot --release` | Build the browser desktop and check its keyboard and framebuffer |
+| build | `nix develop -c modustool browser-machine console-boot --release` | Build the browser console and check COM2 |
 | build | `nix develop -c modustool site` | The site in `build/site`; a failed check stops the run, and the site of the last run stays online |
 | build | `actions/upload-pages-artifact@v5.0.0` | `build/site` as the artifact of GitHub Pages |
 | deploy | `actions/deploy-pages@v5.0.1` | The artifact online, in the environment `github-pages` |

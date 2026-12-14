@@ -24,6 +24,7 @@ jobs:
       - run: nix develop -c modustool check
       - run: nix develop -c modustool build --release
       - run: nix develop -c modustool build desktop --release
+      - run: nix develop -c modustool browser-machine boot --release
       - run: nix develop -c modustool browser-machine console-boot --release
       - run: nix develop -c modustool site
       - uses: actions/upload-pages-artifact@v5.0.0
