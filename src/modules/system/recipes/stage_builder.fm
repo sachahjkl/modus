@@ -181,6 +181,8 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	}
 	sizes: [pr.MAX_RECIPE_INPUTS]u64
 	text_size := u64(0)
+	workload := system.image_resource_find(builder_image, builder.STAGE_WORKLOAD)
+	workload_bytes := u64(0)
 	for index in order[:order_count] {
 		if sizes[index], refusal = stage_object_size(sandbox.inputs[index].hash); refusal != .None {
 			return nil, refusal
@@ -189,6 +191,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 			return nil, .Input_Too_Large
 		}
 		text_size += sizes[index]
+		if workload != nil && workload.hash == sandbox.inputs[index].hash do workload_bytes = sizes[index]
 	}
 	text_bytes: []u8
 	if stage_build.text_memory, text_bytes, refusal = stage_memory_make(text_size); refusal != .None {
@@ -208,7 +211,7 @@ stage_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec) -
 	work_capacity := min(max(text_size * STAGE_WORK_BYTES_FOR_EACH_TEXT_BYTE, STAGE_WORK_BYTES_LEAST), STAGE_WORK_FIRST_BYTES_MOST)
 	capacity := min(max(text_size * STAGE_OUTPUT_BYTES_FOR_EACH_TEXT_BYTE, STAGE_OUTPUT_FIRST_BYTES_LEAST), recipes_core.OUTPUT_BYTES_MOST)
 	// Every retry spends the same build budget.
-	deadline := system.time() + builder.BUILD_TIME_BOUND_MILLISECONDS
+	deadline := system.time() + builder.stage_time_bound(workload_bytes)
 	grew_output := false
 	for {
 		work_bytes: []u8

@@ -149,9 +149,28 @@ before binding the runtime to native operations.
 
 M2 splits each macro argument at the equals sign. Copy these strings
 to the stack so the executable segment stays read-only. Mes reads
-the pinned `mes/module/mes/boot.scm` from the first stage archive record.
-The remaining bytes are standard input. The loader selects that input
-through `MES_BOOT=boot.scm`. The stage has no clock or host file access.
+the pinned `mes/module/mes/boot.scm` from a closed stage archive.
+A record named `stdin` selects `MES_BOOT=boot.scm` for the Scheme test.
+The compiler archive supplies mescc, its Scheme modules, nyacc and C
+source instead. Each open gets a separate cursor. The only writable
+path is `result.M1`, backed by the stage output. No path reaches the host.
+Compile the archive reader with Mes itself. This keeps file lengths,
+duplicate checks and port state in C rather than assembly.
+
+The compiler receives a NUL-terminated argument vector as a recipe
+input. The input selects the unit, include roots and target macros.
+The executable stays identical across units. The TinyCC AMD64 source
+uses a separate declaration and assignment for the stack temporary.
+Check the entire translation against an independent Mes build before
+linking it.
+
+The signed image selects one workload by its content hash. Only a
+recipe reading that exact object receives the extra compilation time.
+The AMD64 generator and its headers took 28.39 seconds for 379,216
+bytes on the host and 344.46 seconds in modus. Budget one second
+per KiB of the signed workload
+in addition to the usual build time. Retries share the same deadline.
+An untrusted recipe cannot increase its time by padding its input.
 
 M2 emits absolute pointers for two static arrays. An address inside the
 reference executable cannot name the writable copy in a stage. Bind

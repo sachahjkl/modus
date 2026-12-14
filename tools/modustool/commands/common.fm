@@ -125,6 +125,8 @@ Toolchain :: struct {
 	ovmf_vars:           string,
 	stage0_posix_source: string,
 	mes_source: string,
+	nyacc_source: string,
+	tcc_source: string,
 }
 
 // ============================================================================
@@ -509,6 +511,8 @@ discover_toolchain :: proc(arena: ^memory.Arena) -> Toolchain {
 	tc.ovmf_vars, _ = os.lookup_env("OVMF_VARS", alloc)
 	tc.stage0_posix_source, _ = os.lookup_env("STAGE0_POSIX_SOURCE", alloc)
 	tc.mes_source, _ = os.lookup_env("MES_SOURCE", alloc)
+	tc.nyacc_source, _ = os.lookup_env("NYACC_SOURCE", alloc)
+	tc.tcc_source, _ = os.lookup_env("TCC_SOURCE", alloc)
 	return tc
 }
 

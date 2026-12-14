@@ -26,6 +26,7 @@
 #import "modus:contract/modus_source"
 #import "modus:wifi_profile"
 #import "modus:contract/byte_order"
+stage_contract :: #import "modus:contract/builder"
 
 #import "std:bytes"
 #import "std:collections"
@@ -899,7 +900,7 @@ stage_inputs :: proc(arena: ^memory.Arena, tc: Toolchain, resources: ^collection
 	for name in ([?]string{"ELF-amd64.hex2", "M0_AMD64.hex2", "hex1_AMD64.hex0", "cc_amd64.M1"}) {
 		path := join_path(arena, folder, name) or { return {}, false }
 		bytes := read_file_bytes(arena, path) or { return {}, false }
-		if name == "cc_amd64.M1" && !native_cc_sources(arena, tc.stage0_posix_source, tc.mes_source, bytes, resources) do return {}, false
+		if name == "cc_amd64.M1" && !native_cc_sources(arena, tc, bytes, resources) do return {}, false
 		if collections.append(resources, Boot_Image_File{name = name, data = bytes}) != .None do return {}, false
 	}
 	if collections.append(resources, Boot_Image_File{name = "bad_label.hex2", data = transmute([]u8)string("%missing\n")}) != .None do return {}, false
@@ -917,6 +918,7 @@ build_console_scenario_volume :: proc(
 	desktop_probe: Boot_Image_File = {},
 	desktop_reference: []u8 = nil,
 	scenario: Console_Test = .None,
+	stage_bound: ^i64 = nil,
 	libraries: []string = nil,
 	native_library: bool = false,
 	library_batch_out: ^Library_Batch = nil,
@@ -953,6 +955,11 @@ build_console_scenario_volume :: proc(
 	extra := collections.array_make(Boot_Image_File, 0, memory.arena_allocator(arena))
 	if scenario == .Stages {
 		seed_module := stage_inputs(arena, tc, &extra) or { return "", 0, false }
+		for file in collections.to_slice(&extra) {
+			if file.name == stage_contract.STAGE_WORKLOAD && stage_bound != nil {
+				stage_bound^ = i64(stage_contract.stage_time_bound(u64(len(file.data))))
+			}
+		}
 		if collections.append(&bmods, seed_module) != .None do return "", 0, false
 		mod_slice = collections.to_slice(&bmods)
 		rows[1].name = "bootstrap_chain"
@@ -1393,7 +1400,7 @@ wait_for_build :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, opts: Cli_Opti
 	return true
 }
 
-boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol, memory_mib: string, mcnt, native_size: int, scenario: Console_Test = .None) -> bool {
+boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options, work_dir, vol, memory_mib: string, mcnt, native_size: int, scenario: Console_Test = .None, stage_bound: i64 = 0) -> bool {
 	formula := native_size > 0
 	since := os.monotonic_nanoseconds()
 	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
@@ -1436,14 +1443,16 @@ boot_console_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 		// Reset the stall bound at each compiler boundary.
 		bound := timeout_ms if opts.timeout_seconds > 0 else i64(120_000)
 		offset := 0
-		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
-			offset = qemu_session_wait_for(arena, &sess, marker, offset, bound) or {
+		for marker in ([?]string{"[bootstrap_chain] native M2-Planet assembly bytes", "[bootstrap_chain] M2-Planet generation one bytes", "[bootstrap_chain] M2-Planet fixed point bytes", "[bootstrap_chain] identical M2-Planet modules", "[bootstrap_chain] GNU Mes assembly bytes", "[bootstrap_chain] GNU Mes evaluated 20 + 22 = 42", "[bootstrap_chain] mescc AMD64 assembly bytes", "[bootstrap_chain] TinyCC AMD64 generator bytes", "[bootstrap_chain] seed module bytes", "[bootstrap_chain] verified host bootstrap size", "[bootstrap_chain] seed built the bootstrap module", "[bootstrap_chain] driver source bytes", "[bootstrap_chain] verified native stages"}) {
+			wait := bound
+			if marker == "[bootstrap_chain] TinyCC AMD64 generator bytes" && opts.timeout_seconds == 0 do wait += stage_bound
+			offset = qemu_session_wait_for(arena, &sess, marker, offset, wait) or {
 				print_session_failure(arena, "stages", &sess)
 				return false
 			}
 			formula_phase(arena, &since, marker)
 		}
-		out_str("modustool: [PASS] stages: hex0 through native M2-Planet, GNU Mes and Formula, compiler fixed point and cache hits\n")
+		out_str("modustool: [PASS] stages: hex0 through native M2-Planet, GNU Mes, mescc and Formula, compiler fixed point and cache hits\n")
 	}
 	if scenario == .Recipes {
 		// Each cache hit proves that another isolated build finished.
@@ -3639,8 +3648,9 @@ run_machine_stages :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Option
 	// The seed proof must also work on a host without a C toolchain.
 	tools := tc
 	tools.clang_bin, tools.chibicc_bin, tools.lld_bin, tools.nasm_bin = "", "", "", ""
-	volume, count, ok := build_console_scenario_volume(arena, tools, folder, opts.release, opts.jobs, opts.clean, scenario = .Stages)
-	return ok && boot_console_volume(arena, tc, opts, folder, volume, "4096", count, 0, scenario = .Stages)
+	stage_bound: i64
+	volume, count, ok := build_console_scenario_volume(arena, tools, folder, opts.release, opts.jobs, opts.clean, scenario = .Stages, stage_bound = &stage_bound)
+	return ok && boot_console_volume(arena, tc, opts, folder, volume, "4096", count, 0, scenario = .Stages, stage_bound = stage_bound)
 }
 
 run_machine_recipes :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {

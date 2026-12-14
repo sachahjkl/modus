@@ -14,63 +14,78 @@ mov_rbx,rax
 lea_rax,[rip+DWORD] %GLOBAL_STORAGE_template_name_buf
 mov_[rbx],rax
 
-# Read the stage archive header before the Scheme loader sees any text.
-'4C89D04C29C84883F810' '0F82' %M2_error
-'B9' %Mes_boot_end>Mes_boot
-'48FFC9' # archive names omit the NUL
-'493909' '0F85' %M2_error
-'4883E8104839C8' '0F82' %M2_error
-'4829C8498B51084839D0' '0F82' %M2_error
-'498D7910'
-'488D35' %Mes_boot
-'F3A6' '0F85' %M2_error
-'4989F94C89D04989FA4901D2' # boot cursor, saved end, boot end
-'415250' # [r11-40] stdin cursor, [r11-48] stdin end
+# Validate every archive record before starting either loader.
+'4889E54D29CA41514152'
+call %FUNCTION_stage_start
+'4889EC4885C0' '0F88' %M2_error
+'0F84' %Mes_expression
 
+# Allow the six setenv calls of mescc.scm, NYACC_TRACE and the terminator.
+'6A006A006A006A006A006A006A006A00'
+'488D05' %Mes_stack
+'50'
+'488D05' %Mes_path
+'50'
+'488D05' %Mes_prefix
+'504889E2'
+lea_rax,[rip+DWORD] %GLOBAL_stage_argc
+'4889E5FF30'
+lea_rax,[rip+DWORD] %GLOBAL_stage_argv
+'FF3052'
+jmp %Mes_start
+
+:Mes_expression
 '6A00'
 '488D05' %Mes_environment
-'50'
-'4889E2'
-'6A00'
+'504889E26A00'
 '488D05' %Mes_name
 '50'
-'4889E04889E56A015052' # argc, argv, envp
+'4889E04889E56A015052'
+:Mes_start
 call %FUNCTION___init_io
 jmp %M2_main
 
 :Mes_environment
 "MES_BOOT=boot.scm"
+:Mes_stack
+"MES_STACK=60000"
+:Mes_path
+"GUILE_LOAD_PATH=module:nyacc/module"
+:Mes_prefix
+"MES_PREFIX=."
 :Mes_name
 "mes"
-:Mes_boot
-"mes/module/mes/boot.scm"
-:Mes_boot_end
+
 
 :M2_dispatch
 '4883F802' '0F84' %Mes_open
+'4883F815' '0F84' %Mes_open
 '4885C0' '0F84' %Mes_read
-'483DE4000000' '0F84' %Mes_no_clock
+'4883F801' '0F84' %Mes_write
+'483DE4000000' '0F84' %Mes_unavailable
+'4883F810' '0F84' %Mes_unavailable
 jmp %M2_io
 
+# These calls cross from the libc assembly convention to M2's stack ABI.
 :Mes_open
-'4885F6' '0F85' %M2_error
-'488D35' %Mes_boot
-'B9' %Mes_boot_end>Mes_boot
-'F3A6' '0F85' %M2_error
-'B803000000C3' # first descriptor after the three standard streams
-
+'5541554889E5505756'
+call %FUNCTION_stage_open
+jmp %Mes_return
 :Mes_read
-'4885FF' '0F84' %Mes_stdin
+'5541554889E5575652'
+call %FUNCTION_stage_read
+:Mes_return
+'4889EC415D5DC3'
+
+:Mes_write
+'4885D2' '0F88' %M2_error
+lea_rax,[rip+DWORD] %GLOBAL_stage_argc
+'48833800' '0F84' %M2_write
 '4883FF03' '0F85' %M2_error
-'31FF'
-jmp %M2_read
+lea_rax,[rip+DWORD] %GLOBAL_stage_output
+'483938' '0F85' %M2_error
+'BF01000000'
+jmp %M2_write
 
-:Mes_stdin
-# Both streams use the bounded read operation with independent cursors.
-'4D874BD84D8753D0'
-call %M2_read
-'4D874BD84D8753D0'
-ret
-
-:Mes_no_clock
-'48C7C0DAFFFFFFC3' # -ENOSYS
+:Mes_unavailable
+'48C7C0DAFFFFFFC3' # -ENOSYS: no clock or terminal

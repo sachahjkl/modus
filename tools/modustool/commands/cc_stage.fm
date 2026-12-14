@@ -39,7 +39,8 @@ compiler_line :: proc(text: ^strings.Builder, line: string) -> bool {
 
 // Only splice the audited revision. An upstream change needs a fresh
 // check of the register allocation and every use of a writable cell.
-native_cc_sources :: proc(arena: ^memory.Arena, folder, mes: string, upstream: []u8, resources: ^collections.Array(Boot_Image_File)) -> bool {
+native_cc_sources :: proc(arena: ^memory.Arena, tc: Toolchain, upstream: []u8, resources: ^collections.Array(Boot_Image_File)) -> bool {
+	folder, mes := tc.stage0_posix_source, tc.mes_source
 	hash := blake3_hex(arena, blake3.hash(upstream)) or { return false }
 	if hash != "3299410e3398104bd87ebbf1051a85122cd87745c306965ef50b4f5b0fe83271" do return false
 	adapter := read_file_bytes(arena, "src/bootstrap/cc_amd64/stage.M1") or { return false }
@@ -90,7 +91,7 @@ native_cc_sources :: proc(arena: ^memory.Arena, folder, mes: string, upstream: [
 	   !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/bootstrap.M1", "m2_defs.M1", resources) ||
 	   !m2_preamble(arena, folder, "M2libc/amd64/amd64_defs.M1", "src/bootstrap/M2/mes.M1", "mes_defs.M1", resources) ||
 	   !m2_preamble(arena, mes, "lib/m2/x86_64/x86_64_defs.M1", "src/bootstrap/M2/scheme.M1", "scheme_defs.M1", resources) ||
-	   !mes_translation_unit(arena, mes, resources) do return false
+	   !mes_translation_unit(arena, mes, resources) || !mes_sources(arena, mes, tc.nyacc_source, tc.tcc_source, resources) do return false
 	if collections.append(resources, Boot_Image_File{name = "stage_end.hex2", data = transmute([]u8)string("\n:MODULE_end\n")}) != .None do return false
 	return collections.append(resources, Boot_Image_File{name = "M2-0.c", data = input}) == .None
 }
@@ -216,17 +217,9 @@ mes_translation_unit :: proc(arena: ^memory.Arena, folder: string, resources: ^c
 	input := transmute([]u8)strings.to_string(&source)
 	digest := blake3_hex(arena, blake3.hash(input)) or { return false }
 	if digest != "ed1c23eaa28b236f46637cc5fe40e3d066d191235ca2d7dab50a94398aef3bcc" do return false
-	boot_name :: "mes/module/mes/boot.scm"
-	boot_path := join_path(arena, folder, boot_name) or { return false }
-	boot := read_file_bytes(arena, boot_path) or { return false }
-	header: [16]u8
-	write_u64_le(header[:], 0, len(boot_name))
-	write_u64_le(header[:], 8, u64(len(boot)))
-	record := strings.builder_make(0, memory.arena_allocator(arena))
-	if !sb_append_str(&record, string(header[:])) || !sb_append_str(&record, boot_name) || !sb_append_str(&record, string(boot)) do return false
-	if collections.append(resources, Boot_Image_File{name = "boot.scm", data = transmute([]u8)strings.to_string(&record)}) != .None do return false
-	if collections.append(resources, Boot_Image_File{name = "expression.scm", data = transmute([]u8)string("(core:display (+ 20 22))\n")}) != .None do return false
-	return collections.append(resources, Boot_Image_File{name = "mes.c", data = input}) == .None
+	ports := read_file_bytes(arena, "src/bootstrap/M2/files.c") or { return false }
+	if !sb_append_str(&source, "\n") || !sb_append_str(&source, string(ports)) do return false
+	return collections.append(resources, Boot_Image_File{name = "mes.c", data = transmute([]u8)strings.to_string(&source)}) == .None
 }
 
 // Keep the two upstream calling conventions separate. Both use the same
