@@ -105,17 +105,25 @@ receive_polls_the_first_closed_buffer :: proc(t: ^testing.T) {
 		testing.expect(t, receive_alive(dma) == .Bad_Packet)
 	}
 	packet[1] = 0x8000_0001
+	packet[5] = 0x0900
 	results := [?]u32{0, 0xdead, 0xcafe_0000, max(u32)}
 	for result in results {
 		packet[2] = result
 		testing.expect(t, receive_alive(dma) == .Firmware_Error)
 	}
 	packet[2] = 0xcafe
-	for subtype in ([?]u32{0, 4, 8, 10, 255}) {
-		packet[5] = subtype
-		testing.expect(t, receive_alive(dma) == .Firmware_Error)
+	// Reject WoWLAN, swapped bytes and nonzero subtypes for both stages.
+	for pair in ([?]u32{0, 1, 9, 0x0500, 0x0101, 0x0901, 0x01ff, 0x09ff, 0xff00, 0xffff}) {
+		packet[5] = pair
+		testing.expect(t, receive_alive(dma, .Init) == .Firmware_Error)
+		testing.expect(t, receive_alive(dma, .Runtime) == .Firmware_Error)
+		testing.expect(t, packet[5] == pair && closed^ == 1)
 	}
-	packet[5] = 9
+	packet[5] = 0x0100
+	testing.expect(t, receive_alive(dma, .Init) == .Firmware_Error)
+	testing.expect(t, receive_alive(dma, .Runtime) == .None)
+	packet[5] = 0x0900
+	testing.expect(t, receive_alive(dma, .Runtime) == .Firmware_Error)
 	testing.expect(t, receive_alive(dma) == .None)
 	closed^ = 8
 	packet[0] |= 0xe000_0000
@@ -143,7 +151,7 @@ receive_drains_packed_pages_and_wraps :: proc(t: ^testing.T) {
 		testing.expect(t, receive_start(io, dma) == .None)
 		_, opened := receive_open(&q, io, dma)
 		testing.expect(t, !opened)
-		first[0], first[1], first[2], first[5] = 72, 0x8000_0001, 0xcafe, 9
+		first[0], first[1], first[2], first[5] = 72, 0x8000_0001, 0xcafe, 0x0900
 		first[12] = 0x80800
 		first[32], first[33] = 0xe000_003d, 0x42
 		first[64], first[65] = 4, 0x24
@@ -170,7 +178,7 @@ receive_drains_packed_pages_and_wraps :: proc(t: ^testing.T) {
 	}
 
 	testing.expect(t, receive_start(io, dma) == .None)
-	first[0], first[1], first[2], first[5] = 72, 0x8000_0001, 0xcafe, 9
+	first[0], first[1], first[2], first[5] = 72, 0x8000_0001, 0xcafe, 0x0900
 	closed^ = 1
 	testing.expect(t, receive_alive(dma) == .None)
 	_, opened := receive_open(&q, io, dma)

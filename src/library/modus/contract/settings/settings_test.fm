@@ -597,18 +597,16 @@ the_answer_to_a_start_of_settings :: proc(t: ^testing.T) {
 			testing.expect(t, start_answer(asked, true, running_pass) != .Start, "second process started while one runs")
 		}
 	}
-	for running_pass in ([?]Pass{.Boot, .Appearance_Next, .Keyboard_Layout_US, .Keyboard_Layout_French}) {
+	for running_pass in ([?]Pass{.Boot, .Appearance_Next, .Keyboard_Layout_Set}) {
 		testing.expect_value(t, start_answer(.Window, true, running_pass), Start_Answer.Wait_For_Pass)
 		testing.expect_value(t, start_answer(.Boot, true, running_pass), Start_Answer.Refuse)
 		testing.expect_value(t, start_answer(.Appearance_Next, true, running_pass), Start_Answer.Refuse)
-		testing.expect_value(t, start_answer(.Keyboard_Layout_US, true, running_pass), Start_Answer.Refuse)
-		testing.expect_value(t, start_answer(.Keyboard_Layout_French, true, running_pass), Start_Answer.Refuse)
+		testing.expect_value(t, start_answer(.Keyboard_Layout_Set, true, running_pass), Start_Answer.Refuse)
 	}
 	testing.expect_value(t, start_answer(.Window, true, .Window), Start_Answer.Raise_Window)
 	testing.expect_value(t, start_answer(.Appearance_Next, true, .Window), Start_Answer.Raise_Window_At_Appearance)
 	testing.expect_value(t, start_answer(.Boot, true, .Window), Start_Answer.Refuse)
-	testing.expect_value(t, start_answer(.Keyboard_Layout_US, true, .Window), Start_Answer.Refuse)
-	testing.expect_value(t, start_answer(.Keyboard_Layout_French, true, .Window), Start_Answer.Refuse)
+	testing.expect_value(t, start_answer(.Keyboard_Layout_Set, true, .Window), Start_Answer.Refuse)
 	for asked in Pass {
 		for running_pass in Pass {
 			testing.expect_value(t, start_answer(asked, false, running_pass), Start_Answer.Start)
@@ -948,6 +946,52 @@ tiling_modifier_resolves_and_persists :: proc(t: ^testing.T) {
 	testing.expect(t, !value_valid(.Tiling_Modifier, 3))
 }
 
+@(test)
+keyboard_layout_requests :: proc(t: ^testing.T) {
+	for word in ([?]u64{16, 1 << 32, max(u64)}) {
+		_, valid := keyboard_layout_request({word, 1})
+		testing.expect(t, !valid)
+	}
+	for word in ([?]u64{2, 1 << 32, max(u64)}) {
+		_, valid := keyboard_layout_request({0, word})
+		testing.expect(t, !valid)
+	}
+	for index in 2 ..< 7 {
+		values := [7]u64{1, 1}
+		values[index] = 1
+		_, valid := keyboard_layout_request(values)
+		testing.expect(t, !valid)
+	}
+	request_page: Page
+	request_layout(&request_page, .French)
+	reading, started := pending_layout(&request_page)
+	testing.expect(t, started && reading == .French)
+	request_layout(&request_page, .Dvorak)
+	layout_applied(&request_page, reading)
+	replacement, queued := pending_layout(&request_page)
+	testing.expect(t, queued && replacement == .Dvorak)
+	layout_applied(&request_page, replacement)
+	testing.expect(t, request_page.requested_layout == 0)
+	for word in ([?]u32{0, 17, max(u32)}) {
+		request_page.requested_layout = word
+		_, valid := take_requested_layout(&request_page)
+		testing.expect(t, !valid && request_page.requested_layout == 0)
+	}
+	for target in Keyboard_Layout {
+		hint, allowed := keyboard_layout_request({u64(target), 0})
+		testing.expect(t, allowed == (target == .United_States || target == .French))
+		if allowed do testing.expect(t, hint.layout == target && hint.source == .Browser)
+		request, valid := keyboard_layout_request({u64(target), 1})
+		testing.expect(t, valid && request.source == .Desktop && request.layout == target)
+		request_layout(&request_page, .French)
+		request_layout(&request_page, request.layout)
+		taken, found := take_requested_layout(&request_page)
+		testing.expect(t, found && taken == target)
+		_, repeated := take_requested_layout(&request_page)
+		testing.expect(t, !repeated)
+	}
+}
+
 // All 16 keyboard layouts and all desktop system settings have valid defaults,
 // helpers, page round-trip, and chosen_values persistence.
 @(test)
@@ -1187,6 +1231,7 @@ run_settings_test :: proc() -> int {
 	a_call_that_gives_a_locked_setting_is_named(&state)
 	a_change_that_meets_a_lock_is_refused_at_every_door(&state)
 	tiling_modifier_resolves_and_persists(&state)
+	keyboard_layout_requests(&state)
 	desktop_settings_defaults_and_persistence(&state)
 	return state.failed
 }

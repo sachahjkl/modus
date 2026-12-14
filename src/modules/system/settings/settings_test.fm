@@ -1191,6 +1191,18 @@ settings_keyboard_click :: proc(t: ^testing.T) {
 	kept_choice = {}
 	testing.expect_value(t, kept_load(), Kept_Load.No_Store)
 	testing.expect_value(t, kept_choice.keyboard_layout, settings.Keyboard_Layout.French)
+	// An unreadable page must not replace the other choices with defaults.
+	live_page.values[int(settings.Setting.Keyboard_Layout)] = max(u32)
+	unchanged := live_page
+	previous := kept_choice
+	testing.expect(t, !keyboard_layout_apply(.Dvorak))
+	testing.expect(t, live_page == unchanged && kept_choice == previous)
+	live_page.values[int(settings.Setting.Keyboard_Layout)] = u32(committed.keyboard_layout)
+	// Choosing the session layout again needs neither a store nor a page write.
+	settings.request_layout(page, .French)
+	requested, pending := settings.take_requested_layout(page)
+	testing.expect(t, pending && keyboard_layout_apply(requested))
+	testing.expect_value(t, live_page.change_count, committed.change_count)
 	// A service call can commit a layout before the next picker action.
 	testing.expect(t, owner_layout_refused(&store_shared, choice.keyboard_layout, .Unchanged))
 	testing.expect(t, !owner_layout_refused(&store_shared, choice.keyboard_layout, .Cleared))

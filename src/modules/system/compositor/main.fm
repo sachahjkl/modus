@@ -185,7 +185,7 @@ CLIENT_CAPACITY :: bar.WINDOW_CAPACITY // The windows of the desktop at one time
 // choices event (2), the 4-plane ipc_planes rings (4: wm + session_bus), and
 // for each client 2 for its ring and 2 more while its window waits for room in
 // its completions. So each word fits, and no wait is refused.
-COMPOSITOR_WAIT_FIXED_WORDS :: 2 + 2 + 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY) + 2 + 1 + 1 + 6 + 2 + 2 + 4
+COMPOSITOR_WAIT_FIXED_WORDS :: 2 + 2 + 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY) + 2 + 1 + 1 + 6 + 2 + 2 + 4 + 2 // Room for a pending keyboard choice.
 COMPOSITOR_WAIT_WORDS :: COMPOSITOR_WAIT_FIXED_WORDS + 4 * CLIENT_CAPACITY
 #assert(COMPOSITOR_WAIT_WORDS <= op.WORD_WAIT_MOST)
 // The pages of its wait room (op.wait_room_pages): the page that names the
@@ -1040,6 +1040,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	for {
 		wait := system.wait_of_set(&compositor_wait_set)
 		system.wait_records(&wait, &control.commands)
+		if keyboard_menu_pending.kind != 0 do system.wait_room(&wait, &control.completions)
 		system.wait_records(&wait, &input.commands)
 		system.service_wait(&wait, &service)
 		for &client in clients {
@@ -1073,6 +1074,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			deadline = 0
 		}
 		now := system.wait_end(&wait, deadline)
+		keyboard_menu_send()
 		powerbox_picker_step(now) // powerbox_picker.odin
 		gpu_scanout_poll(now)
 		display_choices_step()

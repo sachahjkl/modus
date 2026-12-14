@@ -330,11 +330,16 @@ owner_entry :: proc "c" (argument: rawptr) -> ! {
 				if action.given.values[.Keyboard_Layout] do layout_result = accepted ? .Cleared : .Refused
 			}
 		}
+		if target, requested := settings.pending_layout(page); requested {
+			layout_result = keyboard_layout_apply(target) ? .Cleared : .Refused
+			settings.layout_applied(page, target)
+		}
 		wait := system.wait_begin()
 		system.service_wait(&wait, &service)
+		system.wait_word(&wait, &page.requested_layout, 0)
 		system.wait_word(&wait, &owner_wake, seen)
 		deadline := appearance_edge_step(&wait)
-		if found || calls > 0 || before != intrinsics.atomic_load_explicit(&page.change_count, .Acquire) do owner_publish(languages_done, stale, layout_result)
+		if found || calls > 0 || layout_result != .Unchanged || before != intrinsics.atomic_load_explicit(&page.change_count, .Acquire) do owner_publish(languages_done, stale, layout_result)
 		if !found do system.wait_end(&wait, deadline)
 	}
 }

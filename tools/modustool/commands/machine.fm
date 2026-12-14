@@ -3294,11 +3294,17 @@ boot_desktop_volume :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Optio
 			cursor = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:087d70 73657474696e6773", cursor, timeout_ms) or { return false }
 			if !qmp_send_key_combo(arena, &sess, "alt", "tab") do return false
 			_ = qemu_session_wait_for(arena, &sess, "[compositor] #00000000:ef08a6 636f6e736f6c65", cursor, timeout_ms) or { return false }
-			cursor = len(strings.to_string(&sess.com1_log))
-			if !qmp_type_ascii_line(arena, &sess, "settings.set(keyboard_layout = .french)") do return false
-			_ = machine_fact(arena, &sess, "[settings] #", "766563746f72h726762k6f776e6572i6f6el6672656e6368h6461726bj312e3235j6175746f", cursor, timeout_ms) or { return false }
+		}
+		if disks == .Usb_Only || disks == .Usb_With_Test_Disk {
+			// Exercise both writers: the open Settings worker and the windowless pass.
+			// A French login field must not move the initial selection away from US.
+			cursor := len(strings.to_string(&sess.com1_log))
+			if !qmp_send_key_combo(arena, &sess, "meta_l", "spc") do return false
+			if !qmp_tap_keys(arena, &sess, []string{"down", "ret"}) do return false
+			// Both writers report the transition from US to French without storage.
+			_ = machine_fact(arena, &sess, "[settings] #", "7573l6672656e6368h73657373696f6e206f6e6c793a206e6f2073746f7265", cursor, timeout_ms) or { return false }
 			if !settings_shutdown(arena, &sess, timeout_ms) do return false
-			out_str("modustool: [PASS] diskless settings applied French and accepted shutdown() on AZERTY\n")
+			out_str("modustool: [PASS] the bar changed the session to French and accepted shutdown() on AZERTY\n")
 			return true
 		}
 		if !qmp_type_ascii_line(arena, &sess, "shutdown()", wait_enter_release = false) do return false

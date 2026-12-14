@@ -2,6 +2,20 @@
 
 The window of the process `settings` is where a principal reads and changes the choices of the settings page ([`docs/FONTS.md`](../../../docs/FONTS.md), "7. The setting"). This file records the form of the window: what it shows, how it reflows, and what it does not offer. The page, the store and the exports are in the guide; the time zone is in [time_zone.md](time_zone.md); the languages in [interface_language.md](interface_language.md); the appearance in [appearance.md](appearance.md).
 
+## Keyboard choice in the desktop bar
+
+The layout in the protected window belongs to the field, not the principal.
+Both desktop bars show the current session layout. Open a menu at the
+badge and select a layout without moving focus to another window.
+Only the settings page confirms the change. Send the choice through
+Keyboard_Layout_Set. Settings remains the only writer. An open Settings
+window consumes the request itself. Otherwise a single pass applies it.
+Keep browser hints separate from explicit choices in an open window.
+Tag each menu with the seat generation when it opens. A delayed request
+cannot follow a principal switch. If the control ring fills, keep the
+latest selection until there is room. Clear the worker request only
+after applying it so a closing window cannot lose it.
+
 ## Purpose
 
 A principal who opens the window must see each choice, what it does, the value in force, and change it with one press or one key. The window is also the first window that a principal resizes to fit a small screen at a large scale, so it must reflow cleanly down to 400 × 320 logical pixels.

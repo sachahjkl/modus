@@ -85,7 +85,7 @@ browser_keyboard_layout_poll :: proc "contextless" () {
 	case .French:
 		layout = .French
 	}
-	if !system.send(&control.completions, ring.Record{kind = u32(display.Control.Keyboard_Layout_Set), values = {0 = u64(layout)}}) {
+	if !system.send(&control.completions, ring.Record{kind = u32(display.Control.Keyboard_Layout_Set), tag = settings.seat_generation_of(display.settings_page), values = {0 = u64(layout)}}) {
 		// Control ring full: keep last_seq unchanged so the next poll retries.
 		return
 	}

@@ -1648,7 +1648,7 @@ control_ring_serve :: proc "contextless" () {
 		case .Appearance_Next:
 			settings_appearance_next_start() // text_settings.odin
 		case .Keyboard_Layout_Set:
-			if !settings_keyboard_layout_from_control(record.values) {
+			if record.tag != settings.seat_generation_of(settings_layout_page) || !settings_keyboard_layout_from_control(record.values) {
 				system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
 			}
 		case .Screen_Budget_Release:
@@ -3124,6 +3124,7 @@ Process_Stop :: struct {
 // compositor. stop is the stop that the reap read; a start that this
 // service abandons, or a process that it lets go with no reap, gives none.
 release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
+	settings_layout_release(item)
 	if item.development_console do development_children_stop(item)
 	// The row goes before the handle closes: the kernel can then give the
 	// slot to another process, which the row must not name.

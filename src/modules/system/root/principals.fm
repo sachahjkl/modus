@@ -92,6 +92,10 @@ seat_change :: proc "contextless" (event: principals.Seat_Event, principal: u64 
 		system.log_fact(.Warning, Seat_Event_Refused{principal = principal, event_code = u64(event), state_code = u64(seat.state)})
 		return false
 	}
+	if settings_layout_page != nil && principals.principal_in_front(next) != desktop_principal() {
+		intrinsics.atomic_add(&settings_layout_page.seat_generation, 1)
+		settings_keyboard_layout_due = false
+	}
 	seat = next
 	return true
 }

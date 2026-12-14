@@ -360,6 +360,12 @@ The diskless image offers only Machine (principal 0). It has no named accounts.
 Use Left or Right to select i3 Tiling or Modus Desktop.
 Press Enter to continue. The choice lasts for this boot.
 
+The login layout applies only to the password field.
+On either desktop, click the keyboard code in the bar or press Super+Space.
+Choose a layout with the mouse or use the arrow keys and press Enter.
+Escape closes the menu without changing the layout.
+Without a data disk, the choice lasts until shutdown.
+
 On a mixed WPA2/WPA3 network, modus selects WPA2-PSK if the access
 point offers PSK and SAE with CCMP for both unicast and group traffic.
 Management frame protection must be optional. The driver rejects

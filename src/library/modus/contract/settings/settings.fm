@@ -93,8 +93,7 @@ Pass :: enum u64 {
 	Window                 = 0, // No pass: the window and the service.
 	Boot                   = 1, // At boot: read the kept record, write the page, stop.
 	Appearance_Next        = 2, // The tile of the Control Center: the next appearance (appearance_next), kept and written, then stop.
-	Keyboard_Layout_US     = 3, // Display-holder hint: set keyboard layout to United_States, write the page, stop.
-	Keyboard_Layout_French = 4, // Display-holder hint: set keyboard layout to French, write the page, stop.
+	Keyboard_Layout_Set    = 3, // Apply the layout requested on the settings page and stop.
 }
 
 // pass_of_word is the border of the context value VALUE_PASS: a word that
@@ -142,11 +141,11 @@ start_answer :: proc "contextless" (asked: Pass, running: bool, running_pass: Pa
 		return .Start
 	}
 	switch running_pass {
-	case .Boot, .Appearance_Next, .Keyboard_Layout_US, .Keyboard_Layout_French:
+	case .Boot, .Appearance_Next, .Keyboard_Layout_Set:
 		switch asked {
 		case .Window:
 			return .Wait_For_Pass
-		case .Boot, .Appearance_Next, .Keyboard_Layout_US, .Keyboard_Layout_French:
+		case .Boot, .Appearance_Next, .Keyboard_Layout_Set:
 			return .Refuse
 		}
 	case .Window:
@@ -155,7 +154,7 @@ start_answer :: proc "contextless" (asked: Pass, running: bool, running_pass: Pa
 			return .Raise_Window
 		case .Appearance_Next:
 			return .Raise_Window_At_Appearance
-		case .Boot, .Keyboard_Layout_US, .Keyboard_Layout_French:
+		case .Boot, .Keyboard_Layout_Set:
 			return .Refuse
 		}
 	}
@@ -247,6 +246,26 @@ Keyboard_Layout :: enum u32 {
 	Swedish          = 13, // Sweden: QWERTY.
 	Colemak          = 14, // Colemak ergonomic layout.
 	Dvorak           = 15, // Dvorak ergonomic layout.
+}
+
+Keyboard_Layout_Source :: enum u64 {
+	Browser = 0,
+	Desktop = 1,
+}
+
+Keyboard_Layout_Request :: struct {
+	layout: Keyboard_Layout,
+	source: Keyboard_Layout_Source,
+}
+
+keyboard_layout_request :: proc "contextless" (values: [7]u64) -> (request: Keyboard_Layout_Request, ok: bool) {
+	for index in 2 ..< len(values) {
+		if values[index] != 0 do return {}, false
+	}
+	layout := enum_word.member_of_word(Keyboard_Layout, values[0]) or { return {}, false }
+	source := enum_word.member_of_word(Keyboard_Layout_Source, values[1]) or { return {}, false }
+	if source == .Browser && layout != .United_States && layout != .French do return {}, false
+	return {layout, source}, true
 }
 
 // The appearance of the desktop that the principal chose
@@ -799,6 +818,8 @@ Page :: struct {
 	zone_offset_minutes: i32, // The time zone. A reader keeps it through zone_offset_minutes_valid.
 	master_volume:       u32, // Master audio output volume (0..100).
 	requested_category:  u32, // Optional Open_Category deep-link request (0 = Default).
+	requested_layout:    u32, // Zero means no request. The US layout itself has value zero.
+	seat_generation:     u32, // Root changes this when a different principal takes the seat.
 	language_count:      u32, // The languages of the list. A reader takes the list through language_list_valid.
 	languages:           [LANGUAGE_LIST_CAPACITY]language_tag.Locale, // The language list, then zeros.
 }
@@ -1176,6 +1197,33 @@ write :: proc "contextless" (page: ^Page, choice: Choice, zone_offset_minutes: i
 	intrinsics.atomic_store_explicit(&page.language_count, languages.count, .Relaxed)
 	intrinsics.mem_copy_non_overlapping(&page.languages, &languages.locales, size_of(languages.locales))
 	intrinsics.atomic_store_explicit(&page.change_count, page.change_count + 1, .Release)
+}
+
+seat_generation_of :: proc "contextless" (page: ^Page) -> u32 {
+	if page == nil do return 0
+	return intrinsics.atomic_load_explicit(&page.seat_generation, .Acquire)
+}
+
+pending_layout :: proc "contextless" (page: ^Page) -> (layout: Keyboard_Layout, ok: bool) {
+	word := intrinsics.atomic_load_explicit(&page.requested_layout, .Acquire)
+	if word == 0 do return {}, false
+	return enum_word.member_of_word(Keyboard_Layout, u64(word - 1))
+}
+
+layout_applied :: proc "contextless" (page: ^Page, layout: Keyboard_Layout) {
+	// Keep a different choice that arrived during the store operation.
+	_, _ = intrinsics.atomic_compare_exchange_strong(&page.requested_layout, u32(layout) + 1, 0)
+}
+
+// A later choice replaces an earlier choice that the writer has not taken.
+request_layout :: proc "contextless" (page: ^Page, layout: Keyboard_Layout) {
+	intrinsics.atomic_store_explicit(&page.requested_layout, u32(layout) + 1, .Release)
+}
+
+take_requested_layout :: proc "contextless" (page: ^Page) -> (layout: Keyboard_Layout, ok: bool) {
+	word := intrinsics.atomic_exchange_explicit(&page.requested_layout, u32(0), .Acq_Rel)
+	if word == 0 do return {}, false
+	return enum_word.member_of_word(Keyboard_Layout, u64(word - 1))
 }
 
 // request_category stores an Open_Category deep-link request on the page.

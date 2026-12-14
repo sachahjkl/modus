@@ -169,7 +169,8 @@ radio_reply :: proc "contextless" (model: ^Adapter) {
 	packet[4] = 1
 	packet[7] = 0x80
 	byte_order.write_u16_little_endian(packet, 8, 0xdead if model.fault == .Rejected_Init else 0xcafe)
-	packet[20] = 9 if model.report.starts == 1 || model.fault == .Stale_Init else 0
+	packet[20] = 0
+	packet[21] = 9 if model.report.starts == 1 || model.fault == .Stale_Init else 1
 	byte_order.write_u32_little_endian(packet, 48, SCHEDULER_BASE + 4 if model.fault == .Bad_Scheduler else SCHEDULER_BASE)
 	// Both MFUART versions can arrive before the first command reply.
 	length := u32(20 if model.report.starts == 1 else 24)

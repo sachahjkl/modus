@@ -316,7 +316,9 @@ Root also ends the diagnostic if its control ring breaks or the service
 stops responding. The ten-second diagnostic deadline bounds total DMA
 exposure across both stages. It can cut short a local wait. Two ALIVE
 waits and calibration each get up to two seconds within this budget.
-Only the initialization subtype of ALIVE confirms INIT.
+Check the ALIVE stage against the pair of bytes in the selected firmware.
+The 7265D API 29 templates use 00 09 for INIT and 00 01 for runtime.
+Testing only the first byte confuses the two stages.
 The receive ring and the staging page have disjoint device addresses.
 Prepare the receive ring before loading INIT. Reuse the staging page only
 after the flow handler reports completion. A transfer interrupt is not

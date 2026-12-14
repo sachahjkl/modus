@@ -2,7 +2,6 @@
 
 #import "modus:contract/root_ring"
 #import "modus:contract/call_outcome"
-#import "modus:contract/enum_word"
 #import "modus:contract/ring"
 #import "modus:contract/settings"
 #import "modus:display"
@@ -49,10 +48,10 @@ text_settings_create :: proc "contextless" () {
 	}
 	// The defaults before any process maps the page: the word 0 names no
 	// scale, so an all-zero page would be refused by each reader until the
-	// boot pass of `settings` writes it. Unmap right away so this service
-	// never writes the page again.
-	settings.page_defaults_write((^settings.Page)(address))
-	system.memory_unmap(address)
+	// boot pass of settings writes it. Root keeps the mapping for requests
+	// and the seat generation. Only Settings writes the choices.
+	settings_layout_page = (^settings.Page)(address)
+	settings.page_defaults_write(settings_layout_page)
 	script_fonts_name_read()
 }
 
@@ -165,10 +164,12 @@ settings_running :: proc "contextless" () -> (item: ^Started, pass: settings.Pas
 // when the pass stops (settings_start_due_step), in the session that asked.
 settings_start_due: bool
 settings_start_due_principal: u64
-// A keyboard layout hint from the display holder (for example the browser
-// machine host) waiting for the boot pass or another settings pass to finish.
+// The session that requested a layout must still be in front at delivery.
 settings_keyboard_layout_due: bool
-settings_keyboard_layout_due_pass: settings.Pass
+settings_keyboard_layout_principal: u64
+settings_keyboard_layout_request: settings.Keyboard_Layout_Request
+settings_layout_page: ^settings.Page
+settings_layout_writer: ^Started
 
 // Who asks a start of `settings`: the desktop, whose start of the window
 // waits for a pass that runs, or another caller (a connection to the
@@ -238,22 +239,21 @@ settings_raise_ask :: proc "contextless" (item: ^Started, focus: display.Setting
 	return true
 }
 
-// settings_start_due_step starts a pending keyboard layout pass or the window
-// of `settings` that waited for a pass, once no process `settings` runs.
-// The loop calls it after reap.
+// Reap comes first so a window that closed before taking a request can
+// give it back to the next pass.
 settings_start_due_step :: proc "contextless" () {
-	if item, _ := settings_running(); item != nil {
-		return
+	item, pass := settings_running()
+	if settings_keyboard_layout_due && settings_keyboard_layout_principal != desktop_principal() {
+		settings_keyboard_layout_due = false
 	}
 	if settings_keyboard_layout_due && (settings_boot_pass_started || start_policy_running() == nil) {
-		pass := settings_keyboard_layout_due_pass
+		if item != nil && (pass != .Window || item.principal != settings_keyboard_layout_principal) do return
 		settings_keyboard_layout_due = false
-		decision, outcome := settings_pass_start(pass, desktop_principal())
-		if decision == .Start && outcome != .Succeeded {
-			system.log_fact(.Warning, Keyboard_Layout_Hint_Not_Started{outcome = outcome})
+		if item == nil || settings_keyboard_layout_request.source == .Desktop {
+			settings_layout_deliver(item, settings_keyboard_layout_request.layout)
 		}
-		return
 	}
+	if item != nil || settings_layout_writer != nil do return
 	if !settings_start_due {
 		return
 	}
@@ -263,43 +263,48 @@ settings_start_due_step :: proc "contextless" () {
 	}
 }
 
-// settings_keyboard_layout_from_control validates a Keyboard_Layout_Set control
-// record from the display holder and starts or queues the one-shot settings
-// pass after the boot pass so settings remains the single writer of the page.
 settings_keyboard_layout_from_control :: proc "contextless" (values: [7]u64) -> bool {
-	for index in 1 ..< len(values) {
-		if values[index] != 0 {
-			return false
-		}
-	}
-	layout := enum_word.member_of_word(settings.Keyboard_Layout, values[0]) or {
-		return false
-	}
-	pass: settings.Pass = switch layout {
-	case .United_States:
-		.Keyboard_Layout_US
-	case .French:
-		.Keyboard_Layout_French
-	case:
-		return false
-	}
-	if (!settings_boot_pass_started && start_policy_running() != nil) {
-		settings_keyboard_layout_due = true
-		settings_keyboard_layout_due_pass = pass
-		return true
-	}
-	if item, running_pass := settings_running(); item != nil {
-		if running_pass != .Window {
-			settings_keyboard_layout_due = true
-			settings_keyboard_layout_due_pass = pass
-		}
-		return true
-	}
-	decision, outcome := settings_pass_start(pass, desktop_principal())
-	if decision == .Start && outcome != .Succeeded {
-		system.log_fact(.Warning, Keyboard_Layout_Hint_Not_Started{outcome = outcome})
-	}
+	request := settings.keyboard_layout_request(values) or { return false }
+	principal := desktop_principal()
+	if settings_keyboard_layout_due && principal == settings_keyboard_layout_principal &&
+	   settings_keyboard_layout_request.source == .Desktop && request.source == .Browser do return true
+	settings_keyboard_layout_request = request
+	settings_keyboard_layout_principal = principal
+	settings_keyboard_layout_due = true
 	return true
+}
+
+// Only the request word belongs to root. The settings worker owns the
+// choice and checks the plan and the private store before publishing it.
+settings_layout_deliver :: proc "contextless" (window: ^Started, layout: settings.Keyboard_Layout) {
+	settings.request_layout(settings_layout_page, layout)
+	if window != nil {
+		settings_layout_writer = window
+		system.word_wake(&settings_layout_page.requested_layout)
+		return
+	}
+	decision, outcome := settings_pass_start(.Keyboard_Layout_Set, settings_keyboard_layout_principal)
+	if decision == .Start && outcome == .Succeeded {
+		settings_layout_writer, _ = settings_running()
+		if settings_layout_writer != nil do return
+	}
+	settings_layout_release(nil)
+	system.log_fact(.Warning, Keyboard_Layout_Not_Started{outcome = outcome})
+}
+
+settings_layout_release :: proc "contextless" (item: ^Started) {
+	if settings_layout_page == nil || settings_layout_writer != item do return
+	layout, pending := settings.take_requested_layout(settings_layout_page)
+	settings_layout_writer = nil
+	// Retry a press lost to window close, never a pass that could not start.
+	if pending && item != nil && !settings_keyboard_layout_due {
+		_, pass := settings_running()
+		if pass == .Window {
+			settings_keyboard_layout_request = {layout, .Desktop}
+			settings_keyboard_layout_principal = item.principal
+			settings_keyboard_layout_due = true
+		}
+	}
 }
 
 // settings_appearance_next_start takes the press on the tile Appearance

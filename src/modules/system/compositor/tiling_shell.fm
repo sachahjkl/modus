@@ -227,7 +227,6 @@ tiling_bar_hits: Tiling_Bar_Hits
 tiling_tabs: [CLIENT_CAPACITY]Tiling_Tab_Hit
 tiling_tab_count: int
 
-@(private = "file")
 tiling_rect_contains :: proc "contextless" (r: Tiling_Rect, x, y: int) -> bool {
 	return inside(x, y, r.x, r.y, r.width, r.height)
 }
@@ -1578,6 +1577,12 @@ tiling_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed: 
 		}
 		return true
 	}
+	if tiling_super_held && code == display.KEY_SPACE && !shift && !ctrl && modifiers & display.MODIFIER_ALT == 0 {
+		tiling_super_chord_used = true
+		tiling_kept_key = code
+		keyboard_menu_show()
+		return true
+	}
 	if !mod_active {
 		return false
 	}
@@ -2028,7 +2033,7 @@ tiling_tray_pill_press :: proc "contextless" (pill: Tiling_Tray_Pill) {
 	case .Network:
 		tray_launch_settings_category(.Network)
 	case .Keyboard:
-		tray_launch_settings_category(.Keyboard)
+		keyboard_menu_show()
 	}
 }
 

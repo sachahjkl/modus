@@ -420,6 +420,32 @@ tiling_i3_work_area_and_bottom_i3bar :: proc(t: ^testing.T) {
 	// bell and the clock keep the places of the bar library.
 	testing.expect(t, tiling_bar_hits.tray[.Audio].width > 0 && tiling_bar_hits.tray[.Audio].y >= 696, "the audio pill must be in the i3 bar")
 	testing.expect(t, tiling_bar_hits.tray[.Keyboard].x < tiling_bar_hits.tray[.Audio].x, "the keyboard pill is left of the audio pill")
+	saved_menu, saved_layout_choice := desktop_context_menu, live_keyboard_layout
+	defer {
+		desktop_context_menu = saved_menu
+		live_keyboard_layout = saved_layout_choice
+	}
+	live_keyboard_layout = .French
+	saved_features := desktop_features_ready
+	defer desktop_features_ready = saved_features
+	desktop_features_ready = true
+	menu := &desktop_context_menu
+	anchor := tiling_bar_hits.tray[.Keyboard]
+	testing.expect(t, tiling_bar_press(anchor.x, anchor.y))
+	testing.expect(t, menu.open && menu.y + interface.context_menu_height(menu) <= bar_r.y)
+	testing.expect(t, menu.x <= anchor.x && menu.x + menu.width >= anchor.x)
+	testing.expect(t, menu.items[menu.selected].label == "French (AZERTY)" && menu.items[menu.selected].shortcut == "Active")
+	testing.expect(t, desktop_context_menu_key(display.KEY_ESCAPE, 0, true, 0) && !menu.open)
+	testing.expect(t, tiling_bar_press(anchor.x, anchor.y))
+	testing.expect(t, desktop_context_menu_pointer(anchor.x, anchor.y, true) && !menu.open)
+	desktop_height = 320
+	live_keyboard_layout = .Dvorak
+	keyboard_menu_show()
+	testing.expect(t, menu.y + interface.context_menu_height(menu) <= desktop_height - I3BAR_HEIGHT)
+	testing.expect(t, menu.items[menu.selected].label == "Dvorak")
+	x, y, _, _, visible := interface.context_menu_row_rect(menu, menu.item_count - 1)
+	testing.expect(t, visible && desktop_context_menu_pointer(x + 1, y + 1, true))
+	testing.expect(t, menu.open && menu.items[0].label == "United States (QWERTY)")
 	bell_x, bell_y, _, _ := bar.tray_widget_button(bar_layout, 1280, .Notifications)
 	testing.expect(t, bell_y >= 696 && bell_x > tiling_bar_hits.tray[.Network].x, "the bell is right of the pills, inside the i3 bar")
 }
