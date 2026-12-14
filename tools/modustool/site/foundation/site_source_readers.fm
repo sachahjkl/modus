@@ -369,6 +369,16 @@ find_top_level_comp_lit :: proc(tokens: []rt.Fm_Token, target_name: string) -> (
 						continue
 					}
 					if d_p == 0 && d_b == 0 {
+						if tk.text == "." {
+							open := rt.fm_next_sig(tokens, k + 1)
+							if open < n && tokens[open].text == "[" {
+								close := rt.fm_find_matching(tokens, open, "[", "]")
+								if close > open && close < n && tokens[close].text == "]" {
+									return open, close, true
+								}
+								return 0, 0, false
+							}
+						}
 						if tk.text == "{" {
 							close := rt.fm_find_matching(tokens, k, "{", "}")
 							if close > k && tokens[close].text == "}" {
@@ -406,7 +416,7 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 	tokens := rt.fm_tokenize(content)
 	table_open, table_close, found := find_top_level_comp_lit(tokens, table)
 	if !found {
-		return nil, join(file, ": no table \"", table, " := <type> {...}\"")
+		return nil, join(file, ": no array literal for table ", table)
 	}
 	previous_end := tokens[table_open].line
 	idx := table_open + 1
@@ -556,7 +566,7 @@ string_list_read :: proc(content, file, list_name: string) -> (texts: []string, 
 	tokens := rt.fm_tokenize(content)
 	list_open, list_close, found := find_top_level_comp_lit(tokens, list_name)
 	if !found {
-		return nil, join(file, ": no list \"", list_name, " := <type> {...}\"")
+		return nil, join(file, ": no array literal for list ", list_name)
 	}
 	idx := list_open + 1
 	for idx < list_close {

@@ -154,31 +154,6 @@ is_name_byte :: proc(character: u8) -> bool {
 	return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9')
 }
 
-@(private = "file")
-credits_quote :: proc(text: string) -> string {
-	b := rt.sb_make()
-	rt.sb_write_byte(&b, '"')
-	for i in 0 ..< len(text) {
-		c := text[i]
-		switch c {
-		case '"':
-			rt.sb_write(&b, "\\\"")
-		case '\\':
-			rt.sb_write(&b, "\\\\")
-		case '\n':
-			rt.sb_write(&b, "\\n")
-		case '\r':
-			rt.sb_write(&b, "\\r")
-		case '\t':
-			rt.sb_write(&b, "\\t")
-		case:
-			rt.sb_write_byte(&b, c)
-		}
-	}
-	rt.sb_write_byte(&b, '"')
-	return rt.sb_str(&b)
-}
-
 // reuse_license_is_spdx_expression tells whether a cell is an SPDX
 // identifier, or identifiers joined by OR, AND and WITH.
 reuse_license_is_spdx_expression :: proc(cell: string) -> bool {
@@ -276,7 +251,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 		case .Reused_Code:
 			if table_line == 1 {
 				if line != REUSE_LIST_HEADER_ROW {
-					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", REUSE_LIST_HEADING, " must be ", credits_quote(REUSE_LIST_HEADER_ROW)))
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", REUSE_LIST_HEADING, " must be ", quote_text(REUSE_LIST_HEADER_ROW)))
 				}
 				continue
 			}
@@ -310,7 +285,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 			case row.authors == "":
 				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reused code has an empty Authors cell"))
 			case !reuse_license_is_spdx_expression(row.license):
-				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license ", credits_quote(row.license), " is not an SPDX identifier, or identifiers joined by OR and AND (", build.REUSE_LICENSE_NONE, " for a work with no license)"))
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license ", quote_text(row.license), " is not an SPDX identifier, or identifiers joined by OR and AND (", build.REUSE_LICENSE_NONE, " for a work with no license)"))
 			case !file_found:
 				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license file of a row of Reused code is one code span: a path of the repository"))
 			case row.funding == "":
@@ -322,7 +297,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 		case .Build_Inputs:
 			if table_line == 1 {
 				if line != CREDITS_BUILD_INPUTS_HEADER_ROW {
-					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_BUILD_INPUTS_HEADING, " must be ", credits_quote(CREDITS_BUILD_INPUTS_HEADER_ROW)))
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_BUILD_INPUTS_HEADING, " must be ", quote_text(CREDITS_BUILD_INPUTS_HEADER_ROW)))
 				}
 				continue
 			}
@@ -356,7 +331,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 			case row.upstream == "":
 				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Build inputs has an empty Upstream cell"))
 			case !reuse_license_is_spdx_expression(row.license):
-				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license ", credits_quote(row.license), " is not an SPDX identifier, or identifiers joined by OR, AND and WITH"))
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license ", quote_text(row.license), " is not an SPDX identifier, or identifiers joined by OR, AND and WITH"))
 			case row.funding == "":
 				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Build inputs has an empty Funding cell (use — when none is known)"))
 			case:
@@ -366,7 +341,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 		case .Reimplemented_Algorithms:
 			if table_line == 1 {
 				if line != CREDITS_ALGORITHMS_HEADER_ROW {
-					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_ALGORITHMS_HEADING, " must be ", credits_quote(CREDITS_ALGORITHMS_HEADER_ROW)))
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_ALGORITHMS_HEADING, " must be ", quote_text(CREDITS_ALGORITHMS_HEADER_ROW)))
 				}
 				continue
 			}
@@ -408,7 +383,7 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 		case .Inspirations:
 			if table_line == 1 {
 				if line != CREDITS_INSPIRATIONS_HEADER_ROW {
-					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_INSPIRATIONS_HEADING, " must be ", credits_quote(CREDITS_INSPIRATIONS_HEADER_ROW)))
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_INSPIRATIONS_HEADING, " must be ", quote_text(CREDITS_INSPIRATIONS_HEADER_ROW)))
 				}
 				continue
 			}
@@ -445,16 +420,16 @@ credits_parse :: proc(document: string, problems: ^collections.Array(string)) ->
 		}
 	}
 	if !found_reused {
-		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(REUSE_LIST_HEADING)))
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", quote_text(REUSE_LIST_HEADING)))
 	}
 	if !found_build_inputs {
-		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(CREDITS_BUILD_INPUTS_HEADING)))
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", quote_text(CREDITS_BUILD_INPUTS_HEADING)))
 	}
 	if !found_algorithms {
-		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(CREDITS_ALGORITHMS_HEADING)))
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", quote_text(CREDITS_ALGORITHMS_HEADING)))
 	}
 	if !found_inspirations {
-		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(CREDITS_INSPIRATIONS_HEADING)))
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", quote_text(CREDITS_INSPIRATIONS_HEADING)))
 	}
 	return Credits_Document{
 		reused       = rt.arr_slice(&reused),
@@ -511,7 +486,7 @@ reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists:
 	algo_seen := rt.map_str_make(int)
 	for row in credits.algorithms {
 		if earlier, seen := rt.map_str_get(&algo_seen, row.algorithm); seen {
-			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reimplemented algorithms names ", credits_quote(row.algorithm), " a second time (line ", rt.fmt_int(earlier), ")"))
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reimplemented algorithms names ", quote_text(row.algorithm), " a second time (line ", rt.fmt_int(earlier), ")"))
 		} else {
 			rt.map_str_set(&algo_seen, row.algorithm, row.line)
 		}
@@ -523,7 +498,7 @@ reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists:
 	insp_seen := rt.map_str_make(int)
 	for row in credits.inspirations {
 		if earlier, seen := rt.map_str_get(&insp_seen, row.system); seen {
-			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Inspirations names ", credits_quote(row.system), " a second time (line ", rt.fmt_int(earlier), ")"))
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Inspirations names ", quote_text(row.system), " a second time (line ", rt.fmt_int(earlier), ")"))
 		} else {
 			rt.map_str_set(&insp_seen, row.system, row.line)
 		}

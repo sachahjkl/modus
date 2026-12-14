@@ -1,5 +1,11 @@
 # Two-bound budgets and module floors
 
+The site and the module generator read window dimensions before Formula
+evaluates imported constants. State the maximum as an integer literal.
+When the layout depends on another module, check the literal against the
+layout with `#assert`. This keeps the compiler responsible for arithmetic.
+An unresolved dimension in the generator can omit the window pages from the floor.
+
 Status: Accepted. Four-layer memory architecture: Layer 1 (two-bound kernel budgets `budget_tree` + live `Budget_Update`), Layer 2 (`root` three-profile hierarchy, `apps` container, deletion of `Budget_Grow`, and two-tier `Floor`), Layer 3 (synchronous purgeable/reclaimable memory via `Commit_Flags.Reclaimable` and `.Pin`), and Layer 4 (container memory pressure word `Normal`/`High`/`Critical` + `Word_Wait`). The earlier study and its measures are in [`docs/research/budgets_as_policy_study.md`](../../../docs/research/budgets_as_policy_study.md) and [`docs/research/budgets_as_policy_critique.md`](../../../docs/research/budgets_as_policy_critique.md). Physical frame allocation for committed pages is a separate design: [frames_of_a_process.md](frames_of_a_process.md).
 
 ## Purpose

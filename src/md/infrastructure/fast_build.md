@@ -1,5 +1,13 @@
 # Fast iteration build and test mode
 
+The host commands use the module generator's literal writer and byte splitter.
+Both paths must emit the same escapes for non-ASCII bytes. The site has a
+different quoting rule for diagnostics. Keep one implementation in the checks
+module. Token navigation needs only the comment kind, so both site lexers can
+share the traversal without converting or copying tokens.
+The source reader distinguishes the dot before an inferred array from
+the brackets of a fixed array type. The grant rows still use braces.
+
 A fast iteration workflow compiles only the modules needed by the requested boot volume without full optimization, reuses unchanged module outputs across worktrees from an opt-in content-addressed host cache, and skips screenshot captures when iterating on machine scenarios, while keeping full optimization, full module builds, clean reproducibility checks and full screenshot verification for default builds, checks, measures and releases.
 
 ## Purpose

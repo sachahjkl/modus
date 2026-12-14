@@ -15,6 +15,7 @@
 #import "std:sync"
 #import "std:text/strconv"
 #import "std:threads"
+#import "module_program"
 
 MODUSTOOL_VERSION :: "0.4.1"
 
@@ -272,11 +273,7 @@ join_path :: proc(arena: ^memory.Arena, left: string, right: string) -> (joined:
 	return result, true
 }
 
-split_by_byte :: proc(arena: ^memory.Arena, text: string, sep: u8) -> (parts: []string, ok: bool) {
-	sep_buf := [1]u8{sep}
-	items, err := strings.split(text, transmute(string)(sep_buf[:]), memory.arena_allocator(arena))
-	return items, err == .None
-}
+split_by_byte :: module_program.split_by_byte
 
 list_dir :: proc(arena: ^memory.Arena, dir_path: string) -> (entries: []os.File_Info, ok: bool) {
 	items, err := os.read_directory(dir_path, memory.arena_allocator(arena))
@@ -406,32 +403,7 @@ trim_left_bytes :: proc "contextless" (text: string, cutset: string) -> string {
 }
 
 // Appends a Formula/C double-quoted string literal with byte-accurate escapes.
-append_quoted_literal :: proc(builder: ^strings.Builder, text: string) -> bool {
-	if !sb_append_byte(builder, '"') do return false
-	bytes := transmute([]u8)text
-	for ch in bytes {
-		switch ch {
-		case '\\':
-			if !sb_append_str(builder, "\\\\") do return false
-		case '"':
-			if !sb_append_str(builder, "\\\"") do return false
-		case '\n':
-			if !sb_append_str(builder, "\\n") do return false
-		case '\r':
-			if !sb_append_str(builder, "\\r") do return false
-		case '\t':
-			if !sb_append_str(builder, "\\t") do return false
-		case:
-			if ch >= 0x20 && ch <= 0x7E {
-				if !sb_append_byte(builder, ch) do return false
-			} else {
-				if !sb_append_str(builder, "\\x") do return false
-				if _, hex_err := strings.builder_write_hex(builder, u64(ch), 2, false); hex_err != .None do return false
-			}
-		}
-	}
-	return sb_append_byte(builder, '"')
-}
+append_quoted_literal :: module_program.append_quoted_literal
 
 // Computes the lowercase ASCII slug used to compare roadmap/changelog summaries.
 text_slug :: proc(arena: ^memory.Arena, text: string) -> string {

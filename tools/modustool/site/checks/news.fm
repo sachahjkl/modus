@@ -65,31 +65,6 @@ SITE_WORKING_RECORDS :: [1]string{"SITE.md"}
 NEWS_EXAMPLE_NAME :: "2026-11-11-a-thing.md"
 NEWS_EXAMPLE_TEXT :: "title: A thing a reader can see\ndate: 2026-11-11\nrelease: 0.58.0\npicture: docs/screenshots/console.png\nkind: Measured\nguide: docs/CONSOLE.md\n\nThe first sentence. The second sentence with `code`.\nA line that continues it.\n"
 
-@(private = "file")
-news_quote :: proc(text: string) -> string {
-	b := rt.sb_make()
-	rt.sb_write_byte(&b, '"')
-	for i in 0 ..< len(text) {
-		c := text[i]
-		switch c {
-		case '"':
-			rt.sb_write(&b, "\\\"")
-		case '\\':
-			rt.sb_write(&b, "\\\\")
-		case '\n':
-			rt.sb_write(&b, "\\n")
-		case '\r':
-			rt.sb_write(&b, "\\r")
-		case '\t':
-			rt.sb_write(&b, "\\t")
-		case:
-			rt.sb_write_byte(&b, c)
-		}
-	}
-	rt.sb_write_byte(&b, '"')
-	return rt.sb_str(&b)
-}
-
 news_kind_parse :: proc(name: string) -> (kind: News_Kind, ok: bool) {
 	for candidate in News_Kind {
 		if news_kind_names[candidate] == name {
@@ -131,7 +106,7 @@ news_picture_problem :: proc(picture: string) -> string {
 		}
 	}
 	if !inside || !rt.str_has_suffix(picture, ".png") || rt.str_contains(picture, "..") || rt.str_contains_any(picture, " \\") {
-		return foundation.join("the picture ", news_quote(picture), " is not a PNG file of docs/screenshots/ or resources/logo/, or \"none\"")
+		return foundation.join("the picture ", quote_text(picture), " is not a PNG file of docs/screenshots/ or resources/logo/, or \"none\"")
 	}
 	return ""
 }
@@ -146,12 +121,12 @@ news_guide_problem :: proc(guide: string) -> string {
 		return ""
 	}
 	if !rt.str_has_prefix(guide, "docs/") || !rt.str_has_suffix(guide, ".md") || rt.str_contains(guide[len("docs/"):], "/") {
-		return foundation.join("the guide ", news_quote(guide), " is not a document of docs/ (docs/<NAME>.md, docs/glossary/<group>.md), or \"none\"")
+		return foundation.join("the guide ", quote_text(guide), " is not a document of docs/ (docs/<NAME>.md, docs/glossary/<group>.md), or \"none\"")
 	}
 	records := SITE_WORKING_RECORDS
 	for record in records {
 		if guide[len("docs/"):] == record {
-			return foundation.join("the guide ", news_quote(guide), " is a working record of the project, not a page of the site")
+			return foundation.join("the guide ", quote_text(guide), " is a working record of the project, not a page of the site")
 		}
 	}
 	return ""
@@ -166,7 +141,7 @@ news_film_problem :: proc(film: string) -> string {
 	folder :: FILM_DOCUMENT_FOLDER + "/"
 	well_formed := rt.str_has_prefix(film, folder) && rt.str_has_suffix(film, FILM_DOCUMENT_SUFFIX) && len(film) > len(folder) + len(FILM_DOCUMENT_SUFFIX)
 	if !well_formed || rt.str_contains(film[len(folder):], "/") || rt.str_contains(film, "..") || rt.str_contains_any(film, " \\") {
-		return foundation.join("the film ", news_quote(film), " is not a WebM file of ", folder, " (", folder, "<name>", FILM_DOCUMENT_SUFFIX, "), or \"none\"")
+		return foundation.join("the film ", quote_text(film), " is not a WebM file of ", folder, " (", folder, "<name>", FILM_DOCUMENT_SUFFIX, "), or \"none\"")
 	}
 	return ""
 }
@@ -215,7 +190,7 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 			}
 		}
 		if !known {
-			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the key ", news_quote(key), " is not known; the keys are title, date, release, picture, kind, guide, and film, which an entry can leave out"))
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the key ", quote_text(key), " is not known; the keys are title, date, release, picture, kind, guide, and film, which an entry can leave out"))
 			continue
 		}
 		if earlier, repeated := rt.map_str_get(&seen, key); repeated {
@@ -239,14 +214,14 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 		case "date":
 			entry.date = value
 			if !date_text_valid(value) {
-				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the date ", news_quote(value), " is not a date of the calendar yyyy-mm-dd"))
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the date ", quote_text(value), " is not a date of the calendar yyyy-mm-dd"))
 			} else if name_date != "" && value != name_date {
 				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the date ", value, " is not the date ", name_date, " of the file name"))
 			}
 		case "release":
 			entry.release = value
 			if _, number_ok := release_number_parse(value); !number_ok && value != NEWS_NEXT_RELEASE {
-				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the release ", news_quote(value), " is not a release number <major>.<minor>.<patch>, or \"next\""))
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the release ", quote_text(value), " is not a release number <major>.<minor>.<patch>, or \"next\""))
 			}
 		case "picture":
 			entry.picture = value
@@ -257,7 +232,7 @@ news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, pr
 			kind, kind_ok := news_kind_parse(value)
 			entry.kind = kind
 			if !kind_ok {
-				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the kind ", news_quote(value), " is not known; the kinds are Shown, Measured, Decided, Fixed"))
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the kind ", quote_text(value), " is not known; the kinds are Shown, Measured, Decided, Fixed"))
 			}
 		case "guide":
 			entry.guide = value

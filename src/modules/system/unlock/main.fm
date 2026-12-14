@@ -171,10 +171,11 @@ Argon2id_Cost :: struct {
 
 WIDTH :: 580
 HEIGHT :: 324
-// Reserve the dropdown below the trigger, including its border and shadow.
-WIFI_HEIGHT :: WIFI_LAYOUT_Y + WIFI_LAYOUT_HEIGHT + 2 + interface.PICKER_ROW_HEIGHT * interface.PICKER_MAX_VISIBLE_ROWS + 8 + 4
+// Computed: the budget reader needs a literal for the dropdown, border and shadow.
+WIFI_HEIGHT :: 350
 WIFI_LAYOUT_Y :: 138
 WIFI_LAYOUT_HEIGHT :: 30
+#assert(WIFI_HEIGHT == WIFI_LAYOUT_Y + WIFI_LAYOUT_HEIGHT + 2 + interface.PICKER_ROW_HEIGHT * interface.PICKER_MAX_VISIBLE_ROWS + 8 + 4)
 KEY_F2 :: 0x3C // PS/2 set-1 scan code for F2: cycle session on the login manager.
 
 Login_Rect :: struct {

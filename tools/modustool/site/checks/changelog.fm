@@ -82,7 +82,7 @@ Changelog :: struct {
 	links:              []Changelog_Link,
 }
 
-@(private = "file")
+@(private)
 quote_text :: proc(text: string) -> string {
 	b := rt.sb_make()
 	rt.sb_write_byte(&b, '"')

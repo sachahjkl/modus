@@ -111,7 +111,7 @@ site_code_token_text :: proc(source: string, token: build.Odin_Token) -> string 
 
 // site_code_token_before gives the token before an index with no comment
 // between, or -1.
-site_code_token_before :: proc(tokens: []build.Odin_Token, index: int) -> int {
+site_code_token_before :: proc(tokens: []$Token, index: int) -> int {
 	for other := index - 1; other >= 0; other -= 1 {
 		if tokens[other].kind != .Comment {
 			return other
@@ -122,7 +122,7 @@ site_code_token_before :: proc(tokens: []build.Odin_Token, index: int) -> int {
 
 // site_code_token_after gives the token after an index with no comment
 // between, or -1.
-site_code_token_after :: proc(tokens: []build.Odin_Token, index: int) -> int {
+site_code_token_after :: proc(tokens: []$Token, index: int) -> int {
 	for other := index + 1; other < len(tokens); other += 1 {
 		if tokens[other].kind != .Comment {
 			return other
@@ -460,26 +460,6 @@ Site_Lex_Token :: struct {
 }
 
 @(private = "file")
-site_lex_token_before :: proc(tokens: []Site_Lex_Token, index: int) -> int {
-	for other := index - 1; other >= 0; other -= 1 {
-		if tokens[other].kind != .Comment {
-			return other
-		}
-	}
-	return -1
-}
-
-@(private = "file")
-site_lex_token_after :: proc(tokens: []Site_Lex_Token, index: int) -> int {
-	for other := index + 1; other < len(tokens); other += 1 {
-		if tokens[other].kind != .Comment {
-			return other
-		}
-	}
-	return -1
-}
-
-@(private = "file")
 site_lex_is_unit_name :: proc(name: string) -> bool {
 	if _, ok := lex_parser.integer_unit_of_name(name); ok {
 		return true
@@ -643,8 +623,8 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 			classes[index] = .None
 		case .Name:
 			name := source[tok.start:tok.end]
-			prev := site_lex_token_before(tokens, index)
-			next := site_lex_token_after(tokens, index)
+			prev := site_code_token_before(tokens, index)
+			next := site_code_token_after(tokens, index)
 			after_dot := prev >= 0 && site_lex_is_dot(source, tokens[prev])
 			before_dot := next >= 0 && site_lex_is_dot(source, tokens[next])
 			before_paren := next >= 0 && tokens[next].kind == .Operator && source[tokens[next].start:tokens[next].end] == "("
@@ -667,7 +647,7 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 			}
 			// 4. Unit inside `Integer[Unit]`.
 			if prev >= 0 && tokens[prev].kind == .Operator && source[tokens[prev].start:tokens[prev].end] == "[" && site_lex_is_unit_name(name) {
-				prev2 := site_lex_token_before(tokens, prev)
+				prev2 := site_code_token_before(tokens, prev)
 				if prev2 >= 0 && tokens[prev2].kind == .Name && source[tokens[prev2].start:tokens[prev2].end] == "Integer" {
 					classes[index] = .Type
 					continue
@@ -707,17 +687,17 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 			if !before_dot {
 				chain_head := index
 				for {
-					p := site_lex_token_before(tokens, chain_head)
+					p := site_code_token_before(tokens, chain_head)
 					if p < 0 || !site_lex_is_dot(source, tokens[p]) {
 						break
 					}
-					q := site_lex_token_before(tokens, p)
+					q := site_code_token_before(tokens, p)
 					if q < 0 || tokens[q].kind != .Name {
 						break
 					}
 					chain_head = q
 				}
-				before_chain := site_lex_token_before(tokens, chain_head)
+				before_chain := site_code_token_before(tokens, chain_head)
 				if before_chain >= 0 && tokens[before_chain].kind == .Operator && source[tokens[before_chain].start:tokens[before_chain].end] == "|>" {
 					classes[index] = .Name
 					continue
@@ -727,17 +707,17 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 			if before_eq {
 				chain_head := index
 				for {
-					p := site_lex_token_before(tokens, chain_head)
+					p := site_code_token_before(tokens, chain_head)
 					if p < 0 || !site_lex_is_dot(source, tokens[p]) {
 						break
 					}
-					q := site_lex_token_before(tokens, p)
+					q := site_code_token_before(tokens, p)
 					if q < 0 || tokens[q].kind != .Name {
 						break
 					}
 					chain_head = q
 				}
-				lhs_prev := site_lex_token_before(tokens, chain_head)
+				lhs_prev := site_code_token_before(tokens, chain_head)
 				is_binding := lhs_prev < 0
 				if !is_binding {
 					if rt.str_index_byte(source[tokens[lhs_prev].end:tokens[chain_head].start], '\n') >= 0 {

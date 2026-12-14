@@ -52,31 +52,6 @@ Roadmap :: struct {
 	entries: []Roadmap_Entry, // In the order of the file.
 }
 
-@(private = "file")
-roadmap_quote :: proc(text: string) -> string {
-	b := rt.sb_make()
-	rt.sb_write_byte(&b, '"')
-	for i in 0 ..< len(text) {
-		c := text[i]
-		switch c {
-		case '"':
-			rt.sb_write(&b, "\\\"")
-		case '\\':
-			rt.sb_write(&b, "\\\\")
-		case '\n':
-			rt.sb_write(&b, "\\n")
-		case '\r':
-			rt.sb_write(&b, "\\r")
-		case '\t':
-			rt.sb_write(&b, "\\t")
-		case:
-			rt.sb_write_byte(&b, c)
-		}
-	}
-	rt.sb_write_byte(&b, '"')
-	return rt.sb_str(&b)
-}
-
 // roadmap_is_letter tells whether a byte is a letter of ASCII.
 roadmap_is_letter :: proc(character: u8) -> bool {
 	return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
@@ -263,7 +238,7 @@ roadmap_entry_parse :: proc(text: string, section: Roadmap_Section, line: int, p
 		} else {
 			entry.design = rest[link_start + len(ROADMAP_DESIGN_LINK_START):len(rest) - 1]
 			if !rt.str_has_prefix(entry.design, ROADMAP_INTENT_FOLDER) || !rt.str_has_suffix(entry.design, ".md") || rt.str_contains(entry.design, "..") || rt.str_contains_any(entry.design, " ()") {
-				rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the design link names ", roadmap_quote(entry.design), "; it names an intent file, \"", ROADMAP_INTENT_FOLDER, "<file>.md\""))
+				rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the design link names ", quote_text(entry.design), "; it names an intent file, \"", ROADMAP_INTENT_FOLDER, "<file>.md\""))
 			}
 		}
 		rest = rest[:link_start]
@@ -285,7 +260,7 @@ roadmap_entry_parse :: proc(text: string, section: Roadmap_Section, line: int, p
 // each part of it can have, or "".
 roadmap_text_problem :: proc(text: string) -> string {
 	if date := roadmap_date_in_text(text); date != "" {
-		return foundation.join("the date ", roadmap_quote(date), "; the roadmap gives no date")
+		return foundation.join("the date ", quote_text(date), "; the roadmap gives no date")
 	}
 	if roadmap_html_in_text(text) {
 		return "a tag of HTML; the roadmap is plain Markdown"
@@ -389,7 +364,7 @@ roadmap_parse :: proc(content: string) -> (roadmap: Roadmap, problems: []string)
 				section = foundation.enum_member_at(Roadmap_Section, sections_seen)
 				sections_seen += 1
 			} else {
-				roadmap_at(&found, number, foundation.join("the heading ", roadmap_quote(line), " is not expected here; ", sections_expected))
+				roadmap_at(&found, number, foundation.join("the heading ", quote_text(line), " is not expected here; ", sections_expected))
 				if sections_seen < 1 {
 					sections_seen = 1
 				}
@@ -451,7 +426,7 @@ roadmap_parse :: proc(content: string) -> (roadmap: Roadmap, problems: []string)
 		}
 		key := roadmap_summary_key(entry.summary)
 		if first_line, seen := rt.map_str_get(&first_lines, key); seen {
-			roadmap_at(&found, entry.line, foundation.join("the summary ", roadmap_quote(entry.summary), " is the summary of the entry of line ", rt.fmt_int(first_line), "; an entry is in the file one time"))
+			roadmap_at(&found, entry.line, foundation.join("the summary ", quote_text(entry.summary), " is the summary of the entry of line ", rt.fmt_int(first_line), "; an entry is in the file one time"))
 		} else {
 			rt.map_str_set(&first_lines, key, entry.line)
 		}
@@ -505,7 +480,7 @@ roadmap_changelog_problems :: proc(roadmap: Roadmap, changelog: Changelog, fragm
 			continue
 		}
 		if place, found := rt.map_str_get(&places, roadmap_summary_key(entry.summary)); found {
-			rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(entry.line), ": the summary ", roadmap_quote(entry.summary), " is the summary of ", place, ": this work has a changelog entry. If the work is done, remove its roadmap entry; if a part is left, give the entry a summary that names that part"))
+			rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(entry.line), ": the summary ", quote_text(entry.summary), " is the summary of ", place, ": this work has a changelog entry. If the work is done, remove its roadmap entry; if a part is left, give the entry a summary that names that part"))
 		}
 	}
 }
